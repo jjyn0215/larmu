@@ -10,6 +10,7 @@ import app.larmu.shared.protocol.Platform
 import app.larmu.storage.AlarmDatabase
 import app.larmu.ui.AndroidPrefs
 import app.larmu.ui.platform.AccountEnd
+import app.larmu.ui.text.LanguageTags
 import kotlinx.coroutines.flow.MutableStateFlow
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -121,13 +122,17 @@ object AndroidNetwork {
         }.also { graph = it }
     }
 
+    /** The account's ledger side on the engine thread; an account that ends or begins here publishes 오늘 in the same step (DI-10). */
+    fun ledger(context: Context): AccountLedger =
+        AccountLedger(app.larmu.engine.EngineHost.access(context)) { core -> app.larmu.ui.AndroidAlarmsPort.get(context).publish(core) }
+
     /** Release: Google only — the dev tokens are not even in its code (`src/debug`, I1 review L7). */
     private fun defaultTokens(context: Context, http: HttpClient): IdTokenSource =
         devTokens(context) ?: GoogleIdTokens(context, BuildConfig.GOOGLE_SERVER_CLIENT_ID, BuildConfig.FIREBASE_API_KEY, http)
 
     private fun build(context: Context, http: HttpClient, tokens: IdTokenSource, channel: PushChannel, baseUrl: String = BuildConfig.API_BASE_URL): Graph {
         val store = AndroidSessionStore.get(context)
-        val ledger = AccountLedger(app.larmu.engine.EngineHost.access(context))
+        val ledger = ledger(context)
         var api: LarmuApi? = null
         var graph: Graph? = null
         val senders = ConcurrentHashMap<String, OutboxSender>()
@@ -141,11 +146,12 @@ object AndroidNetwork {
     /** What this device says about itself and the account's display preferences at enrolment (PRD 4 글로벌 형식). */
     fun facts(context: Context): DeviceFacts {
         val prefs = AndroidPrefs.read(context)
-        val language = prefs.language ?: Locale.getDefault().language
+        // One of the app's language IDs (BCP 47, languages.json): the server keeps it as the account's UI language.
+        val language = LanguageTags.resolve(prefs.language ?: Locale.getDefault().toLanguageTag()) ?: "en"
         return DeviceFacts(
             appVersion = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull(),
             schemaVersion = AlarmDatabase.Schema.version.toInt(),
-            uiLanguage = if (language == "ko") "ko" else "en",
+            uiLanguage = language,
             formatLocale = Locale.getDefault(Locale.Category.FORMAT).toLanguageTag(),
             zoneId = prefs.defaultZone ?: TimeZone.currentSystemDefault().id,
             h24 = prefs.h24 ?: DateFormat.is24HourFormat(context),

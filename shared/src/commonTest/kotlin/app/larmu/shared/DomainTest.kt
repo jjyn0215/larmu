@@ -15,6 +15,7 @@ import app.larmu.shared.domain.Zones
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.Instant
@@ -46,6 +47,14 @@ class DomainTest {
         assertFailsWith<IllegalArgumentException> { rule.copy(localTime = LocalTime(7, 0, 30)) }
         assertFailsWith<IllegalArgumentException> { rule.copy(endDate = LocalDate(2026, 9, 30)) }
         assertFailsWith<IllegalArgumentException> { rule.copy(weekdays = WeekdaySet.NONE, endDate = LocalDate(2026, 10, 2)) }
+    }
+
+    /** DI-05: a one-time rule is past once its wall time in its own zone is not after now; a repeating one never is. */
+    @Test fun aOneTimeRuleIsPastFromItsWallTimeInItsZone() {
+        val once = rule.copy(weekdays = WeekdaySet.NONE)
+        assertFalse(once.isPast(Instant.parse("2026-09-30T21:59:59Z")), "06:59:59 in Seoul")
+        assertTrue(once.isPast(Instant.parse("2026-09-30T22:00:00Z")), "07:00 in Seoul")
+        assertFalse(rule.isPast(Instant.parse("2027-01-01T00:00:00Z")), "a repeating rule")
     }
 
     @Test fun definitionOwnershipAndTitleBounds() {

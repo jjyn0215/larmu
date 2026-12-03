@@ -11,7 +11,23 @@ import { startLanding } from './signedIn';
 export function startSite(opts: { onSchemeChange?: (scheme: Scheme) => void } = {}): void {
   goHomeIfSignedIn();
   rememberLanguage();
+  closeLanguageMenus();
   startScheme(opts.onSchemeChange);
+}
+
+/** The language menu (three languages or more, site-pages.mjs langSwitch): Escape or a click outside closes it. */
+export function closeLanguageMenus(): void {
+  const open = () => Array.from(document.querySelectorAll<HTMLDetailsElement>('details.site-langs[open]'));
+  document.addEventListener('click', (e) => {
+    for (const menu of open()) if (!menu.contains(e.target as Node)) menu.open = false;
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    for (const menu of open()) {
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    }
+  });
 }
 
 function goHomeIfSignedIn(): void {

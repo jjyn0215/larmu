@@ -32,13 +32,13 @@ class LarmuTextTest {
 
     @Test fun pluralsUseTheEnglishSingularForOne() {
         val texts = arrayOf(LarmuText.tg_kicker(n = 1), LarmuText.tg_kicker(n = 3), LarmuText.tg_membersRole(n = 1, role = "owner"), LarmuText.toast_allDismissed(n = 1))
-        assertEquals(listOf("1 group", "3 groups", "1 member · I’m owner", "Dismissed 1 alarm on this device."), resolve("en", *texts))
-        assertEquals(listOf("그룹 1개", "그룹 3개", "멤버 1명 · 나는 owner", "이 기기에서 1개를 해제했어요."), resolve("ko", *texts))
+        assertEquals(listOf("1 group", "3 groups", "1 member, I’m owner", "Dismissed 1 alarm on this device."), resolve("en", *texts))
+        assertEquals(listOf("그룹 1개", "그룹 3개", "멤버 1명, 나는 owner", "이 기기에서 1개를 해제했어요."), resolve("ko", *texts))
     }
 
     @Test fun argumentsCanBeContractStringsAndUserTextStaysRaw() {
         val text = LarmuText.badge_groupOf(name = UiText.Raw("%1\$s {x}"))
-        assertEquals(listOf("Group · %1\$s {x}", "OK"), resolve("en", text, UiText.of(Res.string.common_ok)))
-        assertEquals(listOf("그룹 · 확인"), resolve("ko", LarmuText.badge_groupOf(name = UiText.of(Res.string.common_ok))))
+        assertEquals(listOf("Group: %1\$s {x}", "OK"), resolve("en", text, UiText.of(Res.string.common_ok)))
+        assertEquals(listOf("그룹: 확인"), resolve("ko", LarmuText.badge_groupOf(name = UiText.of(Res.string.common_ok))))
     }
 }

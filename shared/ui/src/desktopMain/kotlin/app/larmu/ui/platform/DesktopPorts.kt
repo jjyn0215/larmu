@@ -28,7 +28,8 @@ import java.util.Locale
 
 /**
  * java.time with the JVM default locale (what Compose MP strings follow on desktop). JDK 17 has no CLDR skeletons, so the two
- * date styles use the patterns Android's skeletons give for ko and en. 12/24 and the week's first day come from the locale.
+ * date styles use the patterns Android's skeletons give, per app language ([DATE_PATTERNS]). 12/24 and the week's first day
+ * come from the locale.
  */
 class DesktopLocaleFormat(private val locale: () -> Locale = { Locale.getDefault() }) : LocaleFormat {
     override fun is24Hour(): Boolean {
@@ -40,12 +41,30 @@ class DesktopLocaleFormat(private val locale: () -> Locale = { Locale.getDefault
 
     override fun formatDate(date: LocalDate, style: DateStyle): String {
         val l = locale()
-        val ko = l.language == "ko"
+        val (long, short) = DATE_PATTERNS.getValue(app.larmu.ui.text.LanguageTags.resolve(l.toLanguageTag(), DATE_PATTERNS.keys) ?: "en")
         val pattern = when (style) {
-            DateStyle.WEEKDAY_LONG -> if (ko) "MMM d일 EEEE" else "EEEE, MMM d"
-            DateStyle.WEEKDAY_SHORT -> if (ko) "MMM d일 (E)" else "EEE, MMM d"
+            DateStyle.WEEKDAY_LONG -> long
+            DateStyle.WEEKDAY_SHORT -> short
         }
         return DateTimeFormatter.ofPattern(pattern, l).format(date.toJavaLocalDate())
+    }
+
+    companion object {
+        /**
+         * Date patterns (weekday long, weekday short) per app language, as Android's CLDR skeletons (`MMMMEEEEd`, `MMMEd`) give
+         * them — the JVM has no skeleton API before Java 19 and the desktop has no ICU4J (docs/i18n-plan.md 2.5). Another
+         * system language takes en's.
+         */
+        val DATE_PATTERNS: Map<String, Pair<String, String>> = mapOf(
+            "ko" to ("MMM d일 EEEE" to "MMM d일 (E)"),
+            "en" to ("EEEE, MMM d" to "EEE, MMM d"),
+            "ja" to ("M月d日EEEE" to "M月d日(E)"),
+            "zh-Hans" to ("M月d日EEEE" to "M月d日E"),
+            "zh-Hant" to ("M月d日 EEEE" to "M月d日 E"),
+            "es" to ("EEEE, d 'de' MMMM" to "EEE, d MMM"),
+            "de" to ("EEEE, d. MMMM" to "EEE, d. MMM"),
+            "fr" to ("EEEE d MMMM" to "EEE d MMM"),
+        )
     }
 
     override fun weekdayShort(day: DayOfWeek): String = java.time.DayOfWeek.of(day.isoDayNumber).getDisplayName(TextStyle.SHORT, locale())

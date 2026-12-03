@@ -1,5 +1,6 @@
 package app.larmu.ui.readiness
 
+import app.larmu.ui.components.AdaptiveTrailing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -122,22 +123,26 @@ private fun ReadyItem(check: ReadinessIssue, state: ReadinessState, modifier: Mo
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(check.icon, contentDescription = null, size = 22.dp, tint = rememberColor(if (ok) c.ok else c.warn))
-        Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-            // The name and the state are two texts (copy-diet 3 C); a check that is fine says nothing more than its ✓.
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                AppText(name, style = type.bodyS.copy(fontWeight = FontWeight(600)))
-                // Required (P0 2026-12-02): without it a ring shows no screen to stop it.
-                if (!ok && check == ReadinessIssue.NOTIFICATIONS) AppText(stringResource(Res.string.app_ready_required), style = type.caption.copy(fontWeight = FontWeight(700)), color = rememberColor(c.warn))
-                if (!ok) AppText(stringResource(state.label), style = type.caption.copy(fontWeight = FontWeight(600)), color = rememberColor(c.warn))
+        // A long 설정 열기 (or a large font) moves the button under the texts rather than squeezing them (i18n S2).
+        AdaptiveTrailing(Modifier.weight(1f), gap = 12.dp, content = {
+            Column(Modifier.semantics(mergeDescendants = true) {}) {
+                // The name and the state are two texts (copy-diet 3 C); a check that is fine says nothing more than its ✓.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    AppText(name, style = type.bodyS.copy(fontWeight = FontWeight(600)))
+                    // Required (P0 2026-12-02): without it a ring shows no screen to stop it.
+                    if (!ok && check == ReadinessIssue.NOTIFICATIONS) AppText(stringResource(Res.string.app_ready_required), style = type.caption.copy(fontWeight = FontWeight(700)), color = rememberColor(c.warn))
+                    if (!ok) AppText(stringResource(state.label), style = type.caption.copy(fontWeight = FontWeight(600)), color = rememberColor(c.warn))
+                }
+                if (!ok) AppText(stringResource(check.why), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
             }
-            if (!ok) AppText(stringResource(check.why), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
-        }
-        if (ok) {
-            val okLabel = stringResource(Res.string.rstate_ok)
-            Icon(LarmuIcons.check, contentDescription = null, size = 22.dp, tint = rememberColor(c.ok),
-                modifier = Modifier.semantics { contentDescription = okLabel; role = Role.Image })
-        } else if (!check.notice) { // a notice (the PC asleep or off) has nothing to open
-            LarmuButton(stringResource(Res.string.ready_fix), onFix, kind = ButtonKind.GLASS, size = ButtonSize.SMALL, label = LarmuText.ready_fixA11y(name = name).resolve())
+        }) {
+            if (ok) {
+                val okLabel = stringResource(Res.string.rstate_ok)
+                Icon(LarmuIcons.check, contentDescription = null, size = 22.dp, tint = rememberColor(c.ok),
+                    modifier = Modifier.semantics { contentDescription = okLabel; role = Role.Image })
+            } else if (!check.notice) { // a notice (the PC asleep or off) has nothing to open
+                LarmuButton(stringResource(Res.string.ready_fix), onFix, kind = ButtonKind.GLASS, size = ButtonSize.SMALL, label = LarmuText.ready_fixA11y(name = name).resolve())
+            }
         }
     }
 }

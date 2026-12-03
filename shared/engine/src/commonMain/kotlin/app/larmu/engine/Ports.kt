@@ -42,6 +42,12 @@ data class RingRequest(
     val deviceSoundUri: String? = null,
 )
 
+/**
+ * PRD 7.3 실행 보고: what the server needs to verify a report of an occurrence (its plan identity) and whose account it is
+ * ([EngineCore.executionTarget]: the signed-in account's occurrences only).
+ */
+data class ExecutionTarget(val userId: String, val alarmId: String, val scheduleVersion: Long, val plannedAt: Instant)
+
 enum class RingStart { FOREGROUND_SERVICE, LIMITED_NOTIFICATION, FAILED }
 
 enum class StopReason { DISMISS, SNOOZE, TIMEOUT, CLOSED }

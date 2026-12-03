@@ -41,6 +41,7 @@ class AlarmActivityTest {
     }
 
     @After fun reset() {
+        RingScreenPresence.resetForTest()
         RingingRegistry.remove("occ-1")
         EngineHost.resetForTest()
         android.provider.Settings.Global.putFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
@@ -56,6 +57,28 @@ class AlarmActivityTest {
         val now = Clock.System.now()
         RingingRegistry.put(RingingRegistry.ActiveRing(RingRequest("occ-1", "alarm-1", "cycle-1", now, now, now + 10.minutes, RingingMode.SOUND, 5, true,
             false, false, null, false), limited = false))
+    }
+
+    /**
+     * DI-01 (S24+ 2026-12-02): while this screen is in front the ringing notification is quiet (no heads-up over the name and
+     * time); once it leaves the front while it still rings (home, screen off) the notification alerts again.
+     */
+    @Test fun theScreenCountsAsShownFromItsStartToItsStop() {
+        ring()
+        val controller = Robolectric.buildActivity(AlarmActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(RingScreenPresence.shown())
+        controller.pause().stop()
+        assertFalse(RingScreenPresence.shown(), "home or the screen off while it rings")
+        controller.restart().start().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(RingScreenPresence.shown(), "back in front")
+        RingingRegistry.remove("occ-1")
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+        assertTrue(controller.get().isFinishing, "nothing rings any more")
+        // Destroyed while animations are still off: a live ringing screen would recompose (and animate) for a later test's ring.
+        controller.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     /** Over the lock screen on its own ports, then unlocked, back does not close it, and it closes once nothing rings. */

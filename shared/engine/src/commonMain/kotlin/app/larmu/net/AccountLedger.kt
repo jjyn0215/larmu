@@ -9,6 +9,7 @@ import app.larmu.shared.protocol.AckBatch
 import app.larmu.shared.protocol.AckRequest
 import app.larmu.shared.protocol.AlarmApplyReport
 import app.larmu.shared.protocol.DeviceDto
+import app.larmu.shared.protocol.ExecutionReport
 import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.SharingDto
@@ -28,9 +29,10 @@ import kotlinx.datetime.Instant
  * device's receiving and the response sharing as the server last answered them, an off queued at once (design/final 철회
  * outbox: kept on this device, sent first, ended only with its answer) and what sign-out removes. Every call runs on the engine
  * thread; whatever turns this device's receiving off or on re-judges the account's alarms there (I3-4). The engine is the
- * platform's ([EngineAccess]: Android's EngineHost, the desktop app's engine thread, M10 L2).
+ * platform's ([EngineAccess]: Android's EngineHost, the desktop app's engine thread, M10 L2). [publish] shows 오늘 on the
+ * engine thread (the platform's alarm list: Android's AndroidAlarmsPort, the desktop's DesktopAlarmsPort).
  */
-class AccountLedger(private val engine: EngineAccess) {
+class AccountLedger(private val engine: EngineAccess, private val publish: (app.larmu.engine.EngineCore) -> Unit = {}) {
     /** On the engine thread; a change of this device's receiving is re-judged there at once (I3-4, [app.larmu.engine.EngineCore.withAccountLedger]). */
     private fun <T> onLedger(block: (LocalLedger) -> T): T? = engine.call { it.withAccountLedger(block) }
 
@@ -74,6 +76,17 @@ class AccountLedger(private val engine: EngineAccess) {
         return OutboxItem(key, OutboxKind.ACK, first.eventId, ProtocolJson.strict.encodeToString(AckBatch.serializer(), AckBatch(acks = acks)))
     }
 
+    /**
+     * PRD 7.3 실행 보고: how a ring of the account's occurrence ended ([RingReporter]), kept until the server has it and sent with
+     * the account's other rows (a later report with a higher seq wins there; a RINGING report is never queued — late, it would say
+     * the phone rings when it does not). Keyed by the report itself, so it is queued once. False when the account is not here.
+     */
+    fun queueExecution(userId: String, report: ExecutionReport): Boolean = onLedger { l ->
+        val body = ProtocolJson.strict.encodeToString(AckBatch.serializer(), AckBatch(executions = listOf(report)))
+        l.session(ns(userId)) != null &&
+            l.enqueue(ns(userId), OutboxItem("exec:${report.occurrenceId}:${report.executionSeq}", OutboxKind.ACK, report.occurrenceId, body), Clock.System.now())
+    } == true
+
     /** Whether the account's namespace here is still the session of [sessionEpoch]'s (not ended and begun again since). */
     private fun LocalLedger.heldBy(userId: String, sessionEpoch: Long) = session(ns(userId))?.session_epoch == sessionEpoch
 
@@ -102,6 +115,14 @@ class AccountLedger(private val engine: EngineAccess) {
             l.enqueue(ns(userId), OutboxItem("applied:$snapshotCursor:$i", OutboxKind.ACK, "snapshot:$snapshotCursor", body), now)
         }.all { it }
     } == true
+
+    /**
+     * s1-verification 3.1 자기가 저장한 변경: a write of this device the server answered at once (a group's schedule saved or
+     * deleted online), taken here at [revision] — reported with `POST /sync/acks` `alarms` ([LocalLedger.queueSavedReport]), only
+     * while the session of [sessionEpoch] that sent it is still the account's here. False when nothing was queued.
+     */
+    fun queueSaved(userId: String, sessionEpoch: Long, alarmId: String, revision: Long, deleted: Boolean, key: String): Boolean =
+        onLedger { l -> l.heldBy(userId, sessionEpoch) && l.queueSavedReport(ns(userId), alarmId, revision, deleted, key, Clock.System.now()) } == true
 
     // ---------------- I3-5: group schedule drafts ----------------
 
@@ -137,31 +158,44 @@ class AccountLedger(private val engine: EngineAccess) {
 
     /**
      * Sign-out or a session ended elsewhere: the namespace goes (PRD 6.4 세션); pending revocations and opt-outs stay for the same
-     * account's next login ([LocalLedger.purgeNamespace]). A deleted account ([keepQueued] false): everything goes.
+     * account's next login ([LocalLedger.purgeNamespace]). A deleted account ([keepQueued] false): everything goes. 오늘 shows it
+     * at once ([shown]) — not while CE is locked (nothing ended).
      */
-    fun end(userId: String, keepQueued: Boolean = true) { engine.call { it.endAccount(ns(userId), keepQueued) } }
+    fun end(userId: String, keepQueued: Boolean = true) { engine.call { if (it.endAccount(ns(userId), keepQueued)) shown(it) } }
 
     /**
      * I3: the account rings here from now on — its namespace in the engine, with this session's epoch (another account still
-     * there is ended first, A→B). Its alarms come with the sync.
+     * there is ended first, A→B, and leaves 오늘 at once). Its alarms come with the sync.
      */
     fun start(userId: String, installationId: String, sessionEpoch: Long, deviceId: String) {
-        engine.call { it.signIn(userId, installationId, sessionEpoch, deviceId) }
+        engine.call { if (it.signIn(userId, installationId, sessionEpoch, deviceId)) shown(it) }
     }
 
     /**
      * At start ([AccountCore.align]): the engine rings the account the session store has, no other — a session ended while the
      * engine did not hear of it (an older version, a crash in between) is ended there now, keeping nothing queued for the account
-     * [deletedAccount]; and a session the engine does not know is started.
+     * [deletedAccount]; and a session the engine does not know is started. One engine step: what it rings is read and acted on
+     * with nothing in between; 오늘 is published when the account there changed.
      */
     fun align(session: SessionStore.Session?, installationId: String, deletedAccount: String? = null) {
-        val ringing = engine.call { it.accountNamespace() }
-        when {
-            session == null -> ringing?.let { ns -> engine.call { it.endAccount(ns, keepQueued = ns != deletedAccount?.let(::ns)) } }
-            // Started, or brought up to date (a pre-v10 row learns this device's ID); nothing when it is the same session.
-            else -> engine.call { it.signIn(session.userId, installationId, session.epoch, session.deviceId) }
+        engine.call { core ->
+            val ringing = core.accountNamespace()
+            val changed = when {
+                session == null -> ringing != null && core.endAccount(ringing, keepQueued = ringing != deletedAccount?.let(::ns))
+                // Started, or brought up to date (a pre-v10 row learns this device's ID); nothing when it is the same session.
+                else -> core.signIn(session.userId, installationId, session.epoch, session.deviceId) && ringing != ns(session.userId)
+            }
+            if (changed) shown(core) // ended here, another account ended, or this one started
         }
     }
+
+    /**
+     * On the engine thread, right after the account's namespace ended or began: 오늘 (the list and its next-ring head) without
+     * the alarms that went, in the same step — not only when the app comes to the front again (DI-10: signed out, the account's
+     * alarms stayed on 오늘 until then, the phone no longer armed for them). Whoever ended it: a sign-out, a session ended
+     * elsewhere, a deletion, another account, the start's [align].
+     */
+    private fun shown(core: app.larmu.engine.EngineCore) { publish(core) }
 
     /** The outbox of [userId]'s namespace as the client's sender sees it, every call on the engine thread. */
     fun outbox(userId: String): OutboxStore = object : OutboxStore {

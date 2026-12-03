@@ -20,7 +20,7 @@ kotlin {
         commonMain.dependencies { api(project(":shared")); api(project(":shared:storage")); api(project(":shared:client")); api(libs.coroutines) }
         jvmTest.dependencies {
             implementation(kotlin("test")); implementation(libs.sqldelight.sqlite.driver); implementation(libs.ktor.client.mock)
-            implementation(libs.coroutines)
+            implementation(libs.coroutines); implementation(libs.coroutines.test) // RingReporterTest: its 20 s beat on virtual time
         }
     }
 }

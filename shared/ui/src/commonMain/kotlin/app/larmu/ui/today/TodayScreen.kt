@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.larmu.ui.text.listSeparator
 import app.larmu.ui.app.LocalAppClock
 import app.larmu.ui.app.LocalSnackbar
 import app.larmu.ui.app.LocalWallClock
@@ -96,6 +97,7 @@ import app.larmu.ui.resources.sw_on
 import app.larmu.ui.resources.today_filter
 import app.larmu.ui.resources.today_noneOfKind
 import app.larmu.ui.resources.today_now
+import app.larmu.ui.text.joinedList
 import app.larmu.ui.text.load
 import app.larmu.ui.text.resolve
 import app.larmu.ui.theme.AppText
@@ -169,7 +171,8 @@ fun ColumnScope.TodayScreen(
     val scope = rememberCoroutineScope()
     val resources = rememberResourceEnvironment()
     // A deletion while the last one's 실행 취소 still shows (two swipes in a row): one snackbar for both, undoing both — a queued
-    // second one would leave the first one's undo on screen for its whole time.
+    // second one would leave the first one's undo on screen for its whole time. Any other toast here (switches in a row) takes the
+    // place of the one on screen instead of waiting out its 10 s (DI-07 review).
     val open = remember { arrayOfNulls<Pair<Job, TodayViewModel.Undo.Restore>>(1) }
     LaunchedEffect(model, snackbar, resources) {
         model.messages.collect { toast ->
@@ -186,7 +189,7 @@ fun ColumnScope.TodayScreen(
             val action = if (shown != null) getString(resources, Res.string.snack_undo) else null
             val text = message.load(resources)
             val job = scope.launch {
-                if (snackbar.show(text, action) == SnackbarResult.ACTION && shown != null) model.undo(shown)
+                if (snackbar.show(text, action, replace = true) == SnackbarResult.ACTION && shown != null) model.undo(shown)
             }
             open[0] = (shown as? TodayViewModel.Undo.Restore)?.let { job to it }
         }
@@ -441,7 +444,7 @@ private fun ReadyStrip(issues: Set<ReadinessIssue>, onClick: () -> Unit) {
     val shape = RoundedCornerShape(28.dp)
     val ordered = READY_ORDER.filter { it in issues }
     val title = LarmuText.ready_stripIssue(n = ordered.size).resolve()
-    val sub = ordered.map { stringResource(it.label) }.joinToString(", ")
+    val sub = joinedList(ordered.map { stringResource(it.label) })
     Row(
         Modifier.padding(top = 22.dp).fillMaxWidth().heightIn(min = 56.dp).glass(Dimens.backdrop.glass, shape).clip(shape)
             .clickable(role = Role.Button, onClick = onClick).padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
@@ -476,7 +479,8 @@ private fun AlarmCard(item: AlarmItem, onEdit: () -> Unit, onToggle: ((Boolean) 
     val snoozing = item.next?.takeIf { it.snoozed }?.let { LarmuText.badge_snoozing(time = format.text(it.at.toLocalDateTime(wall.zone).time)).resolve() }
     val zone = zoneWords(item, wall, format)
     val words = listOfNotNull(item.group?.name, snoozing, exceptionOf(item)?.let { stringResource(it.first) }, zone?.zone, zone?.here, zone?.dst)
-    val state = (if (armed) "" else stringResource(Res.string.card_a11yOff)) + words.joinToString("") { ", $it" }
+    val separator = listSeparator() // the language's list form, as card.a11yOff starts with (ko/en “, ”, ja “、”)
+    val state = (if (armed) "" else stringResource(Res.string.card_a11yOff)) + words.joinToString("") { separator + it }
     val spoken = spokenTime(item.time)
     val label = LarmuText.card_a11y(time = spoken, name = item.title, days = days, state = state).resolve()
     val selectLabel = LarmuText.app_card_a11ySel(time = spoken, name = item.title, days = days, state = state).resolve()

@@ -16,12 +16,13 @@ plugins {
 val enableAndroid = providers.gradleProperty("enableAndroid").getOrElse("true").toBoolean()
 val enableDesktop = providers.gradleProperty("enableDesktop").getOrElse(enableAndroid.toString()).toBoolean()
 if (enableAndroid) apply(plugin = "com.android.kotlin.multiplatform.library")
-// P4 generator: ui-contract/ → LarmuTokens.kt, LarmuStringArgs.kt, LarmuText.kt and Compose MP values{,-ko}/strings.xml.
+// P4 generator: ui-contract/ → LarmuTokens.kt, LarmuStringArgs.kt, LarmuText.kt, LarmuLanguages.kt and Compose MP
+// values{,-ko,-<translated>}/strings.xml.
 apply(from = rootProject.file("gradle/ui-contract.gradle.kts"))
 val uiContract = tasks.named("generateUiContract")
 val uiContractKotlin = uiContract.map { layout.buildDirectory.dir("generated/ui-contract/kotlin").get() }
 val uiContractResources = uiContract.map { layout.buildDirectory.dir("generated/ui-contract/composeResources").get() }
-val uiContractStrings = uiContract.map { layout.buildDirectory.file("generated/ui-contract/source/strings.json").get() }
+val uiContractSource = uiContract.map { layout.buildDirectory.dir("generated/ui-contract/source").get() }
 // Compose MP reads one resources directory per source set: the generated strings plus the checked-in files under
 // src/commonMain/composeResources (font/PretendardVariable.ttf, files/licenses/Pretendard-OFL.txt).
 val commonResources = layout.buildDirectory.dir("generated/composeResources/commonMain")
@@ -68,10 +69,22 @@ compose.resources {
     customDirectory("commonMain", syncComposeResources.map { commonResources.get() })
 }
 if (enableDesktop) tasks.named<Test>("desktopTest") {
-    // The strings.json snapshot the generator used, not the live file: another agent editing ui-contract between
-    // generation and test must not fail the round trip (P5 review).
-    inputs.file(uiContractStrings).withPropertyName("uiContractStrings")
-    systemProperty("larmu.uiContractStrings", layout.buildDirectory.file("generated/ui-contract/source/strings.json").get().asFile.absolutePath)
+    // The strings.json, languages.json and l10n/ snapshot the generator used, not the live files: another agent editing
+    // ui-contract between generation and test must not fail the round trip (P5 review).
+    inputs.dir(uiContractSource).withPropertyName("uiContractSource")
+    val source = layout.buildDirectory.dir("generated/ui-contract/source").get().asFile
+    systemProperty("larmu.uiContractStrings", source.resolve("strings.json").absolutePath)
+    systemProperty("larmu.uiContractSource", source.absolutePath)
+    // The language resolution cases Kotlin and the web both run (ui-contract/i18n/resolve-cases.json).
+    val cases = rootProject.file("ui-contract/i18n/resolve-cases.json")
+    inputs.file(cases).withPropertyName("resolveCases")
+    systemProperty("larmu.resolveCases", cases.absolutePath)
+    val pseudoCases = rootProject.file("ui-contract/i18n/pseudo-cases.json")
+    inputs.file(pseudoCases).withPropertyName("pseudoCases")
+    systemProperty("larmu.pseudoCases", pseudoCases.absolutePath)
+    // Language sheets (LanguageSheets): PNGs for review only when asked; the cut checks run either way.
+    System.getenv("LARMU_SHEETS")?.let { environment("LARMU_SHEETS", it) }
+    System.getenv("LARMU_SHEET_LANGS")?.let { environment("LARMU_SHEET_LANGS", it) }
     systemProperty("java.awt.headless", "true")
     maxHeapSize = "1g"
     // A deadlock must not hold the shared build lock (2026-11-30: 39 minutes). The whole suite takes about 10 minutes;

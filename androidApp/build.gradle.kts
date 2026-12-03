@@ -15,7 +15,7 @@ android {
     namespace = "app.larmu"
     compileSdk = 37
     defaultConfig {
-        applicationId = "app.larmu"; minSdk = 29; targetSdk = 37; versionCode = 4; versionName = "0.2.0"
+        applicationId = "app.larmu"; minSdk = 29; targetSdk = 37; versionCode = 6; versionName = "0.2.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true; resValues = true }
@@ -208,6 +208,15 @@ androidComponents {
 // Boundary check on each variant's own APK: the test-only conformance runner must never be packaged, while the shared
 // domain must be (proves the scan reads real dex type descriptors) and so must the P9 API client the app sends with.
 // Debug-only tools (spike, probe, P5 catalog) never reach release. Runs after every assemble<Variant>.
+// The shipped languages' Compose string directories (ui-contract/i18n/languages.json, docs/i18n-plan.md 2.1): each must be
+// packaged, and no other language's (a draft would show to everyone whose system language it is).
+@Suppress("UNCHECKED_CAST")
+val contractLanguages = JsonSlurper().parse(rootProject.file("ui-contract/i18n/languages.json")) as List<Map<String, Any?>>
+val languageDirs = contractLanguages.associate { l -> l["id"] as String to (l["compose"] as List<*>).map { if (it == "") "values" else "values-$it" } }
+val shippedDirs = contractLanguages.filter { it["status"] == "shipped" }.flatMap { languageDirs.getValue(it["id"] as String) }
+val draftsBuilt = providers.gradleProperty("larmu.i18n.drafts").map { it.toBoolean() }.getOrElse(false)
+val staleAllowed = contractLanguages.filter { it["allowStale"] == true }.map { it["id"] as String }
+
 androidComponents {
     onVariants { variant ->
         val debug = variant.buildType == "debug"
@@ -249,7 +258,12 @@ androidComponents {
                     val entries = ZipFile(apk).use { zip -> zip.entries().asSequence().map { it.name }.toList() }
                     val res = "assets/composeResources/app.larmu.ui.resources/"
                     val strings = entries.filter { it.startsWith(res) && "strings" in it }
-                    check(strings.any { "/values/" in it } && strings.any { "/values-ko/" in it }) { "${apk.name}: ui-contract strings (values, values-ko) not packaged: $strings" }
+                    val packagedDirs = strings.map { it.removePrefix(res).substringBefore('/') }.toSet()
+                    check(packagedDirs.containsAll(shippedDirs)) { "${apk.name}: ui-contract strings of shipped languages ($shippedDirs) not all packaged: $strings" }
+                    val unshipped = packagedDirs - shippedDirs.toSet()
+                    // Drafts only in a debug APK built with -Plarmu.i18n.drafts=true; a release never has them, nor allowStale.
+                    check((debug && draftsBuilt) || unshipped.isEmpty()) { "${apk.name}: strings of unshipped languages packaged: $unshipped" }
+                    check(debug || staleAllowed.isEmpty()) { "${apk.name}: languages.json allowStale on $staleAllowed in a release" }
                     check("${res}font/PretendardVariable.ttf" in entries && "${res}files/licenses/Pretendard-OFL.txt" in entries) { "${apk.name}: Pretendard font or its OFL notice missing" }
                     val font = ZipFile(apk).use { zip -> zip.getEntry("${res}font/PretendardVariable.ttf").method }
                     check(font == ZipEntry.STORED) { "${apk.name}: Pretendard is compressed (method $font), it must be stored so it can be mapped" }
@@ -261,5 +275,23 @@ androidComponents {
             }
         }
         tasks.matching { it.name == "assemble$suffix" }.configureEach { finalizedBy(check) }
+        // The bundle Play gets (bundle<Variant>): the same language rule on its base module — the shipped languages' contract
+        // strings, nothing else in a release, no allowStale (i18n S2 review).
+        val bundleFile = variant.artifacts.get(SingleArtifact.BUNDLE)
+        val bundleCheck = tasks.register("check${suffix}BundleLanguages") {
+            inputs.file(bundleFile)
+            doLast {
+                val aab = bundleFile.get().asFile
+                val entries = ZipFile(aab).use { zip -> zip.entries().asSequence().map { it.name }.toList() }
+                val res = "base/assets/composeResources/app.larmu.ui.resources/"
+                val dirs = entries.filter { it.startsWith(res) && "strings" in it }.map { it.removePrefix(res).substringBefore('/') }.toSet()
+                check(dirs.containsAll(shippedDirs)) { "${aab.name}: ui-contract strings of shipped languages ($shippedDirs) not all in the bundle: $dirs" }
+                val unshipped = dirs - shippedDirs.toSet()
+                check((debug && draftsBuilt) || unshipped.isEmpty()) { "${aab.name}: strings of unshipped languages in the bundle: $unshipped" }
+                check(debug || staleAllowed.isEmpty()) { "${aab.name}: languages.json allowStale on $staleAllowed in a release" }
+                logger.lifecycle("check${suffix}BundleLanguages ${aab.name}: contract strings $dirs")
+            }
+        }
+        tasks.matching { it.name == "bundle$suffix" }.configureEach { finalizedBy(bundleCheck) }
     }
 }

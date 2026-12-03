@@ -40,6 +40,10 @@ import app.larmu.ui.platform.rememberAndroidConnectivity
 import app.larmu.ui.platform.rememberAndroidGlassCapability
 import app.larmu.ui.platform.rememberSystemReduceMotion
 import app.larmu.ui.ring.RingItem
+import app.larmu.ui.ring.reaching
+import app.larmu.ui.ring.rememberReachJudgedAt
+import app.larmu.ui.ring.scope
+import app.larmu.ui.ring.selfOnly
 import app.larmu.ui.ring.RingHold
 import app.larmu.ui.ring.RingScreen
 import app.larmu.ui.ring.RingFeedback
@@ -185,13 +189,20 @@ class AlarmActivity : ComponentActivity() {
                 else app.larmu.net.AndroidSessionStore.get(this).session.value?.userId?.let { app.larmu.net.MembershipEpochs(this).names(it) }.orEmpty()
             }
             val online = connectivity.online.collectAsState().value
+            // What the server answered to this phone's RINGING reports: a group action that would reach no one is not held.
+            val reaches by GroupReaches.all.collectAsState()
+            // Judged again when the oldest answer would age out, so what the screen shows is what a tap does.
+            val reachAt = rememberReachJudgedAt(reaches)
             ProvidePlatformPorts(ports) {
                 // ANDROID-CONVENTIONS 16, like the app: a dark system theme rings under the dark sky.
                 val mode = AndroidPrefs.read(this@AlarmActivity).theme ?: if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
                 LarmuTheme(SkyStage.ofMinute(minute), mode, rememberSystemReduceMotion()) {
                     SystemBarsFollowSky(this, LocalAppColors.current.isLight)
+                    // As set (the ring request); [shown] with the scope it would go with now — one judgment for the screen, its toasts
+                    // and what a tap sends ([take]).
                     val items = rings.map { it.item(details[it.request.occurrenceId], it.request.alarmId in tests, locked, groupNames) }
-                    val feedback = items.firstOrNull()?.let { ringFeedback(it, online, next = items.getOrNull(1)) }
+                    val shown = items.map { it.reaching(reaches[it.occurrenceId], reachAt) }
+                    val feedback = shown.firstOrNull()?.let { ringFeedback(it, online, next = shown.getOrNull(1)) }
                     backNotice = feedback?.back
                     feedback?.notSent?.let { notSentText = it }
                     /**
@@ -201,21 +212,24 @@ class AlarmActivity : ComponentActivity() {
                     fun take(ring: RingItem, type: ActionType, minutes: Int?) {
                         // From the ring request (known from the first frame, the details come later): only a group's consented
                         // scope is ever CONSENTED_GROUP, and the engine holds only what really goes to the group.
-                        val group = (if (type == ActionType.DISMISS) ring.dismissScope else ring.snoozeScope) == ActionScope.CONSENTED_GROUP
+                        // [ring] is as shown: the same judgment as the toast below. 개정 10 보류 정확도: the server said no one else
+                        // would get it — my devices only, at once, nothing held (the engine only ever narrows, never widens).
+                        val group = ring.scope(type) == ActionScope.CONSENTED_GROUP
+                        val toMine = selfOnly(items.firstOrNull { it.occurrenceId == ring.occurrenceId } ?: ring, ring, type)
                         val said = if (type == ActionType.DISMISS) feedback?.dismissed else feedback?.snoozed?.invoke(minutes ?: ring.snoozeMinutes)
                         val hold = if (group) RingHold(ring, type, minutes ?: ring.snoozeMinutes, Clock.System.now() + HOLD_SHOWN, online) else null
                         if (hold != null) held = hold
                         act(ring, said, feedback, last = items.size == 1, onResult = { result ->
                             // Not held after all (consent just revoked, before the first unlock, rejected): nothing to take back.
                             if (hold != null && (result as? ActionResult.Applied)?.heldUntil == null) runOnUiThread { if (held === hold) held = null }
-                        }) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, type, minutes, holdGroup = true) }
+                        }) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, type, minutes, holdGroup = true, selfOnly = toMine) }
                     }
                     // The P2 direct_boot probe checks this before the first unlock: shared strings read from APK assets (A5).
                     LaunchedEffect(feedback?.back.isNullOrBlank()) {
                         if (feedback != null) AndroidEngineLog.event("ALARM_UI_STRINGS", mapOf("sharedStrings" to feedback.back.isNotBlank(),
                             "unlocked" to getSystemService(UserManager::class.java).isUserUnlocked))
                     }
-                    val top = items.firstOrNull()
+                    val top = shown.firstOrNull()
                     SideEffect {
                         keyActions = top?.let { ring ->
                             // As the screen's pill: not when even the shortest snooze would end after the occurrence closes.
@@ -231,7 +245,7 @@ class AlarmActivity : ComponentActivity() {
                     }
                     LarmuRoot {
                         RingScreen(
-                            items, locked,
+                            shown, locked,
                             onDismiss = { take(it, ActionType.DISMISS, null) },
                             onSnooze = { ring, minutes -> take(ring, ActionType.SNOOZE, minutes) },
                             notice = notice,
@@ -246,9 +260,24 @@ class AlarmActivity : ComponentActivity() {
         }
     }
 
+    /** DI-01: in front, the ringing notification goes quiet (no heads-up over the name and time) — [RingScreenPresence]. */
+    override fun onStart() {
+        super.onStart()
+        RingScreenPresence.started()
+        AlarmRingingService.current?.ringScreenChanged("SCREEN_SHOWN")
+    }
+
     override fun onResume() {
         super.onResume()
         AlarmRingingService.current?.screenVisible() // A5: ask for audio focus again now that the app is in front
+    }
+
+    /** Gone from the front while it still rings (home, screen off): the notification alerts again. Not for a recreation. */
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations) return
+        RingScreenPresence.stopped()
+        AlarmRingingService.current?.ringScreenChanged("SCREEN_HIDDEN")
     }
 
     private fun minuteNow() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).let { it.hour * 60 + it.minute }

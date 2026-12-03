@@ -9,6 +9,7 @@ import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.WeekdaySet
 import app.larmu.ui.AlarmsPublisher
 import app.larmu.ui.EngineRunner
+import app.larmu.ui.editorRule
 import app.larmu.ui.mode
 import app.larmu.ui.platform.AlarmEdit
 import app.larmu.ui.platform.AlarmItem
@@ -133,9 +134,10 @@ class DesktopAlarmsPort(
         if (changed) list?.firstOrNull { it.id == alarmId } else null
     }
 
+    /** A one-time alarm whose ring is behind it opens off, as 오늘 shows it: editing it does not switch it on (FR-001, DI-05). */
     override suspend fun editable(alarmId: String): AlarmEdit? = host.onEngine { core ->
         // The alarm's sound (sound-plan): kept and changed here as on a phone; a PC has no sound of its own to pick (no deviceSound).
-        core.localAlarm(alarmId)?.let { a -> AlarmEdit(a.definition.id, a.definition.title, a.definition.schedule.rule, a.mode.style(), a.snoozeMinutes, a.sound) }
+        core.localAlarm(alarmId)?.let { a -> AlarmEdit(a.definition.id, a.definition.title, a.editorRule(), a.mode.style(), a.snoozeMinutes, a.sound) }
     }
 
     override suspend fun savePersonal(edit: AlarmEdit): AlarmItem? = savePersonal(edit, reedit = false)

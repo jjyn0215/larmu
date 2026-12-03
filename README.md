@@ -63,7 +63,7 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
 
 - 서명 키는 저장소 밖에 둔다. `-PlarmuKeystore=<경로>`(기본 `~/.larmu-secrets/keystore.properties`, 키 `storeFile`·`storePassword`·`keyAlias`·`keyPassword`, 상대 `storeFile`은 그 파일 기준). 파일이 없으면 경고를 내고 서명 없이 빌드한다. `*.jks`·`*.keystore`·`keystore.properties`는 gitignore.
 - Google 로그인·FCM은 `androidApp/src/release/google-services.json`(gitignore, `app.larmu` 항목)이 있어야 들어간다. 없으면 `larmu: no app.larmu entry in src/release/google-services.json` 경고와 함께 로그인 없는 APK가 된다. 파일을 넣고 다시 빌드한 뒤 이 경고가 사라졌는지 본다.
-- R8(축소·난독화)은 꺼 두었다. Firebase·ktor·kotlinx.serialization·SQLDelight·Compose 리소스의 keep 규칙을 아직 검증하지 않아서다. 시험한 APK와 같은 코드로 나가야 한다. `debuggable=false`, versionCode 4 / 0.2.0(릴리스마다 versionCode를 1씩 올린다. 0.1.0은 3).
+- R8(축소·난독화)은 꺼 두었다. Firebase·ktor·kotlinx.serialization·SQLDelight·Compose 리소스의 keep 규칙을 아직 검증하지 않아서다. 시험한 APK와 같은 코드로 나가야 한다. `debuggable=false`, versionCode 6 / 0.2.2(릴리스마다 versionCode를 1씩 올린다. 0.1.0은 3, 0.2.0은 4, 0.2.1은 5).
 - App Links: `web/public/.well-known/assetlinks.json`에 `app.larmu`(릴리스 키)와 `app.larmu.debug`(이 LXC의 debug 키)의 SHA-256을 둔다. 키를 바꾸면 이 파일도 바꾼다. 매니페스트의 자동 확인 경로는 `/invite` 하나다. QR 로그인 `/pair`(M10 계획)는 앱 쪽 처리가 생길 때 더한다. 웹 배포본을 옮길 때 `dist/.well-known`(점 디렉터리)이 빠지지 않게 디렉터리째 tar로 옮긴다.
 
 ## 결정/한계
@@ -93,6 +93,9 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
     (`edit.soundOnlyMuted*`, 앱이 앞에 올 때 다시 읽음). 방해 금지가 알람을 막는 경우는 대신하지 않고 준비 상태(DND)로 안내한다(AOSP `ZenModeHelper`가 막은 용도의 소리와 진동을 함께 제한해 대신할 수 없음, 오케스트레이터 확인 2026-10-24, 실기기 확인은 m4-m5-plan 4.2 D12).
   - 정확 권한이 없는(또는 FGS가 거부된) 제한 모드 알림은 **울림 방식마다 다른 채널**이다(2026-12-02 S24+ 보고 "울림 방식 진동인데 소리와 진동이 같이 남" 뒤, 이전의 "모드와 관계없이 1회성 소리+진동"을 바꿈): 소리+진동 `alarm_limited_v1`(기존 채널 그대로), 소리만 `alarm_limited_sound_v1`(진동 없음), 진동만 `alarm_limited_vibrate_v1`(소리 없음). 채널의 소리·진동은 알림마다 바꿀 수 없고 만든 뒤에는 앱이 바꾸지 못해 모드마다 채널을 만든다(`RingingNotifications.limitedChannel`). 실제 소리·무진동·대신 진동 확인은 실기기 단계에서 한다.
   - **저장 결과의 1분 시험 울림은 그 알람의 울림 방식대로 울린다**(같은 보고): 이전에는 결과 화면의 시험도 준비 상태의 시험처럼 늘 소리+진동이어서, 진동으로 저장한 뒤 시험하면 소리가 났다. 이제 `EnginePort.startTestRing(alarmId)`가 이 기기에서 그 알람을 울리는 방식(개인·그룹)으로 시험 알람을 만들고, 준비 상태의 시험은 그대로 소리+진동이다. 진동만 시험은 들을 소리가 없으므로 "실제로 소리가 들렸나요?"를 묻지 않고 답 없음으로 닫으며(10분 무응답 안내는 그대로, 기록에 줄 없음), 울림 화면에서 끝내도 앱을 열지 않고 원래 있던 곳으로 돌아간다(토스트만). 진동만 제한 채널도 소리는 없지만 `USAGE_ALARM` 속성을 둔다 — 속성이 없으면 그 진동이 알림 용도로 취급돼 '알림 진동 끔'·알람만 허용하는 방해 금지에서 억눌린다.
+  - **울림 화면이 앞에 있는 동안 울림 알림은 헤드업을 띄우지 않는다**(DI-01, 2026-12-02 S24+ 실기기 "헤드업이 울림 화면의 이름·시각을 가림"): 같은 FGS 알림(id 1001)을 `alarm_ringing_shown_v1`(중요도 DEFAULT, 소리·진동 없음) 채널로 다시 게시한다. HIGH 미만이면 SystemUI가 헤드업도 전체 화면 인텐트도 띄우지 않고, 이미 떠 있는 헤드업은 그 갱신에 내려간다(AOSP `HeadsUpCoordinator.onEntryUpdated`·`PeekNotImportantSuppressor`). 알림 창에는 그대로 있다. 화면이 앞을 떠나면(홈, 화면 꺼짐 — 회전 같은 재생성은 제외) `alarm_ringing_v1`로 되돌려 다시 헤드업한다(only-alert-once 없음). 앱 안에서 시작한 울림(`RingingEntry`가 울림 화면을 여는 중)은 첫 게시부터 조용하고, 3초 안에 화면이 오지 않으면 되돌린다(`RingScreenPresence`). 전체 화면 인텐트는 첫 게시 때만 발동하므로(AOSP `onEntryAdded`) 잠금 화면에서 울림 화면이 뜨는 경로는 그대로다. 바뀔 때마다 `RING_NOTICE`, `RING_OUTPUTS`에 `screenShown`·`haptics`를 남긴다. 채널 중요도는 만든 뒤 앱이 바꿀 수 없어 채널을 하나 더 둔다.
+  - **알림 버튼은 울림 화면과 같은 말과 같은 행동이다**(DI-02): `끄기`·`N분 뒤 다시`(en `Stop`·`Again in N min`, 계약 `app.ring.stop`·`app.ring.again`과 같은 문구를 엔진 `res/values*`에 둔다). 1분 시험 울림은 화면에 스누즈가 없으므로 알림에도 없다(제한 모드 알림도 같음).
+  - **전원 버튼으로 화면이 꺼져도 진동은 계속된다**(DI-09, S24+ Android 17에서 `cancelled_by_screen_off`로 진동만 끊기고 소리는 계속): 시스템은 사용자가 화면을 끌 때 앱의 진동을 용도와 관계없이 취소한다(USAGE_ALARM 포함, 시스템의 터치류만 예외, 공개 API로 피할 방법 없음 — AOSP `VibrationSettings.shouldCancelVibrationOnScreenOff`, `FLAG_BYPASS_INTERRUPTION_POLICY`는 방해 금지용). Android 13+는 화면이 꺼진 뒤 시작한 진동을 살려 두고 10~12L은 SCREEN_OFF를 받는 순간 돌던 진동을 끊으므로, 울림 FGS가 SCREEN_OFF를 받고 400ms 뒤 같은 파형을 다시 건다(`VIBRATION_RESTARTED`). 진동만·소리+진동·소리만의 대신 진동 모두 같다. 실제 진동이 이어지는지는 실기기로 확인한다(redroid는 진동기가 없어 요청까지만 확인).
   - **한계(다운그레이드, 리뷰 L2)**: 업그레이드 방향만 안전하다. 이전 앱으로 내려가면 원장 v7→v6은 SQLiteOpenHelper 기본 onDowngrade가 실패하고, DE 사본의 `"SOUND_ONLY"`는
     이전 앱이 스냅숏 전체를 읽지 못하며(SerializationException), 울림 intent의 `valueOf`는 예외를 낸다. 출시 전이라 기록만 하고, 출시 뒤 값을 더할 때는 모르는 값을 `SOUND`로 읽는 대비를 검토한다.
 - API35 백그라운드 알람 직후 오디오 포커스 요청이 일시 실패하므로 진동을 먼저 시작하고 포커스를 짧게 재시도한다(M2 확정).
@@ -228,6 +231,67 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
   - **목록에서 지우기**: 이 기기가 아닌 행은 앱과 웹 모두에서 확인 뒤 지운다(기존 `DELETE /devices/{id}`: 그 기기 로그아웃, 그 앱에는 SESSION_REVOKED DEVICE_REMOVED). 이 기기는 지우지 않고 설정의 로그아웃을 쓴다. 한도가 찼을 때 카드와 422 대화상자는 “안 쓰는 기기를 지우거나 다른 기기의 알람 받기를 꺼 주세요”(`lim.devRemoveBody`)를 보여 준다. 시안 키 `dev.limitTitle`·`dev.limitBody`·`lim.devBody`는 고치지 않고 앱·웹에서 쓰지 않는다.
   - **같은 이름 구분**: 목록에 같은 이름이 둘 이상이면 그 행들만 등록일(`dev.added` “{date} 등록”, `createdAt`)을 보인다. debug 빌드(`versionNameSuffix "-debug"`)에서만 debug 빌드의 행에 “(debug)”를 붙인다. release 사용자에게는 보이지 않는다. “이전 설치” 추정 표시는 하지 않았다. 같은 모델의 다른 폰일 수 있기 때문이다.
   - **앱 기기 화면 문구**: 정상 상태는 표시하지 않는다. 행 아래 줄은 문제(예약 실패 n개, 보내는 중 n개, 아직 보내지 못한 끄기)일 때만 아이콘과 원인 한 줄로 나온다(`ApplyStatusLine(cause=)`). 무료 플랜 줄(`app.plan.free`, 키 삭제)은 없앴다. 개수 “3 / 3”이 한도를 말한다. 마지막 접속은 다른 기기에만 “{ago} 접속”으로 보인다. 도움말은 이 화면에 나오는 두 상태와 90일 규칙만 남겼다. 웹 기기 표의 적용 상태 열은 그대로다.
+- **다국어 S1 구조(PRD 개정 12, 사용자 결정 2026-12-02, [i18n-plan](docs/i18n-plan.md) 6절 S1 결과)**: 언어 목록은 `ui-contract/i18n/languages.json` 하나(ko·en shipped, ja·zh-Hans·zh-Hant·es·de·fr draft),
+  번역은 `ui-contract/i18n/l10n/<id>.json`(`src`=en 문장 SHA-256 앞 8자, 키 단위 en 폴백). 화면에 보이는 ko/en은 그대로다(문구 생성물 차이는 새 `lang.<id>`·`lang.native.<id>` 12키, `lang.note` 문장, 쓰는 곳이 없어진 웹 키 `web.site.langSwitch` 삭제뿐,
+  공개 사이트는 hreflang `x-default`가 `/en/…`으로 바뀐 것뿐). 계획서와 다르게 정한 것:
+  - Compose MP 1.9.3 리소스는 언어+지역만 본다(script 한정자 없음, 없는 복수형 범주는 `other`). 원칙은 “틀린 문자 체계를 보이느니 en”이다(리뷰 반려 2026-12-02).
+    - 디렉터리: 지역 없는 `values-zh`는 두지 않는다. 간체는 `values-zh-rCN`·`-rSG`, 번체는 `values-zh-rTW`·`-rHK`·`-rMO`다.
+    - zh-Hans와 zh-Hant는 반드시 함께 공개한다(`languages.json` 검사와 Gradle 생성기가 강제).
+    - 판정: 문자 체계를 알 수 없는 중국어(`zh`, `zh-US`)는 en이다. 지역만 있으면 TW·HK·MO는 번체, CN·SG·MY는 간체다.
+    - 앱이 언어를 적용할 때는 그 문자 체계의 디렉터리 지역을 붙인다(`LanguageTags.platformTag`: 번체는 시스템 지역이 TW·HK·MO면 그 지역 아니면 TW, 간체는 SG면 SG 아니면 CN).
+      locales_config.xml도 이 태그(`zh-Hant-TW`)로 적는다.
+    - 시스템을 따를 때(선택 없음)도 Android 모든 버전에서 Activity가 기본 로캘을 정규화한다(`AppLanguage.tagFor` → `LanguageTags.followSystem`, 내부는 `resourceQualifiers`).
+      예: `zh-Hans-HK` → `zh-Hans-CN`, `zh-Hant-US` → `zh-Hant-TW`. Compose 리소스가 기본 로캘을 읽기 때문이다.
+  - 언어 목록 표시는 계획의 “자국어 이름 + 보조 줄” 대신 지금 시안 키 방식(`lang.native.<id>` 한 줄, 예: `日本語 (일본어)`)을 언어마다 더했다. ko/en 화면이 바뀌지 않는다.
+  - `src` 해시는 en 문장만(ko 변경은 낡음으로 보지 않음). ko 의미를 바꾸면 en도 함께 고친다. `strings.mjs --check`가 마지막 커밋 대비 ko만 바뀐 키를 경고한다.
+  - 공개 언어의 낡음 허용은 CLI 플래그 대신 `languages.json`의 `allowStale: true`(커밋에 남음)다. 릴리스에서는 거부한다.
+    - Gradle 생성기: 요청 태스크 이름에 release·bundle이 있을 때
+    - 릴리스 APK 검사
+    - `strings.mjs --check --release`
+    - 웹 `LARMU_RELEASE=1 pnpm -C web build`
+  - 웹 build는 `gen-strings`가 언어 검사(`checkLanguages`)를 돌려, 공개 언어의 누락·낡음이 있으면 실패한다.
+  - draft 언어는 어디에도 실리지 않는다: Compose 리소스는 `-Plarmu.i18n.drafts=true`일 때만, 웹 사전은 `pnpm dev`(`gen-strings --drafts`)에서만, 엔진 `values-<android>`는 draft에 있으면 검사 실패(시스템 언어 사용자에게 바로 보이므로 공개 커밋에서 더한다). APK 검사는 draft 문자열을 `debug && -Plarmu.i18n.drafts=true`일 때만 허용한다.
+  - 웹 언어 청크(ko·en 밖)를 못 불러오면 빈 화면 대신 en을 보이고, 1초부터 최대 1분 간격으로(온라인이 되면 바로) 다시 부른다.
+  - 웹: 두 언어일 때는 지금 링크·버튼 그대로, 셋 이상이면 사이트는 `<details>` 메뉴, 앱 공개 화면은 `<select>`. 약관·개인정보처리방침은 ko·en만 만들고 다른 언어는 en으로 연결한다. 개발 서버만 `/login?lang=<draft>`를 연다.
+  - 서버 `Labels.label`: 단어(월·요일·오전/오후)는 UI 언어로, 형식과 지역은 `formatLocale`로 쓴다. 웹 `intlLocale(lang, formatLocale)`과 같다(ko + en-US → ko-US).
+    - UI 언어는 투영 API의 선택 쿼리 `uiLanguage`, 없으면 계정 값이다. 쿼리 `formatLocale`·`uiLanguage`는 길이 2..35와 언어가 있는 BCP 47만 받는다(400 `INVALID_LOCALE`).
+    - 12시간제: 로캘의 짧은 시각 패턴에 `a`가 있으면 그 위치, 없으면 ko·ja·zh는 앞(`ah:mm`), 나머지는 뒤(`h:mm a`)다(JDK 17이라 skeleton API 없음).
+    - 바뀌는 점: 계정 UI 언어와 형식 로캘의 언어가 다르면 라벨 단어가 UI 언어를 따른다(예: ko 계정 + en-US 형식은 “오후 3:00”).
+      같은 계정은 ko/en 그대로다. 웹은 아직 `uiLanguage`를 보내지 않아 계정 언어로 나온다.
+  - 글꼴: ja·zh는 본문을 시스템 글꼴로 쓴다(Compose `FontFamily.Default`, 웹 `:lang()`별 시스템 글꼴 목록).
+    - 시각 숫자·다이얼·워드마크와 랜딩 큰 숫자만 Pretendard다(`AppTypography.numeralFamily`, 웹 `--w-font-num`, 뒤에 그 언어 글꼴로 폴백).
+    - 오전/오후 글자(BigTime, TimeWheels)는 언어 글꼴이다.
+    - 웹 `keep-all`은 `:lang(ko)`만.
+  - S1에 넣지 않은 계획 항목(오케스트레이터 지시 범위 밖): 의사 언어 `en-XA`, 언어별 스크린숏 시트·잘림 단언, `docs/store/listing.json`.
+  - 병합 때 맞출 것: **데스크톱(m10-desktop)** — 데스크톱 `LocaleFormat`의 ko 분기를 `PreviewLocaleFormat.DATE_PATTERNS` 같은 표로, 언어 적용(`Locale.setDefault`)은 `LanguageTags.platformTag`로, 설정 언어 목록은 `AppPrefs.LANGUAGES`(이미 공용), deb `fonts-noto-cjk` Recommends와 AppImage 지원 문서의 “시스템 글꼴” 문구.
+    **lang-flicker(병합함, master 6dde94c)** — `ProvideAppLanguage(tag, layoutDirection)`는 기본 로캘이 바뀐 뒤 다시 그린다. 그 위의 `AppLanguage`를 `LanguageTags`로 합쳤다.
+    - `set`: 앱 언어 ID만 받아 `applied(id)`로 적용한다. 빈 태그·모르는 태그·공개되지 않은 언어는 시스템 따르기다(`LocaleList.setDefault`가 빈 목록에 예외를 내므로).
+    - `system`: 전체 태그를 `resolve`한다.
+    - `followConfiguration`·`shown`·`wrap`: 시스템 따르기일 때 목록 첫 언어를 `followed`(`followSystem`)로 고친다. 나머지 언어는 두고, 중복은 뺀다.
+    - `shown`은 선택을 `applied` 태그로 돌려준다. 그래서 `ProvideAppLanguage`의 태그가 적용된 기본 로캘과 같다.
+- **다국어 S2 일본어 공개(2026-12-02, i18n-ja)**: ja를 shipped로 바꿨다(앱 언어 목록·locales_config·웹 언어 메뉴·공개 사이트 `/ja/`·`/ja/support/`).
+  - 번역은 `ui-contract/i18n/l10n/ja.json`(1,619키 전부, 에이전트 번역 뒤 자체 검토)이고, 엔진 알림 문자열은 `values-ja`다.
+  - Play 등록 문구는 `docs/store/listing.json` ja-JP에 있다.
+  - 약관과 개인정보처리방침은 번역하지 않는다. 해당 키는 en 문장을 그대로 두고, ja 페이지는 en 정책으로 연결한다.
+  - 언어가 셋이 되어 언어 전환은 메뉴다(사이트 `<details>`, 앱 공개 화면 `<select>`).
+  - 교차 검토(다른 모델)는 오케스트레이터가 맡는다. 원어민 검토는 출시 후 1~2주 안(사용자 결정)이다.
+  - 선행 작업:
+    - 의사 언어 `en-XA`(draft 빌드·개발 서버 전용)
+    - 언어별 시트와 잘림 단언(앱 `LanguageSheets`, 웹 `e2e/i18n-sheets.spec.ts`, 100%·200% 글자)
+    - Play 등록 문구 원본
+    - 웹의 투영 `uiLanguage`
+  - 시트가 찾은 것:
+    - 뒤쪽 버튼이 글자를 한 글자씩 짜부라뜨리는 행(울림 준비, 멤버): `AdaptiveTrailing`으로 공간이 모자라면 버튼을 글자 아래로 내린다.
+    - 쉼표 목록 하드코딩: `app.days.join`으로 바꿨다.
+  - 이 LXC에는 CJK 글꼴이 없어 Noto Sans JP를 사용자 글꼴(`~/.local/share/fonts/larmu-cjk`)로 두고 시트를 만들었다.
+  - 교차 검토 반영(2026-12-02):
+    - 가운데 점 `·`를 ko/en 원문까지 모두 없앴다(130키, 시안 스냅숏 i18n.js 128키 포함, 이제 `--check` 오류).
+    - 보관을 アーカイブ로 바꾸는 등 번역 21항목을 고쳤다.
+    - 릴리스는 drafts와 en-XA를 생성 단계에서 거부하고, 번들 검사도 한다.
+    - 사이트 언어 메뉴를 접근 가능하게 했다.
+    - 시트는 고정 화면 클리핑과 결합 문자열까지 본다.
+  - 재검토 후속: 메뉴 이름 이중 이스케이프를 고쳤다. ja 웹은 구 단위로 줄을 바꾼다(`auto-phrase`). 한 글자 줄이 생기던 8키는 줄였다. 시트는 ja와 zh의 100%에서 한 글자 줄을 실패로 본다.
+    - `/ja/`에 Google 공식 ja Play 배지와 ja og 이미지(`e2e/og-image.spec.ts`)를 넣었다.
 - **Android 빌드 상향(P2, 2026-10-23)**: Android 빌드는 API 37 때문에 AGP 9.1.1·Gradle 9.3.1로 올렸고, 임시로 `android.builtInKotlin=false`·`android.newDsl=false`를 둔다.
   KGP 2.2.20은 공식 호환 범위 밖이며 P11에서 정리한다(근거·검증 [m4-sdk-changes](docs/m4-sdk-changes.md), 순서는 [m4-m5-plan](docs/m4-m5-plan.md) P11 — P10 전 권장, 늦어도 M4 종료 전).
   P2는 부분 완료: 로컬 검증은 통과, 에뮬레이터 API 35/36/37 회귀는 실험 VM 디스크·redroid 문제로 대기(통과 시 완료).
@@ -311,7 +375,7 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
     **압축하지 않는다**(리뷰 M1, `androidResources.noCompress += "ttf"`): 압축된 asset은 mmap이 안 돼 굵기마다 처음 쓸 때 6.7 MB를 메모리에 풀 수 있어서다. APK·설치 크기 +3.56 MB(release 34,202,587 B), 콜드 스타트·PSS는 기기 확인. 데스크톱 테스트는 글꼴을 비동기로 읽는 `Font(resource)` 대신 바이트로 만든 글꼴을 주입한다(빈 글꼴로 재면 잘림 검사가 거짓 통과).
   - **Java 리소스 사본 제거**: Compose MP 1.9.3 Android는 문자열·바이트를 assets에서 먼저 읽고(없을 때만 클래스로더), 글꼴은 assets에서만 읽는다(`components-resources-android` 바이트코드 확인) → androidApp `packaging.resources.excludes += "composeResources/**"`. `:shared:ui`에는 androidHostTest가 없어 영향이 없다(생기면 클래스로더 사본에 기대지 않게).
   - **하늘·색**: 보간은 CSS와 같은 premultiplied sRGB(Compose `lerp`는 Oklab), 시안 motion.js처럼 방향 없으면 짧은 길(동률은 앞으로), 테마 변경은 바로 420ms, 블러 on/off는 즉시 바뀐다. 스위치 light 꺼짐 손잡이 `#5A6185`는 app.css 리터럴이라 토큰이 아닌 `AppColors.switchKnobOff`에 뒀다.
-  - **적용 상태 ‘확인 전’**(UNKNOWN): 시안 규칙대로 호·해·체크 없는 1dp 회색 트랙, 문구 `st.unknown`(ko “확인 전”, en “Not confirmed yet” — 시안 README 규칙 문구)·`st.d.unknown`(en은 새로 씀)을 계약에 추가했다. 스낵바 시간(동작 있음 5.2s·없음 3.4s)은 접근성 서비스가 켜져 있으면 권장 시간으로 늘린다.
+  - **적용 상태 ‘확인 전’**(UNKNOWN): 시안 규칙대로 호·해·체크 없는 1dp 회색 트랙, 문구 `st.unknown`(ko “확인 전”, en “Not confirmed yet” — 시안 README 규칙 문구)·`st.d.unknown`(en은 새로 씀)을 계약에 추가했다. 스낵바 시간(동작 있음 5.2s·없음 3.4s)은 접근성 서비스가 켜져 있으면 권장 시간으로 늘린다. **동작 있는 스낵바는 10s**(M3 Long, DI-07 2026-12-02 S24+: 200%에서 5.2s 안에 실행 취소를 누르지 못했고, 사라진 직후 같은 자리 탭이 아래 카드 스위치를 꺼 버렸다). 스낵바 자체가 탭을 받아 아래로 넘기지 않고(M3 Surface처럼), **시간이 다 돼** 사라진 뒤 1s 동안만 같은 화면·같은 자리 탭을 흡수한다(유령 탭). 실행 취소를 눌렀거나, 밀어서 닫았거나, 다른 스낵바로 바뀌었거나, 화면이 사라져 취소됐으면 흡수하지 않고, 다른 화면(라우트)이나 다른 위치(탭 바 유무)로 가면 바로 푼다. 옆으로 밀면 닫히고(TalkBack은 닫기 동작), 오늘의 토스트는 떠 있는 것을 기다리지 않고 바로 바꾼다(연속 토글). 연속 삭제 합치기는 그대로.
   - **카탈로그**: debug 소스셋의 `ComponentCatalogActivity`(런처 “Larmu Catalog”)이고 release APK에는 없다(경계 검사). 라벨은 개발용 영문이다 — `Res`는 `:shared:ui` 내부로 두고(화면은 모두 그 모듈) 카탈로그는 공개 API(`LarmuText`·`UiText`)로만 계약 문구를 쓴다.
   - **Direct Boot 문자열**(리뷰 M5): Compose MP는 문자열을 자기 ContentProvider가 저장한 컨텍스트로 읽는데 그 provider가 directBootAware가 아니라 잠금 해제 전에는 공유 UI 문자열이 모두 실패한다.
     androidApp manifest에서 provider를 `directBootAware="true"`로 병합했다(`tools:node="merge"`). provider는 컨텍스트를 저장만 하고 라이브러리는 그 컨텍스트로 APK assets만 연다(1.9.3 바이트코드) — CE 저장소를 건드리지 않는다.
@@ -382,7 +446,7 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
 
 - **오늘·준비 상태·첫 시작·결과(A2, 2026-10-24)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) A2 상태. 문서와 다르거나 문서가 정하지 않아 정한 것:
   - **목록은 엔진이 만든다**: `AlarmsPort` — 다음 울림(스누즈 포함)·스누즈 횟수·OS 예약 거절(적용 실패)을 엔진 스레드에서 원장으로 읽어 넘기고, 화면은 정렬(울릴 알람 먼저, 가까운 순)과 표시만 한다. OS가 거절한 회차는 어디서도 울림·예약으로 말하지 않는다(리뷰 M1): 히어로는 적용 실패 배지와 “울리지 않을 수 있어요”, 켜기 토스트·결과 화면은 실패 안내와 준비 상태. 1분 시험 울림 알람은 실제 엔진 경로로 울리지만 사용자 알람이 아니라 목록에서 뺀다(`TestRings`, CE 앱 설정, 계정 이전에서도 빼야 함 — I1).
-  - **개인 알람 스위치**: 켜기/끄기는 rule의 enabled를 바꾼 새 schedule version(PRD 7.1). 끄면 수신 끄기처럼 현재 울림·스누즈도 닫는다(시안 `toggleAlarm`, 사용자 해제 기록 없음). 지난 한 번 알람을 켜면 그 시각의 오늘(지났으면 내일)로 옮겨 “켜면 울린다”를 지킨다. 그룹 카드 스위치는 참여(A4)라 지금은 상태만 보인다.
+  - **개인 알람 스위치**: 켜기/끄기는 rule의 enabled를 바꾼 새 schedule version(PRD 7.1). 끄면 수신 끄기처럼 현재 울림·스누즈도 닫는다(시안 `toggleAlarm`, 사용자 해제 기록 없음). 지난 한 번 알람을 켜면 그 시각의 오늘(지났으면 내일)로 옮겨 “켜면 울린다”를 지킨다. **울림이 지난 한 번 알람은 꺼짐으로 보인다**(DI-05, S24+ 2026-12-02): 끄기·저절로 끝남·놓침으로 남은 회차가 없고 그 시각이 지났으면 오늘 목록의 스위치가 꺼짐이고, 켜면 위 규칙대로 옮겨 예약한다. 원장의 rule은 바꾸지 않고 엔진 요약(`AlarmSummary.spent`, 판정은 shared `ScheduleRule.isPast`)에서 표시만 끈다 — 계정 알람을 울린 기기마다 같은 끄기를 서버로 보내 충돌하지 않게. 울리는 중·스누즈 중에는 켜짐(끄면 그 울림이 닫힘). 편집기도 이런 알람을 꺼진 채로 연다(`EngineCore.LocalAlarm.spent` → `AlarmEdit.rule.enabled=false`): 시각을 바꿔 저장해도 켜지지 않는다(FR-001, 켜기는 스위치). 웹도 같은 규칙이다(`web/src/schedules/once.ts`: 알람 시간대 기준 그 시각이 지난 개인 한 번 알람은 꺼짐으로 보이고, 켜면 오늘·지났으면 내일로 옮겨 저장; 피크도 꺼진 채로 열려 편집 저장이 켜지 않는다. 409 비교의 기준은 서버 원값(켜짐)이라 다른 곳의 변경이 다시 켜지 않고, 다른 곳에서 켜서 앞으로 옮겼으면 그 켜짐을 따른다). 서버 투영에는 남은 회차 정보가 없지만 한 번 알람의 회차는 그 시각 하나뿐이라 시각으로 판단한다. 그룹 카드 스위치는 참여(A4)라 지금은 상태만 보인다.
   - **형식**: 남은 시간은 시안 `fmt.remain`(분 반올림, 하루 이상이면 분 생략), 오늘/내일/어제·남은 시간 단어는 계약 문구(`app.*`), 날짜는 Android CLDR skeleton(`MMMEd`·`MMMEEEEd`)이라 시안의 ko “10월 25일 일요일” 대신 “10월 25일 (일)”이 된다(kicker는 시안과 같은 “10월 24일 토요일”). TalkBack 시각은 12/24시간 설정과 무관하게 “오전 7시 30분”. 서머타임 배지는 시안처럼 다른 시간대 알람에만(14일 안, 시간 단위 탐색).
   - **준비 상태**: 방해 금지는 알람을 막을 때만(완전 무음, 또는 우선순위 모드에 알람 없음) “제한됨”. 알림은 Android 13+에서 아직 묻지 않았으면 “허용 필요”, 그 밖은 “꺼짐”. 해결은 결과 콜백 없이(A1 리뷰 L3) 알림 프롬프트(아직 물을 수 있을 때) 또는 그 항목의 시스템 화면을 열고, 화면이 없으면 앱 정보 → 설정, 그래도 없으면 안내 스낵바. 시스템 화면은 Larmu 전용이 있으면 그것(2026-12-02 사용자 요청 “설정에서 해당 앱으로 바로”): 정확한 알람·전체 화면 알림은 `package:` 화면, 알림은 앱(꺼진 것이 울림 채널뿐이면 그 채널) 알림 설정, **배터리는 Larmu 앱 정보**(삼성 배터리 > 제한 없음, AOSP 12+ 앱 배터리 사용량 > 제한 없음)를 먼저, 열리지 않으면 최적화 목록. 직접 예외 요청(`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`)은 PRD 5.2·`ManifestContractTest`대로 쓰지 않는다(사용자 결정 대기). 음량 → 소리 설정, 방해 금지 → 우선순위 설정은 앱 전용 화면이 없다. 목록과 소리 설정에는 Settings 강조 extra(`:settings:fragment_args_key`, 배터리 목록은 패키지 이름, 소리는 `alarm_volume`)를 붙인다 — 지원하지 않는 기기에서는 무시된다. 순서는 `AndroidPermissions.fixScreens`. 돌아오면(resume) 다시 읽는다. 시안의 “(시연)” 토스트·“시안은 바로” 문구는 쓰지 않고 시험 버튼은 `test.name`.
   - **알림 없이 울린 알람(P0 2026-12-02, notif-perm-fix 브랜치)**: S24+ 새 설치에서 로그인 직후 계정 동기화로 받은 알람이 알림 권한 없이 울렸다. 시스템이 FGS 알림과 전체 화면 인텐트를 둘 다 막아(`Suppressing notification … by user request`) 소리·진동만 나고 끌 화면이 없었고, 앱을 열어도 울림 화면으로 가지 않았다. 고친 것과 문서와 다르게 정한 것:
@@ -415,7 +479,8 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
     ⑧ **같은 말 두 번 하지 않기**(편집 화면 점검): 지운 것 — `반복` 오른쪽 요일 요약, 시계판 가운데 `울릴 시각`과 큰 시각(휠이 보임), `다음 울림` 오른쪽 시간대 이름과 아래 `{zone} {time} 기준 · 위 시각은 {here} 기준` 줄(키 `app.edit.tzSet`·`tzShown` 삭제), 평범한 경우의 `다음 울림` 구역 전체(고른 시각·요일 그대로라 — 서머타임으로 밀리거나 겹치는 회차, 14일 안의 시계 변경이 있을 때만 보이고 줄은 알람 시간대 시각), `울릴 기기` 구역(정상·새 알람이면 통째로 숨김, 예약 실패·이 기기 받기 꺼짐일 때만 경고 줄 하나 — 아이콘 + 원인과 할 일 한 문장, 새 키 `app.edit.devFailed`·`devOff`), 저장된 개인 알람의 비활성 `개인 | 그룹` 스위치(종류는 못 바꿈), 그룹 알람 편집의 비활성 `개인 | 그룹` 스위치(그룹 이름 줄만). 남긴 것 — 시계판 안 남은 시간, 시간대 줄의 도시·UTC(다른 시간대면 `UTC 14:00`처럼 이 기기 시각을 그 줄에), 서머타임 줄·안내, 그룹 선택 이유, 소리 구역(소리 작업 중이라 손대지 않음).
     ⑨ **시간대 시트 = 전체 목록**: 길게 펼친 하단 시트(끌기 손잡이 유지, `LarmuBottomSheet(tall = true)`), 검색 칸, `이 기기`(기기 시간대), `최근 사용`(이 알람과 내 다른 알람들이 쓰는 시간대), `전체` — zone.tab의 시간대 중 공유 규칙(`Zones.requireIana`)을 통과하는 것 전부(해·달 좌표 표와 같은 목록, 약 400개 LazyColumn; 기기가 `GMT+09:00` 같은 오프셋 시간대면 `이 기기` 줄을 빼서 저장이 실패할 시간대를 고를 수 없게), 오늘의 UTC 오프셋 순(서→동) 다음 이름순. 행은 도시(Android는 ICU 현지화 이름), 나라(현지화, `LocaleFormat.countryName`), `UTC+9`, 서머타임 여부. 검색은 도시(현지화·ID), 나라(이름·코드), 오프셋(`UTC+9`·`GMT-3`·`+5:30`, `UTC`·`GMT`만 치면 +0). 시안의 다섯 곳 프리셋은 없앴다.
     ⑩ **지금 점**: 편집기는 알람 시간대의 지금이다(전에는 기기 시간대라 다른 시간대 알람에서 지금 점과 호가 어긋났다). 저장 결과는 기기 시간대 시각을 보이므로 해·달도 기기 시간대 시각 자리에 둔다. 시계판 가운데 여백은 판 크기의 20%(200% 글자에서 숫자 3·9 밑으로 글자가 들어가지 않게).
-    ⑪ **세그먼트는 단어를 끊지 않는다**(dial 리뷰, 2026-12-02): 한 단어가 칸 폭보다 넓으면(360dp 휴대폰 영문 200%의 `Vibrate`) 단어 중간 줄바꿈 대신 선택지를 한 줄에 하나씩 세로로 쌓는다(전체 폭, 같은 썸, 48dp 이상). 영문 `소리+진동`은 `Sound+vibe`에서 `Both`로 줄였다(360dp 100%에서도 한 칸을 넘었음, 리뷰 2026-12-02, 시안 스냅숏 `i18n.js`도 같이). 한글과 영문 100%는 한 줄. 말줄임은 쓰지 않았다(선택지 이름이 잘리면 무엇을 고르는지 알 수 없음).
+    ⑪ **세그먼트는 단어를 끊지 않는다**(dial 리뷰, 2026-12-02): 한 단어가 칸 폭보다 넓으면(360dp 휴대폰 영문 200%의 `Vibrate`) 단어 중간 줄바꿈 대신 선택지를 한 줄에 하나씩 세로로 쌓는다(전체 폭, 같은 썸, 48dp 이상). 영문 `소리+진동`은 `Sound+vibe`에서 `Both`로 줄였다(360dp 100%에서도 한 칸을 넘었음, 리뷰 2026-12-02, 시안 스냅숏 `i18n.js`도 같이). 한글과 영문 100%는 한 줄. 말줄임은 쓰지 않았다(선택지 이름이 잘리면 무엇을 고르는지 알 수 없음). **한글 어절도 한 단어**(DI-08, 2026-12-02 S24+): 한글·가나·한자는 글자 사이마다 줄을 바꿀 수 있어 `소리+진동`이 200%에서 `소리+진 / 동`으로 끊겼다(가장 좁은 폭이 한 글자라 쌓기 판정도 안 됨). 표시 문자열만 어절 안에 단어 결합자(U+2060)를 넣어 띄어쓰기에서만 줄을 바꾸고, 읽기·검색 문구는 원래 그대로. 중국어·일본어 선택지는 띄어쓰기가 없어 한 덩어리로 판단한다.
+    ⑫ **기기 시간대가 바뀌면 바로**(DI-06, 2026-12-02 S24+ F10-06): 화면의 지금·기기 시간대(`LocalWallClock`)는 분 경계에서만 다시 읽어, 바꾼 뒤 최대 1분 동안 오늘이 옛 시간대 시각이고 새 알람이 옛 시간대로 시작했다. 이제 `TIMEZONE_CHANGED`·`TIME_SET`(앱이 떠 있는 동안 등록한 리시버, `TimeChanges`)과 앱 복귀(resume)마다 즉시 다시 읽는다. 데스크톱은 `ZoneWatcher`가 `/etc/localtime` 변경을 보고 JVM 기본 시간대를 다시 읽은 뒤 같은 `timeChanges`로 알린다(m10 병합 2026-12-03).
   - **[2026-12-02 전체 목록으로 대체 — 기록용, 위 ⑨]** **시간대 시트**: 검색 전에는 알람 시간대·이 기기 시간대·시안의 다섯 곳(서울·LA·런던·콜카타·애들레이드), 검색은 IANA 지역 ID(Etc/ 등 제외, 공유 검증 통과)와 현지 도시명에서 최대 40개.
   - **충돌 화면**: 시안의 네 줄(시각·반복·이름·시간대)에 시작일·켜짐을 더해 공유 필드마다 한 줄(웹 W2 비교 대화상자와 같음, I3 착수 조건 A3 리뷰 M-a). 시작일이 따로 줄이라 요일만 겹쳐도 내가 바꾼 시작일은 그대로 남고(한쪽만 바꾼 값이 이김), 켜짐도 고를 수 있다(전에는 줄이 없어 기본값으로 저장됐다). 반복 줄은 요일과 종료일을 함께 보인다. 공유 `DefinitionMerge`의 기본 조합이 유효하지 않으면 두 쪽이 다른 줄마다 선택지가 기본 쪽에 놓인 채 나오고, 고른 조합이 규칙이 될 때까지 저장을 막는다(자동 병합 없음, 웹과 같음 — 전에는 그 줄들을 하나씩 직접 골라야 했다). 저장 결과가 최신 그대로면 rev를 올리지 않는다.
 
@@ -480,7 +545,9 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
 
 - **계정·설정·기기·내 데이터(A8, 2026-10-25)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) A8 상태. 문서와 다르거나 문서가 정하지 않아 정한 것:
   - **표시 설정은 앱 전체에 바로**: 12/24·주 시작은 셸이 플랫폼 형식 위에 씌워 모든 화면이 같은 값을 읽고(알람 시각·회차는 그대로), 테마는 시스템 어두운 테마가 기본값을 정하고(ANDROID-CONVENTIONS 16) 설정이 그 위에 선다. 기본 시간대는 새 알람의 시간대(기존 알람은 그대로). **지역 형식 줄은 두지 않았다** — 시안 `set.langNote`대로 날짜·주 시작의 지역 기본값은 시스템 설정을 따르고, 주 시작만 따로 고른다(시안의 지역 형식 시트는 웹·데모 몫).
-  - **언어**(ANDROID-CONVENTIONS 17): Android 13+는 시스템 앱별 언어(`LocaleManager`, `locales_config.xml` — 시스템 설정에서도 보임, 거기서 바꾸면 앱이 돌아올 때 다시 읽음 — A8 리뷰 L3), 그 아래는 앱이 각 Activity 컨텍스트와 프로세스 기본값에 씌우고 다시 만든다(AppCompat 없이). 울림 화면도 같은 언어(DE 저장소라 잠금 해제 전에도).
+  - **언어**(ANDROID-CONVENTIONS 17): Android 13+는 시스템 앱별 언어(`LocaleManager`, `locales_config.xml` — 시스템 설정에서도 보임, 거기서 바꾸면 앱이 돌아올 때 다시 읽음 — A8 리뷰 L3), 그 아래는 앱이 Activity를 만들 때 컨텍스트에, 바꿀 때 프로세스 기본값에 씌운다(AppCompat 없이). 울림 화면도 같은 언어(DE 저장소라 잠금 해제 전에도).
+    - **바꿀 때 Activity를 다시 만들지 않는다**(lang-flicker, 2026-12-02 — A8의 “다시 만든다”를 바꿈): 다시 만든 창이 첫 프레임을 그리기 전 검은 화면이 몇 프레임 보였다(S24+ 사용자 보고. WayDroid 13 0.2.0 약 80 ms, J2 Pro 11 0.2.1 0.5~0.8초, redroid 15는 재실행 동안 약 150 ms 멈춤. 창 배경색보다 앞이라 색으로 못 가림). MainActivity가 `configChanges="locale|layoutDirection|screenLayout"`로 변경을 직접 받고(13+ 앱별 언어 변경은 세 비트를 같이 올린다 — redroid 15 `wm_relaunch_resume_activity` 0x2104, 둘만 두면 여전히 재생성), 프로세스 기본 로캘을 먼저 맞춘 뒤(13+는 `onConfigurationChanged`, 그 아래는 `AndroidPrefs.update`) 공통 `ProvideAppLanguage`(shared/ui `text/`)의 정적 CompositionLocal 값(언어 태그)을 바꿔 아래 전체를 상태를 유지한 채 다시 구성한다(열린 화면·스크롤·내비게이션 그대로, 지연 목록·팝업 포함) — Compose 리소스는 문자열을 구성할 때 기본 로캘을 읽어서, 기본값만 바꾸면 건너뛰는(skip) 컴포저블은 옛 언어로 남는다. 리소스 환경을 직접 공급하는 API(`LocalComposeEnvironment`)는 라이브러리 internal이라 쓰지 않았다. 언어는 13+는 구성(`LocalConfiguration`)의 것, 그 아래는 저장된 선택. 시스템 설정에서 바꾼 앱별 언어는 `onConfigurationChanged`에서 다시 읽는다. 수정 뒤 검정 0·재실행 0(J2 Pro 11 양방향, redroid 15, 시스템 `cmd locale` 경로 포함); 울림 화면(AlarmActivity)은 그대로 재생성한다(울리는 중에는 언어를 바꿀 화면이 없다).
+      - 리뷰 반영(2026-12-02): 13 미만에서 앱 언어를 고른 채 시스템 언어가 바뀌면 프레임워크가 기본 로캘을 시스템 것으로 되돌리므로 `onConfigurationChanged`에서 고른 언어를 다시 씌운다(고르지 않았으면 새 구성을 따름). `ProvideAppLanguage`는 보이는 언어의 텍스트 방향으로 `LocalLayoutDirection`도 준다(13 미만은 창 구성이 만들 때 방향 그대로라서). 다시 구성해도 안 바뀌는 플랫폼 언어 캐시(시간대 시트의 도시·국가 이름, 12/24 기본값)는 `LocalAppLanguage`를 `remember` 키에 넣는다. 알림 채널 이름도 구성 변경 때 다시 등록한다. 빈 로캘 목록은 기본 로캘로.
   - **볼륨 키**(사용자 결정 2026-10-24 이행): 설정 하나 “아무 동작 안 함 / 스누즈 / 해제”, 기본 아무 동작 안 함. 울림 화면이 맨 위 울림에 그 버튼과 같은 동작을 한 번(누르고 있어도 한 번), 스누즈를 다 썼거나 허용 안 되면 아무것도 안 함. 빠르게 여러 번 눌러도 한 번(A8 리뷰 M2: 같은 울림에는 다시 하지 않고, 동작 뒤 1초는 다음 울림에도 하지 않음 — 동시 울림에서 연타가 다음 울림까지 끄지 않게), 동작하는 동안은 키를 떼는 것도 받아 시스템 음량 패널이 뜨지 않는다. 아무 동작 안 함이면 시스템 음량 조절 그대로. 설정은 DE 저장소(`larmu.prefs`)라 잠금 해제 전에도 읽힌다.
   - **기기 한도는 서버 값**(`GET /devices`의 `alarmDeviceLimit`, 무료 3): 이미 넘은 계정은 그대로 두고 `dev.overBody`로 말하며 새 활성화만 막는다(422 → 다른 기기를 직접 끄라는 대화상자, 자동 축출 없음). 수신 스위치는 기기 화면에(A2 리뷰 L4): 켜기는 온라인·한도 안에서, 끄기는 바로(오프라인이면 철회처럼 대기·안내). 브라우저 행은 알람 기기가 아니고 보조 울림만 여기서 끈다(`PUT /devices/{id}/ringer`, `LarmuApi.setRinger`). 로그인 전에는 이 설치만(`dev.localOnly`), 로그인하면 서버 목록·스위치(I1 `AndroidDevicesPort`).
   - **보내지 못한 끄기**(`revocationErrors`, s1-verification 10 4번): 계정·설정에 따로 둔다. 응답이 없었던 것(오프라인·타임아웃)은 오류가 아니라 “연결되면 보내요”, 서버가 거절한 것은 오류와 앱 업데이트·문의 안내, 그 밖(5xx·429)은 “다시 보내는 중 · n번”. 이 기기에서는 이미 꺼져 있다는 것도 함께.
@@ -832,6 +899,36 @@ redroid API35와 공식 에뮬레이터 API29/31/32/33/34/35에서 통과. Direc
     이전에는 앱이 앞으로 오거나 FCM 콜백이 올 때만 보내서 잠금 화면 해제가 46초 늦게 갔고 같은 계정의 다른 기기가 계속 울렸다.
     서버는 행동 커밋 시 내 다른 Android 기기에 푸시를 넣는다: 최근 RINGING 실행 보고가 있는 기기에 HIGH STOP, 없으면 NORMAL MEMBER_STATE_CHANGED(`OwnDevicesStopTest`).
     Android는 아직 실행 보고(PRD 7.3: 시작·상태 변경·울리는 동안 20초)를 보내지 않아 지금은 항상 NORMAL 쪽이다(보고 과제).
+  - **울림 실행 보고(ringing-report, 2026-12-02, PRD 7.3)**: 울림 FGS가 계정 알람 회차를 울리는 동안 `net/RingReports.kt`(`RingReporter`)가
+    `POST /sync/acks` `executions`를 보낸다. 시작 즉시 RINGING, 울리는 동안 20초마다(shared `ExecutionReporting.HEARTBEAT`) 같은 RINGING을 다시 보내고,
+    끝나면 STOPPED(해제·닫힘)/SNOOZED/TIMED_OUT을 보낸다. 서버의 30초 신선도 덕분에 다른 기기·그룹의 해제·스누즈가 이 폰에 HIGH STOP/SNOOZE로 오고,
+    그룹 원격 스누즈의 ‘울림 증거’가 생긴다(서버 경로는 `RingingReportTest`).
+    - RINGING은 바로 보내고 저장하지 않는다. 늦게 도착하면 울리지 않는 폰을 울린다고 말하게 되기 때문이다. 실패한 박동은 다음 박동이 대신한다.
+      종료 보고는 계정 outbox(ACK 행)에 넣고 바로 한 번 보낸다. 오프라인이면 네트워크 조건 일반 작업(`ActionSendWorker.enqueueReport`,
+      고유 `larmu.report-send`·KEEP·expedited 아님)이 연결되면 한 번 보낸다. 시간 초과·다른 곳의 정지는 본인 행동이 없어 행동 전송 작업이 따로 생기지 않기 때문이다.
+      늦게 가도 `executionSeq`(벽시계 ms, 프로세스 안에서 단조 증가)가 더 크므로 그 뒤에 도착한 이전 박동이 덮지 못한다(서버는 낮은 seq를 버린다).
+      박동과 종료의 seq 발급·‘보고함’ 기록·현재 울림 확인은 한 락 안에서 원자적으로 한다(리뷰 반영).
+    - 박동은 서비스가 그 회차를 실제로 울리는 동안만 돈다(`RingingRegistry`의 FGS 울림, 서비스 종료 시 `dropAll`). WorkManager를 쓰지 않고 자체 wake lock도 없다.
+      울림 서비스의 wake lock(최대 10분) 안에서 끝나며, 한 울림에 요청은 최대 약 30회다.
+    - 로컬 알람(1분 시험 포함)과 첫 잠금 해제 전(Direct Boot, 세션이 없음)에는 보고하지 않는다. 잠금 해제 뒤에도 울리고 있으면 다음 박동부터 보고한다.
+      제한 모드(정확 알람 권한 없음, FGS 없음)는 PRD대로 ‘활성 FGS’가 아니라서 보고하지 않는다.
+    - 시계를 뒤로 돌린 뒤 새 프로세스에서 재개된 울림의 박동은 이전 seq보다 작아 서버가 버린다. 이때는 증거가 30초 뒤 만료되어 NORMAL로 돌아갈 뿐이다(보수적).
+  - **그룹 5초 보류 정확도(개정 10 보완)**: 서버가 그룹 회차의 RINGING 보고 응답(`AckBatchResult.reach`)에 회차별
+    `{occurrenceId, dismiss, snooze}` boolean을 싣는다. 값은 ‘이 멤버의 그룹 행동이 지금 다른 누군가에게 닿을 수 있는가’다(shared `FanOutPlanner.reaches`:
+    fan-out과 같은 기준에서 시점 무관 조건만 본다. 발신자 본인의 참여·동의·GROUP 범위, 다른 멤버의 현재 멤버십·참여 epoch·그 행동 동의·이미 해제 아님).
+    울림 화면은 신선한(45초 이내) 답이 ‘아무도 없음’이면 그 행동을 보류 없이 SELF로 즉시 보낸다(`GroupReach.scope`, 엔진 `localAction(selfOnly)`).
+    기기는 마지막 답만 두고 박동이 응답 없이 끝나면(15초) 바로 지운다. 45초는 박동이 실패 없이 멈춘 경우의 상한이다. 화면은 표시·토스트·탭 전송을 한 판정으로 하고,
+    가장 오래된 답이 45초를 넘는 순간 다시 판정한다.
+    서버는 회차 개방 창(계획 시각−5분~만료) 밖, 현재 멤버십과 다른 참여 epoch, 사용자당 분당 20회(`REACH_PER_MINUTE`) 초과면 답하지 않는다.
+    계획 시각−5분 전의 실행 보고는 아예 받지 않는다(리뷰 반영: 미래·지난 회차로 상대 동의를 상시 떠보는 것을 막음).
+    답이 없거나 오래됐거나(오프라인·Direct Boot·구버전 서버) 박동이 실패하면 지금처럼 보류한다. 울림 화면의 볼륨 키도 같은 길이다. 알림 버튼은 바뀌지 않는다(원래 보류 없이 설정 범위로 즉시 전송).
+    - **오케스트레이터 지시와 다른 결정**: 지시는 ring-plan/동기화 정보로 주라고 했지만 실행 보고 응답에 실었다. ring-plan은 웹 전용이고 웹은 GROUP 행동을 못 한다.
+      동기화(상태 이벤트)로 주려면 다른 멤버의 동의·참여·탈퇴마다 모든 참여자에게 새 이벤트를 fan-out하고 로컬 원장 스키마를 바꿔야 한다. 그러면서도 FCM 지연 동안
+      ‘아무도 없음’이 낡을 수 있다. 보고 응답은 울리는 동안 20초마다 새로 계산되고 DB·저장소 마이그레이션이 없으며 메모리에만 둔다(`GroupReaches`).
+    - 개인정보: 사람·수·동의 여부를 개별로 주지 않고 boolean 둘만 준다. 그 행동을 보낼 자격이 없는 발신자(동의 끔·SELF 범위·미참여)는 항상 false 또는 응답 없음이라
+      남의 동의를 떠볼 수 없다. 2인 그룹에서는 true가 곧 ‘상대가 동의함’을 뜻하지만, 행동 뒤 응답(`FanOutSummary.targeted`)도 이미 같은 수준을 알려 준다.
+    - **배포 순서**: 서버 먼저(응답 필드 추가만, DB 변경 없음). 이전 앱은 `executions`를 보내지 않으니 응답에 `reach`가 생기지 않는다.
+      새 앱이 이전 서버를 만나면 `reach`가 없으므로 보류를 유지하고, 실행 보고는 이전 서버도 이미 받는다.
 - Firebase 개발 프로젝트 `letsalarm-dev`(Android `app.larmu`·`app.larmu.debug`(debug SHA-1·SHA-256, 2026-10-22 등록), 구 `dev.letsalarm.android`·`.debug`는 D4에 따라 유지, Web 앱). 설정 파일은 `~/.config/letsalarm/firebase/`(600)와
   gitignore된 `androidApp/src/debug/google-services.json`. Google 로그인 공급자는 2026-10-19 CLI(`firebase deploy --only auth`)로 활성화했고 FCM API(`fcm.googleapis.com`)는
   켜져 있다. 설정 파일을 다시 받아 `oauth_client`가 생겼다(m3-verification 4.1). 서비스 계정 키는 확보했다(로컬 `~/.config/letsalarm/firebase-admin-letsalarm-dev.json`, VM `~/letsalarm/firebase.env`, 둘 다 600).
@@ -905,6 +1002,19 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   개발: `./gradlew :desktopApp:run -PlarmuDevAuth=true -PlarmuApiBaseUrl=http://<dev 서버>/api/v1`(dev 소스셋, 패키지 제외).
 - 울림(0.2.0 뒤 master 병합, 2026-12-02): 공용 울림 화면 시안 D(시간, 둥근 끄기, N분 뒤 다시 알약, −/+ 길이). 그룹으로 가는 행동은 5초 보류와 "나만"(엔진 `holdGroup`, 보류가 끝나면 전송), 나머지 자기 행동은 바로 전송.
   소리는 알람의 소리(sound-plan): `ui-contract/sound/<id>.wav`를 패키지에 넣어 재생(램프는 소리별 값), `system_default`와 모르는 id는 기본 소리(풍경). 소리 고르기 미리듣기 5초. 이 PC의 소리를 고르는 기능은 없음.
+- 0.2.2와 일본어 공개 뒤 master 병합(2026-12-03, a61383c):
+  - 울리는 중 보고(ringing-report)는 **데스크톱도 한다**(결정). PC는 자기 회차를 혼자 울리는 기기다. 보고가 없으면 서버에 "지금 울림" 증거가 없어 그룹 스누즈가 이 PC를 건너뛰고(계속 울림), 다른 기기의 보류 판정(reach)도 이 PC를 모른다.
+    공용 `RingReporter`를 `:shared:engine`으로 옮겨 Android(`RingReports`)와 데스크톱(`DesktopRingReports`)이 같이 쓴다. 울림 창에 보인 울림만 시작과 20초마다 RINGING, 끝은 계정 아웃박스로 보낸다(오프라인이면 송신기의 다음 차례, 데스크톱은 예약 작업이 없음). 종료할 때 박동은 멈춘다.
+    서버 답의 reach로 울림 창도 아무에게도 가지 않는 그룹 행동은 보류 없이 내 기기만 보낸다(`selfOnly`). 화면 판정(`reaching`, `selfOnly`, `rememberReachJudgedAt`)은 `:shared:ui` `ring/RingReach.kt` 하나이고 Android `AlarmActivity`도 이것을 쓴다.
+  - 계정 종료나 시작 직후 오늘 발행(logout-list): 공용 `AccountLedger(engine, publish)`의 `publish`가 같은 엔진 단계에서 목록을 발행한다(Android `AndroidAlarmsPort`, 데스크톱 `DesktopAlarmsPort`).
+  - 그룹 저장 응답의 원장 반영과 자기 저장 ACK(group-list): 공용 `AccountGroupSchedulePort`에 옮겨 데스크톱도 같다.
+  - 울림이 지난 1회 알람은 꺼짐(today-fixes DI-05): 오늘 카드(`toItem`)와 편집기(`editorRule`) 둘 다 공용.
+  - 시간대나 시계 변경(DI-06): 데스크톱은 `ZoneWatcher`와 절전 복귀가 `DesktopGraph.timeChanges`를 보내고, 창이 앞으로 오면 lifecycle resume으로 다시 읽는다.
+  - 언어: `ProvideAppLanguage`라 언어를 바꿔도 열린 화면과 스크롤이 남는다(전에는 `key(language)`로 오늘부터 다시 그림). 적용 태그는 `LanguageTags.platformTag`, 선택 없음이나 제공하지 않는 언어는 시스템(`followSystem`). 기기 정보 `uiLanguage`는 앱 언어 ID.
+    날짜는 `DesktopLocaleFormat.DATE_PATTERNS`(언어별 표, 미리보기도 같은 표). deb는 `Recommends: fonts-noto-cjk`(일본어와 중국어 본문은 시스템 글꼴, AppImage 안내는 계획 6절).
+  - ja가 공개라 데스크톱 전용 키 20개(`app.desk.*`, 준비 상태 `ready.autostart`·`background`·`sleep`과 이유)를 `l10n/ja.json`에 번역했다. 다른 모델 교차 검토가 필요하다.
+  - 알림의 다시 버튼은 1분 테스트에 없다(ring-fixes DI-02, 창과 같게). DI-01 헤즈업과 DI-09 진동 재시작은 Android 전용이다.
+  - 버전: 데스크톱 패키지는 0.1.0 그대로다(아직 배포 전, Android 0.2.2와 따로).
 - 동기화: `GET /events`(SSE)는 깨우는 신호, 적용은 공용 `SyncFetcher`(REST, 커서·ACK 규칙 동일). 15분 백업, 절전 복귀·창 열기 때 즉시. 410은 스냅숏, 429는 5분 폴링.
 - 상주: 창을 닫아도 실행(설정에서 끔), 트레이(있을 때) 열기/종료, 없으면 첫 닫기 때 안내 1회. 설치본은 첫 시작에 XDG autostart를 켠다(`--background`).
   메인 창(최대 480×800, 최소 360×480)과 울림 창(최대 440×760)은 포인터가 있는 화면의 작업 영역 안에 맞춘다(1366×768·150%도 화면 안).
@@ -920,7 +1030,7 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 패키지: `./gradlew :desktopApp:packageDeb :desktopApp:packageChecksums`(SHA256SUMS). AppImage는 `-Pappimagetool=<경로> -Pappimagetool.sha256=<hex>`로 `:desktopApp:packageAppImageFile`. 설치본 점검 `larmu --self-check`.
   데스크톱 ID는 하나(`app.larmu`): 메뉴 항목 `/usr/share/applications/app.larmu.desktop`(StartupWMClass, 창 WM_CLASS도 `app.larmu`), hicolor 아이콘 `app.larmu`(PNG 8크기와 SVG), 알림·autostart 같은 이름.
   메뉴·아이콘 캐시는 dpkg 트리거가 맡아 postinst에서 `xdg-desktop-menu`를 부르지 않는다. 고지 `/usr/share/doc/larmu/copyright`: 번들 OpenJDK(GPL-2.0 + Classpath exception, 원 고지는 `/opt/larmu/lib/runtime/legal`), 앱 라이브러리 전부(그룹별 라이선스, 빠진 그룹이 있으면 빌드 실패), Pretendard(OFL).
-- 크기(2026-12-02 실측): deb 74 MB, 설치 155 MB(jlink 런타임 + Skiko). `--self-check` 통과, Xvfb에서 첫 화면 표시.
+- 크기(2026-12-02 실측): deb 74 MB, 설치 155 MB(jlink 런타임 + Skiko). 알람 소리 WAV(8.7 MB)가 들어간 뒤 deb 82 MB(2026-12-03). `--self-check` 통과, Xvfb에서 첫 화면 표시.
 - 한계: Wayland에서는 울림 창이 앞으로 오지 않을 수 있어 소리와 알림이 1차 신호. 순정 GNOME은 트레이 없음. 실기 검증은 `docs/m10-linux-verification.md`(LXC 결과와 분리).
   deb의 `Depends`는 빌드 JDK(Debian 12 OpenJDK, 시스템 libjpeg·libpng 등을 링크)에서 나온다. `packageDeb` 뒤 `fixDebDepends`가 배포판마다 이름이 다른 4개를
   대체 의존성으로 바꾼다(`libasound2t64 | libasound2`, `libglib2.0-0t64 | libglib2.0-0`, `libpng16-16t64 | libpng16-16`, `libjpeg62-turbo | libjpeg62`, 계획 D11).

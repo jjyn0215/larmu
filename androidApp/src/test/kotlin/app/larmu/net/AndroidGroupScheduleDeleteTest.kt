@@ -55,7 +55,7 @@ class AndroidGroupScheduleDeleteTest {
 
     @After fun reset() { AndroidNetwork.resetForTest(); AndroidSessionStore.resetForTest(); EngineHost.resetForTest(); app.larmu.ui.AndroidAlarmsPort.resetForTest() }
 
-    private class Seen(val method: String, val path: String, val query: String)
+    private class Seen(val method: String, val path: String, val query: String, val body: String = "")
 
     private class Server(var online: Boolean = true, val answer: suspend MockRequestHandleScope.(Seen) -> HttpResponseData) {
         val seen = mutableListOf<Seen>()
@@ -66,7 +66,7 @@ class AndroidGroupScheduleDeleteTest {
             answer(s)
         })
         val deletes: List<Seen> get() = synchronized(seen) { seen.filter { it.method == "DELETE" } }
-        private fun HttpRequestData.seen() = Seen(method.value, url.encodedPath.removePrefix("/api/v1"), url.encodedQuery)
+        private fun HttpRequestData.seen() = Seen(method.value, url.encodedPath.removePrefix("/api/v1"), url.encodedQuery, (body as? io.ktor.http.content.TextContent)?.text.orEmpty())
     }
 
     private fun MockRequestHandleScope.json(body: String, status: Int = 200) =
@@ -105,6 +105,26 @@ class AndroidGroupScheduleDeleteTest {
         assertEquals(GroupDelete.Deleted, net.schedules.delete(alarm))
         assertEquals(listOf("/alarms/$alarm" to "baseRevision=2"), server.deletes.map { it.path to it.query })
         assertTrue(!here(), "the answer's tombstone applied here: the server does not push it to the device that asked")
+    }
+
+    /**
+     * s1-verification 3.1 자기가 저장한 변경: the deletion is reported at once with `POST /sync/acks` `alarms` — the tombstone's
+     * revision, as its ALARM_DELETE's ACK would say it (the server does not push it to this device) — and only once.
+     */
+    @Test fun theDeletionIsReportedAtOnce() = runBlocking {
+        val server = Server { s ->
+            when {
+                s.method == "DELETE" -> json(dto(3, deleted = true))
+                s.path == "/sync/acks" -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+                else -> json(error("NOT_FOUND"), 404)
+            }
+        }
+        val net = signedIn(server)
+        assertEquals(GroupDelete.Deleted, net.schedules.delete(alarm))
+        net.flush()
+        val reports = synchronized(server.seen) { server.seen.filter { it.path == "/sync/acks" } }
+        assertEquals(1, reports.size, "once")
+        assertTrue(reports.single().body.contains(""""alarms":[{"alarmId":"$alarm","appliedRevision":"3"}]"""), reports.single().body)
     }
 
     @Test fun aChangeElsewhereMeanwhileDoesNotStopIt() = runBlocking {

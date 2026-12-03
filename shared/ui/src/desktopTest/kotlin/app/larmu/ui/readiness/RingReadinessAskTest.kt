@@ -92,6 +92,20 @@ class RingReadinessAskTest {
             ringsHere = true, pending = true), "not a check the ringing screen needs")
     }
 
+    /**
+     * DI-04 (S24+ 2026-12-02, the readiness sheet open over 오늘 after a ring timed out): a ring ending changes no alarm id —
+     * the one-time alarm only loses its next ring — so it is never an arrival, and with notifications and full-screen alerts
+     * fine (that device: battery optimization to check only) nothing opens by itself. The sheet opens from the shield, the
+     * 오늘 strip (`ready.stripIssue`, shown then) or 계정·설정 — all taps.
+     */
+    @Test fun aRingThatTimesOutOpensNothingByItself() {
+        val battery = with(ReadinessIssue.BATTERY_OPTIMIZATION to ReadinessState.CHECK)
+        val before = setOf("a", "b")
+        assertFalse(RingReadinessAsk.arrived(before, listOf(item("a", next = null), item("b")), battery, saving = false))
+        assertFalse(RingReadinessAsk.arrived(before, listOf(item("a", next = null), item("b")), off, saving = false), "even with a check off")
+        assertEquals(Step.NONE, step(battery, ringsHere = true, pending = false))
+    }
+
     @Test fun ringingHereIsScheduledAndNotRefused() {
         assertEquals(setOf("a"), RingReadinessAsk.ringingHere(listOf(item("a"), item("off", null), item("refused", NextRing(at, failed = true)))))
         assertEquals(null, RingReadinessAsk.ringingHere(null))

@@ -6,7 +6,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,6 +40,8 @@ import app.larmu.ui.resources.app_desk_open
 import app.larmu.ui.resources.app_desk_quit
 import org.jetbrains.compose.resources.getString
 import app.larmu.ui.app.LarmuApp
+import app.larmu.ui.text.LanguageTags
+import app.larmu.ui.text.ProvideAppLanguage
 import app.larmu.ui.theme.ThemeMode
 import java.awt.Dimension
 import java.util.Locale
@@ -121,7 +122,7 @@ fun main(args: Array<String>) {
         SignInWindow(graph.signIn, graph.ports, mode)
         QuitDialog(graph, mode)
         graph.rings?.let { rings ->
-            RingWindows(rings, { graph.ringing }, graph.ports, graph.ports.connectivity.online, theme)
+            RingWindows(rings, { graph.ringing }, graph.ports, graph.ports.connectivity.online, theme, graph.ringReports.reaches)
         }
     }
     // Quit (the tray, settings, or closing with "ring with the window closed" off): engine, buses and the lock end here.
@@ -172,23 +173,43 @@ private fun useDesktopId() {
 
 const val DESKTOP_ID = "app.larmu"
 
-/** The shared app over the desktop ports; the mouse back button goes back too. A language change re-reads the strings. */
+/**
+ * The shared app over the desktop ports; the mouse back button goes back too. A language change composes the screens again in
+ * it and keeps what they remember — the open screen, its scroll (lang-flicker's [ProvideAppLanguage], no longer a `key` that
+ * started the app over at 오늘). A zone change or a wake reads now and the zone again at once ([DesktopGraph.timeChanges];
+ * the window coming to the front does too, its lifecycle resumes).
+ */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun DesktopAppContent(graph: DesktopGraph) {
     val language = graph.settings.prefs.collectAsState().value.language
+    // The JVM default first (Compose resources and java.time read it), then the screens composed in it.
+    val shown = remember(language) { applyLanguage(language) }
     val mode = if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
     Box(Modifier.fillMaxSize().onPointerEvent(PointerEventType.Press) { e -> if (e.button == PointerButton.Back) graph.ports.back.back() }) {
-        key(language) {
-            applyLanguage(language)
-            LarmuApp(graph.ports, mode, reduceMotion = false)
+        ProvideAppLanguage(shown.toLanguageTag(), layoutDirection(shown)) {
+            LarmuApp(graph.ports, mode, reduceMotion = false, timeChanges = graph.timeChanges)
         }
     }
 }
 
 private val systemLocale: Locale = Locale.getDefault()
 
-/** 계정·설정's language (A8) over the system's: Compose resources and java.time read the JVM default locale. */
-fun applyLanguage(language: String?) {
-    Locale.setDefault(language?.let { Locale.forLanguageTag(it) } ?: systemLocale)
+/** 계정·설정's language (A8) over the system's as the JVM default ([appLocale]): Compose resources and java.time read it. */
+fun applyLanguage(language: String?): Locale = appLocale(language, systemLocale).also { Locale.setDefault(it) }
+
+/**
+ * The locale the app runs in (i18n S1, docs/i18n-plan.md 2.3): a chosen app language ID as its platform tag
+ * ([LanguageTags.platformTag]: Chinese with a region of its script, the system's when it is one, since Compose resources have
+ * no script qualifier); none, or one this build does not offer, follows [system] — Chinese whose region is the other script's
+ * corrected ([LanguageTags.followSystem]: zh-Hans-HK → zh-Hans-CN), anything else as the system has it.
+ */
+internal fun appLocale(language: String?, system: Locale): Locale {
+    val id = language?.let { LanguageTags.resolve(it) }
+    val tag = if (id != null) LanguageTags.platformTag(id, system.country) else LanguageTags.followSystem(system.toLanguageTag())
+    return tag?.let(Locale::forLanguageTag) ?: system
 }
+
+/** [locale]'s text direction, for the composition (the window keeps the one it was made with). */
+internal fun layoutDirection(locale: Locale): LayoutDirection =
+    if (java.awt.ComponentOrientation.getOrientation(locale).isLeftToRight) LayoutDirection.Ltr else LayoutDirection.Rtl

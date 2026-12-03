@@ -25,6 +25,7 @@ import app.larmu.desktop.net.DesktopAccountPort
 import app.larmu.desktop.net.DesktopNetwork
 import app.larmu.desktop.net.DesktopConnectivity
 import app.larmu.desktop.net.DesktopSync
+import app.larmu.desktop.net.DesktopRingReports
 import app.larmu.desktop.net.FileMemberships
 import app.larmu.desktop.ui.runner
 import app.larmu.engine.EngineCore
@@ -84,9 +85,12 @@ class DesktopGraph(
 
     @Volatile private var signedIn: (String) -> Boolean = { false }
 
+    /** Set once the account side exists ([ringReports]); a ring before that is not reported. */
+    @Volatile private var reports: app.larmu.desktop.engine.RingReports? = null
+
     val host = DesktopEngineHost(
         ledgerFile = ledger?.also { DesktopPaths.privateDir(it.parent) },
-        ringing = { h -> DesktopRinging(h) { presenter }.also { ringing = it } },
+        ringing = { h -> DesktopRinging(h, { reports }) { presenter }.also { ringing = it } },
         log = DesktopEngineLog(paths.state.resolve("engine.log"), verbose),
         signedIn = { ns -> signedIn(ns) },
     )
@@ -143,6 +147,9 @@ class DesktopGraph(
     val memberships = FileMemberships(PrefsFile(paths.data.resolve("memberships.properties")))
     val alarms: DesktopAlarmsPort = DesktopAlarmsPort(host, tests, groupNames = ::groupNames, writes = { account.send() })
     val account: DesktopAccountGraph = DesktopAccountGraph(network, memberships) { alarms.refresh(); history.refresh() }
+    /** PRD 7.3: the rings shown here reported to the server (ringing-report), and its answers' group reach for the ring window. */
+    val ringReports: DesktopRingReports = DesktopRingReports(network.scope, host, network.store, network.ledger, { network.api.acks(it) },
+        send = { account.send() }, stillRinging = { r -> ringing.showing(r) }, log = host.log)
     val sync: DesktopSync = DesktopSync(network.scope, account, EventStream(network.http, baseUrl, network.account), log = { name, fields -> host.log.event(name, fields) })
     /** Q3: the sign-in window — the QR a signed-in phone approves, Google in the browser below it. */
     val signIn: DesktopSignIn = DesktopSignIn(network, QrSignIn({ network.api }, network::facts, { network.store.installationId }))
@@ -195,7 +202,10 @@ class DesktopGraph(
         // Until the stored session is read (review 2-8: a locked keyring may take a while) the ledger's own account stays signed
         // in, so its alarms keep their reservations; then the session store decides.
         signedIn = { ns -> !network.store.loaded || network.store.session.value?.userId?.let(EngineCore::accountNs) == ns }
+        reports = ringReports
         network.onEnded = { userId -> memberships.clear(userId); host.submit { alarms.publish(it) } }
+        // logout-list (DI-10): an account that ends or begins here leaves or reaches 오늘 in the same engine step.
+        network.shown = { core -> alarms.publish(core) }
     }
 
     /** 설정 열기 in the readiness sheet: the app's own switches turn on here; the system's open its settings where there is a tool. */
@@ -212,8 +222,15 @@ class DesktopGraph(
         return tries.any { cmd -> commands.run("sh", "-c", "command -v ${cmd.first()}") != null && runCatching { ProcessBuilder(cmd).start() }.isSuccess }
     }
 
-    private val sleep = LogindSleepWatcher(onWake = { host.log.event("WOKE", emptyMap()); host.reconcile("WAKE"); host.timer.wake(); sync.poke() })
-    private val zone = ZoneWatcher { id -> host.log.event("ZONE_CHANGED", mapOf("zone" to id)); host.reconcile("ZONE_CHANGED"); alarms.refresh() }
+    private val timeChangesFlow = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /**
+     * DI-06 on the desktop: the system's zone changed ([ZoneWatcher]) or the PC woke (its clock may have moved) — the screens
+     * read now and the zone again at once (`LarmuApp(timeChanges)`), as Android does on TIMEZONE_CHANGED and TIME_SET.
+     */
+    val timeChanges: kotlinx.coroutines.flow.SharedFlow<Unit> = timeChangesFlow
+
+    private val sleep = LogindSleepWatcher(onWake = { host.log.event("WOKE", emptyMap()); host.reconcile("WAKE"); host.timer.wake(); sync.poke(); timeChangesFlow.tryEmit(Unit) })
+    private val zone = ZoneWatcher { id -> host.log.event("ZONE_CHANGED", mapOf("zone" to id)); host.reconcile("ZONE_CHANGED"); alarms.refresh(); timeChangesFlow.tryEmit(Unit) }
 
     /**
      * U2: start at login is on by default — set once, at the first start of an installed app (the person turns it off in settings);
@@ -269,6 +286,7 @@ class DesktopGraph(
         connectivity?.close()
         sync.stop()
         sleep.close()
+        ringReports.dropAll() // nothing rings here any more: no beat may say otherwise
         rings?.close()
         network.close()
         host.close()

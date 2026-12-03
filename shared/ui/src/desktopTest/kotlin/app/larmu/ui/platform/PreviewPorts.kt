@@ -17,6 +17,7 @@ import kotlinx.datetime.toJavaLocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+import app.larmu.ui.text.LanguageTags
 
 /**
  * Fake ports for the desktop Compose UI tests (test source set only since M10 L5: the desktop app has real ports, and
@@ -124,12 +125,17 @@ class PreviewLocaleFormat(private val h24: Boolean = true, private val firstDay:
 
     override fun formatDate(date: LocalDate, style: DateStyle): String {
         val locale = Locale.getDefault()
-        val ko = locale.language == "ko"
+        val (long, short) = DATE_PATTERNS.getValue(LanguageTags.resolve(locale.toLanguageTag(), DATE_PATTERNS.keys) ?: "en")
         val pattern = when (style) {
-            DateStyle.WEEKDAY_LONG -> if (ko) "MMM d일 EEEE" else "EEEE, MMM d"
-            DateStyle.WEEKDAY_SHORT -> if (ko) "MMM d일 (E)" else "EEE, MMM d"
+            DateStyle.WEEKDAY_LONG -> long
+            DateStyle.WEEKDAY_SHORT -> short
         }
         return DateTimeFormatter.ofPattern(pattern, locale).format(date.toJavaLocalDate())
+    }
+
+    companion object {
+        /** The desktop app's table ([DesktopLocaleFormat.DATE_PATTERNS]): previews and tests format as the app does. */
+        val DATE_PATTERNS: Map<String, Pair<String, String>> get() = DesktopLocaleFormat.DATE_PATTERNS
     }
 
     override fun weekdayShort(day: DayOfWeek): String = java.time.DayOfWeek.of(day.isoDayNumber).getDisplayName(TextStyle.SHORT, Locale.getDefault())

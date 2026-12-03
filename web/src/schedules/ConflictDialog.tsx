@@ -17,6 +17,8 @@ export interface Conflict {
   mine: Content;
   /** The editor's own input, given back by “edit again” (absent: same as [mine]). */
   draft?: Content;
+  /** What the editor opened with (PeekEdit.start), given back by “edit again” (absent: [base]). */
+  start?: Content;
   latest: Alarm;
 }
 

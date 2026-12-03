@@ -36,6 +36,11 @@ import app.larmu.ui.resources.app_ring_stop
 import app.larmu.ui.resources.ring_generic
 import app.larmu.ui.ring.RingHold
 import app.larmu.ui.ring.RingItem
+import app.larmu.ui.ring.reaching
+import app.larmu.ui.ring.rememberReachJudgedAt
+import app.larmu.ui.ring.scope
+import app.larmu.ui.ring.selfOnly
+import app.larmu.shared.domain.GroupReach
 import app.larmu.ui.ring.RingScreen
 import app.larmu.ui.ring.ringFeedback
 import app.larmu.ui.components.LarmuRoot
@@ -105,16 +110,18 @@ class DesktopRings(
     val held = MutableStateFlow<RingHold?>(null)
 
     /**
-     * 끄기 or 다시 from the ring window ([minutes]: this snooze's length as chosen there; none for a dismiss). One that goes to the
-     * group is held: the window counts its seconds with 나만, the engine records it at once and holds only its send; when the
-     * hold is over it is sent. The rest is sent at once.
+     * 끄기 or 다시 from the ring window ([minutes]: this snooze's length as chosen there; none for a dismiss). [ring] is as the
+     * window shows it (its scopes narrowed by the server's reach, [app.larmu.ui.ring.reaching]). One that goes to the group is
+     * held: the window counts its seconds with 나만, the engine records it at once and holds only its send; when the hold is over
+     * it is sent. The rest is sent at once — [selfOnly] (개정 10 보류 정확도): a group action the server said would reach no one
+     * goes to this user's devices only.
      */
-    fun take(ring: RingItem, type: ActionType, minutes: Int?, online: Boolean) {
-        val group = (if (type == ActionType.DISMISS) ring.dismissScope else ring.snoozeScope) == ActionScope.CONSENTED_GROUP
+    fun take(ring: RingItem, type: ActionType, minutes: Int?, online: Boolean, selfOnly: Boolean = false) {
+        val group = ring.scope(type) == ActionScope.CONSENTED_GROUP
         val hold = if (group) RingHold(ring, type, minutes ?: ring.snoozeMinutes, Clock.System.now() + HOLD_SHOWN, online) else null
         if (hold != null) held.value = hold
         scope.launch {
-            val result = ringing().act(ring.occurrenceId, type, minutes, holdGroup = group)
+            val result = ringing().act(ring.occurrenceId, type, minutes, holdGroup = group, selfOnly = selfOnly)
             val until = (result as? app.larmu.engine.ActionResult.Applied)?.heldUntil
             // Not held after all (consent just revoked, rejected): nothing to count down.
             if (hold != null && until == null) held.compareAndSet(hold, null)
@@ -176,7 +183,8 @@ class DesktopRings(
         val actions = buildList {
             add("default" to summary)
             add(DISMISS to getString(Res.string.app_ring_stop))
-            if (r.snoozeAllowed) add(SNOOZE to LarmuText.app_ring_again(min = r.snoozeMinutes).load())
+            // DI-02 (ring-fixes): what the window offers — a 1-minute test has no snooze there, so none here either.
+            if (r.snoozeAllowed && !ring.test) add(SNOOZE to LarmuText.app_ring_again(min = r.snoozeMinutes).load())
         }
         return n.post(r.occurrenceId, summary, time, actions)
     }
@@ -241,7 +249,8 @@ internal fun ringWindowBounds(area: java.awt.Rectangle): Pair<DpSize, WindowPosi
  * setting as it is now (null: the system's).
  */
 @Composable
-fun RingWindows(rings: DesktopRings, ringing: () -> DesktopRinging, ports: PlatformPorts, online: StateFlow<Boolean>, theme: ThemeMode?) {
+fun RingWindows(rings: DesktopRings, ringing: () -> DesktopRinging, ports: PlatformPorts, online: StateFlow<Boolean>, theme: ThemeMode?,
+                reachState: StateFlow<Map<String, GroupReach>> = MutableStateFlow(emptyMap())) {
     val active by rings.rings.collectAsState()
     val held by rings.held.collectAsState()
     // A held group action keeps the window until its seconds are over (or 나만), then it closes as before.
@@ -263,18 +272,23 @@ fun RingWindows(rings: DesktopRings, ringing: () -> DesktopRinging, ports: Platf
         var minute by remember { mutableStateOf(minuteNow()) }
         LaunchedEffect(Unit) { while (true) { minute = minuteNow(); delay(1_000) } }
         val isOnline by online.collectAsState()
+        // What the server answered to this PC's RINGING reports: a group action that would reach no one is not held.
+        val reaches by reachState.collectAsState()
+        val reachAt = rememberReachJudgedAt(reaches)
         ProvidePlatformPorts(ports) {
             val mode = theme ?: if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
             LarmuTheme(SkyStage.ofMinute(minute), mode, reduceMotion = false) {
+                // As set; [shown] with the scope each would go with now — one judgment for the window, its toasts and a tap.
                 val items = remember(active) { rings.items(locked = false) }
-                val feedback = items.firstOrNull()?.let { ringFeedback(it, isOnline, next = items.getOrNull(1)) }
+                val shown = items.map { it.reaching(reaches[it.occurrenceId], reachAt) }
+                val feedback = shown.firstOrNull()?.let { ringFeedback(it, isOnline, next = shown.getOrNull(1)) }
                 fun take(item: RingItem, type: ActionType, minutes: Int?) {
-                    rings.take(item, type, minutes, isOnline)
+                    rings.take(item, type, minutes, isOnline, selfOnly(items.firstOrNull { it.occurrenceId == item.occurrenceId } ?: item, item, type))
                     if (items.size > 1) feedback?.nextStill?.let { notice = it }
                 }
                 LarmuRoot {
                     RingScreen(
-                        items, locked = false,
+                        shown, locked = false,
                         onDismiss = { take(it, ActionType.DISMISS, null) },
                         onSnooze = { ring, minutes -> take(ring, ActionType.SNOOZE, minutes) },
                         notice = notice,

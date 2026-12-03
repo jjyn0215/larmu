@@ -64,4 +64,39 @@ class DesktopRingsTest {
         assertTrue(rings.rings.value.isEmpty())
         assertTrue(ringing.ringing().isEmpty())
     }
+
+    /**
+     * ringing-report on the desktop: a ring the PC shows is reported from its start to its end (the shared RingReporter's beats
+     * last while [DesktopRinging.showing] says so); one it could not show (no display) is not, nor is a stop of another cycle.
+     */
+    @Test fun aShownRingIsReportedFromStartToEnd() {
+        val said = mutableListOf<String>()
+        val reports = object : app.larmu.desktop.engine.RingReports {
+            override fun started(request: RingRequest) { said += "start:${request.occurrenceId}" }
+            override fun stopped(request: RingRequest, reason: StopReason) { said += "stop:${request.occurrenceId}:${reason.name}" }
+        }
+        var shows = true
+        val presenter = object : app.larmu.desktop.engine.RingPresenter {
+            override fun show(request: RingRequest) = shows
+            override fun hide(occurrenceId: String, reason: StopReason) = Unit
+        }
+        lateinit var port: DesktopRinging
+        val h = DesktopEngineHost(null, { hh -> DesktopRinging(hh, { reports }) { presenter }.also { port = it } }, log = { _, _ -> })
+        try {
+            val shown = request("7", RingingMode.SOUND)
+            port.start(shown)
+            assertTrue(port.showing(shown))
+            assertFalse(port.showing(shown.copy(cycleId = "other")), "another cycle is not this one")
+            port.stop("7", StopReason.SNOOZE)
+            assertFalse(port.showing(shown))
+            shows = false
+            val hidden = request("8", RingingMode.SOUND)
+            port.start(hidden)
+            assertFalse(port.showing(hidden), "nothing shown: nothing rings here, nothing is reported")
+            port.stop("8", StopReason.TIMEOUT)
+            assertEquals(listOf("start:7", "stop:7:SNOOZE"), said)
+        } finally {
+            h.close()
+        }
+    }
 }

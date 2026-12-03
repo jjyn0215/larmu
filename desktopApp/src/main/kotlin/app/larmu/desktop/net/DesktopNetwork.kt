@@ -58,7 +58,9 @@ class DesktopNetwork(
 ) : AutoCloseable {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val store = DesktopSessionStore(secrets, prefs)
-    val ledger = AccountLedger(host)
+    /** On the engine thread, right after the account ended or began here: 오늘 published (DesktopGraph sets it, DI-10). */
+    @Volatile var shown: (app.larmu.engine.EngineCore) -> Unit = {}
+    val ledger = AccountLedger(host) { core -> shown(core) }
     /** S1-d5: why the account ended here without this device asking, until the person was told. */
     val ended = MutableStateFlow<AccountEnd?>(null)
     /** What follows the end of an account here, whoever ended it (the sync stops, L9). */
@@ -86,11 +88,12 @@ class DesktopNetwork(
     /** What this PC says about itself (`POST /devices`): its host name (the device row's default name, G3), the distribution. */
     fun facts(): DeviceFacts {
         val prefs = appPrefs()
-        val language = prefs.language ?: Locale.getDefault().language
+        // One of the app's language IDs (BCP 47, languages.json): the server keeps it as the account's UI language.
+        val language = app.larmu.ui.text.LanguageTags.resolve(prefs.language ?: Locale.getDefault().toLanguageTag()) ?: "en"
         return DeviceFacts(
             appVersion = DesktopBuildConfig.APP_VERSION,
             schemaVersion = AlarmDatabase.Schema.version.toInt(),
-            uiLanguage = if (language == "ko") "ko" else "en",
+            uiLanguage = language,
             formatLocale = Locale.getDefault(Locale.Category.FORMAT).toLanguageTag(),
             zoneId = prefs.defaultZone ?: TimeZone.currentSystemDefault().id,
             h24 = prefs.h24 ?: DesktopLocaleFormat().is24Hour(),

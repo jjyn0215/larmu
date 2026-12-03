@@ -14,6 +14,7 @@ import app.larmu.engine.RingRequest
 import app.larmu.engine.RingingEntry
 import app.larmu.engine.RingingMode
 import app.larmu.engine.RingingRegistry
+import app.larmu.engine.RingScreenPresence
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import org.junit.After
@@ -23,6 +24,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -47,7 +49,28 @@ class MainActivityRingingEntryTest {
         Robolectric.setupContentProvider(provider, "${context.packageName}.resources.AndroidContextProvider")
     }
 
+    /**
+     * Every activity built here is destroyed after its test: a resumed MainActivity keeps collecting the process-wide
+     * [RingingRegistry], so a later test class's ring would open the ringing screen through it ([RingScreenPresence] included).
+     */
+    private val built = mutableListOf<ActivityController<*>>()
+
+    private fun main(intent: Intent? = null): ActivityController<MainActivity> =
+        (if (intent == null) Robolectric.buildActivity(MainActivity::class.java) else Robolectric.buildActivity(MainActivity::class.java, intent))
+            .setup().also { built += it }
+
+    private fun ActivityController<*>.end() {
+        val state = (get() as androidx.lifecycle.LifecycleOwner).lifecycle.currentState
+        if (state == androidx.lifecycle.Lifecycle.State.DESTROYED) return
+        if (state.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) pause()
+        if (state.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) stop()
+        destroy()
+    }
+
     @After fun reset() {
+        built.forEach { it.end() }
+        idle()
+        RingScreenPresence.resetForTest()
         RingingRegistry.rings.value.forEach { RingingRegistry.remove(it.request.occurrenceId) }
         EngineHost.resetForTest(); AndroidAlarmsPort.resetForTest(); AndroidAppSettings.resetForTest()
     }
@@ -63,7 +86,7 @@ class MainActivityRingingEntryTest {
 
     @Test fun openingTheAppWhileSomethingRingsShowsTheRingingScreen() {
         ring("o1") // rang in the background: no screen came up (no notification), the app is opened afterwards
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val controller = main()
         idle()
         assertEquals(AlarmActivity::class.java.name, shadowOf(controller.get()).nextStartedActivity?.component?.className)
         // Back in front (the ringing screen went to the background, the ring goes on): the ringing screen again.
@@ -73,7 +96,7 @@ class MainActivityRingingEntryTest {
     }
 
     @Test fun aRingThatStartsWhileTheAppIsInFrontShowsTheRingingScreen() {
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val controller = main()
         idle()
         assertNull(shadowOf(controller.get()).nextStartedActivity, "nothing rings: the app stays")
         ring("o2", limited = true) // also a limited ring (no FGS), which the service never switched to
@@ -81,10 +104,40 @@ class MainActivityRingingEntryTest {
         assertEquals(AlarmActivity::class.java.name, shadowOf(controller.get()).nextStartedActivity?.component?.className)
     }
 
+    /**
+     * DI-01 (S24+ 2026-12-02): the app in front opening the ringing screen counts as shown already, so a ring that starts in
+     * the app is posted quiet from the first post (no heads-up over the screen). The screen's own start/stop: AlarmActivityTest.
+     */
+    @Test fun theAppOpeningTheRingingScreenCountsAsShown() {
+        ring("o7")
+        main()
+        idle()
+        assertTrue(RingScreenPresence.shown(), "the app in front is opening it")
+        assertTrue(RingScreenPresence.awaitingMs() > 0, "until it comes, or the wait is over")
+    }
+
+    /**
+     * DI-03 (S24+ 2026-12-02): the app opened and left for home (stopped) when the ring starts — the app does not open the
+     * ringing screen (the system's heads-up or full-screen does), so ending it goes back to home, not to the app.
+     */
+    @Test fun aRingThatStartsWhileTheAppIsInTheBackgroundIsNotOpenedByIt() {
+        val controller = main()
+        idle()
+        controller.pause().stop()
+        ring("o8")
+        idle()
+        // This activity's own starts only: other test classes leave resumed activities that see the same process-wide ring.
+        assertNull(shadowOf(controller.get()).nextStartedActivity, "not in front: it does not open the ringing screen")
+        controller.restart().start().resume()
+        idle()
+        assertEquals(AlarmActivity::class.java.name, shadowOf(controller.get()).nextStartedActivity?.component?.className,
+            "opened again by the user: now it does (notif-perm-fix rule)")
+    }
+
     /** Review 2026-12-02 6: once the ring ended, coming back to the app stays in the app. */
     @Test fun afterTheRingEndedTheAppIsNotSentBackToTheRingingScreen() {
         ring("o4")
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val controller = main()
         idle()
         assertEquals(AlarmActivity::class.java.name, shadowOf(controller.get()).nextStartedActivity?.component?.className)
         controller.pause().stop()
@@ -100,7 +153,7 @@ class MainActivityRingingEntryTest {
         ring("o5")
         val link = Intent(Intent.ACTION_VIEW, Uri.parse("https://larmu.app/invite#tok_ring")).addCategory(Intent.CATEGORY_BROWSABLE)
             .setClassName(context.packageName, MainActivity::class.java.name)
-        val controller = Robolectric.buildActivity(MainActivity::class.java, link).setup()
+        val controller = main(link)
         idle()
         assertEquals(AlarmActivity::class.java.name, shadowOf(controller.get()).nextStartedActivity?.component?.className)
         val routes = controller.get().navRouteKeys()
@@ -124,7 +177,7 @@ class MainActivityRingingEntryTest {
 
     @Test fun aRingPastItsDeadlineDoesNotOpenIt() {
         ring("o3", until = Clock.System.now() - 1.minutes, limited = true) // waits for the reconcile to close it
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val controller = main()
         idle()
         assertNull(shadowOf(controller.get()).nextStartedActivity)
         assertEquals(emptyList(), RingingEntry.ringing(RingingRegistry.rings.value, Clock.System.now()))

@@ -2,6 +2,7 @@ package app.larmu
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
@@ -16,12 +17,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.larmu.engine.EngineHost
 import app.larmu.engine.ReconcileScheduler
 import app.larmu.engine.RingingEntry
+import app.larmu.engine.RingingNotifications
 import app.larmu.engine.RingingRegistry
 import app.larmu.engine.TestRings
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -39,6 +42,7 @@ import app.larmu.ui.platform.enableLarmuEdgeToEdge
 import app.larmu.ui.platform.rememberAndroidConnectivity
 import app.larmu.ui.platform.rememberAndroidGlassCapability
 import app.larmu.ui.platform.rememberSystemReduceMotion
+import app.larmu.ui.text.ProvideAppLanguage
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.theme.isLight
@@ -125,14 +129,30 @@ class MainActivity : ComponentActivity() {
             }
             // ANDROID-CONVENTIONS 16: a dark system theme starts as 항상 어둡게; 계정·설정's theme overrides it (A8, in LarmuApp).
             val mode = if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
-            // Before Android 13 a language change is this activity's to apply: recreate with the new context (above).
+            // A language change switches the strings here, in place (AppLanguage: recreating showed black frames); the
+            // process default is already the new one (onConfigurationChanged, or AndroidPrefs before Android 13).
             val language = ports.settings.prefs.collectAsState().value.language
-            val started = remember { language }
-            LaunchedEffect(language) { if (Build.VERSION.SDK_INT < 33 && language != started) recreate() }
-            LarmuApp(ports, mode, rememberSystemReduceMotion(), entry = entry, onEntry = { id -> if (entry?.id == id) entry = null }) {
-                SystemBarsFollowSky(this, LocalAppColors.current.isLight)
+            val shown = AppLanguage.shown(LocalConfiguration.current, language)
+            ProvideAppLanguage(shown.toLanguageTag(), AppLanguage.direction(shown)) {
+                // A zone or clock change shows at once (DI-06), not at the next minute.
+                val timeChanges = remember { app.larmu.ui.TimeChanges.flow(this) }
+                LarmuApp(ports, mode, rememberSystemReduceMotion(), timeChanges = timeChanges, entry = entry, onEntry = { id -> if (entry?.id == id) entry = null }) {
+                    SystemBarsFollowSky(this, LocalAppColors.current.isLight)
+                }
             }
         }
+    }
+
+    /**
+     * The manifest's `configChanges="locale|layoutDirection|screenLayout"` (what a per-app language change reports): a
+     * language change reaches the composition (LocalConfiguration) instead of recreating this activity. One picked in the
+     * system's per-app settings shows in 계정·설정 too.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        AppLanguage.followConfiguration(this, newConfig) // before the composition reads the change
+        super.onConfigurationChanged(newConfig)
+        AndroidPrefs.syncLanguage(this)
+        RingingNotifications.ensureChannels(this) // the channels' names in the language now shown
     }
 
     override fun onNewIntent(intent: Intent) {

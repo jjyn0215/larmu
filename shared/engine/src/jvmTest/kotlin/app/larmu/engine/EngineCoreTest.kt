@@ -645,6 +645,80 @@ class EngineCoreTest {
         assertEquals(kst("2026-10-21T06:30"), moved.next!!.at)
     }
 
+    /**
+     * DI-05: a one-time alarm whose one ring is behind it — dismissed, rung out — shows off on 오늘 (nothing is armed for it), its
+     * rule untouched (an account alarm's devices would all send that change); its switch moves it ahead. Ringing or snoozed it is on.
+     */
+    @Test fun aOneTimeAlarmWhoseRingIsBehindItShowsOffAndItsSwitchMovesIt() {
+        val rule = ScheduleRule(LocalTime(7, 0), WeekdaySet.NONE, "Asia/Seoul", LocalDate(2026, 10, 20))
+        val dismissed = create(rule)
+        val timedOut = create(rule.copy(localTime = LocalTime(7, 30)))
+        fun summary(id: String) = rig.core.alarmSummaries()!!.single { it.definition.id == id }
+        assertFalse(summary(dismissed).spent, "still ahead")
+        val ring = occ(dismissed, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(ring)
+        at("2026-10-20T07:01")
+        assertIs<ActionResult.Applied>(rig.core.localAction(ring, ActionType.SNOOZE))
+        assertFalse(summary(dismissed).spent, "snoozed: on, the switch closes it")
+        at("2026-10-20T07:06")
+        fire(ring, TriggerKind.SNOOZE)
+        at("2026-10-20T07:07")
+        assertIs<ActionResult.Applied>(rig.core.localAction(ring, ActionType.DISMISS))
+        val done = summary(dismissed)
+        assertNull(done.next)
+        assertTrue(done.spent)
+        assertTrue(done.definition.schedule.rule.enabled, "the rule is not rewritten")
+        // 오늘 shows it off: the card (appcore toItem) is tested where it is used (AndroidAlarmsPortTest, desktop LocalAlarmsTest).
+        assertTrue(rig.os.armed.keys.none { it == ring }, "and nothing is armed for it")
+
+        at("2026-10-20T07:30")
+        val second = occ(timedOut, "2026-10-20T07:30")
+        fire(second)
+        assertFalse(summary(timedOut).spent, "ringing: on")
+        at("2026-10-20T07:40")
+        rig.core.onRingDeadline(second, rig.ringing.started.last().cycleId)
+        assertTrue(summary(timedOut).spent, "rung out by itself")
+
+        assertTrue(rig.core.setAlarmEnabled(dismissed, true))
+        val moved = summary(dismissed)
+        assertFalse(moved.spent)
+        assertEquals(kst("2026-10-21T07:00"), moved.next!!.at, "07:00 has passed today: tomorrow")
+        assertEquals(LocalDate(2026, 10, 21), moved.definition.schedule.rule.startDate)
+    }
+
+    /**
+     * DI-05 review: missed (the device was off past the late window) it is spent too, and the editor knows (it opens off); a group
+     * one-time alarm is never (its card switch is taking part); one from yesterday switched on moves to today while its time is ahead.
+     */
+    @Test fun aMissedOneTimeAlarmIsSpentAGroupOneNeverAndYesterdaysMovesToToday() {
+        val rule = ScheduleRule(LocalTime(7, 0), WeekdaySet.NONE, "Asia/Seoul", LocalDate(2026, 10, 20))
+        val missed = create(rule)
+        val yesterday = create(rule.copy(startDate = LocalDate(2026, 10, 19)))
+        fun summary(id: String) = rig.core.alarmSummaries()!!.single { it.definition.id == id }
+        assertTrue(summary(yesterday).spent, "its day went by before it was made")
+        assertTrue(rig.core.localAlarm(yesterday)!!.spent, "the editor opens it off")
+        assertTrue(rig.core.setAlarmEnabled(yesterday, true))
+        assertEquals(LocalDate(2026, 10, 20), summary(yesterday).definition.schedule.rule.startDate, "07:00 is still ahead today")
+        assertEquals(kst("2026-10-20T07:00"), summary(yesterday).next!!.at)
+
+        rig.os.reboot()
+        at("2026-10-20T07:11")
+        rig.core.reconcileAll("BOOT_COMPLETED")
+        assertEquals(MemberStatus.MISSED, member(occ(missed, "2026-10-20T07:00"))!!.status(rig.clock.now))
+        assertTrue(summary(missed).spent, "missed")
+        assertTrue(rig.core.localAlarm(missed)!!.spent)
+
+        val s = rig.session()
+        val group = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        val definition = AlarmDefinition(group, AlarmScope.GROUP, null, "99999999-9999-4999-8999-999999999999", "Study", 1,
+            ScheduleVersion(1, kst("2026-10-01T00:00"), rule.copy(localTime = LocalTime(6, 0))))
+        assertEquals(Outcome.APPLIED, rig.ledger.applyAlarmUpsert(s.ns, "e1", definition))
+        rig.ledger.saveConsent(s.ns, LocalConsent(Participation(group, s.userId, true, 1, 3)))
+        rig.core.reconcileAll("SYNC")
+        assertFalse(summary(group).spent, "a group alarm's switch is taking part: never shown off for this")
+    }
+
     /** A3 editor: one save updates the definition (a new version only for a rule change), the ringing mode and the snooze. */
     @Test fun theEditorSavesTitleRuleModeAndSnoozeLocally() {
         val alarm = create()
@@ -926,6 +1000,25 @@ class EngineCoreTest {
         to(held)
         assertFalse(rig.core.narrowHeld(tomorrow), "due: the sender's now")
         assertEquals(ActionScope.CONSENTED_GROUP, sentScope(tomorrow, rig.clock.now))
+    }
+
+    /**
+     * 개정 10 보류 정확도: the screen knows from the server that no one else would get it (GroupReach) — the same tap goes to my
+     * devices only and at once, with nothing held; a ring of this device's own namespace is never reported (PRD 7.3).
+     */
+    @Test fun aGroupActionThatWouldReachNoOneGoesToMyDevicesAtOnce() {
+        val s = rig.session()
+        rig.ledger.saveConsent(s.ns, LocalConsent(joinedGroup().copy(dismissScope = ActionScope.CONSENTED_GROUP)))
+        val today = occ(groupAlarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today, TriggerKind.PLANNED)
+        at("2026-10-20T07:01")
+        assertNull(rig.core.executionTarget(today), "not an account's: nothing to report")
+        assertNull(assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.DISMISS, holdGroup = true, selfOnly = true)).heldUntil)
+        assertFalse(rig.ringing.active.containsKey(today))
+        assertEquals(ActionScope.SELF_DEVICES, sentScope(today, rig.clock.now), "due now, to my devices")
+        assertEquals(ActionScope.SELF_DEVICES, member(today)!!.journal.single().scope)
+        assertFalse(rig.core.narrowHeld(today), "nothing held to take back")
     }
 
     /** Not held: a notification button (no screen to take it back on), and anything that does not go to the group. */

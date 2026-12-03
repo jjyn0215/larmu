@@ -288,6 +288,7 @@ class GroupScheduleUiTest {
             assertTrue(rig.participation.saves.isEmpty())
             assertEquals(Route.Edit("g-1"), nav.top.route, "the editor stays with both changes")
             assertTrue(has("초안을 저장하지 못했어요. 연결 후 다시 저장하세요."))
+            mainClock.advanceTimeBy(4_000) // that snackbar goes first: it takes the taps on it (DI-07), and 5분 scrolls in under it
             tap("5분")
             tap("진동")
             save()

@@ -105,7 +105,7 @@ class GroupAlarmUiTest {
             assertTrue(onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).fetchSemanticsNodes().isEmpty(), "the dial only shows the time")
             assertTrue(onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty() && has("스터디"), "the name is the group's: shown, not editable")
             assertFalse(enabled(hasContentDescription("월요일")), "so are the days")
-            assertTrue(has("스터디 모임") && !has("그룹 · 스터디 모임 · 일정 rev 3"), "copy-diet: the group by name, no revision")
+            assertTrue(has("스터디 모임") && !has("그룹: 스터디 모임, 일정 rev 3"), "copy-diet: the group by name, no revision")
             assertTrue(switchOn("내 참여") && switchOn("다른 멤버가 내 알람을 해제하는 것 허용") && !switchOn("다른 멤버가 내 알람을 스누즈하는 것 허용"))
             assertTrue(has("그룹에 보내려면 스누즈 받기를 허용하세요."), "the whole group needs that consent first")
             assertFalse(has("내 폰과 태블릿 등 내 기기만 멈춰요."), "what a scope means is in the card's help")

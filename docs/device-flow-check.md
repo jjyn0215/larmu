@@ -90,6 +90,18 @@ adb -s $D shell wm size; adb -s $D shell wm density                           # 
 울림을 기다리는 단계가 많다. 블록을 시작할 때 **3분 간격 알람 여러 개**(이름 `r1`, `r2` …, adb 입력은 ASCII만)를 한 번에 만들어 두고 순서대로 소비한다.
 울림 시각 확인은 `ev ARMED`의 `atMs`, 실제 시각은 `RING_STARTED`의 `wallMs`·`lateMs`.
 
+### 1.6 릴리스 회차 (0.2.1부터, 2026-12-02 추가)
+
+debug·Tailscale 대신 **배포하는 APK 그대로** 돌릴 때 1.1~1.3에서 바뀌는 것만 적는다.
+
+- APK: `~/larmu-apks/larmu-<버전>-<versionCode>-<해시>.apk`(옆 `.sha256`으로 확인). 패키지 **`app.larmu`** — 위 명령의 `app.larmu.debug`를 모두 바꾼다.
+- 서버: 운영 `https://larmu.app/api/v1`(Tailscale 불필요). 설치 전 `unzip -p <apk> 'classes*.dex' | grep -aoE 'https://[a-z.]+/api/v1' | sort -u`로 주소 확인.
+  도달: LXC `curl -s -o /dev/null -w '%{http_code}' https://larmu.app/api/health`(200), 기기에서 브라우저 없이 확인할 방법이 마땅치 않으므로 로그인 결과로 판단.
+- 로그: 릴리스도 R8을 끄고 `Log.i`를 지우지 않으므로 `LarmuEngine` 로그가 그대로 나온다.
+- debuggable이 아니다: `run-as`가 안 되므로 F10-04(`kill -9`)는 **미실행**, 내부 파일(원장·DE 사본) 확인도 불가. `am kill`·`force-stop`·`pm revoke/grant`는 된다.
+- 데이터 초기화: `adb uninstall app.larmu`(사용자 승인 후). 서버 기기 행은 남으므로 재설치 뒤 로그인이 F8-06(이어받기) 시험이 된다 — 지우기 전에 기기 화면을 캡처해 둔다.
+- 두 번째 기기가 계정 A·B를 단계별로 바꿔 쓰면(같은 계정 동기화 → 그룹 상대) 단계마다 로그인 계정을 기록 머리에 적는다.
+
 ## 2. 흐름별 시나리오
 
 열: **ID · P · 누가 · 조작 → 기대 화면(키) → 기대 로그 → 합격 조건**. 기기 차이는 ID 아래 "기기" 줄에 적는다(A40=API30: 알림 권한 대화상자·예측형 뒤로·블러 없음).
@@ -104,6 +116,9 @@ adb -s $D shell wm size; adb -s $D shell wm density                           # 
 | F1-04 | P0 | 에이전트 | 설정 → 준비 상태 | readiness | — | 정확 알람·알림·전체 화면·음량·배터리 줄이 1.3 기준값과 일치 |
 | F1-05 | P1 | 에이전트 | `pm revoke app.larmu.debug android.permission.POST_NOTIFICATIONS` → 앱 복귀 → 다시 허용(`pm grant`) | readiness·today 배지 | `RECONCILE(reason=…)` | 거부 중 제한 배지·해결 버튼, 허용 뒤 배지 사라짐, 크래시 0. 기기: A40 해당 없음 |
 | F1-06 | P1 | 에이전트 | 준비 상태 → 시험 울림(1분) | ring → (들렸나요) | `RING_STARTED`, `RING_STOPPED` | 시험 울림이 오늘 목록·계정 가져오기 목록에 안 보임 |
+| F1-07 | P0 | 에이전트 | 새 설치 첫 화면(F1-01 녹화로 판정) | welcome | — | 랜딩 히어로: 워드마크 `Larmu.`와 한 줄, 그 아래 세 동작. 다이얼 없음, 약 0.9초 안에 자리 잡음 |
+| F1-08 | P0 | 에이전트 | 첫 실행·편집기 열기까지 알림 프롬프트 유무 → 첫 저장 | welcome·edit-new → permission-notifications | — | 첫 실행에는 묻지 않고, 이 기기에서 울릴 알람을 처음 저장할 때 1회(로그인 경로는 F6-11). 기기: Android 12 이하 해당 없음 |
+| F1-09 | P0 | 에이전트 | `pm revoke <pkg> android.permission.POST_NOTIFICATIONS` → 오늘·준비 상태 확인 → 지금+2분 알람 → 정시에 홈 화면 → 런처로 앱 열기 → `끄기` → `pm grant` | today(`알림이 꺼져 있어…` 줄) → ring | `RING_SCREEN(screen=NONE,limited=true)`, `ALARM_UI_ENTRY(from=…)`, `ACTION(type=DISMISS)`, `RING_STOPPED` | 알림 꺼진 동안 오늘 머리에 화면이 안 뜬다는 줄, 준비 상태에서 알림이 맨 앞·`필수`. 울리는 중 앱을 열면 바로 울림 화면, 끄기로 멈춤 |
 
 ### F2 로컬 알람 만들기·고치기·반복·시간대
 
@@ -116,6 +131,12 @@ adb -s $D shell wm size; adb -s $D shell wm density                           # 
 | F2-05 | P0 | 에이전트 | 지금+3분 알람 삭제 | today | `ALARM_DELETED` | 그 시각이 지나도 `TRIGGER`·`RING_STARTED` 없음 |
 | F2-06 | P1 | 에이전트 | 편집 → 시간대 `America/Los_Angeles` → 저장 | edit-timezone-sheet → today | `ARMED(atMs=LA 현지 시각의 UTC)` | 현지 표시와 시간대 표시가 맞음. `Kolkata` 미번역은 결정(5)로 실패 아님 |
 | F2-07 | P1 | 에이전트 | (날짜 지정이 되면) LA 2027-03-14 02:30 | 편집기 미리보기 | — | 미리보기가 03:30(DST로 없는 시각은 뒤로)을 보임. 날짜 지정이 없으면 미실행(공통 fixture가 검증) |
+| F2-08 | P0 | 에이전트 | `+` → 연 순간의 시각 확인 → 그대로 저장 | edit-new → today | `ARMED(atMs=다음 날 그 시각)` | 새 알람 기본 시각 = 연 순간의 지금(분 단위, 시안 07:00 아님), 그대로 저장하면 다음 날 |
+| F2-09 | P0 | 에이전트 | 편집기 휠: 오전/오후·시·분 끌기, 시 11↔12 넘기기, 분 59→00, 행 탭 | edit | — | 오늘 화면에 다이얼 없음. 시계판은 12가 위·숫자 12·3·6·9·판 = 고른 시각의 오전/오후(표시 전용). 시 11↔12에서 오전↔오후가 바뀜, 분 59→00에서 시는 그대로, 분 1분 단위. 24시간 표기면 F11-02 |
+| F2-10 | P0 | 에이전트 | 오늘 카드 길게 눌러 선택 → 2~3개 더 고름 → 삭제 → 스낵바 `실행 취소` → 다시 선택 삭제 | today(선택 막대) | `ALARM_DELETED` n건, 실행 취소 뒤 다시 `ARMED` | 고른 것만 지워짐, 실행 취소로 모두 시각·반복 그대로 복귀, 최종 삭제분은 정시에 `TRIGGER` 0 |
+| F2-11 | P0 | 에이전트 | 카드 옆으로 밀어 삭제 → `실행 취소` / 연달아 2개 밀기 → 실행 취소 1번 / 반쯤 밀다 놓기 | today | `ALARM_DELETED` | 밀기로 삭제, 연속 밀기도 실행 취소 하나로 모두 복귀, 반쯤 밀다 놓으면 그대로 |
+| F2-12 | P0 | 에이전트+**사용자** | 편집기 알람음 → 목록(Larmu 소리 7개·휴대폰 기본 알람음·휴대폰 소리 고르기) → `미리 듣기` → 기본(풍경) 아닌 소리로 저장 → 결과 화면 `1분 시험` | 알람음 목록 → result → ring | `AUDIO_STARTED(sound=<고른 id>)` | 미리 듣기가 실제로 들리고 목록을 떠나면 멈춤(사용자), 시험 울림이 고른 소리(사용자, OGG), 로그 `sound`가 고른 id |
+| F2-13 | P1 | 에이전트+**사용자** | `휴대폰 소리 고르기`(시스템 선택기) → 저장 → 정시 | ring | `DEVICE_SOUND_SET(set=true)`, `AUDIO_STARTED(source=…)` | 이 기기의 그 알람만 고른 휴대폰 소리, 실패하면 대체음(`DEVICE_SOUND_FAILED` 뒤 풍경) |
 
 ### F3 울림 (화면·출력·행동)
 
@@ -123,11 +144,11 @@ adb -s $D shell wm size; adb -s $D shell wm density                           # 
 |---|---|---|---|---|---|---|
 | F3-01 | P0 | 에이전트 | 앱 오늘 화면을 띄운 채 정시 | ring(앱 안 전환) | `TRIGGER(kind=PLANNED)`, `FGS_STARTED`, `FOREGROUND_UI_DISPATCH`, `RING_STARTED`, `AUDIO_STARTED` | `lateMs` ≤ 5,000, 울림 화면이 바로 뜸 |
 | F3-02 | P0 | 에이전트 | 홈 화면(다른 앱)에서 정시 → 헤드업 탭 | ring-notification → ring | 위와 같음(`FOREGROUND_UI_DISPATCH` 없음) | 울림 화면 진입. **헤드업이 울림 화면 시각을 가리는지** 캡처(결정 4 후속, 가리면 이슈) |
-| F3-03 | P0 | 에이전트 | `해제` | ring → 이전 화면 | `ACTION(type=DISMISS,scope=SELF)`, `DISMISSED_HERE(storage=CE)`, `RING_STOPPED(reason=DISMISS)`, `FGS_CLEANUP` | `ACTION`→`RING_STOPPED` `wallMs` 차 ≤ 200ms(NFR-003), 최근 앱에 울림 화면 없음(`dumpsys activity recents`), 원래 화면·탭 그대로 |
-| F3-04 | P0 | 에이전트 | `스누즈` → 기다림 | 스누즈 카운트다운 알림 | `ACTION(type=SNOOZE)`, `SNOOZE_ARMED`, 간격 뒤 `TRIGGER(kind=SNOOZE)` | 스누즈 간격(편집기 값)대로 다시 울림. P1: 3회째 뒤 스누즈 버튼 상태 |
+| F3-03 | P0 | 에이전트 | `끄기`(울림 화면 D, 이전 `해제`) | ring → 이전 화면 | `ACTION(type=DISMISS,scope=SELF)`, `DISMISSED_HERE(storage=CE)`, `RING_STOPPED(reason=DISMISS)`, `FGS_CLEANUP` | `ACTION`→`RING_STOPPED` `wallMs` 차 ≤ 200ms(NFR-003), 최근 앱에 울림 화면 없음(`dumpsys activity recents`), 원래 화면·탭 그대로 |
+| F3-04 | P0 | 에이전트 | `N분 뒤 다시`(이전 `스누즈`) → 기다림 | 스누즈 카운트다운 알림 | `ACTION(type=SNOOZE)`, `SNOOZE_ARMED`, 간격 뒤 `TRIGGER(kind=SNOOZE)` | 스누즈 간격(편집기 값)대로 다시 울림. P1: 3회째 뒤 스누즈 버튼 상태 |
 | F3-05 | P0 | 에이전트 | 아무것도 안 누름 | ring → 닫힘 | `RING_TIMEOUT`, `RING_STOPPED(reason=TIMEOUT)` | `RING_STARTED`→`RING_TIMEOUT` 600±5초, 기록에 "자동 종료"(해제 아님), 반복이면 다음 `ARMED`. S24+만 P0 |
 | F3-06 | P0 | 에이전트 | 울림 화면에서 뒤로 키(`keyevent 4`)·왼쪽 가장자리 제스처 | ring 유지 | `RING_STOPPED` 없음 | 화면·소리 유지(뒤로 무시) |
-| F3-07 | P1 | 에이전트 | 같은 시각 2개 → `모두 해제` | ring-multi | `ACTION` 2건(scope=SELF) | 둘 다 멈춤, 그룹 fan-out 없음 |
+| F3-07 | P1 | 에이전트 | 같은 시각 2개 → 끄기(시안 D는 한 번에 하나씩 보임 — 차례로 끄는지 기록) | ring-multi | `ACTION` 2건(scope=SELF) | 둘 다 멈춤, 그룹 fan-out 없음 |
 | F3-08 | P1 | 에이전트 | 울림 중 볼륨 키 | ring | `ALARM_UI_VOLUME_KEY(action=…)` | 정한 동작대로(값 기록) |
 | F3-09 | P1 | 에이전트 | `dumpsys battery unplug; input keyevent 223; dumpsys deviceidle force-idle` 뒤 정시 → 끝나면 `dumpsys deviceidle unforce; dumpsys battery reset` | ring | `TRIGGER`, `RING_STARTED` | Doze에서도 `lateMs` ≤ 5,000. 잠금이 걸리면 U1로 옮김 |
 | F3-10 | P0 | **사용자**+에이전트 | 화면 끄고(PIN 잠금) 정시. 에이전트는 잠금 위 캡처, 사용자는 잠금 위 표시 확인 | 잠금 위 ring | `ALARM_UI(locked=true)` | 화면 켜짐·잠금 위 표시, **잠금 위에는 일반 이름 "알람"만**, 해제 후 잠금 유지 |
@@ -136,6 +157,11 @@ adb -s $D shell wm size; adb -s $D shell wm density                           # 
 | F3-13 | P0 | **사용자** | 진동만 알람 | — | `RING_OUTPUTS(mode=VIBRATE…)`, `AUDIO_STARTED` 없음 | 반복 진동·소리 없음 |
 | F3-14 | P1 | **사용자** | 무음 모드·진동 모드·방해 금지(알람 허용/전체 차단) 각각 | readiness DND 안내 | — | 정책대로 들림/막힘, 막힐 때 준비 상태에 안내, 우회 없음(D2·D12) |
 | F3-15 | P1 | **사용자** | 통화 중 정시(다른 폰으로 전화) | — | `AUDIO_DEFERRED_IN_CALL`, 통화 끝 `AUDIO_RESUMED_AFTER_CALL` | D7 기대대로 |
+| F3-16 | P0 | 에이전트 | 울림 화면 구성(`ui`·캡처) | ring(시안 D) | `RING_STARTED` | 이름 작게, 시각 한 줄 굵게, 날짜, 둥근 `끄기`(탭, 밀기 아님), 아래 `N분 뒤 다시` 알약과 −/+. 첫 울림엔 남은 스누즈 표시 없음 |
+| F3-17 | P0 | 에이전트 | −/+로 이번 스누즈 길이 바꾸기(최소·최대 확인) → `1분 뒤 다시` → 다시 울림에서 남은 횟수 → 3회 소진 | ring → 알림 → ring | `ACTION(type=SNOOZE)`, `SNOOZE_ARMED`, `TRIGGER(kind=SNOOZE)` | 단계 1·2·3·4·5·10·15·20·25·30분, 회차 만료(최초+60분)를 넘는 값은 못 고름, 고른 길이 뒤 울림, 편집기의 스누즈 설정은 그대로, 두 번째부터 남은 횟수, 소진 시 `더 미룰 수 없어요` |
+| F3-18 | P0 | 에이전트+**사용자** | 진동만 알람 저장 → 결과 화면 `1분 시험` | ring | `RING_OUTPUTS(mode=VIBRATE_ONLY)`, `AUDIO_STARTED` 없음 | 시험 울림도 소리 0(사용자), 시험이 끝나도 앱이 열리지 않음. 제한 모드(정확 알람 권한 없음) 채널은 API33+ `USE_EXACT_ALARM`이라 재현 수단 없음 → 해당 없음 |
+| F3-19 | P0 | 에이전트(두 기기) | 그룹 알람(두 멤버 동의, 해제 범위 그룹) 울림 → 한 기기에서 `끄기`, 5초 동안 아무것도 안 누름 | ring(5초 카운트·`나만 끄기`) → 닫힘 | 누른 기기 `ACTION(scope=GROUP…)`, 약 6초 뒤 `ACTION_SEND`, 다른 기기 `SERVER_EVENT`→`RING_STOPPED` | 누른 기기 소리는 즉시 멈춤, 5초 뒤 다른 멤버 기기도 멈춤(지연 기록) |
+| F3-20 | P0 | 에이전트(두 기기) | 같은 조건에서 5초 안에 `나만 끄기`(스누즈면 `나만 미루기`) | ring → 닫힘 | `ALARM_UI_JUST_ME(narrowed=true)`, `ACTION_NARROWED(narrowed=true)`, `ACTION_SEND(via=justMe)` | 다른 멤버 기기는 계속 울림(그룹 전송 0) |
 
 ### F4 늦은 울림·놓침·지난 회차 다시 울림 없음
 
@@ -188,6 +214,10 @@ adb -s $D shell wm size; adb -s $D shell wm density                           # 
 | F6-08 | P1 | **사용자**→에이전트 | 오프라인에서 그룹 알람 편집 → 연결 전 웹에서 같은 알람을 다르게 변경 → 연결 | draft → conflict | `REVISION_CONFLICT`, `COMPARISON_RESOLVED` 또는 `COMPARISON_KEPT_LATEST` | 초안 동안 확정 시각대로 울림, 연결 뒤 비교 화면, 고른 값이 웹에 반영 |
 | F6-09 | P0 | **사용자** | 웹 기기 화면에서 이 기기 로그아웃(원격) | session-ended | `ACCOUNT_ENDED(reason=SESSION_REVOKED…)` | 앱에 세션 종료 안내, 계정 알람 예약 제거, 로컬 전용 알람은 유지 |
 | F6-10 | P1 | **사용자**+에이전트 | 앱·웹 동시 울림 중 웹에서 `내 기기 모두` 해제 | ring → 닫힘 | `SERVER_EVENT(event=…)`, `RING_STOPPED` | 앱 정지까지 지연 기록(HIGH, 목표 p95≤3초, D10 보고만) |
+| F6-11 | P0 | 에이전트→**사용자** | 알림을 아직 묻지 않은 새 설치에서 알람 없이 바로 로그인 | today-signed-in | `SIGNED_IN` | 로그인 직후(옮기기 시트가 있으면 그 뒤, 다른 시트 없을 때) 알림 프롬프트 1회. 거부해도 설정으로 자동 이동 없음, 계정이 새 알람을 가져오면 준비 상태 시트 1회 |
+| F6-12 | P0 | 에이전트(두 기기) | 같은 계정으로 로그인한 두 기기에서 같은 계정 알람이 울림 → 한 기기에서 `끄기`(해제 범위 내 기기 모두) | ring → 닫힘(두 기기) | 누른 기기 `ACTION`·`ACTION_SEND`, 다른 기기 `SERVER_EVENT`·`RING_STOPPED` | **다른 기기가 수 초 안에 멈춤**(해제 즉시 전송). 지연 = 두 `wallMs` 차, 기기 시계 차도 함께 기록 |
+| F6-13 | P0 | **사용자**(PC) | 웹 `https://larmu.app` → `Google로 계속하기` | (웹) | — | 팝업이 아니라 페이지 전체가 Google로 갔다가 돌아와 로그인됨 |
+| F6-14 | P1 | **사용자** | 메신저 인앱 브라우저(카카오톡 등)에서 larmu.app·초대 링크 열기 | (웹 인앱) | — | Google 버튼 대신 실제 브라우저로 여는 안내, 초대 토큰 유지 |
 
 ### F7 그룹 (만들기·초대·참여·동의·나가기·다시 가입)
 
@@ -203,6 +233,7 @@ adb -s $D shell wm size; adb -s $D shell wm density                           # 
 | F7-08 | P0 | 에이전트 | 같은 그룹에 다시 가입(새 링크) → 참여 켜기 | invite → invite-joined-pick | `JOIN_QUEUED`, `BINDING(enabled=true)` | 참여가 모두 꺼진 채 시작, 켜면 다시 예약·울림, 409가 나도 화면이 멈추지 않음(b030e1c·d62ed78 회귀) |
 | F7-09 | P1 | 에이전트+**사용자** | A 소유 그룹에서 소유자 나가기 → B가 넘겨받음 | leave-owner → (B) owner-new | — | 받을 사람 이름이 확인 대화상자에 있음, B에게 소유자 안내 |
 | F7-10 | P1 | 에이전트 | 멤버와 역할 보기 | members | — | 멤버로 볼 때 역할 읽기 전용 |
+| F7-11 | P0 | 에이전트 | 그룹 알람을 오늘에서 밀기·선택 삭제(소유자) / 멤버 기기에서 같은 시도 | 확인 대화상자 | `ALARM_DELETED` | 소유자·관리자만 확인 대화상자 뒤 삭제(실행 취소 없음), 멤버는 삭제되지 않음 |
 
 ### F8 기기 화면·받기 끄기·한도
 
@@ -212,6 +243,10 @@ adb -s $D shell wm size; adb -s $D shell wm density                           # 
 | F8-02 | P1 | 에이전트 | 이 기기 받기 끄기 → 계정 알람 정시 → 다시 켜기 | devices | `ACCOUNT_RECEIVING(on=false/true)` | 끈 동안 계정 알람 안 울림, 로컬 알람은 울림, 켜면 다시 `ARMED` |
 | F8-03 | P1 | 에이전트 | (기기 3대가 받는 중) 네 번째 기기에서 켜기 | device-limit(대화상자) | — | 422 안내, 다른 기기 자동 축출 없음. K11·A40까지 로그인한 뒤에만 가능 |
 | F8-04 | P1 | 에이전트 | 웹 행의 보조 울림 끄기 | devices | — | 웹 기기 화면에서도 꺼짐 |
+| F8-05 | P0 | 에이전트 | 로그인 후 설정 → 기기 | devices | — | 이 기기 이름 = 휴대폰 설정의 기기 이름(`settings get global device_name`, 없으면 모델 코드), 정상 상태엔 행 아래 줄 없음, 같은 이름이 둘이면 등록일 |
+| F8-06 | P0 | 에이전트 | 로그인 상태의 기기 화면 기록 → 앱 삭제·재설치 → 같은 계정 로그인 → 기기 | devices | `SIGNED_IN` | 같은 폰·같은 패키지 행이 하나(이전 행을 넘겨받음), 개수 그대로. debug와 release는 다른 행이 정상 |
+| F8-07 | P0 | 에이전트 | 기기 → `PC에서 로그인` → (처음) 카메라 권한 → 스캐너 → 뒤로 | 스캐너 | — | 카메라 권한은 스캐너를 열 때만, 거부하면 안내, 뒤로 닫힘. PC 쪽이 없으면 실제 승인은 미실행 |
+| F8-08 | P1 | 에이전트 | `am start -a android.intent.action.VIEW -d 'https://larmu.app/pair#<가짜>'` | PC 로그인 승인(오류) | — | 브라우저가 아니라 앱으로 열림, 없는 요청 안내, 크래시 0 |
 
 ### F9 내 데이터·내보내기·재인증·계정 삭제
 
@@ -240,7 +275,7 @@ F4-03·F4-04가 재부팅(Direct Boot) P0다.
 | ID | P | 누가 | 조작 | 기대 화면 | 기대 로그 | 합격 조건 |
 |---|---|---|---|---|---|---|
 | F11-01 | P0 | 에이전트 | 설정 → 언어 English → 세 탭·편집·설정 → 한국어로 되돌림 | today-en-12h 등 | 새 `ALARM_EDITED`·`ARMED` 없음 | 한국어 문구가 남지 않음, 시각·다음 울림 불변 |
-| F11-02 | P1 | 에이전트 | `settings put system time_12_24 12` → 오늘·편집 → 되돌림 | today-en-12h, welcome | — | 오전/오후·AM 위치 정상 |
+| F11-02 | P1 | 에이전트 | `settings put system time_12_24 12`·`24` → 오늘·편집 → 되돌림 | today-en-12h, welcome | — | 오전/오후·AM 위치 정상(ko는 휠 앞, en은 뒤). 24시간이면 휠 [시 00–23][분], 시계판 오전 판 0·3·6·9·오후 판 12·15·18·21 |
 | F11-03 | P0 | 에이전트 | `settings put system font_scale 2.0` → 오늘·편집·울림(시험 울림) → 되돌림 | today-en-200pct, edit-new-en-200pct | — | 잘림·겹침 없음, 울림 화면 해제·스누즈 스크롤 없이 닿음 |
 | F11-04 | P1 | 에이전트 | 애니메이터 배율 3개 0 → F5-01·F5-02 일부·울림 → 되돌림 | | — | 모션 줄이기 분기(화면 160ms 페이드, 예측형 뒤로는 비침만). 기기의 "애니메이션 제거" 접근성 설정과 같은지 기록 |
 | F11-05 | P1 | 에이전트 | (A40) 오늘·시트 | today-battery-saver-noblur | — | 블러 대신 단색 유리 |
@@ -282,19 +317,30 @@ F4-03·F4-04가 재부팅(Direct Boot) P0다.
 이슈 목록(같은 파일 안): `DI-<번호> · ID · 기기 · 재현 절차 3줄 · 기대/실제 · 증거 경로 · 고친 커밋(나중에)`.
 같은 증상이 여러 기기에서 나면 이슈 하나에 기기를 늘린다. 로그 발췌에는 `occurrenceId`·`alarmId` 앞 8자만 쓴다.
 
-## 5. P0 목록 (52개)
+## 5. P0 목록 (72개 — 2026-12-02에 0.2.x 기능 20개 추가)
 
 | 흐름 | P0 ID | 수 |
 |---|---|---|
-| F1 첫 실행 | 01·02·03·04 | 4 |
-| F2 로컬 알람 | 01·02·03·04·05 | 5 |
-| F3 울림 | 01·02·03·04·05·06·10·11·12·13 | 10 |
+| F1 첫 실행 | 01·02·03·04·**07·08·09** | 7 |
+| F2 로컬 알람 | 01·02·03·04·05·**08·09·10·11·12** | 10 |
+| F3 울림 | 01·02·03·04·05·06·10·11·12·13·**16·17·18·19·20** | 15 |
 | F4 늦은 울림·재울림 없음 | 01·02·03·04 (06은 판정 규칙) | 4 |
 | F5 탭·뒤로 | 01·02·03·04·05·06·07·08·10 | 9 |
-| F6 로그인·동기화 | 01·02·03·04·05·06·09 | 7 |
-| F7 그룹 | 01·02·03·04·05·07·08 | 7 |
-| F8 기기 | 01 | 1 |
+| F6 로그인·동기화 | 01·02·03·04·05·06·09·**11·12·13** | 10 |
+| F7 그룹 | 01·02·03·04·05·07·08·**11** | 8 |
+| F8 기기 | 01·**05·06·07** | 4 |
 | F10 수명주기 | 01·02·03·06 | 4 |
 | F11 언어·접근성 | 01·03 | 2 |
 
-사용자가 있어야 하는 P0는 F3-10~13·F4-03·04·F6-01·03·04·05·06·09·F7-02·03(14개)이고 모두 U1·U2에 들어 있다.
+사용자가 있어야 하는 P0는 F3-10~13·F4-03·04·F6-01·03·04·05·06·09·F7-02·03(14개)에 F2-12·F3-18(소리 체감)·F6-11(로그인)·F6-13(PC 웹)을 더한 18개이고 모두 U1·U2에 들어 있다.
+F3-19·20·F6-12는 두 번째 기기가 있어야 한다(없으면 웹 탭을 두 번째 기기로 쓰되 `ACTION_SEND` 이후 정지 지연만 기록).
+
+### 5.1 새 행을 3장 순서에 끼우는 곳
+
+| 블록 | 더하는 행 |
+|---|---|
+| A | F1-07·08(F1-01~03 안에서), F1-09(F2 뒤), F2-08~11(F2 안), F3-16·17(울림 사슬 첫 두 알람) |
+| U1 | F2-12·F3-18(체감 묶음), F6-11(로그인을 처음 하는 기기에서) |
+| B | F8-05·07·F8-08, F7-11(그룹을 만든 뒤) |
+| U2 | F6-12(같은 계정 두 기기) → 두 번째 기기 계정 전환 → F3-19·20(그룹), F6-13(PC 웹 로그인 첫머리), F6-14(선택) |
+| 재설치 | F8-06은 데이터 초기화(0 준비)에서 지우기 전 기기 화면을 찍어 두고 U1 로그인 뒤 판정 |

@@ -25,7 +25,7 @@ fun EngineCore.AlarmSummary.toItem(): AlarmItem {
         time = rule.localTime,
         weekdays = rule.weekdays,
         zoneId = rule.zoneId,
-        enabled = rule.enabled,
+        enabled = rule.enabled && !spent, // a one-time alarm whose one ring is behind it shows off (DI-05)
         group = definition.groupId?.let { AlarmGroupRef(it, "") },
         participating = optedIn,
         dismissScope = dismissScope,
@@ -56,6 +56,10 @@ fun RingStyle.mode(): RingingMode = when (this) {
     RingStyle.SOUND_ONLY -> RingingMode.SOUND_ONLY
     RingStyle.VIBRATION -> RingingMode.VIBRATE_ONLY
 }
+
+/** The rule the editor opens a personal alarm on: a one-time alarm whose ring is behind it opens off, as 오늘 shows it (FR-001, DI-05). */
+fun EngineCore.LocalAlarm.editorRule(): app.larmu.shared.domain.ScheduleRule =
+    definition.schedule.rule.let { if (spent) it.copy(enabled = false) else it }
 
 /**
  * Where each consent stands (s1-verification 10): a provisional grant first (it goes after any unsent revoke), then an unsent

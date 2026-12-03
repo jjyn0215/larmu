@@ -73,8 +73,10 @@ import app.larmu.ui.resources.common_startAccount
 import app.larmu.ui.resources.data_title
 import app.larmu.ui.resources.dev_this
 import app.larmu.ui.resources.draft_whenOnline
-import app.larmu.ui.resources.lang_native_en
-import app.larmu.ui.resources.lang_native_ko
+import app.larmu.ui.contract.LarmuLanguages
+import app.larmu.ui.text.joinedList
+import app.larmu.ui.text.LanguageTags
+import app.larmu.ui.resources.allStringResources
 import app.larmu.ui.resources.logout_confirm
 import app.larmu.ui.resources.logout_pendingTitle
 import app.larmu.ui.resources.offline_write
@@ -200,7 +202,7 @@ fun SettingsScreen(
 
             SectionTitle(stringResource(Res.string.set_display), modifier = Modifier.padding(top = Dimens.section), help = listOf(stringResource(Res.string.set_langNote)))
             GlassList {
-                ListRow(stringResource(Res.string.set_lang), languageName(prefs.language ?: Locale.current.language), onClick = { sheet = "lang" },
+                ListRow(stringResource(Res.string.set_lang), languageName(shownLanguage(prefs.language)), onClick = { sheet = "lang" },
                     leading = { Icon(LarmuIcons.globe, contentDescription = null, size = 22.dp) })
                 Divider()
                 val first = ports.localeFormat.system.firstDayOfWeek()
@@ -272,7 +274,7 @@ fun SettingsScreen(
                     allowed.forEachIndexed { i, a ->
                         if (i > 0) Divider()
                         val what = listOfNotNull(dismiss.takeIf { ActionType.DISMISS in a.remoteAllowed }, snooze.takeIf { ActionType.SNOOZE in a.remoteAllowed })
-                        ListRow(a.title, what.joinToString(", "), onClick = { onAlarm(a.id) }, leading = { Icon(LarmuIcons.users, contentDescription = null, size = 22.dp) })
+                        ListRow(a.title, joinedList(what), onClick = { onAlarm(a.id) }, leading = { Icon(LarmuIcons.users, contentDescription = null, size = 22.dp) })
                     }
                 }
                 Hint(stringResource(Res.string.set_revokeNote))
@@ -322,7 +324,7 @@ fun SettingsScreen(
         }
     }
 
-    LanguageSheet(sheet == "lang", prefs.language ?: Locale.current.language, { tag -> sheet = null; update { it.copy(language = tag) } }) { sheet = null }
+    LanguageSheet(sheet == "lang", shownLanguage(prefs.language), { tag -> sheet = null; update { it.copy(language = tag) } }) { sheet = null }
     WeekSheet(sheet == "week", prefs.weekStart, { day -> sheet = null; update { it.copy(weekStart = day) } }) { sheet = null }
     TimeZoneSheet(sheet == "tz", prefs.defaultZone ?: wall.zone.id, wall.zone.id, wall.now, { id -> sheet = null; update { it.copy(defaultZone = id.takeIf { z -> z != wall.zone.id }) } }) { sheet = null }
     val sharing = sheet?.removePrefix("share:")?.takeIf { sheet?.startsWith("share:") == true }
@@ -389,17 +391,24 @@ private fun Hint(text: String) {
         color = LocalLiveColors.current.ink2)
 }
 
-/** `lang.native.*`; another system language shows as English (`lang.note`). */
-@Composable
-private fun languageName(tag: String): String = stringResource(if (tag == "ko") Res.string.lang_native_ko else Res.string.lang_native_en)
+/** The language the screens show: the chosen one, else the system's when the app has it, else English (`lang.note`). */
+private fun shownLanguage(chosen: String?): String = LanguageTags.resolve(chosen ?: Locale.current.toLanguageTag()) ?: "en"
 
-/** design `SH.lang`: 한국어 · English (the app's languages), and what happens to others. */
+/**
+ * `lang.native.<id>`: the native name, then its name in the language shown (languages.json lists them, strings.mjs checks).
+ * The pseudo-locale of drafts builds has no such string: its own name.
+ */
+@Composable
+private fun languageName(id: String): String =
+    Res.allStringResources["lang_native_" + id.replace('-', '_')]?.let { stringResource(it) } ?: LarmuLanguages.byId(id)?.native ?: id
+
+/** design `SH.lang`: the app's languages (languages.json, shipped), and what happens to others. */
 @Composable
 private fun LanguageSheet(visible: Boolean, current: String, onPick: (String) -> Unit, onClose: () -> Unit) {
     val title = stringResource(Res.string.set_lang)
     LarmuBottomSheet(visible, onClose, title) {
         SheetTitle(title)
-        RadioList(AppPrefs.LANGUAGES.map { RadioOption(it, languageName(it), null) }, current.takeIf { it in AppPrefs.LANGUAGES } ?: "en", onPick)
+        RadioList(AppPrefs.LANGUAGES.map { RadioOption(it, languageName(it), null) }, current, onPick)
     }
 }
 

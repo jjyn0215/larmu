@@ -17,12 +17,14 @@ import { useParticipationActions } from '../participation/participation';
 import { useProfile, useSession } from '../session/SessionProvider';
 import type { Conflict } from './ConflictDialog';
 import { blankContent, contentOf, ruleOf, sameContent, type Content } from './content';
+import { isSpent, onAgain, openedContent } from './once';
 import { nextByAlarm, useAlarmDevices, useLoad, useScheduleData } from './data';
 import { addDays, isoDayOf, makeFormats } from './format';
 import type { PeekEdit } from './SchedulePeek';
 import { ScheduleList, ScheduleTable } from './ScheduleTable';
 import { usePeek } from './usePeek';
 import { WeekCalendar } from './WeekCalendar';
+import { apiLanguage } from '../i18n/languages';
 
 /** Loaded the first time a save conflicts (rare), keeping the first load small; then kept for its closing motion. */
 const ConflictDialog = lazy(() => import('./ConflictDialog').then((m) => ({ default: m.ConflictDialog })));
@@ -30,10 +32,15 @@ const ConflictDialog = lazy(() => import('./ConflictDialog').then((m) => ({ defa
 const SchedulePeek = lazy(() => import('./SchedulePeek').then((m) => ({ default: m.SchedulePeek })));
 
 
-const byTime = (a: Alarm, b: Alarm) =>
-  a.definition.schedule.localTime.localeCompare(b.definition.schedule.localTime) || a.definition.title.localeCompare(b.definition.title);
+/** By wall time, then by title in the language shown (docs/i18n-plan.md 2.5: the collation of the UI language, not the browser's). */
+const byTime = (collator: Intl.Collator) => (a: Alarm, b: Alarm) =>
+  a.definition.schedule.localTime.localeCompare(b.definition.schedule.localTime) || collator.compare(a.definition.title, b.definition.title);
 
-const fresh = (a: Alarm): PeekEdit => ({ alarmId: a.definition.alarmId, base: contentOf(a), baseRevision: a.definition.revision, draft: contentOf(a) });
+/** The peek for [a]: the server's content as the base; a one-time alarm whose time went by opens off, as shown (DI-05). */
+const fresh = (a: Alarm): PeekEdit => {
+  const start = openedContent(a, Date.now());
+  return { alarmId: a.definition.alarmId, base: contentOf(a), baseRevision: a.definition.revision, draft: start, start };
+};
 
 /** Plain date at 00:00 UTC as an instant: a window edge wide enough for any display zone (±14 h). */
 const utcMidnight = (date: string) => `${date}T00:00:00Z`;
@@ -50,6 +57,7 @@ export const SCHEDULE_LIST = '(max-width: 719px)';
  */
 export default function SchedulesPage({ route }: { route: RouteDef }) {
   const { t, lang } = useI18n();
+  const order = useMemo(() => byTime(new Intl.Collator(lang)), [lang]);
   const { api } = useSession();
   const profile = useProfile();
   const toast = useToast();
@@ -57,8 +65,8 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
   const mobile = useIsMobileBrowser();
   const shell = useShellStatus();
   const f = useMemo(() => makeFormats(t, lang, profile), [t, lang, profile]);
-  const view = useMemo(() => ({ displayZoneId: profile.displayZoneId, formatLocale: profile.formatLocale, hourCycle: profile.hourCycle }),
-    [profile.displayZoneId, profile.formatLocale, profile.hourCycle]);
+  const view = useMemo(() => ({ displayZoneId: profile.displayZoneId, formatLocale: profile.formatLocale, hourCycle: profile.hourCycle, uiLanguage: apiLanguage(lang) }),
+    [profile.displayZoneId, profile.formatLocale, profile.hourCycle, lang]);
   const data = useScheduleData(api, view);
 
   // A minute tick keeps “today”, “in 50 minutes” and past/next current.
@@ -71,15 +79,15 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
   // The loaded list, with the answers of this page's own writes applied on top until the next full load.
   const loadedAlarms = data.alarms.status === 'ok' ? data.alarms.value : null;
   const [local, setAlarms] = useState<{ from: Alarm[]; list: Alarm[] } | null>(null);
-  const alarms = useMemo(() => (local && local.from === loadedAlarms ? local.list : loadedAlarms ? [...loadedAlarms].sort(byTime) : null), [local, loadedAlarms]);
+  const alarms = useMemo(() => (local && local.from === loadedAlarms ? local.list : loadedAlarms ? [...loadedAlarms].sort(order) : null), [local, loadedAlarms, order]);
   const alarmsById = useMemo(() => new Map((alarms ?? []).map((a) => [a.definition.alarmId, a])), [alarms]);
   const upsert = useCallback((a: Alarm) => {
     if (!loadedAlarms) return;
     setAlarms((cur) => {
       const list = cur && cur.from === loadedAlarms ? cur.list : loadedAlarms;
-      return { from: loadedAlarms, list: [...list.filter((x) => x.definition.alarmId !== a.definition.alarmId), a].sort(byTime) };
+      return { from: loadedAlarms, list: [...list.filter((x) => x.definition.alarmId !== a.definition.alarmId), a].sort(order) };
     });
-  }, [loadedAlarms]);
+  }, [loadedAlarms, order]);
   const groups = useMemo(() => new Map((data.groups.status === 'ok' ? data.groups.value : []).map((g) => [g.groupId, g])), [data.groups]);
   const next = useMemo(() => nextByAlarm(data.plan.status === 'ok' ? data.plan.value : undefined, now), [data.plan, now]);
   const ids = useMemo(() => (alarms ?? []).map((a) => a.definition.alarmId), [alarms]);
@@ -104,7 +112,11 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
   useEffect(() => {
     if (peek === null) { setEdit(null); return; }
     if (peek === 'new') {
-      setEdit((e) => (e && e.alarmId === null ? e : { alarmId: null, base: blankContent(profile.displayZoneId, today), baseRevision: null, draft: blankContent(profile.displayZoneId, today) }));
+      setEdit((e) => {
+        if (e && e.alarmId === null) return e;
+        const blank = blankContent(profile.displayZoneId, today);
+        return { alarmId: null, base: blank, baseRevision: null, draft: blank, start: blank };
+      });
       return;
     }
     const alarm = alarmsById.get(peek);
@@ -117,7 +129,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
       if (pending && pending.alarmId === peek) { pendingEdit.current = null; return pending; }
       if (e && e.alarmId === peek) {
         // Same alarm: follow a newer server revision only when nothing is being edited (a save would compare on 409).
-        if (e.baseRevision === alarm.definition.revision || !sameContent(e.draft, e.base)) return e;
+        if (e.baseRevision === alarm.definition.revision || !sameContent(e.draft, e.start)) return e;
       }
       return fresh(alarm);
     });
@@ -127,7 +139,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
    * Unsaved changes in the peek (step 3 carried over, design/web-v2 일정 피크 “이탈 확인”): closing it, opening another alarm,
    * another page, Back, or closing the browser tab asks first. “계속 편집” keeps everything as it was.
    */
-  const dirty = peek !== null && edit !== null && !sameContent(edit.draft, edit.base);
+  const dirty = peek !== null && edit !== null && !sameContent(edit.draft, edit.start);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const [leaving, setLeaving] = useState<{ go(): void } | null>(null);
@@ -168,7 +180,8 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     deviceState.refresh(alarm.definition.alarmId);
   }, [upsert, data.plan, weekPlan, mode, deviceState]);
 
-  const write = async (alarm: Alarm | null, base: Content, baseRevision: string | null, content: Content, toggle?: boolean): Promise<boolean> => {
+  /** [start]: what the peek opened with (its save only), to tell an off it showed from an off the user chose. */
+  const write = async (alarm: Alarm | null, base: Content, baseRevision: string | null, content: Content, toggle?: boolean, start?: Content): Promise<boolean> => {
     if (!isOnline()) { toast.show(t(toggle === undefined ? 'web.offlineSave' : 'web.offlineWrite')); return false; }
     const c = { ...content, title: content.title.trim() || t('alarm.default') };
     const signature = JSON.stringify([alarm?.definition.alarmId ?? 'new', baseRevision, c]);
@@ -181,14 +194,19 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
         const saved = result.value;
         afterWrite(saved);
         if (!alarm) { pendingEdit.current = fresh(saved); leaveFreely(() => openPeek(saved.definition.alarmId)); } // saved: the new alarm's peek
-        else setEdit((e) => (e && e.alarmId === saved.definition.alarmId && (toggle === undefined || sameContent(e.draft, e.base)) ? fresh(saved) : e));
+        else setEdit((e) => (e && e.alarmId === saved.definition.alarmId && (toggle === undefined || sameContent(e.draft, e.start)) ? fresh(saved) : e));
         toast.show(t(toggle === undefined ? 'web.toast.saved' : toggle ? 'web.toast.on' : 'web.toast.off'));
         return true;
       }
       if (alarm && result.status === 409 && result.code === 'REVISION_CONFLICT' && result.error?.latestAlarm) {
         const latest = result.error.latestAlarm;
         upsert(latest);
-        setConflict({ alarmId: alarm.definition.alarmId, base, baseRevision: baseRevision ?? alarm.definition.revision, mine: c, draft: content, latest });
+        // DI-05 review: the base stays the server's (on). A spent one-time alarm opened off: that off is mine while the latest is
+        // spent too (a change elsewhere does not switch it back on); switched on or moved ahead there, the latest's on stands —
+        // my edit never asked for off.
+        const shownOff = start !== undefined && !start.enabled && base.enabled && !c.enabled;
+        const mine = shownOff && !isSpent(latest, Date.now()) ? { ...c, enabled: base.enabled } : c;
+        setConflict({ alarmId: alarm.definition.alarmId, base, baseRevision: baseRevision ?? alarm.definition.revision, mine, draft: content, start, latest });
         return false;
       }
       if (result.status === 404 || result.status === 410) {
@@ -218,14 +236,15 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     if (updated) upsert(updated);
   };
 
+  // On: a one-time alarm whose time went by (shown off, DI-05) moves to today or tomorrow, so on means it rings.
   const toggle = (alarm: Alarm, on: boolean) => {
     const base = contentOf(alarm);
-    void write(alarm, base, alarm.definition.revision, { ...base, enabled: on }, on);
+    void write(alarm, base, alarm.definition.revision, on ? onAgain(base, Date.now()) : { ...base, enabled: false }, on);
   };
 
   const savePeek = () => {
     if (!edit) return;
-    void write(edit.alarmId ? alarmsById.get(edit.alarmId) ?? null : null, edit.base, edit.baseRevision, edit.draft);
+    void write(edit.alarmId ? alarmsById.get(edit.alarmId) ?? null : null, edit.base, edit.baseRevision, edit.draft, undefined, edit.start);
   };
 
   const keepLatest = () => {
@@ -252,7 +271,8 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
   const reedit = () => {
     if (!conflict) return;
     // The editor gets back exactly what the user had typed (not the trimmed / defaulted title that was sent).
-    const kept: PeekEdit = { alarmId: conflict.alarmId, base: conflict.base, baseRevision: conflict.baseRevision, draft: conflict.draft ?? conflict.mine };
+    const kept: PeekEdit = { alarmId: conflict.alarmId, base: conflict.base, baseRevision: conflict.baseRevision, draft: conflict.draft ?? conflict.mine,
+      start: conflict.start ?? conflict.base };
     setConflict(null);
     if (peek === conflict.alarmId) setEdit(kept);
     else { pendingEdit.current = kept; openPeek(conflict.alarmId); }
@@ -297,7 +317,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
   const empty = alarms !== null && alarms.length === 0;
   const rowsProps = {
     alarms: alarms ?? [], groups, next, planStatus: data.plan.status, devices: deviceState.devices, f, selected: peek, onOpen: openPeek,
-    onToggle: toggle, onJoin: (a: Alarm, on: boolean) => { void join(a, on); }, busy: part.busy,
+    onToggle: toggle, onJoin: (a: Alarm, on: boolean) => { void join(a, on); }, busy: part.busy, now,
   };
 
   return (
@@ -336,8 +356,8 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
       {peek !== null && edit ? (
         <Suspense fallback={null}><SchedulePeek api={api} userId={profile.userId} alarm={peekAlarm} group={peekAlarm?.definition.groupId ? groups.get(peekAlarm.definition.groupId) : undefined}
           edit={edit} f={f} view={view} online={online} saving={saving} ringHere={ringHere}
-          onDraft={(draft) => setEdit((e) => (e ? { ...e, draft } : e))} onReset={() => setEdit((e) => (e ? { ...e, draft: e.base } : e))}
-          onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices?ring=setup')} onClose={requestClose}
+          onDraft={(draft) => setEdit((e) => (e ? { ...e, draft } : e))} onReset={() => setEdit((e) => (e ? { ...e, draft: e.start } : e))}
+          onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices?ring=setup')} onClose={requestClose} now={now}
           onJoin={(on) => { if (peekAlarm) void join(peekAlarm, on); }} onRevoke={(type) => { if (peekAlarm) void revokeConsent(peekAlarm, type); }}
           onSound={(sound) => { if (peekAlarm) void part.setSound(peekAlarm, sound).then((updated) => { if (updated) { upsert(updated); data.plan.reload(); } }); }}
           partBusy={peekAlarm ? part.busy.has(peekAlarm.definition.alarmId) : false} returnFallback={peekReturn} /></Suspense>

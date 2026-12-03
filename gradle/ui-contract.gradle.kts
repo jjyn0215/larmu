@@ -1,37 +1,229 @@
 // P4 UI contract generator (m4-m5-plan P4, 2.3): ui-contract/tokens.json and ui-contract/i18n/strings.json (key → ko/en),
 // the single source shared with web, become LarmuTokens.kt, LarmuStringArgs.kt, LarmuText.kt (named-argument builders) and
 // Compose MP values{,-ko}/strings.xml (with <plurals> for keys that have a `.one` form).
+// Other languages (docs/i18n-plan.md 2.1–2.3): ui-contract/i18n/languages.json lists them and l10n/<id>.json holds their
+// translations; each becomes values-<dir>/strings.xml for its Compose directories with only the keys translated from the
+// current en text (everything else falls back to values/, en), and LarmuLanguages.kt carries the list. Only shipped
+// languages are generated unless -Plarmu.i18n.drafts=true (a draft must not show to anyone whose system language it is).
 // Output is deterministic (sorted keys, fixed formatting, no timestamps). The task fails instead of generating when a
 // key lacks ko or en, placeholders differ, a key cannot become a resource name, {app} is left in, or a name collides
-// with the engine strings that stay in androidApp res/values*. ui-contract/scripts/strings.mjs checks the same rules.
+// with the engine strings that stay in androidApp res/values*, a translation is malformed, or a shipped language has
+// missing or stale keys (unless languages.json allows it). ui-contract/scripts/strings.mjs checks the same rules.
 import groovy.json.JsonSlurper
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.security.MessageDigest
 
 abstract class GenerateUiContract : DefaultTask() {
     @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val tokens: RegularFileProperty
     @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val strings: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val languages: RegularFileProperty
+    /** ui-contract/i18n/l10n/<id>.json, one per translated language. */
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val translations: ConfigurableFileCollection
+    /** -Plarmu.i18n.drafts=true: draft languages are generated and offered too (development builds only). */
+    @get:Input abstract val includeDrafts: Property<Boolean>
+    /**
+     * A release build (a requested task names Release or bundle): languages.json `allowStale` is refused — a shipped language
+     * goes out only fully translated from the current en text (ui-contract/README 번역 3).
+     */
+    @get:Input abstract val release: Property<Boolean>
     /** androidApp res/values(-ko)/strings.xml: engine notification and ringing Activity strings keep living there. */
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val engineStrings: ConfigurableFileCollection
     @get:OutputDirectory abstract val kotlinDir: DirectoryProperty
     @get:OutputDirectory abstract val resourcesDir: DirectoryProperty
-    /** The exact strings.json bytes this run generated from: tests compare with it, not with a file others may edit meanwhile. */
-    @get:OutputFile abstract val stringsSnapshot: RegularFileProperty
+    /**
+     * The exact strings.json, languages.json and l10n/ bytes this run generated from: tests compare with them, not with files
+     * others may edit meanwhile.
+     */
+    @get:OutputDirectory abstract val sourceSnapshot: DirectoryProperty
 
     @TaskAction fun generate() {
         val source = this.strings.get().asFile.readText()
         val strings = Strings.load(source, engineStrings.files)
-        stringsSnapshot.get().asFile.apply { parentFile.mkdirs() }.writeText(source)
+        val languagesSource = languages.get().asFile.readText()
+        val drafts = includeDrafts.get()
+        val list = Languages.load(languagesSource)
+        // A release never carries drafts or en-XA, the pseudo-locale (i18n S2 review): refused here, not only in the APK check.
+        if (release.get() && drafts) throw GradleException("-Plarmu.i18n.drafts=true in a release build: drafts and en-XA are for development builds only")
+        if (release.get()) list.filter { it.allowStale }.takeIf { it.isNotEmpty() }?.let { stale ->
+            throw GradleException("ui-contract/i18n/languages.json: allowStale on ${stale.map { it.id }} — a release needs them fully translated (remove allowStale)")
+        }
+        val translationFiles = translations.files.associateBy { it.name.removeSuffix(".json") }
+        val translated = Languages.translations(list, translationFiles, strings, drafts)
+        val snapshot = sourceSnapshot.get().asFile.apply { deleteRecursively() }.apply { mkdirs() }
+        snapshot.resolve("strings.json").writeText(source)
+        snapshot.resolve("languages.json").writeText(languagesSource)
+        snapshot.resolve("l10n").apply { mkdirs() }.let { dir -> translationFiles.values.sortedBy { it.name }.forEach { dir.resolve(it.name).writeText(it.readText()) } }
         val kotlin = kotlinDir.get().asFile.apply { deleteRecursively() }.resolve("app/larmu/ui/contract").apply { mkdirs() }
         kotlin.resolve("LarmuTokens.kt").writeText(Tokens.kotlin(JsonSlurper().parse(tokens.get().asFile) as Map<*, *>))
         kotlin.resolve("LarmuStringArgs.kt").writeText(strings.argsKotlin())
         kotlin.resolve("LarmuText.kt").writeText(strings.textKotlin())
+        kotlin.resolve("LarmuLanguages.kt").writeText(Languages.kotlin(list, drafts))
         val res = resourcesDir.get().asFile.apply { deleteRecursively() }
         // en is the default (values/), like androidApp res/values; ko is values-ko/.
         for ((dir, lang) in listOf("values" to "en", "values-ko" to "ko")) {
             res.resolve(dir).apply { mkdirs() }.resolve("strings.xml").writeText(strings.xml(lang))
         }
-        logger.lifecycle("generateUiContract: ${strings.names.size} keys × ko/en (${strings.plurals.size} plurals), ${strings.args.size} formatted, tokens → LarmuTokens.kt")
+        // A translated language: its Compose directories (Chinese by region, Compose MP has no script qualifier), its fresh keys.
+        for ((language, texts) in translated) {
+            if (texts.isEmpty()) continue
+            for (dir in language.compose) {
+                res.resolve("values-$dir").apply { mkdirs() }.resolve("strings.xml").writeText(strings.xml(language.id, texts, language.plural))
+            }
+        }
+        // en-XA, the pseudo-locale (docs/i18n-plan.md 2.7): en stretched 40 % with accents and [brackets], drafts builds only —
+        // a text that shows without brackets is not from the contract, one that is cut does not fit a longer language.
+        if (drafts) {
+            val en = strings.values.getValue("en")
+            res.resolve("values-en-rXA").apply { mkdirs() }.resolve("strings.xml").writeText(strings.xml(Pseudo.ID, en.mapValues { Pseudo.of(it.value) }, listOf("one", "other")))
+        }
+        val coverage = translated.joinToString("") { (l, t) -> ", ${l.id} ${t.size}/${strings.names.size}" }
+        logger.lifecycle("generateUiContract: ${strings.names.size} keys × ko/en (${strings.plurals.size} plurals)$coverage, ${strings.args.size} formatted, " +
+            "languages ${list.filter { it.shipped || drafts }.map { it.id }}, tokens → LarmuTokens.kt")
+    }
+
+    /**
+     * en-XA: every letter accented, 40 % longer (vowels doubled, then short `ẋ` words so lines can still break), in [ ];
+     * `{name}` placeholders untouched. The web makes the same (ui-contract/scripts/pseudo.mjs, same cases in both tests).
+     */
+    object Pseudo {
+        const val ID = "en-XA"
+        private const val FROM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        private const val TO = "áƀçđéƒĝĥíĵķĺɱñóþǫŕšţúṽŵẋýžÁƁÇĐÉƑĜĤÍĴĶĹṀÑÓÞǪŔŠŢÚṼŴẊÝŽ"
+        private val placeholder = Regex("""\{\w+}""")
+        fun of(text: String): String {
+            var budget = Math.ceil(placeholder.replace(text, "").length * 0.4).toInt()
+            val out = StringBuilder("[")
+            var last = 0
+            fun plain(part: String) {
+                for (c in part) {
+                    val i = FROM.indexOf(c)
+                    val m = if (i >= 0) TO[i] else c
+                    out.append(m)
+                    if (budget > 0 && c in "aeiouAEIOU") { out.append(m); budget-- }
+                }
+            }
+            for (match in placeholder.findAll(text)) { plain(text.substring(last, match.range.first)); out.append(match.value); last = match.range.last + 1 }
+            plain(text.substring(last))
+            while (budget > 0) { val n = minOf(budget, 5); out.append(' ').append("ẋ".repeat(n)); budget -= n }
+            return out.append(']').toString()
+        }
+    }
+
+    /** ui-contract/i18n/languages.json (ui-contract/scripts/languages.mjs validates every field; this reads what generation needs). */
+    data class Language(val id: String, val native: String, val shipped: Boolean, val plural: List<String>, val compose: List<String>,
+                        val systemFont: Boolean, val allowStale: Boolean)
+
+    object Languages {
+        @Suppress("UNCHECKED_CAST")
+        fun load(source: String): List<Language> {
+            val list = (JsonSlurper().parseText(source) as List<Map<String, Any?>>).map { l ->
+                Language(l["id"] as String, l["native"] as String, l["status"] == "shipped", l["plural"] as List<String>, l["compose"] as List<String>,
+                    l["font"] == "system", l["allowStale"] == true)
+            }
+            val problems = mutableListOf<String>()
+            if (list.map { it.id }.toSet().size != list.size) problems += "duplicate ids"
+            val dirs = list.flatMap { it.compose }
+            if (dirs.toSet().size != dirs.size) problems += "a Compose directory is used twice: $dirs"
+            for (base in listOf("ko", "en")) if (list.none { it.id == base && it.shipped }) problems += "$base must be listed and shipped"
+            if (list.first { it.id == "en" }.compose != listOf("")) problems += "en is the default resources (compose [\"\"])"
+            if (list.first { it.id == "ko" }.compose != listOf("ko")) problems += "ko is values-ko (compose [\"ko\"])"
+            list.forEach { l -> if (l.plural.any { it != "one" && it != "other" } || "other" !in l.plural) problems += "${l.id}: plural must be one/other" }
+            // Compose MP has no script qualifier: a script language (zh-Hans) only has region directories, and the languages of
+            // one primary language ship together — else a reader of the other script would see this one (review 2026-12-02).
+            list.filter { '-' in it.id && it.compose.any { d -> "-r" !in d } }.forEach { problems += "${it.id}: Compose directories need a region (values-zh-rTW…)" }
+            list.groupBy { it.id.substringBefore('-') }.values.filter { g -> g.map { it.shipped }.toSet().size > 1 }
+                .forEach { g -> problems += "${g.map { it.id }} must have the same status" }
+            if (problems.isNotEmpty()) throw GradleException("ui-contract/i18n/languages.json: ${problems.joinToString("; ")}")
+            return list
+        }
+
+        /** First 8 hex digits of the SHA-256 of the en text (ui-contract/scripts/strings.mjs sourceHash). */
+        fun sourceHash(en: String): String = MessageDigest.getInstance("SHA-256").digest(en.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }.take(8)
+
+        /**
+         * Each generated translated language → its shown texts (key → text): well-formed, made from the current en text, and for
+         * a plural every form the language has. A malformed file fails; missing or stale keys fail for a shipped language
+         * (unless allowStale) and fall back to en otherwise.
+         */
+        @Suppress("UNCHECKED_CAST")
+        fun translations(list: List<Language>, files: Map<String, File>, strings: Strings, drafts: Boolean): List<Pair<Language, Map<String, String>>> {
+            val problems = mutableListOf<String>()
+            val en = strings.values.getValue("en")
+            val placeholder = Regex("""\{(\w+)}""")
+            val set = { s: String -> placeholder.findAll(s).map { it.groupValues[1] }.toSet() }
+            val out = mutableListOf<Pair<Language, Map<String, String>>>()
+            files.keys.filter { id -> list.none { it.id == id && id != "ko" && id != "en" } }.forEach { problems += "l10n/$it.json: not a translated language in languages.json" }
+            for (language in list) {
+                if (language.id == "ko" || language.id == "en") continue
+                val file = files[language.id]
+                if (file == null) { if (language.shipped) problems += "l10n/${language.id}.json: missing for shipped ${language.id}"; continue }
+                val entries = JsonSlurper().parseText(file.readText()) as Map<String, Any?>
+                val hasOne = "one" in language.plural
+                val ok = mutableMapOf<String, String>()
+                var stale = 0
+                for ((key, value) in entries) {
+                    val where = "l10n/${language.id}.json $key"
+                    val source = en[key]
+                    if (source == null) { problems += "$where: not in strings.json"; continue }
+                    val entry = value as? Map<String, Any?>
+                    val t = entry?.get("t") as? String
+                    val src = entry?.get("src") as? String
+                    if (entry == null || t == null || src == null || entry.keys != setOf("t", "src")) { problems += "$where: must be { \"t\": text, \"src\": hash }"; continue }
+                    if (key.endsWith(".one") && !hasOne) { problems += "$where: ${language.id} has no plural form one"; continue }
+                    if (t.isBlank()) problems += "$where: empty translation"
+                    if ("{app}" in t) problems += "$where: write Larmu instead of {app}"
+                    if (Regex("""%\d+\${'$'}[ds]""").containsMatchIn(t)) problems += "$where: literal %N\$s/%N\$d would be read as a format argument"
+                    if ('{' in placeholder.replace(t, "") || '}' in placeholder.replace(t, "")) problems += "$where: stray brace"
+                    if (set(t) != set(source)) problems += "$where: placeholders differ (en ${set(source)}, ${language.id} ${set(t)})"
+                    if (src != sourceHash(source)) { stale++; continue }
+                    ok[key] = t
+                }
+                // A plural shows only with all the forms the language has (else the whole plural is en).
+                for (formKey in strings.plurals.values.flatMap { it.values }) {
+                    if (!hasOne) continue
+                    val base = formKey.removeSuffix(".one")
+                    if (formKey !in ok || base !in ok) { ok.remove(formKey); ok.remove(base) }
+                }
+                val required = en.keys.count { hasOne || !it.endsWith(".one") }
+                val shown = ok.keys.count { hasOne || !it.endsWith(".one") }
+                if (language.shipped && shown < required && !language.allowStale) {
+                    problems += "l10n/${language.id}.json: shipped with ${required - shown} key(s) missing or stale ($stale stale)"
+                }
+                if (language.shipped || drafts) out += language to ok.toSortedMap()
+            }
+            if (problems.isNotEmpty()) throw GradleException("ui-contract/i18n/l10n: ${problems.size} problem(s)\n" + problems.joinToString("\n"))
+            return out
+        }
+
+        fun kotlin(list: List<Language>, drafts: Boolean): String = buildString {
+            fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("${'$'}", "\\${'$'}") + "\""
+            append("// Generated from ui-contract/i18n/languages.json by generateUiContract (gradle/ui-contract.gradle.kts). Do not edit.\n")
+            append("package app.larmu.ui.contract\n\n")
+            append("/**\n * The app's languages (ui-contract/i18n/languages.json, docs/i18n-plan.md 2.1). [offered] is what the language list shows:\n")
+            append(" * the shipped languages, and the drafts too only in a build made with -Plarmu.i18n.drafts=true (their strings are packaged\n")
+            append(" * only then). [Language.systemFont]: body text in the system font (CJK), the big time digits stay Pretendard.\n */\n")
+            append("object LarmuLanguages {\n")
+            append("    /** [resourceDirs]: its Compose resource directories (values-zh-rTW…: Compose MP has no script qualifier). */\n")
+            append("    data class Language(val id: String, val native: String, val shipped: Boolean, val plural: List<String>, val systemFont: Boolean,\n")
+            append("                        val resourceDirs: List<String>)\n\n")
+            append("    /** Whether this build packages and offers the draft languages. */\n")
+            append("    const val DRAFTS: Boolean = ").append(drafts).append("\n\n")
+            append("    val all: List<Language> = listOf(\n")
+            for (l in list) {
+                append("        Language(").append(q(l.id)).append(", ").append(q(l.native)).append(", ").append(l.shipped).append(", listOf(")
+                append(l.plural.joinToString(", ") { q(it) }).append("), ").append(l.systemFont).append(", listOf(")
+                append(l.compose.joinToString(", ") { q(if (it.isEmpty()) "values" else "values-$it") }).append(")),\n")
+            }
+            append("    )\n\n")
+            append("    /** en-XA, the pseudo-locale of drafts builds (en stretched and accented, values-en-rXA): debug only. */\n")
+            append("    val PSEUDO: Language = Language(\"en-XA\", \"[Éñĝĺíšĥ]\", false, listOf(\"one\", \"other\"), false, listOf(\"values-en-rXA\"))\n\n")
+            append("    val offered: List<Language> = all.filter { it.shipped || DRAFTS } + listOfNotNull(PSEUDO.takeIf { DRAFTS })\n\n")
+            append("    /** [offered]'s IDs: what the app stores, applies and sends as `uiLanguage`. */\n")
+            append("    val ids: List<String> = offered.map { it.id }\n\n")
+            append("    fun byId(id: String): Language? = all.firstOrNull { it.id == id } ?: PSEUDO.takeIf { id == it.id }\n")
+            append("}\n")
+        }
     }
 
     /**
@@ -50,20 +242,32 @@ abstract class GenerateUiContract : DefaultTask() {
             return escape(t)
         }
 
-        fun xml(lang: String): String = buildString {
+        /** ko and en: every key, from strings.json (ko has CLDR `other` only, en `one` and `other`). */
+        fun xml(lang: String): String = xml(lang, values.getValue(lang), if (lang == "ko") listOf("other") else listOf("one", "other"))
+
+        /**
+         * [texts]: the keys this language shows (a translated language: only its fresh ones; the rest falls back to values/, en).
+         * [pluralForms]: the language's CLDR categories (languages.json `plural`); a form it lacks is not written.
+         */
+        fun xml(lang: String, texts: Map<String, String>, pluralForms: List<String>): String = buildString {
             append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
-            append("<!-- Generated from ui-contract/i18n/strings.json ($lang) by generateUiContract. Do not edit. -->\n<resources>\n")
+            val from = when (lang) {
+                "ko", "en" -> "ui-contract/i18n/strings.json ($lang)"
+                Pseudo.ID -> "ui-contract/i18n/strings.json (en as the pseudo-locale $lang)"
+                else -> "ui-contract/i18n/l10n/$lang.json ($lang, en where missing)"
+            }
+            append("<!-- Generated from $from by generateUiContract. Do not edit. -->\n<resources>\n")
             for ((key, name) in names) {
                 if (key in formKeys) continue
-                val text = values.getValue(lang).getValue(key)
+                val text = texts[key] ?: continue
                 val forms = plurals[key]
                 if (forms == null) {
                     append("    <string name=\"").append(name).append("\">").append(format(name, text)).append("</string>\n")
                     continue
                 }
                 append("    <plurals name=\"").append(name).append("\">\n")
-                if (lang != "ko") forms.forEach { (form, formKey) ->
-                    append("        <item quantity=\"").append(form).append("\">").append(format(name, values.getValue(lang).getValue(formKey))).append("</item>\n")
+                forms.filterKeys { it in pluralForms }.forEach { (form, formKey) ->
+                    append("        <item quantity=\"").append(form).append("\">").append(format(name, texts.getValue(formKey))).append("</item>\n")
                 }
                 append("        <item quantity=\"other\">").append(format(name, text)).append("</item>\n")
                 append("    </plurals>\n")
@@ -316,8 +520,13 @@ tasks.register<GenerateUiContract>("generateUiContract") {
     val contract = rootProject.layout.projectDirectory.dir("ui-contract")
     tokens.set(contract.file("tokens.json"))
     strings.set(contract.file("i18n/strings.json"))
+    languages.set(contract.file("i18n/languages.json"))
+    translations.from(contract.dir("i18n/l10n").asFileTree.matching { include("*.json") })
+    includeDrafts.set(providers.gradleProperty("larmu.i18n.drafts").map { it.toBoolean() }.orElse(false))
+    val requested = gradle.startParameter.taskNames
+    release.set(requested.any { it.contains("release", ignoreCase = true) || it.contains("bundle", ignoreCase = true) })
     engineStrings.from(rootProject.fileTree("androidApp/src/main/res") { include("values*/strings.xml") })
     kotlinDir.set(layout.buildDirectory.dir("generated/ui-contract/kotlin"))
     resourcesDir.set(layout.buildDirectory.dir("generated/ui-contract/composeResources"))
-    stringsSnapshot.set(layout.buildDirectory.file("generated/ui-contract/source/strings.json"))
+    sourceSnapshot.set(layout.buildDirectory.dir("generated/ui-contract/source"))
 }

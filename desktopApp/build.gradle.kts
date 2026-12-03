@@ -258,6 +258,23 @@ fun debCopyright(libraries: List<Triple<String, String, String>>, ofl: String): 
         |""".trimMargin() + body(ofl) + "\n"
 }
 
+/**
+ * i18n S1/S2: Japanese and Chinese body text is set in the system's font (Compose `FontFamily.Default`, LanguageTags.systemFont;
+ * only the time digits are the bundled Pretendard). A system without a CJK font draws boxes, so the package recommends one:
+ * fonts-noto-cjk (same name on Debian 12, Ubuntu 22.04 and 24.04; installed by default with apt's Recommends, skippable).
+ */
+val debRecommends = listOf("fonts-noto-cjk")
+
+fun withRecommends(control: List<String>): List<String> {
+    val i = control.indexOfFirst { it.startsWith("Recommends:") }
+    if (i >= 0) {
+        val have = control[i].removePrefix("Recommends:").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        return control.toMutableList().also { it[i] = "Recommends: " + (have + debRecommends.filter { r -> r !in have }).joinToString(", ") }
+    }
+    val after = control.indexOfFirst { it.startsWith("Depends:") }.takeIf { it >= 0 } ?: (control.size - 1)
+    return control.toMutableList().also { it.add(after + 1, "Recommends: " + debRecommends.joinToString(", ")) }
+}
+
 val fixDebDepends by tasks.registering {
     val dir = layout.buildDirectory.dir("compose/binaries/main/deb")
     val work = layout.buildDirectory.dir("tmp/debDepends")
@@ -281,7 +298,7 @@ val fixDebDepends by tasks.registering {
             if (!line.startsWith("Depends:")) line
             else "Depends: " + line.removePrefix("Depends:").split(",").map { it.trim() }.filter { it.isNotEmpty() }
                 .joinToString(", ") { debDependencyAlternatives[it] ?: it }
-        }
+        }.let { withRecommends(it) }
         control.writeText(lines.joinToString("\n") + "\n")
         // The menu entry and the icons where the desktop looks for them, owned by the package.
         root.resolve("opt/larmu/lib/larmu-larmu.desktop").delete()
@@ -302,7 +319,8 @@ val fixDebDepends by tasks.registering {
         root.walkTopDown().filter { it.isDirectory }.forEach { it.setReadable(true, false); it.setExecutable(true, false) }
         root.walkTopDown().filter { it.isFile && !it.path.contains("/DEBIAN/") }.forEach { it.setReadable(true, false) }
         run("dpkg-deb", "--root-owner-group", "--build", root.absolutePath, deb.absolutePath)
-        logger.lifecycle("fixDebDepends ${deb.name}: " + lines.first { it.startsWith("Depends:") } + "; app.larmu.desktop, hicolor icons, copyright (${packagedLibraries.get().size} libraries)")
+        logger.lifecycle("fixDebDepends ${deb.name}: " + lines.first { it.startsWith("Depends:") } + "; " + lines.first { it.startsWith("Recommends:") } +
+            "; app.larmu.desktop, hicolor icons, copyright (${packagedLibraries.get().size} libraries)")
     }
 }
 tasks.matching { it.name == "packageDeb" }.configureEach { finalizedBy(fixDebDepends) }

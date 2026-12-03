@@ -243,6 +243,7 @@ POST /pairings/{id}/complete ──▶ 기기 행 생성/재사용, NATIVE 세�
 | 배포 채널 | 베타는 파일 직접 전달. `larmu.app` 다운로드 페이지는 서버(Caddy) 변경이라 출시 전 별도 결정 |
 | 빌드 장소 | 이 LXC(amd64)에서 linux-x64만. jpackage는 교차 빌드 불가 → arm64는 arm64 Linux 빌더 필요(공용 VM `oracle-test3`에서 빌드 금지) → 범위 밖 |
 | 최소 지원(권장) | x86_64, glibc 2.35+: Ubuntu 22.04+, Debian 12+, Fedora 40+(AppImage). GNOME/KDE, Wayland(XWayland 경유)와 X11 |
+| 글꼴(i18n, 2026-12-03 병합) | 시간 숫자만 번들 Pretendard. 일본어·중국어 본문은 **시스템 글꼴**이라 CJK 글꼴이 있어야 한다(없으면 네모). deb는 `Recommends: fonts-noto-cjk`(apt 기본 설치, 끌 수 있음). AppImage는 의존성을 못 적으므로 지원 안내에 "일본어·중국어로 쓰려면 Noto Sans CJK 같은 CJK 글꼴 설치"를 적는다(Fedora `google-noto-sans-cjk-fonts`) |
 
 ## 7. UI
 

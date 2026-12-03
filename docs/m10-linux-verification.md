@@ -33,6 +33,7 @@
 
 | 메인 창·작은 화면(WIP 62e490d 검증) | `fitWindow`·`mainMinimum` 단위 시험, Xvfb 912×512(1366×768·150% 상당): 메인 창 480×480·울림 창 440×480이 화면 안, 울림 화면 D의 끄기와 다시 알약이 보임(`docs/m10-shots/desktop-today-912x512-xvfb.png`, `desktop-ring-window-912x512-xvfb.png`). 고지의 jbr-api는 `2000-2024 JetBrains s.r.o.`(Apache-2.0, 원 저장소 LICENSE). 연결 감지는 첫 읽기도 백그라운드, 닫을 때 버스 연결 해제(시험) |
 | 0.2.0 뒤 master 병합(2026-12-02) | `:shared:jvmTest` 43, `:shared:storage:jvmTest` 169(v13→v14 sound, v14→v15 `IN_PROCESS`), `:shared:client:jvmTest` 35, `:shared:engine:jvmTest` 130(sound의 엔진 시험을 옮겨 옴), `:shared:ui:desktopTest` 370, `:androidApp:testDebugUnitTest` 218(SoundSource 시험은 Android에 남김), `:desktopApp:test` 77, `:server:test` 250(마이그레이션 목록 1~9·11·12), `pnpm -C web test:contract` 59, `test:gen` 11, 경계(엔진·appcore·UI·데스크톱·APK) 통과, `packageDeb` 성공. 울림 스모크: 알람 소리 WAV(풍경) 재생 시도 → LXC는 장치 없어 `RING_SOUND_FAILED`(정상) |
+| 0.2.2와 ja 뒤 master 병합(2026-12-03, a61383c) | 한 Gradle 호출로 `:shared:jvmTest` 52, `:shared:testAndroidHostTest` 46, `:shared:client:jvmTest` 35, `:shared:storage:jvmTest` 174, `:shared:engine:jvmTest` 144(옮긴 `RingReporterTest` 포함), `:server:test` 265, `:shared:ui:desktopTest` 412(건너뜀 47은 캡처 전용 Shots), `:androidApp:testDebugUnitTest` 266, `:desktopApp:test` 82(보인 울림만 보고, DI-05 꺼짐 표시, 앱 언어 태그), `assembleDebug`, 경계(엔진, appcore, UI, 데스크톱, APK) 전부 통과. 이어서 `pnpm -C web test:contract` 59, `test:gen` 25, `strings --check --release`(ja 1639/1639), `check-tokens` 통과. `packageDeb` 82 MB, 설치 크기 165 MB, `Recommends: fonts-noto-cjk`, 풀어서 `--self-check`(ledger v15, engine, timer, alarm sounds, runtime 17.0.19) 통과. 실기 PC 확인은 2절 29~32 |
 
 LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 신호, 실제 Secret Service, 트레이, Wayland, Google 로그인(W1/W2 설정 없음), 서버 왕복. 모두 2절 실기 항목.
 
@@ -69,4 +70,8 @@ LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 �
 | 25 | 키링 잠김 시작 | 키링이 잠긴 채 자동 시작: 창이 바로 뜨고 로그인 정보는 잠금 해제 뒤 반영, 그동안 계정 알람 유지. 키링이 없으면 설정에 "키링 없음, 파일에 저장" | |
 | 27 | 알람 소리 | 고른 소리(예: 검은지빠귀)가 PC에서 그 소리로 울림, 소리 고르기에서 미리듣기 5초 | |
 | 28 | 그룹 보류 | 그룹 알람 끄기 → 5초 세는 동안 "나만 끄기", 누르면 그룹에 안 감(휴대폰 쪽 계속 울림) | |
+| 29 | 울리는 중 보고(2026-12-03 병합) | PC에서 그룹 알람이 울리는 동안 다른 멤버가 그룹 스누즈 → PC도 스누즈됨(서버가 PC의 RINGING을 증거로 받음). 로그에 `RING_REPORT_END` | |
+| 30 | 보류 생략(reach) | 다른 참여자가 없는 그룹 알람이 PC에서 울릴 때 끄기 → 5초 보류 없이 바로 꺼짐 | |
+| 31 | 언어 전환 | 설정에서 언어를 바꾸면 열린 화면과 스크롤이 그대로, 일본어는 `fonts-noto-cjk`가 있으면 네모 없이 보임(없는 시스템에서는 네모) | |
+| 32 | 시간대 즉시 반영 | 앱을 띄운 채 시간대 변경 → 1분 안 기다리지 않고 오늘 시각이 바뀜, 창을 앞으로 가져와도 다시 읽음 | |
 | 26 | 상주 측정 | 실제 GPU 세션에서 `--background`와 창 표시 RSS·CPU(LXC 소프트웨어 렌더 값과 비교) | |
