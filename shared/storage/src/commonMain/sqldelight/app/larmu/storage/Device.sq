@@ -20,11 +20,12 @@ CREATE TABLE device_alarm_setting (
   PRIMARY KEY (owner_ns, alarm_id)
 );
 
--- Last OS registration per occurrence: exact alarm clock or the inexact fallback (PRD 6.3.3, NFR-002 KPI split).
+-- Last OS registration per occurrence: exact alarm clock or the inexact fallback (PRD 6.3.3, NFR-002 KPI split), or the desktop
+-- app's in-process timer (v14, M10: best effort while it runs, outside the KPI).
 CREATE TABLE os_reservation (
   owner_ns TEXT NOT NULL,
   occurrence_id TEXT NOT NULL,
-  api TEXT NOT NULL CHECK (api IN ('ALARM_CLOCK', 'ALLOW_WHILE_IDLE')),
+  api TEXT NOT NULL CHECK (api IN ('ALARM_CLOCK', 'ALLOW_WHILE_IDLE', 'IN_PROCESS')),
   trigger_at_ms INTEGER NOT NULL,
   registered_at_ms INTEGER NOT NULL,
   PRIMARY KEY (owner_ns, occurrence_id)

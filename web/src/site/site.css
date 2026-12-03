@@ -70,7 +70,27 @@ main:focus { outline: none; }
 .site-doc section { margin-top: 28px; }
 .site-doc h2 { margin: 0 0 8px; font-size: 1.125rem; line-height: 1.35; }
 .site-doc ul { margin: 0; padding-inline-start: 1.25em; display: grid; gap: 6px; }
-.site-doc .site-effective { margin-top: 28px; font-size: .875rem; }
+/* The terms and the privacy policy (docs/legal through scripts/legal.mjs): a contents box, numbered sections, sub-headings,
+   lists and tables. A table keeps a readable width and scrolls in its own box on a narrow screen (focusable for the keyboard);
+   its first column names the row. */
+/* A contents link lands below the sticky header. */
+.site-legal h2[id] { scroll-margin-top: 80px; }
+.site-legal h3 { margin: 20px 0 8px; font-size: 1rem; line-height: 1.4; font-weight: var(--w-fw-head); }
+.site-legal p { margin: 0 0 12px; }
+.site-legal ol { margin: 0 0 12px; padding-inline-start: 1.5em; display: grid; gap: 6px; }
+.site-legal ul { margin-bottom: 12px; }
+.site-legal code { font-size: .875em; overflow-wrap: anywhere; }
+.site-legal strong { color: var(--w-text); }
+.site-toc { margin: 24px 0 8px; padding: 16px 20px; border: 1px solid var(--w-line); border-radius: var(--w-r-box); background: var(--w-surface); }
+.site-toc h2 { margin-bottom: 8px; font-size: 1rem; }
+.site-toc ol { display: block; columns: 2 15rem; column-gap: 24px; margin: 0; }
+.site-toc li { break-inside: avoid; margin-bottom: 4px; }
+.site-table { margin: 4px 0 16px; overflow-x: auto; border: 1px solid var(--w-line); border-radius: var(--w-r-box); background: var(--w-surface); }
+.site-table table { width: 100%; border-collapse: collapse; font-size: .9375rem; line-height: 1.55; }
+.site-table th, .site-table td { padding: 10px 12px; text-align: start; vertical-align: top; border-top: 1px solid var(--w-line); }
+.site-table thead th { border-top: 0; color: var(--w-text); font-weight: 650; white-space: nowrap; }
+.site-table tbody th { min-width: 7.5em; color: var(--w-text); font-weight: 600; }
+.site-table td { min-width: 12em; color: var(--w-text-2); }
 /* The operator and the contact: a label column and its value. */
 .site-facts { display: grid; gap: 4px; margin: 20px 0; }
 .site-facts > div { display: grid; grid-template-columns: 6em minmax(0, 1fr); gap: 12px; }

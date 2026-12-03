@@ -63,6 +63,8 @@ kotlin {
 }
 compose.resources {
     packageOfResClass = "app.larmu.ui.resources"
+    // M10 L5: the desktop app's own texts (test alarm, notifications, tray) are contract strings too, read outside the screens.
+    publicResClass = true
     generateResClass = always
     customDirectory("commonMain", syncComposeResources.map { commonResources.get() })
 }
@@ -80,6 +82,10 @@ if (enableDesktop) tasks.named<Test>("desktopTest") {
     val pseudoCases = rootProject.file("ui-contract/i18n/pseudo-cases.json")
     inputs.file(pseudoCases).withPropertyName("pseudoCases")
     systemProperty("larmu.pseudoCases", pseudoCases.absolutePath)
+    // The operator's address the site publishes: the app's contact link must be the same (LarmuLinksTest).
+    val operator = rootProject.file("web/src/operator.json")
+    inputs.file(operator).withPropertyName("operatorJson")
+    systemProperty("larmu.operatorJson", operator.absolutePath)
     // Language sheets (LanguageSheets): PNGs for review only when asked; the cut checks run either way.
     System.getenv("LARMU_SHEETS")?.let { environment("LARMU_SHEETS", it) }
     System.getenv("LARMU_SHEET_LANGS")?.let { environment("LARMU_SHEET_LANGS", it) }

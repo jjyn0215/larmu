@@ -40,7 +40,7 @@ class ShellViewModel(private val engine: EnginePort) : ViewModel() {
     fun onForeground() {
         val now = engine.readiness()
         checks.value = now
-        issues.value = now.filterValues { it != ReadinessState.OK }.keys
+        issues.value = now.filter { (check, state) -> state != ReadinessState.OK && !check.notice }.keys
         viewModelScope.launch { ended.value = engine.endedTestRing() }
     }
 

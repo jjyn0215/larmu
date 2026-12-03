@@ -16,7 +16,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 
 /**
- * The account on Android (I1): who is signed in comes from the stored session; signing in runs [AccountService] with this
+ * The account on Android (I1): who is signed in comes from the stored session; signing in runs [AccountCore] with this
  * activity for the Google picker. Moving the alarms made before sign-in to the account is I3's (an import acknowledged before
  * ownership moves, FR-003): until then sign-in offers none to move and they stay on this device as they are.
  */
@@ -30,7 +30,7 @@ class AndroidAccountPort(private val activity: Activity, private val network: An
 
     override fun acknowledgeEnd() { network.ended.value = null }
 
-    override suspend fun signIn(): SignInResult = when (val r = network.account.signIn(activity)) {
+    override suspend fun signIn(): SignInResult = when (val r = network.account.signIn(ActivityHost(activity))) {
         // What this account left queued at its last logout goes first (design/final 재로그인: offs before anything else), then its
         // snapshot (I3-4: its alarms ring here from then on).
         is SignIn.Done -> SignInResult.Done(localAlarms(), receiving = r.receiving).also { network.sync(); network.push.start() } // I2: FCM from now on

@@ -69,7 +69,7 @@ class PushReceiverTest {
     private val user = "00000000-0000-4000-8000-0000000000aa"
     private val device = "00000000-0000-4000-8000-0000000000d1"
 
-    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest(); EngineHost.resetForTest(); app.larmu.ui.AndroidAlarmsPort.resetForTest() }
+    @After fun reset() { AndroidNetwork.resetForTest(); AndroidSessionStore.resetForTest(); EngineHost.resetForTest(); app.larmu.ui.AndroidAlarmsPort.resetForTest() }
 
     private class Seen(val method: String, val path: String, val query: String, val body: String, val auth: String?)
 
@@ -90,7 +90,7 @@ class PushReceiverTest {
 
     private fun signedIn(server: Server, channel: PushChannel = FakeChannel()): AndroidNetwork.Graph {
         val net = AndroidNetwork.installForTest(context, server.http, object : IdTokenSource {
-            override suspend fun token(activity: android.app.Activity?, interactive: Boolean) = IdToken.NeedsUser
+            override suspend fun token(host: SignInHost?, interactive: Boolean) = IdToken.NeedsUser
         }, channel = channel)
         net.store.save(SessionStore.Session("s-1", user, device, 3, Instant.parse("2027-01-01T00:00:00Z"), "지윤"))
         net.ledger.start(user, net.store.installationId, 3, device) // the engine rings the account, as after sign-in or the start's align

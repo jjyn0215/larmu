@@ -1,5 +1,7 @@
 <configuration>
   <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender"><encoder><pattern>%d{HH:mm:ss} %-5level %logger{24} - %msg%n</pattern></encoder></appender>
   <logger name="com.github.dockerjava" level="WARN" />
+  <!-- A failed statement is logged by Exposed with its values (titles, names): the server logs no personal data (Http.kt redacted). -->
+  <logger name="Exposed" level="OFF" />
   <root level="INFO"><appender-ref ref="STDOUT" /></root>
 </configuration>

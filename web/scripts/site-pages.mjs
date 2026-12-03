@@ -1,7 +1,8 @@
 // The public site (design/web-v2 공개 홈과 로그인 경로): the landing `/` · `/en/` and the policy pages `/privacy` · `/terms` ·
 // `/support` (also under `/en/`). Plain HTML and CSS with one small script, no React: each entry file holds only a marker
-// `<!--site:<page>:<lang>-->` and this Vite plugin writes the page from the UI contract's strings (web.site.*), the same in the
-// dev server and the build. Vite then bundles its stylesheet and script like any page. Everything else is the app (app.html).
+// `<!--site:<page>:<lang>-->` and this Vite plugin writes the page from the UI contract's strings (web.site.*) — the terms and
+// privacy policy from docs/legal (scripts/legal.mjs) — the same in the dev server and the build. Vite then bundles its
+// stylesheet and script like any page. Everything else is the app (app.html).
 // Languages (docs/i18n-plan.md 2.1, user decisions 2026-12-02): every shipped language of ui-contract/i18n/languages.json has
 // its landing and support page under its path (`/ja/`…, ko at the root); the terms and privacy policy stay ko and en, and
 // other languages link to en. hreflang lists every language a page has, x-default is en. A new language needs its entry
@@ -9,6 +10,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dictionaries } from './gen-strings.mjs';
+import { legalPage, legalReleaseProblems } from './legal.mjs';
 import { NOTICES_FILE } from './third-party.mjs';
 
 export const SITE_URL = 'https://larmu.app';
@@ -227,32 +229,14 @@ const operatorFacts = (t) => `<dl class="site-facts"><div><dt>${t('web.site.op.l
   `<div><dt>${t('web.site.op.contact')}</dt><dd>${mailto}</dd></div></dl>`;
 
 /**
- * The privacy policy, short: what Google sign-in and the service give us, what for, how long, who handles it, and whom to ask
- * (Google's brand verification asks the policy on the app's own domain to say how Google user data is used).
+ * A policy page or the support page. The terms and the privacy policy are docs/legal's Markdown (scripts/legal.mjs: the
+ * reviewed text as published, ko and en only); support is the UI contract's strings.
  */
-function privacy(t) {
-  const section = (key, body) => `<section aria-labelledby="pv-${key}"><h2 id="pv-${key}">${t(`web.site.privacy.${key}T`)}</h2>${body}</section>`;
-  return section('collect', `<ul><li>${t('web.site.privacy.collect1')}</li><li>${t('web.site.privacy.collect2')}</li><li>${t('web.site.privacy.deviceId')}</li></ul>`) +
-    section('use', `<p>${t('web.site.privacy.use')}</p>`) + section('keep', `<p>${t('web.site.privacy.keep')}</p><p>${t('web.site.privacy.rights')}</p>`) +
-    section('share', `<p>${t('web.site.privacy.share')}</p>`) +
-    section('officer', `<p>${t('web.site.privacy.officer')}, ${mailto}</p>`) +
-    `<p class="site-effective">${t('web.site.privacy.effective')}</p>`;
-}
-
-/** The terms, short: what the service is, the account, what we ask, alarms and liability, free use, changes, contact. */
-function terms(t) {
-  const section = (key, body) => `<section aria-labelledby="tm-${key}"><h2 id="tm-${key}">${t(`web.site.terms.${key}T`)}</h2>${body}</section>`;
-  return section('service', `<p>${t('web.site.terms.service')}</p>`) + section('account', `<p>${t('web.site.terms.account')}</p>`) +
-    section('duty', `<p>${t('web.site.terms.duty')}</p>`) +
-    section('alarm', `<p>${t('web.site.terms.alarm')}</p><p>${t('web.site.terms.liability')}</p>`) +
-    section('free', `<p>${t('web.site.terms.free')}</p>`) + section('change', `<p>${t('web.site.terms.change')}</p>`) +
-    section('contact', operatorFacts(t)) + `<p class="site-effective">${t('web.site.terms.effective')}</p>`;
-}
-
 function doc(t, lang, name) {
-  const title = t(`web.site.${name}.title`);
-  const body = name === 'privacy' ? privacy(t) : name === 'terms' ? terms(t) : `<p>${t('web.site.support.body')}</p>${operatorFacts(t)}`;
-  return page(t, lang, name, `${title} - Larmu`, title, `<main id="main" tabindex="-1" class="site-doc"><h1>${title}</h1>${body}` +
+  const legal = POLICY_PAGES.includes(name) ? legalPage(name, lang) : null;
+  const title = legal ? legal.title : t(`web.site.${name}.title`);
+  const body = legal ? legal.html : `<p>${t('web.site.support.body')}</p>${operatorFacts(t)}`;
+  return page(t, lang, name, `${title} - Larmu`, title, `<main id="main" tabindex="-1" class="site-doc${legal ? ' site-legal' : ''}"><h1>${title}</h1>${body}` +
     `<p><a href="${pathFor('landing', lang)}">${t('web.site.doc.home')}</a></p></main>`);
 }
 
@@ -278,6 +262,12 @@ export function sitePages() {
   };
   return {
     name: 'larmu-site-pages',
+    // A release build (deploy) never publishes a policy with a decision still open (scripts/legal.mjs placeholders).
+    buildStart() {
+      if (process.env.LARMU_RELEASE !== '1') return;
+      const problems = legalReleaseProblems();
+      if (problems.length) this.error(`the terms or privacy policy are not ready to publish:\n${problems.join('\n')}`);
+    },
     transformIndexHtml: {
       order: 'pre',
       handler(html) {

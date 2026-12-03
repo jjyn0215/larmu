@@ -148,6 +148,7 @@ private fun SignedOut(onStartAccount: () -> Unit) {
         GroupOrb(0, "", 104.dp)
         AppText(stringResource(Res.string.inv_signedOut), Modifier.padding(top = 20.dp), style = LocalAppTypography.current.bodyS, color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
         LarmuButton(stringResource(Res.string.inv_loginJoin), onStartAccount, Modifier.padding(top = 24.dp).fillMaxWidth(), size = ButtonSize.LARGE)
+        SignInPolicyLinks(Modifier.padding(top = 12.dp))
     }
 }
 

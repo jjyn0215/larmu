@@ -16,6 +16,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -41,6 +42,8 @@ import app.larmu.ui.platform.DeviceRow
 import app.larmu.ui.platform.GroupMember
 import app.larmu.ui.platform.GroupSummary
 import app.larmu.ui.platform.GroupView
+import app.larmu.ui.platform.LarmuLinks
+import app.larmu.ui.platform.LinkPort
 import app.larmu.ui.platform.LocalSummary
 import app.larmu.ui.platform.LogoutCheck
 import app.larmu.ui.platform.PreviewAlarms
@@ -90,8 +93,8 @@ class SettingsUiTest {
     private val me = "00000000-0000-4000-8000-0000000000aa"
     private val familyId = "00000000-0000-4000-8000-00000000f00d"
 
-    private inner class Rig(signedIn: Boolean) {
-        val settings = PreviewSettings()
+    private inner class Rig(signedIn: Boolean, desktop: app.larmu.ui.platform.DesktopSettings? = null) {
+        val settings = PreviewSettings(desktop = desktop)
         val account = MutableStateFlow(if (signedIn) AccountSummary("acct-1", "지윤") else null)
         var signOuts = 0
         val online = MutableStateFlow(true)
@@ -100,6 +103,8 @@ class SettingsUiTest {
         var rights = PreviewRights(signedIn = signedIn, clock = clock)
         var groups = PreviewGroups(signedIn = signedIn)
         var alarms = PreviewAlarms(emptyList())
+        val opened = mutableListOf<String>()
+        var linksOpen = true
     }
 
     private fun app(rig: Rig, nav: Navigator, block: SkikoComposeUiTest.() -> Unit) =
@@ -114,6 +119,9 @@ class SettingsUiTest {
                             override suspend fun signOut(): Boolean { rig.signOuts++; rig.account.value = null; return true }
                         },
                         connectivity = object : ConnectivityPort { override val online = rig.online },
+                        links = object : LinkPort {
+                            override fun open(url: String): Boolean = rig.linksOpen.also { if (it) rig.opened += url }
+                        },
                     )
                 }
                 ProvideResumedLifecycle {
@@ -136,6 +144,26 @@ class SettingsUiTest {
         .fetchSemanticsNodes().any { it.config.getOrNull(SemanticsProperties.Selected) == true }
     private fun settings() = Navigator.start().apply { push(Route.Settings) }
 
+    /** M10 review 2-8/2-9: the desktop shows no volume-key choice (a phone's) and says when the sign-in is kept in a file. */
+    @Test fun theDesktopsSettings() = withLocale("ko") {
+        fun desk(file: Boolean) = object : app.larmu.ui.platform.DesktopSettings {
+            override val keepRunning = MutableStateFlow(true)
+            override fun setKeepRunning(on: Boolean) = Unit
+            override val autostart = MutableStateFlow(true)
+            override val autostartAvailable = true
+            override fun setAutostart(on: Boolean) = true
+            override fun quit() = Unit
+            override val secretsInFile = file
+        }
+        app(Rig(signedIn = false, desktop = desk(file = true)), settings()) {
+            assertFalse(has("울릴 때 볼륨 키"), "a PC has no volume keys on the ring")
+            assertTrue(has("키링 없음, 파일에 저장"))
+            assertTrue(has("Larmu 종료"))
+        }
+        app(Rig(signedIn = false, desktop = desk(file = false)), settings()) { assertFalse(has("키링 없음, 파일에 저장")) }
+        app(Rig(signedIn = false), settings()) { assertTrue(has("울릴 때 볼륨 키"), "a phone keeps it") }
+    }
+
     /** css `.row .seg { max-width: 240px }`: the choice takes what it needs, not the row. */
     @Test fun theSegmentsInARowAreNotWiderThanTheDesign() = withLocale("ko") {
         app(Rig(signedIn = true), settings()) {
@@ -150,6 +178,32 @@ class SettingsUiTest {
         rig.account.value = AccountSummary("acct-1", "지윤", maskEmail("jiyun@gmail.com"))
         app(rig, settings()) {
             assertTrue(has("ji•••@gmail.com"))
+        }
+    }
+
+    /** Legal review L6 (2026-12-03): the support rows open the terms, the privacy policy (Korean pages for ko) and a mail. */
+    @Test fun theSupportRowsOpenThePoliciesAndAMail() = withLocale("ko") {
+        val rig = Rig(signedIn = true)
+        app(rig, settings()) {
+            assertTrue(has(LarmuLinks.CONTACT_EMAIL), "the address shows, for when no mail app opens")
+            tap("이용약관")
+            tap("개인정보 처리방침")
+            tap("문의 이메일")
+            assertEquals(listOf("https://larmu.app/terms/", "https://larmu.app/privacy/", "mailto:${LarmuLinks.CONTACT_EMAIL}"), rig.opened)
+            rig.linksOpen = false
+            tap("이용약관")
+            assertTrue(has("링크를 열 수 없어요."))
+        }
+    }
+
+    /** Terms art. 3(1): under 계정으로 시작, what starting agrees to and both documents, in English for every language but ko. */
+    @Test fun signedOutTheStartSaysWhatItAgreesTo() = withLocale("en") {
+        val rig = Rig(signedIn = false)
+        app(rig, settings()) {
+            assertTrue(has("Starting with an account means you agree to these."))
+            onAllNodesWithText("Terms of Service")[0].performScrollTo().performClick(); waitForIdle()
+            onAllNodesWithText("Privacy policy")[0].performScrollTo().performClick(); waitForIdle()
+            assertEquals(listOf("https://larmu.app/en/terms/", "https://larmu.app/en/privacy/"), rig.opened)
         }
     }
 

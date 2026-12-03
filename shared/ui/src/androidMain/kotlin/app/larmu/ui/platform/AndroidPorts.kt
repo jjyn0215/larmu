@@ -198,6 +198,7 @@ class AndroidPermissions(
                 ReadinessIssue.BATTERY_OPTIMIZATION -> listOf(details, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).highlight(packageName))
                 ReadinessIssue.ALARM_VOLUME -> listOf(Intent(Settings.ACTION_SOUND_SETTINGS).highlight("alarm_volume"))
                 ReadinessIssue.DO_NOT_DISTURB -> listOf(Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS))
+                ReadinessIssue.AUTOSTART, ReadinessIssue.BACKGROUND, ReadinessIssue.SLEEP -> emptyList() // the desktop's checks (M10), never Android's
             }
             return (own + details + Intent(Settings.ACTION_SETTINGS)).distinctBy { listOf(it.action, it.dataString) }
         }

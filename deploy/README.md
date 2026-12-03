@@ -278,7 +278,7 @@ VM 기록은 `~/letsalarm/records/20261202T000752Z-*`다. 비밀값은 출력하
 남은 것:
 - GIS 클라이언트가 넣는 인라인 스타일이 CSP `style-src`에 막혀 콘솔 오류 4건이 난다(`<style id="googleidentityservice_button_styles">`와 style 속성 3곳).
   - 보이는 버튼은 Google 프레임이라 정상이다(스크린샷 확인). 없애려면 CSP를 바꿔야 하므로 별도로 정한다.
-- Cloudflare가 넣는 Web Analytics 비컨(`static.cloudflareinsights.com`)을 CSP가 막는다(이전부터). 쓰지 않으면 Cloudflare에서 끄고, 쓰려면 CSP에 더한다.
+- Cloudflare가 넣는 Web Analytics 비컨(`static.cloudflareinsights.com`)을 CSP가 막는다(이전부터). 쓰지 않으면 Cloudflare에서 끄고, 쓰려면 CSP에 더한다. → 2026-12-03 사용자 결정으로 켠다. 공개 페이지에만 허용(브랜치 `legal-analytics`, 아래 “Cloudflare Web Analytics” 절).
 - Cloudflare 이메일 난독화 때문에 JS 없는 클라이언트에는 정책 페이지 연락처가 `[email protected]`로 보인다.
 - `/__/auth/*` 응답에는 HSTS가 두 개 붙는다(Caddy, Firebase의 `includeSubDomains; preload`). 브라우저는 첫 것을 쓰고, `.app`은 HSTS 프리로드 TLD라 영향이 없다.
 - 실제 로그인은 사용자 몫이다(계정 필요):
@@ -550,7 +550,9 @@ VM에서는 JRE 이미지에 배포본을 COPY하고 비특권 사용자를 만�
 
 ```bash
 ./gradlew -PenableAndroid=false -PenableIos=false :shared:jvmTest :server:test :server:installDist --no-daemon
-PATH="$HOME/.local/bin:$PATH" pnpm -C web build
+# 배포 웹 빌드는 언제나 build:release(LARMU_RELEASE=1)다. 약관과 방침의 자리표시자(시행일은 docs/legal/effective.json에 먼저 쓴다)나
+# 미완성 번역이 남으면 빌드가 실패해서, 자리표시자가 보이는 정책이 운영에 나가지 않는다. 그냥 build는 개발용이다.
+PATH="$HOME/.local/bin:$PATH" pnpm -C web build:release
 # 별도 staging 디렉터리에 다음 구조로 복사한다(.env/소스/Gradle 캐시 제외):
 # server/ = server/build/install/server/ 내용
 # web/dist/ = web/dist/
@@ -703,6 +705,33 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 5. PITR(pgBackRest) 이미지는 아직 oracle 구성에 넣지 않았다. VM은 런타임 전용(빌드 금지)이므로 CI buildx의 arm64
    `deploy/postgres-pitr.Dockerfile` 이미지를 digest로 가져오는 경로와 OCI Object Storage 자격증명이 준비된 뒤 별도 승인으로 전환한다.
 
+## Cloudflare Web Analytics — 공개 페이지만 (2026-12-03, 브랜치 `legal-analytics`, 배포 전)
+
+사용자 결정(2026-12-03): Cloudflare Web Analytics를 켠다. 쿠키 없는 방문 통계이고 개인정보처리방침 2, 6, 7, 9절에 적었다.
+
+- **비컨**: 프록시된 zone의 자동 설정이라 Cloudflare 엣지가 HTML에 직접 넣는다. 2026-12-03 `https://larmu.app/`과 `/schedules` 응답 모두에서 확인했다(토큰 값은 기록하지 않음).
+  - 모양: `<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/v<버전>" integrity="sha512-…" data-cf-beacon='{"version":…,"token":…,"r":1,"spa":2}' crossorigin="anonymous">`.
+- **CSP**(`deploy/Caddyfile`): 공개 페이지(`site_headers`, 빌드의 `<경로>/index.html`이 있는 주소 = `SITE_PAGES`)에만 `script-src`에 `https://static.cloudflareinsights.com/beacon.min.js/` 하나를 더했다.
+  - 경로: 공식 FAQ의 예는 `…/beacon.min.js`(경로 정확 일치)다. 자동 설정의 주소는 `/beacon.min.js/v<버전>`이라 끝 `/`(접두 일치)가 있어야 맞는다. 호스트 전체는 열지 않는다.
+  - `connect-src`는 그대로다. 프록시된 사이트의 비컨은 같은 도메인의 `/cdn-cgi/rum`(엣지가 응답)으로 보내므로 `'self'`로 충분하다(Web Analytics FAQ, “Data origin and collection”). `cloudflareinsights.com`은 수동 스니펫용이라 더하지 않았다(오케스트레이터 제안과 다름, 최소 출처).
+  - SRI는 Cloudflare가 `integrity`를 넣는다. 외부 스크립트라 nonce나 해시가 필요 없다.
+- **앱 화면은 제외**(app.html의 모든 경로, 정적 파일): CSP가 계속 막는다.
+  - 초대(`/invite#…`)와 PC 로그인(`/pair#…`) 토큰이 주소의 `#` 뒤에 있다. 비컨이 보내는 주소에 fragment가 들어가는지 공식 문서에 없다.
+  - 로그인한 사람의 사용 기록은 방문 통계가 아니다(최소 수집).
+- **e2e**(`web/e2e/caddy.spec.ts`, `LARMU_CADDY`):
+  - 공개 페이지 12개 주소(두 리스너)의 CSP = 앱 CSP + 비컨 경로 하나, 앱 주소와 정적 파일은 앱 CSP.
+  - 엣지 주입을 흉내 낸 브라우저 시험: 같은 모양의 태그(버전 경로, SRI, module)를 HTML에 넣으면 공개 페이지에서는 실행되고 `/cdn-cgi/rum` 보고도 막히지 않는다. 같은 호스트의 다른 스크립트는 막힌다. 앱 화면에서는 둘 다 막힌다.
+- **사용자 콘솔 작업**(배포 뒤, 선택):
+  - Cloudflare 대시보드 Web Analytics의 규칙으로 앱 경로를 측정에서 빼면 앱 화면의 CSP 위반 콘솔 오류도 사라진다. 하지 않아도 CSP가 막는다.
+  - EEA, 영국, 스위스 방문자 제외를 켜는 것을 권한다(docs/legal/README 결정 9).
+- **운영 확인**(배포 뒤, 끝 `/` 접두 경로 판단의 확인):
+  1. 브라우저 개발자 도구를 연 채 `https://larmu.app/`, `/privacy/`, `/en/terms/`를 새로 고친다.
+  2. 요소 탭에서 비컨 `<script src>`가 `https://static.cloudflareinsights.com/beacon.min.js/v<버전>` 모양인지 본다(Cloudflare가 경로를 바꿨다면 CSP를 다시 본다).
+  3. 콘솔에 `Refused to load the script 'https://static.cloudflareinsights.com/…'`(CSP 위반)이 없고, 네트워크 탭의 `beacon.min.js/v…`가 200, `/cdn-cgi/rum`이 막히지 않는지 본다.
+  4. 앱 `/schedules`에서는 같은 스크립트의 CSP 차단 1건이 콘솔에 남는 것이 정상이다(대시보드 규칙 전). 그 밖의 CSP 위반은 없어야 한다.
+  5. 몇 분 뒤 Cloudflare 대시보드 Web Analytics에 방문이 잡히는지 본다.
+  - 2나 3에서 막히면 비컨 주소를 그대로 적어 두고 `site_headers`의 경로를 고친 뒤 Caddy만 다시 올린다(앱 CSP는 건드리지 않는다).
+
 ## Google 로그인 도메인 — `larmu.app/__/auth` (2026-12-01, 배포 전)
 
 웹 Google 로그인 창에 Firebase 프로젝트 주소(`letsalarm-dev.firebaseapp.com`)가 그대로 보였다. Firebase의 [리디렉션 권장안](https://firebase.google.com/docs/auth/web/redirect-best-practices) 3번(자체 도메인에서 `/__/auth` 프록시)을 따라 auth 도메인을 `larmu.app`으로 옮긴다.
@@ -715,7 +744,7 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 - **`.env`**: 새 필수값 `LARMU_FIREBASE_AUTH_UPSTREAM=letsalarm-dev.firebaseapp.com`이 생겼다. 없으면 `compose config`와 `up`이 멈춘다.
   - `LARMU_FIREBASE_AUTH_DOMAIN`은 웹 빌드와 같은 값인 `larmu.app`으로 바꾼다.
   - CSP `frame-src https://larmu.app`은 larmu.app에서는 `'self'`와 같다. 하지만 Tailscale 주소(`http://100.89.229.73`)에서는 다른 출처라 변수와 함께 남긴다.
-- **웹 빌드**: release worktree에서 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app pnpm -C web build`로 빌드한다. 셸 환경변수가 `web/.env.local` 값보다 우선한다. 로컬 개발의 `.env.local`은 그대로 둔다.
+- **웹 빌드**: release worktree에서 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app pnpm -C web build:release`로 빌드한다(배포 빌드, “빌드와 배포”). 셸 환경변수가 `web/.env.local` 값보다 우선한다. 로컬 개발의 `.env.local`은 그대로 둔다.
   - 로컬에서 auth 도메인을 `localhost:<port>`로 시험하려면 `VITE_FIREBASE_AUTH_UPSTREAM`을 함께 준다. 그러면 dev 서버와 preview도 같은 경로를 프록시한다(`web/vite.config.ts`). 그 출처의 `/__/auth/handler`는 승인된 리디렉션 URI에 있어야 한다.
 
 ### 로그인 방식 — Google로 갔다가 돌아오기(리디렉션) (2026-12-02, 브랜치 `web-redirect`, 2026-12-02 04:35 UTC 운영 배포 — 운영 기록 (11))

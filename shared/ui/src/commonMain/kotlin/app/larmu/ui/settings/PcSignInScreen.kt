@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.larmu.shared.protocol.PairingLink
+import app.larmu.ui.together.SignInPolicyLinks
 import app.larmu.ui.app.LocalAppClock
 import app.larmu.ui.app.LocalOnlineGuard
 import app.larmu.ui.app.LocalSnackbar
@@ -122,6 +123,7 @@ fun PcSignInScreen(ref: String?, onClose: () -> Unit, onStartAccount: () -> Unit
                 account == null -> {
                     Message(Res.string.app_pc_signedOut)
                     LarmuButton(stringResource(Res.string.app_pc_signIn), onStartAccount, Modifier.padding(top = 20.dp).fillMaxWidth(), size = ButtonSize.LARGE)
+                    SignInPolicyLinks(Modifier.padding(top = 12.dp))
                 }
                 ref == null -> Camera(onScanned)
                 else -> {

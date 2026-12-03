@@ -53,7 +53,7 @@ class AndroidGroupScheduleDeleteTest {
     private val group = "99999999-9999-4999-8999-999999999999"
     private val rule = ScheduleRule(LocalTime(8, 0), WeekdaySet.EVERY_DAY, "Asia/Seoul", LocalDate(2026, 10, 20))
 
-    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest(); EngineHost.resetForTest(); app.larmu.ui.AndroidAlarmsPort.resetForTest() }
+    @After fun reset() { AndroidNetwork.resetForTest(); AndroidSessionStore.resetForTest(); EngineHost.resetForTest(); app.larmu.ui.AndroidAlarmsPort.resetForTest() }
 
     private class Seen(val method: String, val path: String, val query: String, val body: String = "")
 
@@ -79,7 +79,7 @@ class AndroidGroupScheduleDeleteTest {
         """"zoneId":"Asia/Seoul","startDate":"2026-10-20","enabled":true}${if (deleted) ""","deletedAt":"2026-10-20T00:00:00Z"""" else ""}},"canEdit":true}"""
 
     private object NoTokens : IdTokenSource {
-        override suspend fun token(activity: android.app.Activity?, interactive: Boolean) = IdToken.NeedsUser
+        override suspend fun token(host: SignInHost?, interactive: Boolean) = IdToken.NeedsUser
     }
 
     private val definition = AlarmDefinition(alarm, AlarmScope.GROUP, null, group, "Study", 2, ScheduleVersion(1, Instant.parse("2026-10-01T00:00:00Z"), rule))

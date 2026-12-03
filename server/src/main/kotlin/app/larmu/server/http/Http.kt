@@ -95,7 +95,7 @@ fun Application.installErrors(onDenied: suspend (ApplicationCall, ApiException) 
                 log.debug("client gone requestId={} type={} cause={}", call.requestId, e::class.qualifiedName, rootCause(e)::class.qualifiedName)
                 return@exception
             }
-            log.error("unhandled requestId={} type={}", call.requestId, e::class.qualifiedName, e)
+            log.error("unhandled requestId={} {}", call.requestId, e.redacted())
             call.respondText(errorBody(call, "INTERNAL"), ContentType.Application.Json, HttpStatusCode.InternalServerError)
         }
         status(HttpStatusCode.NotFound) { call, status -> call.respondText(errorBody(call, "NOT_FOUND"), ContentType.Application.Json, status) }
@@ -126,6 +126,19 @@ fun clientGone(e: Throwable): Boolean {
 private fun causes(e: Throwable): Sequence<Throwable> = generateSequence(e) { it.cause?.takeIf { c -> c !== it } }.take(16)
 
 private fun rootCause(e: Throwable): Throwable = causes(e).last()
+
+/**
+ * What the logs keep of an unexpected failure: the types, SQL states and code locations of its cause chain, never a message. A
+ * message can carry request content (a SQL statement's values, a title, a token), and the logs hold no personal data (privacy
+ * policy 4, docs/legal). The library that ran the statement does not log it either (logback.xml, `Exposed` off).
+ */
+fun Throwable.redacted(frames: Int = 12): String {
+    val chain = generateSequence(this) { t -> t.cause?.takeIf { it !== t } }.take(5).toList()
+    return chain.joinToString(" <- ") { t ->
+        val state = (t as? java.sql.SQLException)?.sqlState?.takeIf { Regex("[0-9A-Z]{5}").matches(it) }?.let { " sqlState=$it" } ?: ""
+        t::class.qualifiedName + state + t.stackTrace.take(frames).joinToString("") { " at ${it.className}.${it.methodName}:${it.lineNumber}" }
+    }
+}
 
 const val MAX_BODY_CHARS = 128 * 1024
 

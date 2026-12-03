@@ -10,6 +10,7 @@ import app.larmu.server.auth.IdTokenVerifier
 import app.larmu.server.auth.NoopAuthAdmin
 import app.larmu.server.db.Db
 import app.larmu.server.http.installErrors
+import app.larmu.server.http.redacted
 import app.larmu.server.http.requestId
 import app.larmu.server.service.audit
 import io.ktor.server.request.path
@@ -155,7 +156,7 @@ fun main(args: Array<String>) {
     if (runCommand(args, config)) return
     val db = Db.open(config)
     val app = buildApp(config, db)
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> log.error("background failure {}", e::class.simpleName, e) })
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> log.error("background failure {}", e.redacted()) })
     lateinit var runtime: ServerRuntime
     val api = Api(app) { runtime.ready }
     runtime = ServerRuntime(app, api)

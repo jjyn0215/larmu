@@ -51,7 +51,7 @@ class BoundaryTest {
     @Test fun runtimeClasspathHasNoTestOrClientModules() {
         val jars = requireNotNull(System.getProperty("larmu.runtimeClasspath")) { "larmu.runtimeClasspath not set" }.split("|")
         assertTrue(jars.any { it.startsWith("shared-jvm") }, "shared domain must be on the runtime classpath: $jars")
-        val forbidden = jars.filter { jar -> listOf("conformance", "storage", "sqldelight", "sqlite", "compose", "android", "skiko").any { it in jar.lowercase() } }
+        val forbidden = jars.filter { jar -> listOf("conformance", "storage", "sqldelight", "sqlite", "compose", "android", "skiko", "engine", "appcore", "desktop", "dbus").any { it in jar.lowercase() } }
         assertTrue(forbidden.isEmpty(), "test/client-only jars on server runtime classpath: $forbidden")
         // P9: the API client (:shared:client, jar client-jvm) and its HTTP client stack are the apps' side, never the server's.
         val apiClient = jars.filter { it.startsWith("client-jvm") || it.startsWith("ktor-client-") }
@@ -83,6 +83,11 @@ class BoundaryTest {
             "app.larmu.ui.contract.LarmuTokens",
             "org.jetbrains.compose.resources.StringResource",
             "org.jetbrains.skiko.Library",
+            // M10: the ringing engine (:shared:engine), the app layer (:shared:appcore) and the desktop app are the apps' side.
+            "app.larmu.engine.EngineCore",
+            "app.larmu.net.AccountCore",
+            "app.larmu.ui.EngineUiKt",
+            "app.larmu.desktop.MainKt",
             // Device-only Firebase/Play services classes. The server will use Firebase Admin Java SDK
             // (PRD 6.1/7.2), so com.google.firebase.FirebaseApp must stay allowed. Checked 2026-10-15:
             // none of these exist in the 115 runtime jars of com.google.firebase:firebase-admin:9.11.0

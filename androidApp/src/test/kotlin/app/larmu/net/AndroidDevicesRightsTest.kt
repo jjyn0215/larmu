@@ -54,7 +54,7 @@ class AndroidDevicesRightsTest {
     private val context: Application = ApplicationProvider.getApplicationContext()
 
     @After fun reset() {
-        AndroidNetwork.resetForTest(); SessionStore.resetForTest(); EngineHost.resetForTest(); AndroidAlarmsPort.resetForTest()
+        AndroidNetwork.resetForTest(); AndroidSessionStore.resetForTest(); EngineHost.resetForTest(); AndroidAlarmsPort.resetForTest()
     }
 
     private class Seen(val method: String, val path: String, val body: String, val auth: String?)
@@ -80,7 +80,7 @@ class AndroidDevicesRightsTest {
 
     private class Tokens : IdTokenSource {
         val asked = mutableListOf<Boolean>()
-        override suspend fun token(activity: Activity?, interactive: Boolean): IdToken { asked += interactive; return IdToken.Fresh("fresh-id-token", "지윤", null) }
+        override suspend fun token(host: SignInHost?, interactive: Boolean): IdToken { asked += interactive; return IdToken.Fresh("fresh-id-token", "지윤", null) }
     }
 
     private fun signedIn(server: Server, tokens: IdTokenSource = Tokens()): AndroidNetwork.Graph {

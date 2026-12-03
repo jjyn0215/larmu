@@ -113,6 +113,7 @@ export function check(tokens, sources) {
   for (const p of checkBackdrop(tokens, sources.appCss)) { compared++; if (p) problems.push(p); }
   for (const p of checkSkyStarts(tokens, sources.coreJs)) { compared++; if (p) problems.push(p); }
   for (const p of checkContrast(tokens).results) { compared++; if (p) problems.push(p); }
+  for (const p of checkTabBar(tokens)) { compared++; if (p) problems.push(p); }
   return { problems, compared };
 }
 
@@ -170,6 +171,36 @@ export function checkContrast(tokens) {
     }
   }
   return { results, worst };
+}
+
+/** The tab bar's selection must show against the bar itself (2026-12-03: white seg-on on the white light bar hid it). */
+export const TAB_ON_MIN = 1.25;
+
+/**
+ * The tab bar (css `.tabs`, `.tab`, `.tab-ind`) on every stage's sky, with blur and without (`bar`, `bar-solid`): the
+ * unselected label (`tab-ink`) and the selected one (`ink` on `tab-on`) keep text contrast, and the selected tab's fill
+ * (`tab-on`) differs from the bar by at least [TAB_ON_MIN].
+ */
+export function checkTabBar(tokens) {
+  const results = [];
+  for (const [name, stage] of Object.entries(tokens.sky.stages)) {
+    const colors = tokens.theme.themes[stage.theme].colors;
+    const skies = [...['s1', 's2', 's3', 's4'].map((k) => [k, parseColor(stage[k])]), ['s4+glow', over(parseColor(stage.glow), parseColor(stage.s4))]];
+    for (const bar of ['bar', 'bar-solid']) {
+      for (const [k, sky] of skies) {
+        const bg = over(parseColor(colors[bar]), sky);
+        const on = over(parseColor(colors['tab-on']), bg);
+        const label = `${name} (${stage.theme}) tab bar (${bar} over ${k})`;
+        const off = contrast(over(parseColor(colors['tab-ink']), bg), bg);
+        const sel = contrast(over(parseColor(colors.ink), on), on);
+        const fill = contrast(on, bg);
+        results.push(off < CONTRAST_MIN ? `contrast ${label} tab-ink: ${off.toFixed(2)} < ${CONTRAST_MIN}` : null);
+        results.push(sel < CONTRAST_MIN ? `contrast ${label} ink on tab-on: ${sel.toFixed(2)} < ${CONTRAST_MIN}` : null);
+        results.push(fill < TAB_ON_MIN ? `contrast ${label} tab-on against the bar: ${fill.toFixed(2)} < ${TAB_ON_MIN}` : null);
+      }
+    }
+  }
+  return results;
 }
 
 const HHMM = /^([01][0-9]|2[0-3]):([0-5][0-9])$/;

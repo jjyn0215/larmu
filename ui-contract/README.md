@@ -74,7 +74,7 @@ ko/en은 위 절차 그대로 `strings.json`에서만 쓴다(키 추가·en 문�
    - 두 언어는 반드시 함께 공개한다(검사가 강제).
    - 앱 적용: 앱은 중국어를 그 문자 체계의 지역을 붙여 적용한다(`platformTag`). 시스템을 따를 때도 다른 문자 체계의 지역을 고친다(`followSystem`: `zh-Hans-HK` → `zh-Hans-CN`).
    - 판정 불가: 문자 체계를 알 수 없는 `zh`·`zh-US`는 en이다.
-8. 공개 사이트: 공개 언어마다 랜딩과 지원 페이지(`<id>/index.html`, `<id>/support/index.html` 진입 파일을 더한다, `site.test.ts`가 검사). 약관·개인정보처리방침은 번역하지 않고 en으로 연결한다(사용자 결정).
+8. 공개 사이트: 공개 언어마다 랜딩과 지원 페이지(`<id>/index.html`, `<id>/support/index.html` 진입 파일을 더한다, `site.test.ts`가 검사). 약관·개인정보처리방침은 번역하지 않고 en으로 연결한다(사용자 결정). 두 문서의 본문은 이 계약의 문구가 아니라 `docs/legal/*.md`가 원본이다(2026-12-03, docs/legal/README.md).
 
 9. 의사 언어 `en-XA`(디버그 전용): en을 악센트로 바꾸고 40% 늘려 `[ ]`로 감싼 언어다(`ui-contract/scripts/pseudo.mjs`, Gradle `Pseudo` 같은 규칙, `i18n/pseudo-cases.json`).
    - 앱: `-Plarmu.i18n.drafts=true` 빌드에만 `values-en-rXA`로 실리고, 설정 언어 목록에도 보인다.
@@ -111,6 +111,7 @@ ko/en은 위 절차 그대로 `strings.json`에서만 쓴다(키 추가·en 문�
 - 생성기(Gradle)와 `strings.mjs`는 같은 규칙을 검사한다: ko/en 누락, 자리표시자 이름 집합 차이, `{app}`, 짝 없는 중괄호, 리터럴 `%N$s`, 리소스 이름 충돌, 엔진 strings.xml 이름 충돌,
   복수형(기본 키 없음·`{n}` 없음·ko가 기본 키와 다름·자리표시자 차이·`one` 외 범주).
 - 토큰: `tokens.json` 값은 디자인 원본과 같아야 한다. 디자인을 바꾸면 tokens.css와 tokens.json을 함께 고친다.
+- 탭바(2026-12-03): 선택 표시 `tab-on`과 비선택 잉크 `tab-ink`는 탭바 전용이다(세그먼트의 `seg-on`과 분리, 밝은 테마의 흰 `seg-on`은 흰 바 위에서 안 보였다). `check-tokens.mjs`가 단계마다 `bar`·`bar-solid` 위에서 `tab-ink`와 `tab-on` 위 `ink`의 4.5:1, `tab-on`과 바의 차이 1.25:1 이상을 검사한다.
 - 하늘 단계 시작(`sky.stages.*.from`, 지역 벽시계 `HH:mm`, 다음 단계 시작 전까지): `check-tokens.mjs`가 core.js `phaseOf`의 경계와 대조하고, 같은 시각 없음·시간 순서가 `sky.order`(시계 방향)와 같음을 검사한다.
   Compose는 `LarmuTokens.Sky.<단계>.fromMinute`(하루 중 분), 웹은 `theme/sky.ts`가 직접 읽는다.
 - 블러 역할(`backdrop`, P5 L2): 역할마다 `blur` 토큰 이름·`saturate`(%, 없으면 100)·그 값을 쓰는 디자인 CSS 선택자. `check-tokens.mjs`가 app.css·web.css의

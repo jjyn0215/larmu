@@ -40,7 +40,7 @@ import kotlin.test.assertTrue
 class AndroidGroupsPortTest {
     private val context: Application = ApplicationProvider.getApplicationContext()
 
-    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest(); app.larmu.engine.EngineHost.resetForTest() }
+    @After fun reset() { AndroidNetwork.resetForTest(); AndroidSessionStore.resetForTest(); app.larmu.engine.EngineHost.resetForTest() }
 
     private class Seen(val method: String, val path: String, val query: String, val body: String, val auth: String? = null)
 
@@ -74,7 +74,7 @@ class AndroidGroupsPortTest {
         """"age16ConfirmedAt":"2026-10-01T00:00:00Z","agePolicyVersion":"2026-10","termsVersion":"draft-2026-10","privacyVersion":"draft-2026-10","profileRevision":"7"}"""
 
     private object NoTokens : IdTokenSource {
-        override suspend fun token(activity: android.app.Activity?, interactive: Boolean) = IdToken.NeedsUser
+        override suspend fun token(host: SignInHost?, interactive: Boolean) = IdToken.NeedsUser
     }
 
     private var signedInNet: AndroidNetwork.Graph? = null

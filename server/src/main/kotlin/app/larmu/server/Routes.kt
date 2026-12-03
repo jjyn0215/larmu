@@ -34,7 +34,7 @@ import app.larmu.server.service.idempotent
 import app.larmu.server.service.requestHash
 import app.larmu.server.service.requireActionActor
 import app.larmu.server.service.requireActionScope
-import app.larmu.server.service.requireAndroidActor
+import app.larmu.server.service.requireNativeAlarmActor
 import app.larmu.server.service.requireReplayable
 import app.larmu.server.service.audit
 import app.larmu.server.db.Users
@@ -485,7 +485,7 @@ private fun Route.syncRoutes(api: Api) {
     }
     post("/sync/acks") {
         val p = call.principal(api, csrf = false)
-        requireAndroidActor(p)
+        requireNativeAlarmActor(p)
         val batch = decodeStrict<AckBatch>(call.receiveBody())
         call.respondJson(app.db.tx { with(api.actions) { acks(p, batch) } })
     }
@@ -591,8 +591,13 @@ private suspend fun RoutingContext.streamEvents(api: Api) {
                     while (true) {
                         val (valid, groups) = app.db.tx(readOnly = true) { with(api.sync) { sessionStillValid(p) to groupsOf(p.userId) } }
                         if (!valid) {
-                            val reason = app.db.tx(readOnly = true) { with(api.sync) { revokedReason(p) } }
-                            write("event: ${SseEvents.SESSION_REVOKED}\ndata: ${reason?.let { "{\"reason\":\"$it\"}" } ?: "{}"}\n\n"); flush(); break
+                            // U14: a token traded by `/sessions/refresh` was not revoked — its successor is the device's session.
+                            // The stream just ends (the app reconnects with the new token), never with session-revoked.
+                            val (reason, rotated) = app.db.tx(readOnly = true) { with(api.sync) { revokedReason(p) to rotated(p) } }
+                            if (!rotated || reason != null) {
+                                write("event: ${SseEvents.SESSION_REVOKED}\ndata: ${reason?.let { "{\"reason\":\"$it\"}" } ?: "{}"}\n\n"); flush()
+                            }
+                            break
                         }
                         val shards = follow(groups)
                         while (true) {

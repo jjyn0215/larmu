@@ -234,9 +234,15 @@ test('policy pages: both languages, linked back to the landing', async ({ page }
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
   }
+  // The formal policy (docs/legal): a contents box whose links reach their sections, tables with row headers, the contact.
   await page.goto('/privacy');
-  await expect(page.getByRole('heading', { level: 2, name: '받는 정보' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'jjyn0215@gmail.com' })).toHaveAttribute('href', 'mailto:jjyn0215@gmail.com');
+  const toc = page.getByRole('navigation', { name: '목차' });
+  await expect(toc.getByRole('link')).toHaveCount(15);
+  await toc.getByRole('link', { name: '7. 국외 이전' }).click();
+  await expect(page).toHaveURL(/\/privacy\/?#transfer$/);
+  await expect(page.getByRole('heading', { level: 2, name: '7. 국외 이전' })).toBeInViewport();
+  await expect(page.getByRole('rowheader', { name: '이전받는 자' }).first()).toBeVisible();
+  await expect(page.getByRole('link', { name: 'jjyn0215@gmail.com' }).first()).toHaveAttribute('href', 'mailto:jjyn0215@gmail.com');
   await page.getByRole('link', { name: 'Larmu 홈으로' }).click();
   await expect(page).toHaveURL(/\/$/);
 });
