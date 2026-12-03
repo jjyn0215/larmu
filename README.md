@@ -63,7 +63,7 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
 
 - 서명 키는 저장소 밖에 둔다. `-PlarmuKeystore=<경로>`(기본 `~/.larmu-secrets/keystore.properties`, 키 `storeFile`·`storePassword`·`keyAlias`·`keyPassword`, 상대 `storeFile`은 그 파일 기준). 파일이 없으면 경고를 내고 서명 없이 빌드한다. `*.jks`·`*.keystore`·`keystore.properties`는 gitignore.
 - Google 로그인·FCM은 `androidApp/src/release/google-services.json`(gitignore, `app.larmu` 항목)이 있어야 들어간다. 없으면 `larmu: no app.larmu entry in src/release/google-services.json` 경고와 함께 로그인 없는 APK가 된다. 파일을 넣고 다시 빌드한 뒤 이 경고가 사라졌는지 본다.
-- R8(축소·난독화)은 꺼 두었다. Firebase·ktor·kotlinx.serialization·SQLDelight·Compose 리소스의 keep 규칙을 아직 검증하지 않아서다. 시험한 APK와 같은 코드로 나가야 한다. `debuggable=false`, versionCode 6 / 0.2.2(릴리스마다 versionCode를 1씩 올린다. 0.1.0은 3, 0.2.0은 4, 0.2.1은 5).
+- R8(축소·난독화)은 꺼 두었다. Firebase·ktor·kotlinx.serialization·SQLDelight·Compose 리소스의 keep 규칙을 아직 검증하지 않아서다. 시험한 APK와 같은 코드로 나가야 한다. `debuggable=false`, versionCode 7 / 0.2.3(릴리스마다 versionCode를 1씩 올린다. 0.1.0은 3, 0.2.0은 4, 0.2.1은 5, 0.2.2는 6).
 - App Links: `web/public/.well-known/assetlinks.json`에 `app.larmu`(릴리스 키)와 `app.larmu.debug`(이 LXC의 debug 키)의 SHA-256을 둔다. 키를 바꾸면 이 파일도 바꾼다. 매니페스트의 자동 확인 경로는 `/invite` 하나다. QR 로그인 `/pair`(M10 계획)는 앱 쪽 처리가 생길 때 더한다. 웹 배포본을 옮길 때 `dist/.well-known`(점 디렉터리)이 빠지지 않게 디렉터리째 tar로 옮긴다.
 
 ## 결정/한계
@@ -681,7 +681,7 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
   - **W9·W10 재확인 승인(2026-10-24) 뒤 낮음 항목**: **L-α** 다시 리더가 돼 깨우는 `resume()`(울림 시작·freeze에서 돌아옴)도 `UNLOCK_TIMEOUT_MS`(2초)와 경쟁시켜, 답이 없으면 페이지 소리를 “잠김”으로 돌린다(안내 없이 무음이 되지 않게). **L-β** 위 S2의 절충. **L-δ** e2e 6에 리더 교대 단계 — 리더 탭을 닫으면 새 리더가 소리 1회·같은 `tag` 알림 1회(2초 더 지켜봐도 그대로), 그 뒤 새로 연 탭에서 누른 해제로 새 리더가 둘 다 멈춘다. L-γ·L-ε는 기록만([m4-m5-plan](docs/m4-m5-plan.md) 5.6 O17·O18).
 - **웹 가입·초대 수락·웹 세션 철회 안내(2026-10-23 사용자 결정)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) “웹 가입·초대 수락 상태”. 정한 것:
   - **가입 순서**: 로그인 화면의 Google(연령 확인 없음, PRD 개정 9) → `POST /sessions/web`이 403 `ENROLLMENT_REQUIRED`면 가입 단계 → “계정 만들기” → `POST /account/enroll` → 같은 ID 토큰으로 `POST /sessions/web` → 프로필. 이미 계정이 있으면 가입 단계 없이 로그인된다(`enroll`은 기존 계정에서는 정책 버전만 다시 기록하므로 로그인마다 부르지 않는다). 가입 단계 전에는 서버에 아무것도 만들지 않고, ID 토큰은 이 단계 동안 메모리에만 둔다(취소·완료·실패 때 버림). 가입 단계에서 돌아가면 처음 로그인 화면이다. 웹 `client.ts` `enroll()`은 Kotlin `LarmuApi.enroll`과 같은 의미(세션·CSRF 없음, 401은 재로그인 대상 아님), 골든 `ProfileDto.enroll`·`ApiError.enrollmentRequired`.
-  - **정책 버전**(`web/src/session/policy.ts`): `termsVersion = privacyVersion = "draft-2026-10"`(연령 정책 버전은 PRD 개정 9로 보내지 않는다)(약관·개인정보 처리방침은 출시 전 사용자 입력 D7 — 초안이라 `draft-`). Android 가입도 같은 값을 보내야 한다(A6 비고). 문서가 공개되면 새 버전을 쓰고, 다시 동의받는 흐름은 그때 정한다.
+  - **정책 버전**(`web/src/session/policy.ts`): `termsVersion = privacyVersion = "2026-12-04"`(0.2.3부터, 약관·방침 정식본 시행일 `docs/legal/effective.json`, 사용자 결정 2026-12-03)(연령 정책 버전은 PRD 개정 9로 보내지 않는다). Android 가입도 같은 값을 보내야 한다(A6 비고, `PolicyVersionsTest`). 그 전에 만든 계정은 `draft-2026-10`이 남고 다시 동의를 받지 않는다(같은 결정, 서버는 버전을 비교하지 않으며 `enroll`은 `ENROLLMENT_REQUIRED`일 때만 부른다).
   - **표시 이름**: Google 계정 이름을 서버 규칙(앞뒤 공백 제거·1~40 코드포인트·제어 문자 없음)에 맞춰 기본값으로 넣는다(제어 문자는 공백으로, 연속 공백은 하나로, 40자에서 자름). 남는 게 없으면 직접 입력한다(“표시 이름을 입력해 주세요”). 서버 400 `INVALID_DISPLAY_NAME`도 같은 안내. 계정 만들 때 `uiLanguage`는 지금 화면 언어, `formatLocale`·`displayZoneId`·`hourCycle`은 브라우저 값(앱 설정에서 바꿈).
   - **초대 수락 순서**: `/invite#<token>`은 로그인 없이 열리지만, 서버 미리보기(`POST /invites/preview`)가 세션을 요구해서(실패 예산이 계정별) **로그인(또는 가입)이 미리보기보다 먼저다**(지시의 “미리보기 → 로그인·가입 → 수락”과 다름). 로그인 전에는 토큰을 어떤 요청에도 보내지 않는다. 로그인 뒤 미리보기(토큰은 본문만) → 가입하면 공유되는 것 → “가입하기”(`POST /invites/accept`, 멱등 키, 응답 없던 재시도는 같은 키) 또는 “거절”(서버 호출 없음). 가입하면 그 그룹으로 가고 토큰은 주소창에서 사라진다(replace). 이미 멤버면 “그룹 열기” — 미리보기에 그룹 ID가 없어 같은 수락을 부른다(서버는 멤버의 수락에 그룹을 돌려주고 사용 횟수를 쓰지 않음). 오류: 404·410·429, 422 `GROUP_FULL`·`GROUP_LIMIT_EXCEEDED`. 골든 `InvitePreview.web`·`GroupDto.accepted`.
   - **초대 화면의 알람은 개수만(사용자 결정 2026-11-02, S1-d8)**: 시안에는 가입 전 알람 목록이 있었지만 PRD 5.3(알람 정의는 현재 멤버만)에 따라 가입 전에는 개수만 준다. 시안에서도 목록을 뺐다. `InvitePreview`에 선택 필드 `alarmCount`(지운 알람 제외)와 `orb`(서버가 계산한 0~5, 비회원에게 그룹 ID를 주지 않음)를 더했다. 웹은 “이 그룹의 알람 N개”(0개·이미 멤버면 숨김)와 구슬을 보이고, 필드가 없는 옛 서버면 둘 다 보이지 않는다. 성공한 미리보기는 계정·초대마다 시간당 30회로 제한한다(같은 링크로 개수 변화를 지켜보지 못하게, 메모리 안 제한이라 서버를 다시 시작하면 비워진다). 넘으면 기존 429이고 감사에는 경로 참조(가명)·코드만 남는다.
@@ -1045,7 +1045,7 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
     날짜는 `DesktopLocaleFormat.DATE_PATTERNS`(언어별 표, 미리보기도 같은 표). deb는 `Recommends: fonts-noto-cjk`(일본어와 중국어 본문은 시스템 글꼴, AppImage 안내는 계획 6절).
   - ja가 공개라 데스크톱 전용 키 20개(`app.desk.*`, 준비 상태 `ready.autostart`·`background`·`sleep`과 이유)를 `l10n/ja.json`에 번역했다. 다른 모델 교차 검토가 필요하다.
   - 알림의 다시 버튼은 1분 테스트에 없다(ring-fixes DI-02, 창과 같게). DI-01 헤즈업과 DI-09 진동 재시작은 Android 전용이다.
-  - 버전: 데스크톱 패키지는 0.1.0 그대로다(아직 배포 전, Android 0.2.2와 따로).
+  - 버전: 데스크톱 패키지는 0.1.0 그대로다(Android와 따로 센다). 0.2.3 릴리스(2026-12-04)에 처음 내놓는 deb도 0.1.0이다(첫 배포라 올릴 이전 판이 없음).
 - 동기화: `GET /events`(SSE)는 깨우는 신호, 적용은 공용 `SyncFetcher`(REST, 커서·ACK 규칙 동일). 15분 백업, 절전 복귀·창 열기 때 즉시. 410은 스냅숏, 429는 5분 폴링.
 - 상주: 창을 닫아도 실행(설정에서 끔), 트레이(있을 때) 열기/종료, 없으면 첫 닫기 때 안내 1회. 설치본은 첫 시작에 XDG autostart를 켠다(`--background`).
   메인 창(최대 480×800, 최소 360×480)과 울림 창(최대 440×760)은 포인터가 있는 화면의 작업 영역 안에 맞춘다(1366×768·150%도 화면 안).
