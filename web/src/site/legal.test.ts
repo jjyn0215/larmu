@@ -1,0 +1,140 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+// @ts-expect-error — a plain ES module of the build (scripts/), typed by use here
+import { LEGAL_DOCS, LEGAL_LANGS, legalReleaseProblems, openPlaceholders, publishedSource, readLegal, renderLegal } from '../../scripts/legal.mjs';
+import { FREE_PLAN } from '../session/plan';
+
+/* The terms and the privacy policy (docs/legal, user decision 2026-12-03): the Markdown subset, ko and en as equals, the free
+   plan's numbers. */
+type Rendered = { title: string; html: string; headings: { id: string; text: string }[] };
+const render = (md: string, lang = 'ko'): Rendered => renderLegal(md, lang, 'test.md');
+
+describe('legal Markdown', () => {
+  it('headings with ids, a contents box, paragraphs, lists (numbers kept), tables, inline marks', () => {
+    const { title, html, headings } = render([
+      '# Title', '', 'Opening **bold** with a [link](https://example.com/a?b=1&c=2), [mail](mailto:a@b.c), [here](#two) and `code_x`.', '',
+      '## One {#one}', '', '### Sub', '', '1. first', '2. second', '- a bullet', '3. third', '', '## Two {#two}', '',
+      '| Name | Value |', '|---|---|', '| a | 1 <!-- note --> |', '| b | 2 |',
+    ].join('\n'));
+    expect(title).toBe('Title');
+    expect(headings).toEqual([{ id: 'one', text: 'One' }, { id: 'two', text: 'Two' }]);
+    expect(html).toBe('<p>Opening <strong>bold</strong> with a <a href="https://example.com/a?b=1&amp;c=2" rel="noopener noreferrer">link</a>, ' +
+      '<a href="mailto:a@b.c">mail</a>, <a href="#two">here</a> and <code>code_x</code>.</p>' +
+      '<nav class="site-toc" aria-labelledby="toc-title"><h2 id="toc-title">목차</h2><ol><li><a href="#one">One</a></li><li><a href="#two">Two</a></li></ol></nav>' +
+      '<section aria-labelledby="one"><h2 id="one">One</h2><h3>Sub</h3><ol><li>first</li><li>second</li></ol><ul><li>a bullet</li></ul><ol start="3"><li>third</li></ol></section>' +
+      '<section aria-labelledby="two"><h2 id="two">Two</h2><div class="site-table" tabindex="0" role="region" aria-label="Name, Value"><table><thead><tr>' +
+      '<th scope="col">Name</th><th scope="col">Value</th></tr></thead><tbody><tr><th scope="row">a</th><td>1</td></tr><tr><th scope="row">b</th><td>2</td></tr></tbody></table></div></section>');
+    expect(render('# T\n\n## A {#a}\n', 'en').html).toContain('<h2 id="toc-title">Contents</h2>');
+  });
+
+  it('review notes are not published: comments and footnotes', () => {
+    const md = '<!--\nfor reviewers\n-->\n# T\n\n## A {#a}\n\nA clause.[^law][^code]\n\n[^law]: Act, Art. 1.\n[^code]: server/Foo.kt\n';
+    expect(publishedSource(md)).not.toMatch(/reviewers|\[\^|Act, Art|Foo\.kt/);
+    expect(render(md).html).toContain('<p>A clause.</p>');
+  });
+
+  it('text is escaped; the operator email filled; open decisions listed, other placeholders untouched', () => {
+    expect(render('# T\n\n## A {#a}\n\nFish & "chips" by {OPERATOR_EMAIL}, {OFFICER_NAME}.\n').html)
+      .toContain('<p>Fish &amp; &quot;chips&quot; by jjyn0215@gmail.com, {OFFICER_NAME}.</p>');
+    expect(openPlaceholders('# T\n{OFFICER_NAME} {EFFECTIVE_DATE} {OPERATOR_EMAIL} {OFFICER_NAME} {#id}\n[^x]: {HIDDEN}\n')).toEqual(['EFFECTIVE_DATE', 'OFFICER_NAME']);
+  });
+
+  it.each([
+    ['no title', '## A {#a}\n'],
+    ['two titles', '# A\n# B\n'],
+    ['a heading without id', '# T\n## A\n'],
+    ['a deeper heading', '# T\n#### A\n'],
+    ['an indented line', '# T\n\n- a\n  - b\n'],
+    ['a block quote', '# T\n\n> quoted\n'],
+    ['raw HTML', '# T\n\nText <b>bold</b>\n'],
+    ['a table without its rule', '# T\n\n| a | b |\n| 1 | 2 |\n| 3 | 4 |\n'],
+    ['a short table row', '# T\n\n| a | b |\n|---|---|\n| 1 |\n'],
+    ['a link of another scheme', '# T\n\n[x](http://example.com)\n'],
+    ['a link to no section', '# T\n\n## A {#a}\n\n[x](#b)\n'],
+    ['a list number out of order', '# T\n\n1. a\n3. b\n'],
+    ['the same id twice', '# T\n\n## A {#a}\n\n## B {#a}\n'],
+    ['unbalanced bold', '# T\n\nsome **bold\n'],
+  ])('%s fails the build', (_name, md) => {
+    expect(() => render(md)).toThrow();
+  });
+});
+
+/** The tables of [lines], each its lines. */
+const tables = (lines: string[]) => lines.reduce<string[][]>((acc, l, i) => {
+  if (!l.startsWith('|')) return acc;
+  if ((lines[i - 1] ?? '').startsWith('|')) acc[acc.length - 1].push(l);
+  else acc.push([l]);
+  return acc;
+}, []);
+
+describe('docs/legal', () => {
+  const shape = (md: string) => {
+    const lines: string[] = publishedSource(md).split('\n');
+    return {
+      ids: [...md.matchAll(/^## .+\{#([\w-]+)\}$/gm)].map((m) => m[1]),
+      subheadings: lines.filter((l) => l.startsWith('### ')).length,
+      // Each table as columns × rows, each list as its kind and length, in order.
+      tables: tables(lines).map((t) => `${t[0].split('|').length - 2}x${t.length - 2}`),
+      lists: lines.reduce<string[]>((acc, l, i) => {
+        const kind = /^- /.test(l) ? 'ul' : /^\d+\. /.test(l) ? 'ol' : null;
+        if (!kind) return acc;
+        const prev = lines[i - 1] ?? '';
+        if ((kind === 'ul' && /^- /.test(prev)) || (kind === 'ol' && /^\d+\. /.test(prev))) acc[acc.length - 1] = `${kind}${Number(acc[acc.length - 1].slice(2)) + 1}`;
+        else acc.push(`${kind}1`);
+        return acc;
+      }, []),
+      placeholders: [...publishedSource(md).matchAll(/\{([A-Z][A-Z0-9_]*)\}/g)].map((m) => m[1]).sort(),
+      links: [...publishedSource(md).matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1].replace(/^\/en\//, '/')),
+    };
+  };
+
+  it.each(LEGAL_DOCS as string[])('%s: en is the same document as ko (sections, tables, lists, placeholders, links)', (name) => {
+    const ko = shape(readLegal(name, 'ko'));
+    const en = shape(readLegal(name, 'en'));
+    expect(en).toEqual(ko);
+    expect(ko.ids.length).toBeGreaterThan(10);
+  });
+
+  it.each((LEGAL_DOCS as string[]).flatMap((name) => (LEGAL_LANGS as string[]).map((lang) => [name, lang])))('%s-%s: renders, copy rules (no middle dot), footnotes all defined', (name, lang) => {
+    const md: string = readLegal(name, lang);
+    expect(() => renderLegal(md, lang, `${name}-${lang}.md`)).not.toThrow();
+    expect(md).not.toMatch(/[·・･]/);
+    const used = new Set([...md.matchAll(/\[\^([\w-]+)\](?!:)/g)].map((m) => m[1]));
+    const defined = new Set([...md.matchAll(/^\[\^([\w-]+)\]:/gm)].map((m) => m[1]));
+    expect([...used].sort()).toEqual([...defined].sort());
+  });
+
+  it('the terms’ free plan is the server’s and the web’s (Entitlements.kt PlanTable.FREE, src/session/plan.ts)', () => {
+    const kt = readFileSync(new URL('../../../server/src/main/kotlin/app/larmu/server/service/Entitlements.kt', import.meta.url), 'utf8');
+    const free = /val FREE = Entitlements\(([^)]*)\)/.exec(kt)![1];
+    const browsers = Number(/FREE_WEB_BROWSERS = (\d+)/.exec(kt)![1]);
+    const value = (name: string) => {
+      const v = new RegExp(`${name} = (\\w+)`).exec(free)![1];
+      return v === 'FREE_WEB_BROWSERS' ? browsers : Number(v);
+    };
+    const server = {
+      alarmDevices: value('alarmDevices'), webRingers: value('webRingers'), webSessions: value('webSessions'), groupsPerUser: value('groupsPerUser'),
+      membersPerGroup: value('membersPerGroup'), activeAlarmsPerGroup: value('activeAlarmsPerGroup'), personalAlarms: value('personalAlarms'),
+    };
+    expect({ alarmDevices: server.alarmDevices, webRingers: server.webRingers, webSessions: server.webSessions }).toEqual(FREE_PLAN);
+    const rows = (lang: string) => {
+      const md: string = readLegal('terms', lang);
+      const table = tables(md.slice(md.indexOf('{#free}')).split('\n'))[0].slice(2);
+      // The first number of each row's limit cell.
+      return table.map((l) => Number(/(\d+)/.exec(l.split('|')[2])![1]));
+    };
+    const expected = [server.alarmDevices, server.webRingers, server.webSessions, server.groupsPerUser, server.membersPerGroup, server.activeAlarmsPerGroup, server.personalAlarms];
+    expect(rows('ko')).toEqual(expected);
+    expect(rows('en')).toEqual(expected);
+  });
+
+  it('a release build lists every decision still open, per file', () => {
+    const problems: string[] = legalReleaseProblems();
+    for (const name of LEGAL_DOCS as string[]) {
+      for (const lang of LEGAL_LANGS as string[]) {
+        for (const open of openPlaceholders(readLegal(name, lang)) as string[]) expect(problems).toContain(`docs/legal/${name}-${lang}.md: {${open}} is still open (a decision to write in)`);
+      }
+    }
+    expect(problems.length).toBe((LEGAL_DOCS as string[]).flatMap((n) => (LEGAL_LANGS as string[]).flatMap((l) => openPlaceholders(readLegal(n, l)))).length);
+  });
+});

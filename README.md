@@ -46,7 +46,7 @@ docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .
 Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.md](deploy/README.md), 검증 기록은 [docs/m0-verification.md](docs/m0-verification.md).
 **배포 전제(W13·W6)**: 배포 `.env`에 `LARMU_FIREBASE_AUTH_DOMAIN`(웹 빌드의 `VITE_FIREBASE_AUTH_DOMAIN`과 같은 Firebase auth 도메인)이 있어야 한다 —
 Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compose가 필수값으로 요구한다(`deploy/.env.example`, deploy/README).
-**공개 정책 페이지(2026-12-02)**: `/privacy`, `/terms`(ko/en)의 개인정보처리방침과 이용약관은 법률 검토 전 초안이다(화면에는 표시하지 않음). 운영자는 “Larmu”, 문의는 jjyn0215@gmail.com(사용자가 공개 게시를 지시함, `web/src/operator.json`)이다. 개인정보 보호책임자 실명 표기와 국외 이전 같은 법정 항목은 검토 때 보완한다.
+**약관과 개인정보처리방침(정식본, 2026-12-03)**: `/privacy`, `/terms`(ko 원본, en 동등 번역)의 본문은 `docs/legal/*.md`가 원본이자 게시본이다(`web/scripts/legal.mjs`가 빌드 때 그린다, 각주의 근거는 게시하지 않음). **법률 자문을 거친 문서가 아니다**(PRD 5.3, [docs/legal/README.md](docs/legal/README.md)). 운영자는 “Larmu”, 문의는 `web/src/operator.json`의 이메일이다(사용자가 공개 게시를 지시함). 보호책임자 성명 `{OFFICER_NAME}`과 시행일 `{EFFECTIVE_DATE}`는 사용자 결정 대기이며, 남아 있으면 릴리스 빌드(`LARMU_RELEASE=1`)가 실패한다. 결정 목록은 docs/legal/README.md.
 `LARMU_FIREBASE_AUTH_UPSTREAM`(Firebase Hosting 호스트, `/__/auth` 프록시 대상)도 필수값이다. 로그인은 “Google로 계속하기”를 누르면 페이지 전체가 Google로 갔다가 돌아오는 리디렉션이다(브랜치 `web-redirect`, 배포 전; 운영은 아직 GIS 버튼·One Tap). auth 도메인이 다른 호스트면 팝업을 쓰고, 다시 로그인·재확인은 팝업이다(deploy/README “로그인 방식”). auth 도메인을 `larmu.app`으로 옮기는 순서는 deploy/README “Google 로그인 도메인”에 있다.
 웹 브라우저 테스트: `larmu-heavy pnpm -C web test:e2e`(시스템 Chrome, mock API; `LARMU_CADDY=<caddy 2.10.0>`이면 배포 Caddyfile 헤더도). `LARMU_E2E_GPU=1`이면 headless Chrome이 SwiftShader 대신 ANGLE/Vulkan으로 GPU를 써서 그린다(선택, 이 LXC의 Radeon 780M에서 오류 0·속도 차이 없어 기본은 꺼짐).
 
@@ -269,7 +269,7 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
 - **다국어 S2 일본어 공개(2026-12-02, i18n-ja)**: ja를 shipped로 바꿨다(앱 언어 목록·locales_config·웹 언어 메뉴·공개 사이트 `/ja/`·`/ja/support/`).
   - 번역은 `ui-contract/i18n/l10n/ja.json`(1,619키 전부, 에이전트 번역 뒤 자체 검토)이고, 엔진 알림 문자열은 `values-ja`다.
   - Play 등록 문구는 `docs/store/listing.json` ja-JP에 있다.
-  - 약관과 개인정보처리방침은 번역하지 않는다. 해당 키는 en 문장을 그대로 두고, ja 페이지는 en 정책으로 연결한다.
+  - 약관과 개인정보처리방침은 번역하지 않는다. ja 페이지는 en 정책으로 연결한다(본문은 2026-12-03부터 `docs/legal`, 문구 키 아님).
   - 언어가 셋이 되어 언어 전환은 메뉴다(사이트 `<details>`, 앱 공개 화면 `<select>`).
   - 교차 검토(다른 모델)는 오케스트레이터가 맡는다. 원어민 검토는 출시 후 1~2주 안(사용자 결정)이다.
   - 선행 작업:

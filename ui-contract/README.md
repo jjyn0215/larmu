@@ -74,7 +74,7 @@ ko/en은 위 절차 그대로 `strings.json`에서만 쓴다(키 추가·en 문�
    - 두 언어는 반드시 함께 공개한다(검사가 강제).
    - 앱 적용: 앱은 중국어를 그 문자 체계의 지역을 붙여 적용한다(`platformTag`). 시스템을 따를 때도 다른 문자 체계의 지역을 고친다(`followSystem`: `zh-Hans-HK` → `zh-Hans-CN`).
    - 판정 불가: 문자 체계를 알 수 없는 `zh`·`zh-US`는 en이다.
-8. 공개 사이트: 공개 언어마다 랜딩과 지원 페이지(`<id>/index.html`, `<id>/support/index.html` 진입 파일을 더한다, `site.test.ts`가 검사). 약관·개인정보처리방침은 번역하지 않고 en으로 연결한다(사용자 결정).
+8. 공개 사이트: 공개 언어마다 랜딩과 지원 페이지(`<id>/index.html`, `<id>/support/index.html` 진입 파일을 더한다, `site.test.ts`가 검사). 약관·개인정보처리방침은 번역하지 않고 en으로 연결한다(사용자 결정). 두 문서의 본문은 이 계약의 문구가 아니라 `docs/legal/*.md`가 원본이다(2026-12-03, docs/legal/README.md).
 
 9. 의사 언어 `en-XA`(디버그 전용): en을 악센트로 바꾸고 40% 늘려 `[ ]`로 감싼 언어다(`ui-contract/scripts/pseudo.mjs`, Gradle `Pseudo` 같은 규칙, `i18n/pseudo-cases.json`).
    - 앱: `-Plarmu.i18n.drafts=true` 빌드에만 `values-en-rXA`로 실리고, 설정 언어 목록에도 보인다.

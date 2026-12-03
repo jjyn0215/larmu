@@ -104,8 +104,9 @@ function problems(page: Page) {
     for (const el of document.querySelectorAll(controls)) {
       if (!shown(el) || el.closest('.skip-link')) continue;
       const r = el.getBoundingClientRect();
-      // WCAG 2.5.8: a link inside a sentence may stay the size of its text.
-      const inline = el.tagName === 'A' && getComputedStyle(el).display === 'inline' && el.parentElement?.closest('p, li') !== null;
+      // WCAG 2.5.8: a link inside a sentence or block of text (a paragraph, a list item, a table cell of the policies) may stay
+      // the size of its text.
+      const inline = el.tagName === 'A' && getComputedStyle(el).display === 'inline' && el.parentElement?.closest('p, li, td, th') !== null;
       const box = el.closest('label') ?? el; // a checkbox or radio is touched through its label
       const b = box.getBoundingClientRect();
       if (!inline && (Math.max(r.height, b.height) < 44 - 0.5 || Math.max(r.width, b.width) < 44 - 0.5)) out.push(`smaller than 44px: ${label(el)} ${Math.round(r.width)}×${Math.round(r.height)}`);
