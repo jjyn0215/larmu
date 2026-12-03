@@ -37,6 +37,12 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.plus
 import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
@@ -60,6 +66,9 @@ fun Transaction.journal(app: App, kind: String, userId: UUID, subjectId: String?
 @Serializable
 data class JournalEntry(val seq: Long, val kind: String, val userId: String, val subjectId: String? = null, val detail: String? = null,
                         val epoch: Long? = null, val at: String)
+
+/** An exported journal file: one UTC day (exportJournal). */
+private val JOURNAL_FILE = Regex("""revocations-(\d{4}-\d{2}-\d{2})\.jsonl""")
 
 /** Upper bound for keeping a deleted account's queued SESSION_REVOKED pushes before the purge (review M-6). */
 val DELETION_PUSH_GRACE = kotlin.time.Duration.parse("10m")
@@ -390,6 +399,18 @@ class Rights(private val app: App, private val groups: Groups) {
         sqlUpdate("UPDATE delivery_outbox SET status = 'dead', error_code = 'EXPIRED_AFTER_RESTORE' WHERE status IN ('pending','retry','leased') AND expires_at <= ?", now)
         sqlUpdate("UPDATE remote_effects SET status = 'EXPIRED', updated_at = ? WHERE status = 'PENDING' AND expires_at <= ?", now, now)
         return applied
+    }
+
+    /**
+     * Deletes the exported journal's day files whose last possible entry is older than [before] (Housekeeping: as long as the
+     * journal's rows, privacy policy 4). Other files in [dir] are left alone. Returns how many went.
+     */
+    fun pruneJournal(dir: File, before: Instant): Int {
+        val files = dir.listFiles() ?: return 0
+        return files.count { f ->
+            val day = JOURNAL_FILE.matchEntire(f.name)?.let { runCatching { LocalDate.parse(it.groupValues[1]) }.getOrNull() } ?: return@count false
+            day.plus(1, DateTimeUnit.DAY).atStartOfDayIn(TimeZone.UTC) <= before && f.delete()
+        }
     }
 
     fun readJournal(dir: File): List<JournalEntry> =
