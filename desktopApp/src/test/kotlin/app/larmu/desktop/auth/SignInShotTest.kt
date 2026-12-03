@@ -35,6 +35,7 @@ import java.nio.file.Files
 import java.util.Locale
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -64,6 +65,29 @@ class SignInShotTest {
             scene.close()
         }
         return out
+    }
+
+    /**
+     * Review M1 (35e8326): whose account it is — by name, with さん after it in Japanese (glossary); an account without a name
+     * says only 로그인했어요, never the app's name as if it were the person's ("Larmuさん").
+     */
+    @Test fun theSignedInTitleNamesThePersonOrNoOne() {
+        val saved = Locale.getDefault()
+        fun titles(locale: Locale): Pair<String, String> {
+            Locale.setDefault(locale)
+            var named = ""
+            var nameless = ""
+            val scene = ImageComposeScene(10, 10, Density(1f)) { named = signedInTitle("지윤"); nameless = signedInTitle(" ") }
+            try { scene.render(0) } finally { scene.close() }
+            return named to nameless
+        }
+        try {
+            assertEquals("지윤さんのアカウントでログインしました" to "ログインしました", titles(Locale.JAPANESE))
+            assertEquals("지윤 계정으로 로그인했어요" to "로그인했어요", titles(Locale.KOREAN))
+            assertEquals("Signed in as 지윤" to "Signed in", titles(Locale.ENGLISH))
+        } finally {
+            Locale.setDefault(saved)
+        }
     }
 
     @Test fun qrAndSignedInScreens() = runBlocking {

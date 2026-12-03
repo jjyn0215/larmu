@@ -180,12 +180,7 @@ class DesktopRings(
         val title = if (locked) null else ring.details?.title ?: r.title
         val summary = title?.takeIf { it.isNotBlank() } ?: getString(Res.string.ring_generic)
         val time = r.plannedAt.toLocalDateTime(TimeZone.currentSystemDefault()).time.toString().take(5)
-        val actions = buildList {
-            add("default" to summary)
-            add(DISMISS to getString(Res.string.app_ring_stop))
-            // DI-02 (ring-fixes): what the window offers — a 1-minute test has no snooze there, so none here either.
-            if (r.snoozeAllowed && !ring.test) add(SNOOZE to LarmuText.app_ring_again(min = r.snoozeMinutes).load())
-        }
+        val actions = notificationActions(ring, summary, getString(Res.string.app_ring_stop)) { min -> LarmuText.app_ring_again(min = min).load() }
         return n.post(r.occurrenceId, summary, time, actions)
     }
 
@@ -203,9 +198,21 @@ class DesktopRings(
         lock?.close()
     }
 
-    private companion object {
+    internal companion object {
         const val DISMISS = "dismiss"
         const val SNOOZE = "snooze"
+
+        /**
+         * The notification's buttons (key to label): its body ([summary]), 해제 ([stop]) and — DI-02 (ring-fixes) — 다시 only as
+         * the window offers it: when the alarm allows a snooze and the ring is not a 1-minute test (none there, none here).
+         */
+        suspend fun notificationActions(ring: ActiveRing, summary: String, stop: String, again: suspend (minutes: Int) -> String): List<Pair<String, String>> =
+            buildList {
+                add("default" to summary)
+                add(DISMISS to stop)
+                if (ring.request.snoozeAllowed && !ring.test) add(SNOOZE to again(ring.request.snoozeMinutes))
+            }
+
         /** The seconds the window counts (the engine holds the send a little longer, [EngineCore.GROUP_HOLD]). */
         val HOLD_SHOWN = kotlin.time.Duration.parse("5s")
     }
@@ -246,11 +253,11 @@ internal fun ringWindowBounds(area: java.awt.Rectangle): Pair<DpSize, WindowPosi
  * and sized to fit it (a 1366×768 screen at 150 % leaves about 480 dp: the screen keeps its buttons in view), not full screen.
  * Closing it does not stop the ring (it says how to: `ring.backBlocked`); only 해제 or 스누즈, recorded by the engine first, do.
  * No key acts by itself — only the focused button (Enter/Space), so a stray key press dismisses nothing. [theme] is the app's
- * setting as it is now (null: the system's).
+ * setting as it is now (null: the system's), [language] the app's language (a change shows here at once, review L3).
  */
 @Composable
 fun RingWindows(rings: DesktopRings, ringing: () -> DesktopRinging, ports: PlatformPorts, online: StateFlow<Boolean>, theme: ThemeMode?,
-                reachState: StateFlow<Map<String, GroupReach>> = MutableStateFlow(emptyMap())) {
+                language: java.util.Locale, reachState: StateFlow<Map<String, GroupReach>> = MutableStateFlow(emptyMap())) {
     val active by rings.rings.collectAsState()
     val held by rings.held.collectAsState()
     // A held group action keeps the window until its seconds are over (or 나만), then it closes as before.
@@ -275,7 +282,7 @@ fun RingWindows(rings: DesktopRings, ringing: () -> DesktopRinging, ports: Platf
         // What the server answered to this PC's RINGING reports: a group action that would reach no one is not held.
         val reaches by reachState.collectAsState()
         val reachAt = rememberReachJudgedAt(reaches)
-        ProvidePlatformPorts(ports) {
+        app.larmu.desktop.InAppLanguage(language) { ProvidePlatformPorts(ports) {
             val mode = theme ?: if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
             LarmuTheme(SkyStage.ofMinute(minute), mode, reduceMotion = false) {
                 // As set; [shown] with the scope each would go with now — one judgment for the window, its toasts and a tap.
@@ -298,7 +305,7 @@ fun RingWindows(rings: DesktopRings, ringing: () -> DesktopRinging, ports: Platf
                     )
                 }
             }
-        }
+        } }
     }
 }
 

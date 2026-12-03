@@ -66,6 +66,24 @@ class DesktopRingsTest {
     }
 
     /**
+     * DI-02 on the desktop (ring-fixes): a ring of a 1-minute test is one ([DesktopTestRings]) and its notification offers what its
+     * window does — 해제, no snooze; an alarm that allows a snooze offers it there too.
+     */
+    @Test fun aTestRingsNotificationHasNoSnooze() = kotlinx.coroutines.runBlocking {
+        tests.add("a-9")
+        ringing.start(request("9", RingingMode.SOUND))
+        ringing.start(request("10", RingingMode.SOUND))
+        val (test, alarm) = rings.rings.value.let { list -> list.single { it.request.occurrenceId == "9" } to list.single { it.request.occurrenceId == "10" } }
+        assertTrue(test.test)
+        assertFalse(alarm.test)
+        val again: suspend (Int) -> String = { min -> "again $min" }
+        assertEquals(listOf("default" to "Wake", "dismiss" to "stop"), DesktopRings.notificationActions(test, "Wake", "stop", again))
+        assertEquals(listOf("default" to "Wake", "dismiss" to "stop", "snooze" to "again 5"), DesktopRings.notificationActions(alarm, "Wake", "stop", again))
+        assertEquals(listOf("default" to "Wake", "dismiss" to "stop"),
+            DesktopRings.notificationActions(alarm.copy(request = alarm.request.copy(snoozeAllowed = false)), "Wake", "stop", again), "none allowed: none offered")
+    }
+
+    /**
      * ringing-report on the desktop: a ring the PC shows is reported from its start to its end (the shared RingReporter's beats
      * last while [DesktopRinging.showing] says so); one it could not show (no display) is not, nor is a stop of another cycle.
      */

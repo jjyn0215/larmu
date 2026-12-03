@@ -45,10 +45,10 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * 'Larmu 종료' while an alarm would ring on this PC (review 2-9): quitting means it will not, so it is asked once — 종료 or 취소
- * (Esc and the close button are 취소). Shown while [DesktopGraph.quitAsked].
+ * (Esc and the close button are 취소). Shown while [DesktopGraph.quitAsked], in the app's [language].
  */
 @Composable
-fun QuitDialog(graph: DesktopGraph, mode: ThemeMode) {
+fun QuitDialog(graph: DesktopGraph, mode: ThemeMode, language: java.util.Locale) {
     val asked by graph.quitAsked.collectAsState()
     if (!asked) return
     val state = rememberDialogState(position = WindowPosition(Alignment.Center), size = DpSize(360.dp, 240.dp))
@@ -60,7 +60,7 @@ fun QuitDialog(graph: DesktopGraph, mode: ThemeMode) {
         resizable = false,
         onPreviewKeyEvent = { e -> (e.type == KeyEventType.KeyDown && e.key == Key.Escape).also { if (it) graph.answerQuit(false) } },
     ) {
-        QuitContent(graph.ports, mode, onQuit = { graph.answerQuit(true) }, onCancel = { graph.answerQuit(false) })
+        InAppLanguage(language) { QuitContent(graph.ports, mode, onQuit = { graph.answerQuit(true) }, onCancel = { graph.answerQuit(false) }) }
     }
 }
 

@@ -85,7 +85,12 @@ fun main(args: Array<String>) {
             // application's recomposer ends once no effect runs, so this one stays until exitApplication removes it.
             awaitCancellation()
         }
-        val tray = trayIcon(onOpen = raise::request, onQuit = graph::requestQuit, log = { name -> graph.host.log.event(name, emptyMap()) })
+        // The app's language for every window, the main one and those over it (ring, sign-in, quit) — each is its own composition,
+        // so each is wrapped (review L3): a change in 설정 shows in all of them at once. The JVM default first (Compose resources
+        // and java.time read it), here so it holds while the main window is hidden too.
+        val prefs by graph.settings.prefs.collectAsState()
+        val shown = remember(prefs.language) { applyLanguage(prefs.language) }
+        val tray = trayIcon(shown, onOpen = raise::request, onQuit = graph::requestQuit, log = { name -> graph.host.log.event(name, emptyMap()) })
         // Up to 480×800, never larger than the usable area of the screen it opens on (1366×768 at 150 %: about 911×480).
         val area = remember { workArea() }
         val windowState = remember { fitWindow(area, 480, 800).let { (size, position) -> WindowState(size = size, position = position) } }
@@ -115,14 +120,14 @@ fun main(args: Array<String>) {
                 window.requestFocus()
                 graph.sync.poke()
             }
-            DesktopAppContent(graph)
+            DesktopAppContent(graph, shown)
         }
-        val theme = graph.settings.prefs.collectAsState().value.theme
+        val theme = prefs.theme
         val mode = theme ?: if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
-        SignInWindow(graph.signIn, graph.ports, mode)
-        QuitDialog(graph, mode)
+        SignInWindow(graph.signIn, graph.ports, mode, shown)
+        QuitDialog(graph, mode, shown)
         graph.rings?.let { rings ->
-            RingWindows(rings, { graph.ringing }, graph.ports, graph.ports.connectivity.online, theme, graph.ringReports.reaches)
+            RingWindows(rings, { graph.ringing }, graph.ports, graph.ports.connectivity.online, theme, shown, graph.ringReports.reaches)
         }
     }
     // Quit (the tray, settings, or closing with "ring with the window closed" off): engine, buses and the lock end here.
@@ -133,29 +138,36 @@ fun main(args: Array<String>) {
 
 /**
  * The tray icon with 열기 and Larmu 종료 (an AWT tray icon, so a tray that refuses it — none running, a broken one — only means no
- * icon: review 2-10). True while it is shown.
+ * icon: review 2-10), its menu in the app's language [language] (again when it changes). True while it is shown.
  */
 @Composable
-private fun trayIcon(onOpen: () -> Unit, onQuit: () -> Unit, log: (String) -> Unit): Boolean {
-    var shown by remember { mutableStateOf(false) }
+private fun trayIcon(language: Locale, onOpen: () -> Unit, onQuit: () -> Unit, log: (String) -> Unit): Boolean {
+    var menu by remember { mutableStateOf<Pair<java.awt.MenuItem, java.awt.MenuItem>?>(null) }
     DisposableEffect(Unit) {
+        var items: Pair<java.awt.MenuItem, java.awt.MenuItem>? = null
         val icon = runCatching {
             check(java.awt.SystemTray.isSupported()) { "no tray" }
-            val open = contractString { getString(Res.string.app_desk_open) }
-            val quit = contractString { getString(Res.string.app_desk_quit) }
+            val open = java.awt.MenuItem(contractString { getString(Res.string.app_desk_open) }).apply { addActionListener { onOpen() } }
+            val quit = java.awt.MenuItem(contractString { getString(Res.string.app_desk_quit) }).apply { addActionListener { onQuit() } }
             val image = LarmuMark.painter().toAwtImage(Density(1f), LayoutDirection.Ltr, Size(64f, 64f))
-            val menu = java.awt.PopupMenu().apply {
-                add(java.awt.MenuItem(open).apply { addActionListener { onOpen() } })
-                add(java.awt.MenuItem(quit).apply { addActionListener { onQuit() } })
-            }
-            java.awt.TrayIcon(image, "Larmu", menu).apply { isImageAutoSize = true; addActionListener { onOpen() } }
-                .also { java.awt.SystemTray.getSystemTray().add(it) }
+            val popup = java.awt.PopupMenu().apply { add(open); add(quit) }
+            java.awt.TrayIcon(image, "Larmu", popup).apply { isImageAutoSize = true; addActionListener { onOpen() } }
+                .also { java.awt.SystemTray.getSystemTray().add(it); items = open to quit }
         }.onFailure { log("TRAY_UNAVAILABLE") }.getOrNull()
-        shown = icon != null
+        menu = items
         onDispose { icon?.let { runCatching { java.awt.SystemTray.getSystemTray().remove(it) } } }
     }
-    return shown
+    LaunchedEffect(language, menu) {
+        val (open, quit) = menu ?: return@LaunchedEffect
+        open.label = getString(Res.string.app_desk_open)
+        quit.label = getString(Res.string.app_desk_quit)
+    }
+    return menu != null
 }
+
+/** A window's content in the app's language [shown] (lang-flicker's [ProvideAppLanguage]; each window is its own composition). */
+@Composable
+internal fun InAppLanguage(shown: Locale, content: @Composable () -> Unit) = ProvideAppLanguage(shown.toLanguageTag(), layoutDirection(shown), content)
 
 /**
  * Review 2-5: the windows carry the app's desktop ID as their WM_CLASS (`app.larmu`, the menu entry's StartupWMClass), so the
@@ -181,13 +193,10 @@ const val DESKTOP_ID = "app.larmu"
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun DesktopAppContent(graph: DesktopGraph) {
-    val language = graph.settings.prefs.collectAsState().value.language
-    // The JVM default first (Compose resources and java.time read it), then the screens composed in it.
-    val shown = remember(language) { applyLanguage(language) }
+fun DesktopAppContent(graph: DesktopGraph, shown: Locale) {
     val mode = if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
     Box(Modifier.fillMaxSize().onPointerEvent(PointerEventType.Press) { e -> if (e.button == PointerButton.Back) graph.ports.back.back() }) {
-        ProvideAppLanguage(shown.toLanguageTag(), layoutDirection(shown)) {
+        InAppLanguage(shown) {
             LarmuApp(graph.ports, mode, reduceMotion = false, timeChanges = graph.timeChanges)
         }
     }

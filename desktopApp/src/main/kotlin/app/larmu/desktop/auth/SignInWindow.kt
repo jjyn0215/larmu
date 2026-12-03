@@ -58,6 +58,7 @@ import app.larmu.ui.resources.app_desk_qrTitle
 import app.larmu.ui.resources.app_desk_qrWaiting
 import app.larmu.ui.resources.common_close
 import app.larmu.ui.resources.common_ok
+import app.larmu.ui.resources.login_done
 import app.larmu.ui.sky.SkyBackground
 import app.larmu.ui.text.resolve
 import app.larmu.ui.theme.AppText
@@ -74,17 +75,17 @@ import org.jetbrains.compose.resources.stringResource
  * The sign-in window (plan §5.1 데스크톱 화면): the QR, the code in large type, how long the QR still holds as a bar (no counting
  * seconds), one status line (scan with the phone → check the phone), then "Google로 로그인". After a QR sign-in: whose account it
  * is and "내 계정이 아니에요". Opened by AccountPort.signIn; hidden or minimized, it stops asking the server. Esc closes it as the
- * close button does; [mode] is the app's theme (settings, else the system's).
+ * close button does; [mode] is the app's theme (settings, else the system's), [language] the app's language (a change shows here at once).
  */
 @Composable
-fun SignInWindow(signIn: DesktopSignIn, ports: PlatformPorts, mode: ThemeMode) {
+fun SignInWindow(signIn: DesktopSignIn, ports: PlatformPorts, mode: ThemeMode, language: java.util.Locale) {
     val screen by signIn.screens.collectAsState()
     if (screen == DesktopSignIn.Screen.Closed) return
     val state = rememberWindowState(position = WindowPosition(Alignment.Center), size = DpSize(420.dp, 680.dp))
     LaunchedEffect(state.isMinimized) { signIn.qr.visible.value = !state.isMinimized }
     Window(onCloseRequest = signIn::close, state = state, title = "Larmu", icon = remember { LarmuMark.painter() }, resizable = false,
         onPreviewKeyEvent = { e -> (e.type == KeyEventType.KeyDown && e.key == Key.Escape).also { if (it) signIn.close() } }) {
-        SignInContent(signIn, screen, ports, mode)
+        app.larmu.desktop.InAppLanguage(language) { SignInContent(signIn, screen, ports, mode) }
     }
 }
 
@@ -158,14 +159,21 @@ private fun TimeLeft(s: QrSignIn.State.Showing) {
     }
 }
 
+/**
+ * Whose account it is: by name, or plain 로그인했어요 when the account has no name — never the app's name in its place, which
+ * would read as a person's (ja puts さん after a name, glossary).
+ */
+@Composable
+internal fun signedInTitle(displayName: String): String =
+    if (displayName.isBlank()) stringResource(Res.string.login_done) else LarmuText.app_desk_signedInAs(name = displayName).resolve()
+
 @Composable
 private fun SignedIn(s: DesktopSignIn.Screen.SignedIn, signIn: DesktopSignIn) {
     val type = LocalAppTypography.current
     Column(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Spacer(Modifier.weight(1f))
-        AppText(LarmuText.app_desk_signedInAs(name = s.account.displayName.ifBlank { "Larmu" }).resolve(), style = type.titleM, textAlign = TextAlign.Center,
-            modifier = Modifier.semantics { heading() })
+        AppText(signedInTitle(s.account.displayName), style = type.titleM, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
         s.account.maskedEmail?.let { AppText(it, style = type.bodyS, textAlign = TextAlign.Center, color = LocalLiveColors.current.ink2) }
         Spacer(Modifier.weight(1f))
         LarmuButton(stringResource(Res.string.common_ok), signIn::close, Modifier.widthIn(max = 320.dp).fillMaxWidth())
