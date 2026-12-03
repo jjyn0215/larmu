@@ -77,7 +77,7 @@ export function WeekCalendar({ week, today, plan, alarms, groups, f, showOff, on
                           aria-label={`${f.weekdayLong(iso)} ${time} ${title}${group ? `, ${group.name}` : ''}${item.optedIn === false ? `, ${t('badge.notJoined')}` : ''}`}>
                           <span className="ev-t thin num">{time}</span>
                           <span className="ev-n">{title}</span>
-                          {zone ? <span className="ev-z">{f.zoneCity(zone.zoneId)} {f.wallTime(zone.localTime)}</span> : null}
+                          {zone ? <span className="ev-z">{f.zoneName(zone.zoneId)} {f.wallTime(zone.localTime)}</span> : null}
                         </button>
                       </li>
                     );

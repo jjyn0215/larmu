@@ -59,6 +59,7 @@
 .inv-row { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; min-height: 48px; padding: 6px 0; }
 .inv-row + .inv-row { border-top: 1px solid var(--line); }
 .inv-info { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.inv-fresh { font-weight: 650; } /* the link just made: its row, by name, beside the address shown once */
 .inv-state { color: var(--ink-2); white-space: nowrap; text-align: end; } /* the state column at the row's end, by the revoke button */
 .invite-panel { display: flex; flex-direction: column; gap: 8px; max-width: 560px; }
 .invite-panel p { margin: 0; }

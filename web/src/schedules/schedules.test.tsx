@@ -59,7 +59,7 @@ describe('W2 schedules table (server projection only)', () => {
     // Enabled, but the server planned nothing in the window: no occurrence is made up on the web.
     const la = row('LA 팀 회의');
     expect(la.textContent).toContain('7일 안에 없음');
-    expect(la.textContent).toContain('Los Angeles');
+    expect(la.textContent).toContain('로스앤젤레스 (UTC');
     await waitFor(() => expect(la.textContent).toContain('확인 전'));
   });
 
@@ -223,7 +223,7 @@ describe('W2 409 comparison (same rules as the app)', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 
-  it('without the editor’s name it says only when (D5); “keep latest” drops my edit', async () => {
+  it('my personal alarm: saved first in another tab or on another device of mine, never “지민님이” (web polish); “keep latest” drops my edit', async () => {
     const latest = alarm(A1, { title: '출근', time: '07:00', rev: '13' });
     const { seen } = setup((s) => (s.method === 'PATCH' ? { status: 409, body: errorBody('REVISION_CONFLICT', { currentRevision: '13', latestAlarm: latest }) } : undefined));
     await screen.findByRole('table');
@@ -232,7 +232,8 @@ describe('W2 409 comparison (same rules as the app)', () => {
     fireEvent.change(within(peek).getByRole('textbox', { name: '이름' }), { target: { value: '출근 준비!' } });
     await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
     const dialog = await screen.findByRole('alertdialog');
-    expect(dialog.textContent).toContain('다른 변경이');
+    expect(dialog.textContent).toContain('다른 탭이나 기기에서');
+    expect(dialog.textContent).toContain('다른 곳의 변경');
     expect(dialog.textContent).not.toContain('님이');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '최신 그대로 두기 (내 변경 버리기)' })); });
     expect(await screen.findByText('최신 일정을 그대로 두었어요')).toBeTruthy();

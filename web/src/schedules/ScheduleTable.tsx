@@ -55,7 +55,7 @@ export function ScheduleTable({ alarms, groups, next, planStatus, devices, f, se
         <>
           <span className="tm thin">{f.wallTime(a.definition.schedule.localTime)}</span>
           <div className="sub">{f.days(a.definition.schedule.weekdays)}</div>
-          {a.definition.schedule.zoneId !== f.zone ? <div className="sub">{f.zoneCity(a.definition.schedule.zoneId)}</div> : null}
+          {a.definition.schedule.zoneId !== f.zone ? <div className="sub">{f.zoneLabel(a.definition.schedule.zoneId)}</div> : null}
         </>
       ),
     },
@@ -101,6 +101,8 @@ function NextRing({ a, next, planStatus, f, now }: { a: Alarm; next: ReadonlyMap
 
 function Apply({ a, devices }: { a: Alarm; devices: ReadonlyMap<string, AlarmDeviceList> }) {
   const t = useT();
+  // Not joined: the next ring already says so; devices being “off” for it would only repeat it (web polish 2026-12-03).
+  if (!isPersonal(a) && !a.participation?.optedIn) return null;
   const list = devices.get(a.definition.alarmId);
   if (!list) return <span className="muted small">{t('web.loading')}</span>;
   const kind = applySummary(list);
@@ -140,7 +142,7 @@ export function ScheduleList({ alarms, groups, next, planStatus, devices, f, sel
               <span id={ids.time} className="si-time">
                 <span className="tm thin">{f.wallTime(a.definition.schedule.localTime)}</span>
                 <span className="sub">{f.days(a.definition.schedule.weekdays)}</span>
-                {a.definition.schedule.zoneId !== f.zone ? <span className="sub">{f.zoneCity(a.definition.schedule.zoneId)}</span> : null}
+                {a.definition.schedule.zoneId !== f.zone ? <span className="sub">{f.zoneLabel(a.definition.schedule.zoneId)}</span> : null}
               </span>
               <span className="si-text">
                 <span className="nm">{a.definition.title}</span>

@@ -3,6 +3,7 @@ import type { Translate } from '../i18n/I18nProvider';
 import type { Lang } from '../i18n/strings';
 import { hasDay } from './content';
 import { language } from '../i18n/languages';
+import { zonePlace } from './zoneNames';
 
 /*
  * Display formatting for server values (PRD 4 글로벌 형식): the UI language picks the words, the account's format locale
@@ -85,11 +86,18 @@ export interface Formats {
   weekdayLong(isoDay: number): string;
   /** Repeat as the design words it: every day, weekdays, weekends, once, or the days in week order. */
   days(bits: number): string;
-  /** Compact zone label: the IANA city (`Los Angeles`). */
-  zoneCity(zone: string): string;
-  /** `한국 표준시 (Asia/Seoul) · UTC+9`. */
-  zoneLong(zone: string, at?: number): string;
+  /**
+   * Where a zone is, in the UI language (`뉴욕`, `ニューヨーク`, `New York`; a country with one zone by the country: `대한민국`).
+   * Every place a zone is named uses it (web polish 2026-12-03: one form, not “Seoul”, “한국 표준시” and “New York”).
+   */
+  zoneName(zone: string): string;
+  /** The zone with today's offset: `뉴욕 (UTC−5)` — the picker, the peek and the conflict comparison. */
+  zoneLabel(zone: string, at?: number): string;
   utcOffset(zone: string, at?: number): string;
+  /** The language's names for before and after noon (`오전`, `오후`; `AM`, `PM`), for a 12-hour account's time picker. */
+  dayPeriods: readonly [string, string];
+  /** Whether the language writes the day period before the hour (`오전 7:05`) or after it (`7:05 AM`). */
+  periodFirst: boolean;
   hourCycleName: string;
 }
 
@@ -111,6 +119,13 @@ export function makeFormats(t: Translate, lang: Lang, profile: Pick<Profile, 'fo
   const plainDate = (date: string) => { const [y, m, d] = date.split('-').map(Number); return Date.UTC(y, m - 1, d, 12); };
   const monday = Date.UTC(2024, 0, 1, 12); // 2024-01-01 was a Monday
 
+  // The day periods as the language writes them with a 12-hour time (9:00 and 21:00), and on which side of the hour.
+  const periodParts = (h: number) => new Intl.DateTimeFormat(locale, { hour: 'numeric', hourCycle: 'h12', timeZone: 'UTC' }).formatToParts(Date.UTC(2024, 0, 1, h));
+  const amParts = periodParts(9);
+  const periodOf = (parts: Intl.DateTimeFormatPart[], fallback: string) => parts.find((p) => p.type === 'dayPeriod')?.value ?? fallback;
+  const dayPeriods = [periodOf(amParts, 'AM'), periodOf(periodParts(21), 'PM')] as const;
+  const periodFirst = amParts.findIndex((p) => p.type === 'dayPeriod') < amParts.findIndex((p) => p.type === 'hour');
+
   const relative = (minutes: number) => {
     const abs = Math.abs(minutes);
     if (abs < 0.5) return rtf.format(0, 'second'); // “지금”/“now”, not Intl's “현재 분”/“this minute”
@@ -120,7 +135,7 @@ export function makeFormats(t: Translate, lang: Lang, profile: Pick<Profile, 'fo
   };
 
   const self: Formats = {
-    locale, zone, h12, week,
+    locale, zone, h12, week, dayPeriods, periodFirst,
     wallTime(hhmm) {
       const [h, m] = hhmm.split(':').map(Number);
       return wallFmt.format(Date.UTC(2024, 0, 1, h, m));
@@ -147,7 +162,7 @@ export function makeFormats(t: Translate, lang: Lang, profile: Pick<Profile, 'fo
       // The language's list form (`app.days.join`: ko and en `a, b`, ja `a、b`), as the app joins days.
       return week.filter((d) => hasDay(bits, d)).map((d) => self.weekdayShort(d)).reduce((a, b) => t('app.days.join', { a, b }));
     },
-    zoneCity: (z) => (z.split('/').pop() ?? z).replace(/_/g, ' '),
+    zoneName: (z) => zonePlace(lang, z),
     utcOffset(z, at = Date.now()) {
       const name = new Intl.DateTimeFormat('en-US', { timeZone: z, timeZoneName: 'longOffset' }).formatToParts(at).find((p) => p.type === 'timeZoneName')?.value ?? 'GMT';
       const m = /GMT([+-])(\d{2}):(\d{2})/.exec(name);
@@ -155,10 +170,7 @@ export function makeFormats(t: Translate, lang: Lang, profile: Pick<Profile, 'fo
       const minutes = m[3] === '00' ? '' : `:${m[3]}`;
       return `UTC${m[1] === '-' ? '−' : '+'}${Number(m[2])}${minutes}`;
     },
-    zoneLong(z, at = Date.now()) {
-      const name = new Intl.DateTimeFormat(locale, { timeZone: z, timeZoneName: 'longGeneric' }).formatToParts(at).find((p) => p.type === 'timeZoneName')?.value;
-      return `${name ?? self.zoneCity(z)} (${self.utcOffset(z, at)})`;
-    },
+    zoneLabel: (z, at = Date.now()) => `${self.zoneName(z)} (${self.utcOffset(z, at)})`,
     hourCycleName: t(h12 ? 'set.h12' : 'set.h24'),
   };
   return self;
