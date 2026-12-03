@@ -36,6 +36,7 @@ function setup(o: { skewMs?: number; items?: () => unknown[]; answer?: (s: Seen)
   const doc = new EventTarget() as EventTarget & { visibilityState: DocumentVisibilityState };
   doc.visibilityState = 'visible';
   const win = new EventTarget();
+  let serverChanges = 0;
   const scheduler = new RingScheduler({
     // [hang]: the request gets no answer at all (a half-open connection).
     api: new ApiClient({ fetch: ((input: RequestInfo | URL, init?: RequestInit) => (o.hang?.() ? new Promise(() => {}) : fetcher(input, init))) as typeof fetch }), userId: USER,
@@ -51,9 +52,10 @@ function setup(o: { skewMs?: number; items?: () => unknown[]; answer?: (s: Seen)
     onAccountMismatch: () => { mismatch++; },
     doc: doc as unknown as Document, win: win as unknown as Window,
     store: o.store, epoch: o.epoch, onFenced: o.onFenced, wakeFirst: o.wakeFirst,
+    onServerChange: () => { serverChanges++; },
   });
   const plans = () => seen.filter((r) => r.path === '/ring-plan').length;
-  return { scheduler, rings, opened, seen, plans, off, doc, win, mismatch: () => mismatch };
+  return { scheduler, rings, opened, seen, plans, off, doc, win, mismatch: () => mismatch, serverChanges: () => serverChanges };
 }
 const flush = async () => { await vi.advanceTimersByTimeAsync(0); };
 
@@ -93,6 +95,7 @@ describe('W8 scheduler (fake timers and Worker core; real background timing is t
     ev.onEnvelope(); ev.onEnvelope(); ev.onEnvelope();
     await vi.advanceTimersByTimeAsync(EVENTS_DEBOUNCE_MS);
     expect(t.plans()).toBe(2);
+    expect(t.serverChanges(), 'the pages are told once too (web-check bug 6: a change made on the phone)').toBe(1);
     t.doc.dispatchEvent(new Event('visibilitychange'));
     await flush();
     expect(t.plans()).toBe(3);

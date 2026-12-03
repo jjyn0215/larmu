@@ -44,6 +44,8 @@ export interface SchedulerDeps {
   onRingerDisabled?(): void;
   /** The SSE stream says the session ended, with the server's reason (S1-d `REPLACED_BY_NEW_WEB_SESSION`). */
   onSessionRevoked?(reason: string | undefined): void;
+  /** The server's event stream said something changed (debounced, before the plan is read again): the pages may read too. */
+  onServerChange?(): void;
   now?(): number;
   /**
    * W11: the browser's round store and this tab's leader epoch. With them the ledger starts from the stored rounds (a reload, a
@@ -277,7 +279,7 @@ export class RingScheduler {
     this.events = this.deps.openEvents(cursor, {
       onEnvelope: () => {
         if (this.debounce) clearTimeout(this.debounce);
-        this.debounce = setTimeout(() => { this.debounce = null; void this.refresh(); }, EVENTS_DEBOUNCE_MS);
+        this.debounce = setTimeout(() => { this.debounce = null; this.deps.onServerChange?.(); void this.refresh(); }, EVENTS_DEBOUNCE_MS);
       },
       onRevoked: (reason) => {
         this.events = null;

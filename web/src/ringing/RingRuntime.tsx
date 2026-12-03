@@ -7,7 +7,7 @@ import { useIsMobileBrowser } from '../platform/media';
 import { isOnline } from '../platform/online';
 import { readPref, writePref } from '../platform/prefs';
 import { ringOffSet, subscribeRingPrefs } from '../schedules/ringPrefs';
-import { subscribeAlarmsChanged } from '../schedules/alarmSync';
+import { announceServerChange, subscribeAlarmsChanged } from '../schedules/alarmSync';
 import { useSession } from '../session/SessionProvider';
 import type { CommandOutcome, RingCommand } from './commands';
 import { useRingingEnv } from './env';
@@ -178,12 +178,12 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
         onView: showView, onStopped: (stopped) => { tellStops(stopped); leadership?.share({ type: 'stops', epoch: leading ?? 0, stopped }); },
         sentHere: (id) => sent.has(id),
         onAccountMismatch, onRingerDisabled: () => { halt(); void check(); },
-        onSessionRevoked: sessionEnded, store, epoch: leading, onFenced: verify, doc: document, win: window, wakeFirst: stolen,
+        onSessionRevoked: sessionEnded, onServerChange: announceServerChange, store, epoch: leading, onFenced: verify, doc: document, win: window, wakeFirst: stolen,
       });
       scheduler = s;
       const offPrefs = subscribeRingPrefs(() => s.reevaluate());
       // An alarm written in this browser (any tab): the server does not tell this web device about its own writes.
-      const offAlarms = subscribeAlarmsChanged(() => { void s.refresh(); });
+      const offAlarms = subscribeAlarmsChanged((source) => { if (source !== 'server') void s.refresh(); });
       unsubscribe = () => { offPrefs(); offAlarms(); };
       wait = RETRY_FIRST_MS;
       s.start();
