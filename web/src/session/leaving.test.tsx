@@ -57,8 +57,10 @@ describe('a session that ends never shows the sign-in page', () => {
   it('another tab deleted the account, this browser rang: why and that it stopped ringing, over an empty frame', async () => {
     localStorage.setItem('larmu.ring.on.' + USER_ID, 'row-1');
     const tab = otherTab();
-    renderApp({ fetcher: backend().fetcher, sessionChannel: tab.factory });
+    const b = backend();
+    renderApp({ fetcher: b.fetcher, sessionChannel: tab.factory });
     await admin();
+    b.state.signedIn = false; // the deletion ended every session: the cookie, asked, says so too
     await tab.say({ type: 'signedOut', userId: USER_ID, notice: 'web.delDone' });
     const said = await screen.findByRole('alertdialog', { name: T('web.end.deleted') });
     expect(said.textContent).toContain(T('web.ring.signedOutNoRing'));
@@ -68,10 +70,13 @@ describe('a session that ends never shows the sign-in page', () => {
   it('another tab signs in again while this one is leaving: the dialog goes, the pages come back, no landing', async () => {
     localStorage.setItem('larmu.ring.on.' + USER_ID, 'row-1');
     const tab = otherTab();
-    renderApp({ fetcher: backend().fetcher, sessionChannel: tab.factory });
+    const b = backend();
+    renderApp({ fetcher: b.fetcher, sessionChannel: tab.factory });
     await admin();
+    b.state.signedIn = false; // ended (the cookie says so too)…
     await tab.say({ type: 'signedOut', userId: USER_ID, notice: 'web.sessionReplaced' });
     await screen.findByRole('alertdialog', { name: T('web.end.replaced') });
+    b.state.signedIn = true; // …and signed in again in that tab
     await tab.say({ type: 'signedIn', userId: USER_ID });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(await admin()).toBeTruthy();

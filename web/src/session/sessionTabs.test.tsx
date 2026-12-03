@@ -87,11 +87,12 @@ describe('W13 the browser\'s tabs share one session', () => {
     expect(t.sent).toEqual([{ type: 'signedOut', userId: USER_ID, notice: null }]);
   });
 
-  it('another tab signed out: this one says why in one dialog, then the landing (no server call, no “sign in again”)', async () => {
+  it('another tab signed out: this one says why in one dialog, then the landing (no sign-out of its own, no “sign in again”)', async () => {
     const t = tabs();
     const b = backend();
     renderApp({ fetcher: b.fetcher, sessionChannel: t.factory });
     await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
+    b.state.signedIn = false; // ended: the cookie, asked, says so too
     await t.fromOther({ type: 'signedOut', userId: USER_ID, notice: 'web.sessionReplaced' });
     const said = await screen.findByRole('alertdialog', { name: T('web.end.replaced') });
     expect(screen.queryByRole('navigation', { name: '관리 메뉴' })).toBeNull();

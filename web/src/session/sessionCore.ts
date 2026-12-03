@@ -54,11 +54,12 @@ const sameProfile = (a: Profile, b: Profile) => JSON.stringify(a) === JSON.strin
  *   applied only while that number is still the newest — asked again since, or ended here since, and the answer is old news. So
  *   whatever order the answers come in, the state is what the newest question was told.
  * - Nothing else sets “signed in”, and no one else says whose session it is. Whatever hints that the cookie may have changed —
- *   another tab signed in (its message, or `larmu.session` turning `in`), this tab's own sign-in answer, a request's 401 — only
- *   asks ([ask], [since]).
- * - [end] is the other way the state changes: this browser's session is over (signed out here, “later”, another tab ended it, or
- *   the cookie said so and the page showed why). It takes the next number too — and a question still unanswered then is asked
- *   again, for whatever asked it (a sign-in elsewhere) still wants its answer.
+ *   another tab signed in or out (its message, or `larmu.session` turning `in`), this tab's own sign-in answer, a request's
+ *   401, the event stream's “revoked” — only asks ([ask], [since]).
+ * - [end] is the other way the state changes: this browser's session is over. The page makes it for what the person did here
+ *   (signed out, “later”), or once the cookie said there is none (with the server's word for why, or that of the tab that ended
+ *   it). It takes the next number too — and a question still unanswered then is asked again, for whatever asked it (a sign-in
+ *   elsewhere) still wants its answer.
  * - “No session” never stands against a sign-in learned after its question went out (`larmu.session` `in`, written by the tab
  *   that signed in): then the cookie is asked once more. The hint is still never an answer here — only a reason to ask.
  */
@@ -121,8 +122,8 @@ export class SessionCore {
   }
 
   /**
-   * This browser's session is over: decided at once, as the newest. [told]: another tab ended it (and wrote the hint).
-   * [askedAt]: when the request that showed it went out — a sign-in learned after that is asked about.
+   * This browser's session is over: decided at once, as the newest. [told]: another tab ended it (it wrote the hint, this tab
+   * does not). [askedAt]: when the request that showed it went out — a sign-in learned after that is asked about.
    */
   end(o: { told?: boolean; askedAt?: number } = {}): void {
     const unanswered = this.asking;

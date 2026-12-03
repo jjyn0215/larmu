@@ -144,6 +144,8 @@ const SESSION_CHECK_MS = 60_000;
 const SESSION_CHECK_MIN_GAP_MS = 15_000;
 /** How long the landing waits for the clean-up of what the browser keeps, and for the cookie when the end had it asked again. */
 const LEAVE_WAIT_MS = 3000;
+/** How long another tab's “signed out” waits for the cookie's word before it is followed anyway (the answer does not come). */
+const FOLLOW_WAIT_MS = 3000;
 
 /**
  * `adopted`: the session is not one this exchange made — this browser was signed in meanwhile (another tab), or by the time the
@@ -382,11 +384,23 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const [signup, setSignup] = useState<{ suggestedName: string } | null>(null);
   /** The Google ID token waiting for the sign-up step (memory only, dropped when it is used or cancelled). */
   const pendingSignup = useRef<string | null>(null);
+  /**
+   * Another tab said it ended this account's session (W13), and the cookie is being asked about it ([fromOtherTab]): followed
+   * with what that tab said once the cookie agrees. Null again as soon as a question asked after it is answered.
+   */
+  const told = useRef<{ userId: string; notice: StringKey | null } | null>(null);
+  const toldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (toldTimer.current) clearTimeout(toldTimer.current);
+    told.current = null;
+  }, []);
 
   // What the page does about each change of the session: the one place its state is set (sessionCore.ts).
   useEffect(() => core.listen(({ state: next, before, answer }: SessionChange) => {
     setSessionState(next);
     if (!answer) return; // ended here: [endHere] does the rest
+    const followed = told.current;
+    told.current = null;
     if (answer.session === 'in') {
       const was = before.status === 'signedIn' ? before.profile.userId : null;
       const userId = answer.profile.userId;
@@ -406,7 +420,15 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       setEnded(null); // a tab on its way out (leaving) is back: its “session ended” dialog goes, and so does the landing
       if (was) void forgetAccount(was, 'followed'); // the tab that signed in drops other accounts' data; here only this page's memory
       setAccountKey(userId);
-    } else if (answer.session === 'out' && before.status === 'signedIn') {
+      return;
+    }
+    if (before.status !== 'signedIn') return;
+    if (followed && followed.userId === before.profile.userId) {
+      // No session (or the cookie cannot be asked), as another tab said: this one follows, with that tab's word for why. The
+      // tab that ended it cleaned up what the browser keeps.
+      reauthRef.current?.resolve(false);
+      endHere.current(followed.notice, 'followed');
+    } else if (answer.session === 'out') {
       void over(answer.error);
     }
   }), [core, over]);
@@ -684,16 +706,32 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
    */
   const reloadProfile = useCallback(async () => { await core.ask(); }, [core]);
 
-  /** Another tab of this browser signed in or out (W13): this one follows. */
+  /**
+   * Another tab of this browser signed in or out (W13): this one follows — what the cookie says, as with every other sign
+   * that it changed. Signed in there: whose session it is now, the cookie says (and the CSRF token is the new session's).
+   * Signed out there: the cookie is asked whether there is still none (a newer sign-in may have crossed the message — then this
+   * page stays); none, or it cannot be asked: followed, with that tab's word for why — after [FOLLOW_WAIT_MS] at the latest,
+   * so that a sign-out is never kept from the other tabs by an answer that does not come.
+   */
   const fromOtherTab = useCallback((message: SessionMessage) => {
     if (!message || deleted.current) return;
-    // Signed in there: whose session the cookie's is now, the cookie says (and so is the CSRF token the new session's).
     if (message.type === 'signedIn') { void core.ask(); return; }
     if (message.type !== 'signedOut') return;
     const current = core.state;
     if (current.status !== 'signedIn' || current.profile.userId !== message.userId) return;
-    reauthRef.current?.resolve(false);
-    endHere.current(message.notice, 'followed'); // the tab that ended it cleaned up what the browser keeps
+    const heard = { userId: message.userId, notice: message.notice };
+    told.current = heard;
+    void core.ask();
+    if (toldTimer.current) clearTimeout(toldTimer.current);
+    toldTimer.current = setTimeout(() => {
+      toldTimer.current = null;
+      if (told.current !== heard) return; // answered meanwhile
+      told.current = null;
+      const now = core.state;
+      if (now.status !== 'signedIn' || now.profile.userId !== heard.userId || deleted.current) return;
+      reauthRef.current?.resolve(false);
+      endHere.current(heard.notice, 'followed');
+    }, FOLLOW_WAIT_MS);
   }, [core]);
   useEffect(() => {
     if (!channel) return;

@@ -50,8 +50,10 @@ function tabs() {
   const sent: SessionMessage[] = [];
   let mine: ChannelLike | null = null;
   const factory = () => (mine = { onmessage: null, postMessage: (m: unknown) => { sent.push(m as SessionMessage); }, close() {} });
-  const say = (m: SessionMessage) => act(async () => { mine?.onmessage?.({ data: m } as MessageEvent); await tick(); });
-  return { factory, sent, say };
+  /** The message arrives (no waiting: for a test whose timers are fake). */
+  const post = (m: SessionMessage) => { mine?.onmessage?.({ data: m } as MessageEvent); };
+  const say = (m: SessionMessage) => act(async () => { post(m); await tick(); });
+  return { factory, sent, say, post };
 }
 
 /**
@@ -253,22 +255,6 @@ describe('[earlier rounds] the orders fixed before stay fixed', () => {
     expect(sessionHint()).toBe('in');
   });
 
-  it('signed out here while a question is out: its late “signed in” does not bring the page back', async () => {
-    const b = backend();
-    const g = gated(b, (path, n) => path === '/account/profile' && n === 2);
-    const t = tabs();
-    renderApp({ fetcher: g.fetcher, sessionChannel: t.factory });
-    await admin();
-    await t.say({ type: 'signedIn', userId: USER_ID }); // asks the cookie: a session, and the profile is slow
-    expect(g.held).toHaveLength(1);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
-    await waitFor(() => expect(leftTo).toEqual(['/']));
-    await g.held[0].go();
-    await settle();
-    expect(screen.queryByRole('navigation', { name: '관리 메뉴' })).toBeNull();
-    expect(leftTo).toEqual(['/']);
-    expect(sessionHint()).toBe('out');
-  });
 });
 
 describe('a 401 is about the session its request carried', () => {
@@ -404,21 +390,76 @@ describe('a signed-in tab looked at again asks the cookie (no signal needed)', (
 });
 
 describe('an end and a sign-in that cross', () => {
-  it('another tab\'s “signed out” arrives after a newer sign-in was heard (its question still out): the cookie is asked again, the page stays', async () => {
+  it('signed out here while a question is out: its late “signed in” does not bring the page back', async () => {
     const b = backend();
-    const g = gated(b, (path, n) => path === '/sessions/csrf' && n === 2);
+    const g = gated(b, (path, n) => path === '/account/profile' && n === 2);
+    const t = tabs();
+    renderApp({ fetcher: g.fetcher, sessionChannel: t.factory });
+    await admin();
+    await t.say({ type: 'signedIn', userId: USER_ID }); // asks the cookie: a session, and the profile is slow
+    expect(g.held).toHaveLength(1);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await waitFor(() => expect(leftTo).toEqual(['/']));
+    await g.held[0].go();
+    await settle();
+    expect(screen.queryByRole('navigation', { name: '관리 메뉴' })).toBeNull();
+    expect(leftTo).toEqual(['/']);
+    expect(sessionHint()).toBe('out');
+  });
+
+  it.each([
+    ['its question still out', true],
+    ['already followed', false],
+  ])('another tab\'s “signed out” arrives after a newer sign-in was heard (%s): the cookie has a session — the page stays', async (_name, out) => {
+    const b = backend();
+    const g = gated(b, (path, n) => out && path === '/sessions/csrf' && n === 2);
     const t = tabs();
     renderApp({ fetcher: g.fetcher, sessionChannel: t.factory });
     await admin();
     await otherTabSignedIn(b, { heard: true }); // a tab signed in again: this one asks the cookie…
-    expect(g.held).toHaveLength(1);
-    await t.say({ type: 'signedOut', userId: USER_ID, notice: null }); // …and only now hears of the sign-out before it
-    await admin();
-    await g.held[0].go();
-    await new Promise((r) => setTimeout(r, 30)); // the clean-up's own wait: it must not send this tab away now
+    expect(g.held).toHaveLength(out ? 1 : 0);
+    await t.say({ type: 'signedOut', userId: USER_ID, notice: 'web.sessionReplaced' }); // …and only now hears of the sign-out before it
+    if (out) await g.held[0].go();
+    await new Promise((r) => setTimeout(r, 30)); // the clean-up's own wait: nothing sends this tab away
     expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(leftTo).toEqual([]);
-    expect(sessionHint(), 'a tab that only follows does not write the hint').toBe('in');
+    expect(sessionHint()).toBe('in');
+  });
+
+  it('another tab\'s “signed out” and the cookie cannot be asked: followed, with that tab\'s word', async () => {
+    let down = false;
+    const b = backend({ handle: (s) => (down && s.path === '/sessions/csrf' ? 'offline' : undefined) });
+    const t = tabs();
+    renderApp({ fetcher: b.fetcher, sessionChannel: t.factory });
+    await admin();
+    down = true;
+    await t.say({ type: 'signedOut', userId: USER_ID, notice: 'web.sessionReplaced' });
+    expect(await screen.findByRole('alertdialog', { name: T('web.end.replaced') })).toBeTruthy();
+    expect(t.sent, 'it does not echo').toEqual([]);
+  });
+
+  it('another tab\'s “signed out” and the cookie\'s answer does not come: followed after 3 s, not kept signed in by a hung request', async () => {
+    let hangs = false;
+    const b = backend();
+    const fetcher = ((input: RequestInfo | URL, init?: RequestInit) => (hangs && String(input).endsWith('/sessions/csrf')
+      ? new Promise<Response>((_resolve, reject) => { init!.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))); })
+      : b.fetcher(input, init))) as typeof fetch;
+    const t = tabs();
+    renderApp({ fetcher, sessionChannel: t.factory });
+    await admin();
+    hangs = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      await act(async () => { t.post({ type: 'signedOut', userId: USER_ID, notice: null }); await vi.advanceTimersByTimeAsync(2_900); });
+      expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(screen.queryByRole('navigation', { name: '관리 메뉴' })).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000); }); // the landing waits as long again for the question the end asked again
+      expect(leftTo).toEqual(['/']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a sign-out whose answer comes after another tab\'s sign-in does not leave `out` behind: the cookie is asked, the page stays', async () => {
