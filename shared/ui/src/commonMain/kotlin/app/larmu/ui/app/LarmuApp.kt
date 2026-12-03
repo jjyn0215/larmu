@@ -446,11 +446,8 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
     when (val route = entry.route) {
         Route.Today -> when (actions.start) {
             StartMode.UNKNOWN -> Unit // the first read of the ledger: neither 첫 시작 nor 오늘 yet
-            StartMode.WELCOME -> {
-                var opening by rememberSaveable { mutableStateOf(false) }
-                WelcomeScreen(onStart = { navigator.push(Route.Edit()) }, onAccount = { actions.startAccount(AccountThen.TODAY) }, onInvite = { opening = true })
-                OpenInviteSheet(opening, { opening = false }) { ref -> opening = false; navigator.push(Route.Invite(ref)) }
-            }
+            // No invite link here (user decision 2026-12-03): pasting one is 함께's; a link that arrives opens 초대 itself.
+            StartMode.WELCOME -> WelcomeScreen(onStart = { navigator.push(Route.Edit()) }, onAccount = { actions.startAccount(AccountThen.TODAY) })
             StartMode.TODAY -> {
                 val wall = LocalWallClock.current.value
                 // design `todayKicker` without the sky's name (copy-diet 3 A): 10월 24일 토요일

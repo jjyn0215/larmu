@@ -36,6 +36,7 @@ describe('a session that ends never shows the sign-in page', () => {
     await pressSignOut();
     const said = await screen.findByRole('alertdialog', { name: T('web.end.generic') });
     expect(said.textContent).toContain(T('web.ring.signedOutNoRing'));
+    expect(said.textContent).not.toContain(T('web.end.replacedAgain')); // only when another browser's sign-in ended it
     expect(loginShown()).toBe(false);
     expect(screen.queryByRole('navigation', { name: '관리 메뉴' })).toBeNull();
     expect(leftTo).toEqual([]);
@@ -84,7 +85,8 @@ describe('a session that ends never shows the sign-in page', () => {
     expect(leftTo).toEqual([]);
   });
 
-  it('replaced by a sign-in elsewhere (the server says so): the dialog, not the sign-in page', async () => {
+  it('replaced by a sign-in elsewhere (the server says so): the dialog, not the sign-in page — and that signing in here again signs that browser out (FR-031)', async () => {
+    localStorage.setItem('larmu.ring.on.' + USER_ID, 'row-1');
     let replaced = false;
     // Replaced: every request with this browser's cookie is told so, the cookie's own answer included.
     const b = backend({ handle: () => (replaced ? { status: 401, body: errorBody('SESSION_REVOKED', { reason: 'REPLACED_BY_NEW_WEB_SESSION' }) } : undefined) });
@@ -92,7 +94,9 @@ describe('a session that ends never shows the sign-in page', () => {
     await admin();
     replaced = true;
     fireEvent.click(screen.getByRole('link', { name: '그룹' }));
-    await screen.findByRole('alertdialog', { name: T('web.end.replaced') });
+    const said = await screen.findByRole('alertdialog', { name: T('web.end.replaced') });
+    expect(said.textContent).toContain(T('web.end.replacedAgain'));
+    expect(said.textContent).toContain(T('web.ring.signedOutNoRing'));
     expect(loginShown()).toBe(false);
   });
 });

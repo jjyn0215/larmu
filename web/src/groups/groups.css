@@ -63,6 +63,9 @@
 .inv-state { color: var(--ink-2); white-space: nowrap; text-align: end; } /* the state column at the row's end, by the revoke button */
 .invite-panel { display: flex; flex-direction: column; gap: 8px; max-width: 560px; }
 .invite-panel p { margin: 0; }
+/* 앱에서 열기 (Android): above the invite, with its one line in an app's web view. */
+.invite-app { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 560px; margin-bottom: 16px; }
+.invite-app p { margin: 0; }
 /* Web v2 step 4: one column below 880px of groups area (GroupsPage measures it) — the list opens from “switch group” under the
    group's name instead of three cards before the tabs. */
 .web-gcols.one { grid-template-columns: minmax(0, 1fr); }

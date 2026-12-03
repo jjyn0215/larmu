@@ -45,7 +45,7 @@ class WelcomeUiTest {
             setContent {
                 TestScreen(stage = stage, reduceMotion = reduce) {
                     CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-                        WelcomeScreen(onStart, {}, {})
+                        WelcomeScreen(onStart, {})
                     }
                 }
             }
@@ -149,6 +149,16 @@ class WelcomeUiTest {
             assertTrue(!tagSettled.differs(tagline("ko").captureToImage()), "and stays")
             assertTrue(settled.near(dark.accent) > 30, "the full stop is peach")
             assertTrue(first.near(dark.accent) < 5, "and not there at frame 0")
+        }
+    }
+
+    /** User decision 2026-12-03: two ways in; an invite link opens 초대 by itself, and pasting one is 함께's. */
+    @Test fun twoWaysInAndNoInviteLink() {
+        for (lang in listOf("ko", "en")) welcome(lang) {
+            mainClock.advanceTimeBy(1000)
+            onNodeWithText(if (lang == "ko") "알람 만들기" else "Create alarm").assertExists()
+            onNodeWithText(if (lang == "ko") "계정으로 시작" else "Continue with an account").assertExists()
+            onNodeWithText(if (lang == "ko") "초대 링크로 열기" else "Open an invite link").assertDoesNotExist()
         }
     }
 

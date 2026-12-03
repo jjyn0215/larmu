@@ -730,7 +730,7 @@ PRD 개정 8의 울림 화면 원칙과 §6.3–6.5, §9–10을 기준으로 �
 | `tg.outTitle` | 함께 깨우고, 각자 끄기<br>Wake together, stop on your own | 삭제 | 그룹 문맥과 상단 상태에서 확인할 수 있다. | TogetherScreen |
 | `tg.sharing` | 내 응답 공개<br>Sharing my responses | 유지 | 화면 제목, 필드·조작 이름 또는 핵심 상태다. | SettingsScreen, TogetherScreen |
 | `tg.title` | 함께<br>Together | 유지 | 화면 제목, 필드·조작 이름 또는 핵심 상태다. | LarmuApp |
-| `wl.invite` | 초대 링크로 열기<br>Open an invite link | 유지 | 화면 제목, 필드·조작 이름 또는 핵심 상태다. | OpenInviteSheet, WelcomeScreen |
+| `wl.invite` | 초대 링크로 열기<br>Open an invite link | 유지 | 화면 제목, 필드·조작 이름 또는 핵심 상태다. | OpenInviteSheet, TogetherScreen |
 
 ### 4.5 기록 (33키)
 

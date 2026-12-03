@@ -401,7 +401,7 @@
     'web.loginTitle': ['{app} 웹 관리', '{app} web admin'], 'web.loginBody': ['Google 계정으로 로그인해요. 휴대폰 앱과 같은 계정이에요.', 'Sign in with your Google account — the same account as the phone app.'],
     'web.sessionReplaced': ['다른 브라우저에서 로그인해서 이 브라우저는 로그아웃됐어요. 여기서 다시 로그인하면 그 브라우저가 로그아웃돼요.', 'You signed in on another browser, so this one was signed out. Signing in here again signs that browser out.'],
     'wso.loginNote': ['무료 플랜은 웹 로그인이 {n}곳까지예요. 넘으면 먼저 로그인한 다른 브라우저가 로그아웃돼요.', 'Free plan web sign-ins: {n}. Beyond that, the browser that signed in first is signed out.'],
-    'wso.replaced': ['이전 브라우저({name})에서 로그아웃됐어요.', 'Your previous browser ({name}) was signed out.'],
+    'wso.replaced': ['이전 브라우저 {name}에서 로그아웃됐어요.', 'Your previous browser, {name}, was signed out.'],
     'wso.replacedAnon': ['다른 브라우저에서 로그아웃됐어요.', 'Another browser was signed out.'],
     'wso.replacedRinger': ['그 브라우저의 보조 울림도 꺼졌어요.', 'Its backup ringing is off too.'],
     'wso.body': ['지금 플랜은 웹 로그인이 {n}개예요. 새 브라우저에서 로그인하면 이전 브라우저는 로그아웃되고, 그 브라우저의 보조 울림도 꺼져요.', 'Your plan limits web sign-ins to {n}. Signing in on a new browser signs out the previous one and turns off its backup ringing.'],

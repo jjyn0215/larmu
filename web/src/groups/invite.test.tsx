@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 import { backend, errorBody, GROUP_ID, renderApp, tokens, type BackendOptions } from '../test/backend';
 import '../test/dom';
 import { forgetInviteToken } from './inviteToken';
@@ -177,5 +177,58 @@ describe('web invite acceptance (user decision 2026-10-23): preview → join; si
     expect((await screen.findByRole('alert')).textContent).toContain('초대 링크가 올바르지 않아요');
     expect(b.seen.some((r) => r.path.startsWith('/invites'))).toBe(false);
     within(document.body).getByRole('heading', { level: 1, name: '초대' });
+  });
+});
+
+describe('앱에서 열기 (user decision 2026-12-03): Android only, the same invite in the app; joining here stays', () => {
+  const realUa = navigator.userAgent;
+  const asUa = (ua: string) => Object.defineProperty(navigator, 'userAgent', { value: ua, configurable: true });
+  afterEach(() => { asUa(realUa); });
+  const CHROME_ANDROID = 'Mozilla/5.0 (Linux; Android 14; SM-S926N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+  const KAKAO = 'Mozilla/5.0 (Linux; Android 14; SM-S926N Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.39 Mobile Safari/537.36;KAKAOTALK 2411150';
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1';
+  const appLink = () => screen.queryByRole('link', { name: '앱에서 열기' });
+  const intent = `intent://larmu.app/invite#${TOKEN}#Intent;scheme=https;package=app.larmu;` +
+    `S.browser_fallback_url=${encodeURIComponent('https://play.google.com/store/apps/details?id=app.larmu')};end`;
+
+  it('Chrome on Android, signed in: the intent with the token next to 가입하기; nothing sent with it; the address stays /invite', async () => {
+    asUa(CHROME_ANDROID);
+    const b = open({ invitePreview: PREVIEW });
+    expect(await join()).toBeTruthy();
+    expect(appLink()!.getAttribute('href')).toBe(intent);
+    expect(window.location.hash).toBe('');
+    expect(screen.queryByText('안 열리면 다른 브라우저로 열어 주세요.')).toBeNull();
+    expect(b.seen.filter((r) => r.path !== '/invites/preview').some(withToken)).toBe(false);
+  });
+
+  it('signed out on Android: there too, above the sign-in', async () => {
+    asUa(CHROME_ANDROID);
+    open({ signedIn: false });
+    await screen.findByRole('button', { name: 'Google로 계속하기' });
+    expect(appLink()!.getAttribute('href')).toBe(intent);
+  });
+
+  it('KakaoTalk on Android: the link, and one line to use another browser when it does not open', async () => {
+    asUa(KAKAO);
+    open({ signedIn: false });
+    await screen.findByRole('link', { name: '브라우저로 열기' });
+    expect(appLink()!.getAttribute('href')).toBe(intent);
+    expect(screen.getByText('안 열리면 다른 브라우저로 열어 주세요.')).toBeTruthy();
+  });
+
+  it('not on a desktop browser or iOS, and not for a link that is no invite', async () => {
+    open({ invitePreview: PREVIEW }); // jsdom: no Android
+    expect(await join()).toBeTruthy();
+    expect(appLink()).toBeNull();
+    cleanup();
+    asUa(IPHONE);
+    open({ invitePreview: PREVIEW });
+    expect(await join()).toBeTruthy();
+    expect(appLink()).toBeNull();
+    cleanup();
+    asUa(CHROME_ANDROID);
+    open({}, '#x');
+    await screen.findByRole('alert');
+    expect(appLink()).toBeNull();
   });
 });
