@@ -60,7 +60,6 @@ import app.larmu.ui.components.LarmuButton
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.app_wl_tagline
 import app.larmu.ui.resources.wl_account
-import app.larmu.ui.resources.wl_invite
 import app.larmu.ui.resources.wl_start
 import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.Dimens
@@ -73,14 +72,15 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * 첫 시작 (PRD 4 첫 시작, design/welcome): a landing-page hero — the wordmark `Larmu.` as wide as the screen and one short line —
- * over the three ways in. 알람 만들기 needs no account (no age question on the local path); the account path (16+ self-check, A6)
- * and invite links are the others. No header, no tab bar, no dial.
+ * over the two ways in. 알람 만들기 needs no account (no age question on the local path); the account path is the other. No
+ * invite link here (user decision 2026-12-03): one that arrives opens 초대 itself (App Links, or 앱에서 열기 on the web's invite
+ * page), and pasting one is 함께's. No header, no tab bar, no dial.
  *
  * The hero's entrance ([WelcomeMotion]) is the one in-screen entrance the app keeps (user, 2026-12-02; design/final README
  * otherwise has none): played once, the actions never wait for it, and with reduce motion it is shown at rest.
  */
 @Composable
-fun WelcomeScreen(onStart: () -> Unit, onAccount: () -> Unit, onInvite: () -> Unit) {
+fun WelcomeScreen(onStart: () -> Unit, onAccount: () -> Unit) {
     val type = LocalAppTypography.current
     val live = LocalLiveColors.current
     val reduce = LocalReduceMotion.current
@@ -124,7 +124,6 @@ fun WelcomeScreen(onStart: () -> Unit, onAccount: () -> Unit, onInvite: () -> Un
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 LarmuButton(stringResource(Res.string.wl_start), onStart, Modifier.fillMaxWidth(), size = ButtonSize.LARGE)
                 LarmuButton(stringResource(Res.string.wl_account), onAccount, Modifier.fillMaxWidth(), kind = ButtonKind.GLASS, size = ButtonSize.LARGE)
-                LarmuButton(stringResource(Res.string.wl_invite), onInvite, kind = ButtonKind.TEXT)
                 SignInPolicyLinks()
             }
         }

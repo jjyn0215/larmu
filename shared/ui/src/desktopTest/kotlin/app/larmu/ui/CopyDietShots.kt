@@ -176,7 +176,7 @@ class CopyDietShots {
     @Test fun settingsSignedIn() = app("06-settings-signed-in", listOf(familyWake), nav = Navigator.start().apply { push(Route.Settings) }, groups = listOf(family), height = 4800f)
     @Test fun devices() = app("06-devices", emptyList(), nav = Navigator.start().apply { push(Route.Devices) })
     @Test fun data() = app("06-data", emptyList(), nav = Navigator.start().apply { push(Route.Data) }, height = 3000f)
-    @Test fun welcome() = shot("07-welcome") { app.larmu.ui.start.WelcomeScreen({}, {}, {}) }
+    @Test fun welcome() = shot("07-welcome") { app.larmu.ui.start.WelcomeScreen({}, {}) }
     @Test fun readiness() = shot("07-readiness-sheet", height = 2400f) {
         app.larmu.ui.readiness.ReadinessSheet(true, false, mapOf(ReadinessIssue.EXACT_ALARM to app.larmu.ui.platform.ReadinessState.OFF,
             ReadinessIssue.NOTIFICATIONS to app.larmu.ui.platform.ReadinessState.ASK, ReadinessIssue.BATTERY_OPTIMIZATION to app.larmu.ui.platform.ReadinessState.CHECK), {}, {}, {})
