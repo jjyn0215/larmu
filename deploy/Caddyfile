@@ -17,14 +17,31 @@
 # endpoints; nothing of accounts.google.com is loaded into the page. LARMU_FIREBASE_AUTH_DOMAIN (deploy/.env) is that auth
 # domain: larmu.app itself with its /__/auth proxy (below) — 'self' on larmu.app, but another origin seen from the Tailscale
 # address, so the variable stays.
-(web_headers) {
+# {args[0]}: script sources one kind of page adds to that policy (site_headers below), empty for the app.
+(page_headers) {
     header {
-        Content-Security-Policy "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-src https://{$LARMU_FIREBASE_AUTH_DOMAIN}; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        Content-Security-Policy "default-src 'self'; script-src 'self' https://apis.google.com{args[0]}; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-src https://{$LARMU_FIREBASE_AUTH_DOMAIN}; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         # Invite links carry their token in the fragment; no page address leaves for another site (W3·W4 review L1). Back to
         # no-referrer with Google Identity Services gone (it read the page's origin from the referrer); Firebase's sign-in does not.
         Referrer-Policy "no-referrer"
         X-Content-Type-Options "nosniff"
     }
+}
+# The app, its files and everything else of ours: the policy as above.
+(web_headers) {
+    import page_headers ""
+}
+# The public site's pages (landing, terms, privacy, support): the same, plus Cloudflare Web Analytics (user decision 2026-12-03,
+# cookieless visit counts, named in the privacy policy). Cloudflare's edge adds the beacon to the HTML it passes on (automatic
+# setup) as `<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/v<version>" integrity="sha512-…"
+# crossorigin="anonymous">`: Cloudflare writes the SRI hash itself, the script is external (no nonce or hash of ours), and on a
+# site proxied through Cloudflare it reports to this origin's /cdn-cgi/rum, answered by the edge — connect-src 'self' already
+# covers it, so cloudflareinsights.com is not added (Cloudflare Web Analytics FAQ and “Data origin and collection”). The source is
+# that one script's path (a trailing `/` matches the versioned file under it), not the whole host. Not in the app: its addresses
+# carry invite and pairing tokens in the fragment and its use is not a visit count; Cloudflare still injects the beacon there
+# until its Web Analytics rules leave those paths out, and this policy refuses it (deploy/README).
+(site_headers) {
+    import page_headers " https://static.cloudflareinsights.com/beacon.min.js/"
 }
 # The site, served on both listeners. {args[0]} is the client address the API sees as its single X-Forwarded-For entry: the API
 # trusts only the last entry (rate limits, review M-1), and this replaces whatever the client sent.
@@ -98,14 +115,26 @@
         header @font Cache-Control "public, max-age=2592000"
         file_server
     }
-    # The public site's pages and, for every other path, the app's page (client-side routes); always checked again so a new
-    # build is picked up.
+    # The public site's pages (web/scripts/site-pages.mjs SITE_PAGES: a directory with an index.html, `/`, `/en/`, `/privacy`…):
+    # site_headers. Served as below; only the policy differs.
+    @site_page file {
+        root /srv
+        try_files {path}/index.html
+    }
+    handle @site_page {
+        import site_headers
+        root * /srv
+        header Cache-Control "no-cache"
+        try_files {path} {path}/index.html /app.html
+        file_server
+    }
+    # Every other path: the app's page (client-side routes), or a file of the build asked for by its name; always checked again
+    # so a new build is picked up.
     handle {
         import web_headers
         root * /srv
         header Cache-Control "no-cache"
-        # The public site (web v2): `/`, `/en/`, `/privacy`, `/terms`, `/support` (and under `/en/`) are their own pages; every
-        # other address is the app (app.html), whose router reads it.
+        # The public site's pages are answered above; every other address is the app (app.html), whose router reads it.
         try_files {path} {path}/index.html /app.html
         file_server
     }

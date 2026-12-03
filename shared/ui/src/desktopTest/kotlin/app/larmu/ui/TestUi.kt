@@ -16,7 +16,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.larmu.ui.app.LocalSnackbar
 import app.larmu.ui.components.LarmuRoot
+import app.larmu.ui.components.LarmuSnackbarState
 import app.larmu.ui.platform.GlassCapability
 import app.larmu.ui.platform.PlatformPorts
 import app.larmu.ui.platform.PreviewPorts
@@ -52,8 +54,11 @@ fun TestScreen(
 ) {
     ProvideResumedLifecycle {
         ProvidePlatformPorts(ports) {
-            LarmuTheme(stage, mode, reduceMotion, fontFamily = TestPretendard) {
-                LarmuRoot(content = content)
+            // The app's snackbar queue (LarmuApp provides it): a screen shown alone may say something too (a link that did not open).
+            CompositionLocalProvider(LocalSnackbar provides remember { LarmuSnackbarState() }) {
+                LarmuTheme(stage, mode, reduceMotion, fontFamily = TestPretendard) {
+                    LarmuRoot(content = content)
+                }
             }
         }
     }

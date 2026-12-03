@@ -83,6 +83,7 @@ class AndroidPlatformPorts(
         override suspend fun signInWithGoogle(): AuthResult = AuthResult.Cancelled // Credential Manager: I1
     }
     override val share = AndroidSharePort(activity)
+    override val links: app.larmu.ui.platform.LinkPort = app.larmu.ui.platform.AndroidLinkPort(activity)
     override val files = object : FileSavePort {
         override suspend fun save(suggestedName: String, mimeType: String, bytes: ByteArray) = saveFile?.invoke(suggestedName, mimeType, bytes) ?: false
     }

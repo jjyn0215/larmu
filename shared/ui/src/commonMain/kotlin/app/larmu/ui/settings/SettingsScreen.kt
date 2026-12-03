@@ -59,6 +59,7 @@ import app.larmu.ui.icons.Icon
 import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.platform.AppPrefs
 import app.larmu.ui.platform.GroupResult
+import app.larmu.ui.platform.LarmuLinks
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.RevocationIssue
 import app.larmu.ui.platform.VolumeKeyAction
@@ -68,6 +69,7 @@ import app.larmu.ui.resources.a11y_back
 import app.larmu.ui.resources.act_dismiss
 import app.larmu.ui.resources.act_snooze
 import app.larmu.ui.resources.app_editor_saveFailed
+import app.larmu.ui.resources.app_legal_terms
 import app.larmu.ui.resources.common_cancel
 import app.larmu.ui.resources.common_startAccount
 import app.larmu.ui.resources.data_title
@@ -135,6 +137,9 @@ import app.larmu.ui.together.Divider
 import app.larmu.ui.together.GlassList
 import app.larmu.ui.together.ListRow
 import app.larmu.ui.together.Note
+import app.larmu.ui.together.SignInPolicyLinks
+import app.larmu.ui.together.rememberLinkOpener
+import app.larmu.ui.together.shownLanguageTag
 import app.larmu.ui.together.RadioList
 import app.larmu.ui.together.RadioOption
 import app.larmu.ui.together.SectionTitle
@@ -185,6 +190,8 @@ fun SettingsScreen(
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val resources = rememberResourceEnvironment()
+    val openLink = rememberLinkOpener()
+    val language = shownLanguageTag()
     var sheet by rememberSaveable { mutableStateOf<String?>(null) } // "lang" · "week" · "tz" · "share:<groupId>"
     var logout by rememberSaveable { mutableStateOf<Pair<Long, Long>?>(null) }
     val update: ((AppPrefs) -> AppPrefs) -> Unit = ports.settings::updatePrefs
@@ -198,6 +205,7 @@ fun SettingsScreen(
                 }
             } else {
                 LarmuButton(stringResource(Res.string.common_startAccount), onStartAccount, Modifier.padding(top = 8.dp).fillMaxWidth()) // copy-diet: the action alone
+                SignInPolicyLinks(Modifier.padding(top = 8.dp))
             }
 
             SectionTitle(stringResource(Res.string.set_display), modifier = Modifier.padding(top = Dimens.section), help = listOf(stringResource(Res.string.set_langNote)))
@@ -299,10 +307,15 @@ fun SettingsScreen(
 
             SectionTitle(stringResource(Res.string.set_support), modifier = Modifier.padding(top = Dimens.section))
             GlassList {
-                // The operator row comes back with the operator's name (set.operator); until launch no placeholder values.
-                ListRow(stringResource(Res.string.set_contact), leading = { Icon(LarmuIcons.send, contentDescription = null, size = 22.dp) })
+                // The policies on the web and a mail to the operator (docs/legal); the address shows, for when no mail app opens.
+                ListRow(stringResource(Res.string.set_contact), LarmuLinks.CONTACT_EMAIL, onClick = { openLink(LarmuLinks.CONTACT) },
+                    leading = { Icon(LarmuIcons.send, contentDescription = null, size = 22.dp) })
                 Divider()
-                ListRow(stringResource(Res.string.set_policy), leading = { Icon(LarmuIcons.link, contentDescription = null, size = 22.dp) })
+                ListRow(stringResource(Res.string.app_legal_terms), onClick = { openLink(LarmuLinks.terms(language)) },
+                    leading = { Icon(LarmuIcons.link, contentDescription = null, size = 22.dp) })
+                Divider()
+                ListRow(stringResource(Res.string.set_policy), onClick = { openLink(LarmuLinks.privacy(language)) },
+                    leading = { Icon(LarmuIcons.link, contentDescription = null, size = 22.dp) })
                 Divider()
                 ListRow(stringResource(Res.string.about_licenses), onClick = onLicenses, leading = { Icon(LarmuIcons.link, contentDescription = null, size = 22.dp) })
             }

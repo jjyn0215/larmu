@@ -69,7 +69,8 @@ cd "$w"; H=/home/devuser/bin/larmu-heavy
 $H ./gradlew -PenableAndroid=false -PenableIos=false :shared:jvmTest :server:test :server:installDist --no-daemon
 $H pnpm -C web install --frozen-lockfile && $H pnpm -C web test:contract   # :server:test 바로 뒤(골든이 소스보다 새것)
 $H ./gradlew :shared:storage:jvmTest --no-daemon
-$H pnpm -C web build && $H pnpm -C web test && LARMU_CADDY=<caddy 2.10.0> $H pnpm -C web test:e2e
+# 배포 빌드는 build:release(LARMU_RELEASE=1): 약관과 방침의 자리표시자(시행일 docs/legal/effective.json 등), 미완성 번역이 남으면 실패한다.
+$H pnpm -C web build:release && $H pnpm -C web test && LARMU_CADDY=<caddy 2.10.0> $H pnpm -C web test:e2e
 s=$(mktemp -d); mkdir -p "$s/deploy" "$s/web"
 cp -a server/build/install/server "$s/server"; cp -a web/dist "$s/web/dist"
 cp -a deploy/compose.oracle.yaml deploy/Caddyfile deploy/server-runtime.Dockerfile deploy/backup "$s/deploy/"   # cloudflared.token은 release에 넣지 않는다(3.8.1 B)

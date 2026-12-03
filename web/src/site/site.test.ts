@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error — a plain ES module of the build (scripts/), typed by use here
 import { DOWNLOADS, FREE_ALARM_DEVICES, FREE_WEB_RINGERS, FREE_WEB_SESSIONS, ICON_VERSION, langSwitch, POLICY_PAGES, renderSitePage, SITE_LANGS, SITE_PAGES, SITE_URL } from '../../scripts/site-pages.mjs';
 import { readFileSync } from 'node:fs';
+// @ts-expect-error — a plain ES module of the build (scripts/), typed by use here
+import { openPlaceholders, readLegal } from '../../scripts/legal.mjs';
 import { existsSync } from 'node:fs';
 import { LANGS, language, type Lang } from '../i18n/languages';
 import { FREE_PLAN } from '../session/plan';
@@ -29,8 +31,11 @@ describe('public site pages', () => {
     const og = existsSync(new URL(`../../public/site/og-${p.lang}.jpg`, import.meta.url)) ? p.lang : 'en';
     expect(meta(html, 'property', 'og:image')).toBe(`${SITE_URL}/site/og-${og}.jpg?v=${ICON_VERSION}`);
     expect(html).not.toContain('noindex');
-    // Every string filled, nothing inline that the CSP would refuse, nothing of the app.
-    expect(html).not.toMatch(/\{\w+\}|\{\{/);
+    // Every string filled — but for the decisions the policies still wait for (docs/legal, refused by a release build) —, nothing
+    // inline that the CSP would refuse, nothing of the app.
+    const open: string[] = POLICY_PAGES.includes(p.page) ? openPlaceholders(readLegal(p.page, p.lang)) : [];
+    expect(open.every((name) => name === 'EFFECTIVE_DATE')).toBe(true);
+    expect(open.reduce((h, name) => h.replaceAll(`{${name}}`, ''), html)).not.toMatch(/\{\w+\}|\{\{/);
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/);
     expect(html).not.toMatch(/\sstyle=/);
     expect(html).not.toMatch(/main\.tsx|id="root"/);
@@ -82,42 +87,54 @@ describe('public site pages', () => {
     }
   });
 
-  it('privacy (Google brand verification): what Google sign-in gives, what for, keeping and deleting, processors, whom to ask', () => {
+  it('privacy (formal, docs/legal): every section PIPA Art. 30 asks for, processors and transfers, rights, cookies, whom to ask', () => {
     for (const lang of ['ko', 'en'] as const) {
       const html: string = renderSitePage('privacy', lang);
-      expect(html.match(/<h2 id="pv-/g)).toHaveLength(5);
-      expect(html).toContain(lang === 'ko' ? 'Google 로그인으로 받는 이름, 이메일 주소, Google 계정 식별자' : 'From Google sign-in: your name, email address and Google account ID');
-      // 2026-12-02 devices cleanup: a reinstall is the same phone — only a hash of the device identifier is kept.
-      expect(html).toContain(lang === 'ko' ? 'Android 기기 식별자의 변환(해시) 값' : 'A hashed form of the Android device identifier');
-      expect(html).toContain(lang === 'ko' ? '광고나 판매에는 쓰지 않아요' : 'Never for ads or sale');
-      expect(html).toContain(lang === 'ko' ? 'Google(Firebase)' : 'Google (Firebase)');
-      expect(html).toContain(lang === 'ko' ? '7일 안에 지우고' : 'erase it within 7 days');
-      expect(html).toContain(lang === 'ko' ? '계정 화면에서 내려받거나 지울 수 있고' : 'download or delete your data on the account page');
-      expect(html).toContain(lang === 'ko' ? '개인정보 보호책임자' : 'Privacy contact');
+      const ids = ['purpose', 'items', 'basis', 'retention', 'third-party', 'processors', 'transfer', 'rights', 'cookies', 'permissions', 'security',
+        'children', 'officer', 'remedies', 'changes'];
+      expect([...html.matchAll(/<section aria-labelledby="([\w-]+)"><h2 id="\1">/g)].map((m) => m[1])).toEqual(ids);
+      expect(html).toContain(`<main id="main" tabindex="-1" class="site-doc site-legal"><h1>${lang === 'ko' ? '개인정보처리방침' : 'Privacy Policy'}</h1>`);
+      expect(html).toContain(`<title>${lang === 'ko' ? '개인정보처리방침' : 'Privacy Policy'} - Larmu</title>`);
+      // A contents box links every section.
+      expect([...html.matchAll(/<li><a href="#([\w-]+)">/g)].map((m) => m[1])).toEqual(ids);
+      // What Google sign-in gives (Google brand verification), the processors and transfers, the visit counts without cookies.
+      expect(html).toContain(lang === 'ko' ? 'Google 계정 식별자(Firebase 사용자 ID), 이메일 주소, 이름' : 'Google account ID (Firebase user ID), email address, name');
+      for (const name of ['Google LLC', 'Cloudflare, Inc.', 'Oracle Cloud Infrastructure', '1600 Amphitheatre Parkway', '101 Townsend St.']) expect(html).toContain(name);
+      expect(html).toContain(lang === 'ko' ? '공개 웹 페이지의 방문 통계는 쿠키 없이 집계합니다' : 'Visits to the public web pages are counted without cookies');
+      expect(html).toContain('<code>__Host-la_session</code>');
+      expect(html).toContain(lang === 'ko' ? '제3자에게 제공하지 않습니다' : 'never give your personal information to third parties');
+      expect(html).toContain(lang === 'ko' ? '늦어도 7일 안에' : 'at the latest within 7 days');
       expect(html).toContain('<a href="mailto:jjyn0215@gmail.com">jjyn0215@gmail.com</a>');
-      expect(html).not.toMatch(/출시 전|before launch|Coming soon|·/);
+      expect(html).toContain(`<a href="${lang === 'ko' ? '/terms/' : '/en/terms/'}">`);
+      // Review notes never reach the page; copy rules (no middle dot).
+      expect(html).not.toMatch(/\[\^|<!--|PRD|Housekeeping|·/);
     }
   });
 
-  it('terms and support name the operator and the contact (published on purpose, user decision 2026-12-01)', () => {
-    for (const page of ['terms', 'support']) {
-      for (const lang of ['ko', 'en'] as const) {
-        const html: string = renderSitePage(page, lang);
-        expect(html).toMatch(/<dl class="site-facts"><div><dt>[^<]+<\/dt><dd>Larmu<\/dd><\/div><div><dt>[^<]+<\/dt><dd><a href="mailto:jjyn0215@gmail\.com">/);
-        expect(html).not.toMatch(/문의 방법은|How to contact us will be posted|·/);
-      }
+  it('support names the operator and the contact (published on purpose, user decision 2026-12-01); the terms in a table', () => {
+    for (const lang of ['ko', 'en'] as const) {
+      const support: string = renderSitePage('support', lang);
+      expect(support).toMatch(/<dl class="site-facts"><div><dt>[^<]+<\/dt><dd>Larmu<\/dd><\/div><div><dt>[^<]+<\/dt><dd><a href="mailto:jjyn0215@gmail\.com">/);
+      expect(support).not.toMatch(/문의 방법은|How to contact us will be posted|·/);
+      const terms: string = renderSitePage('terms', lang);
+      expect(terms).toContain(`<th scope="row">${lang === 'ko' ? '운영자' : 'Operator'}</th><td>${lang === 'ko' ? 'Larmu(개인 개발자)' : 'Larmu (individual developer)'}</td>`);
+      expect(terms).toContain('<a href="mailto:jjyn0215@gmail.com">jjyn0215@gmail.com</a>');
     }
   });
 
-  it('terms: the service, the account, what we ask, no promise an alarm rings and the liability, free use, changes, contact', () => {
+  it('terms (formal, docs/legal): no promise an alarm rings, the web only while open, age, free limits, liability, law and courts', () => {
     for (const lang of ['ko', 'en'] as const) {
       const html: string = renderSitePage('terms', lang);
-      expect(html.match(/<h2 id="tm-/g)).toHaveLength(7);
-      expect(html).toContain(lang === 'ko' ? '늦거나 울리지 않을 수 있어요' : 'may be late or not ring');
-      expect(html).toContain(lang === 'ko' ? '탭이 열려 있을 때만 울려요' : 'ring only while the tab is open');
-      expect(html).toContain(lang === 'ko' ? '법이 허용하는 범위에서' : 'To the extent the law allows');
-      expect(html).toContain(lang === 'ko' ? '시행일 2026년 12월 2일' : 'Effective December 2, 2026');
-      expect(html).not.toMatch(/준비 중|Coming soon|초안|draft|·/i);
+      expect(html.match(/<section aria-labelledby=/g)).toHaveLength(23); // 22 articles and the addendum
+      expect(html).toContain(`<h1>${lang === 'ko' ? '이용약관' : 'Terms of Service'}</h1>`);
+      for (const [ko, en] of [['반드시 울리는 것을 보장하지 않습니다', 'does not guarantee that an alarm always rings'],
+        ['브라우저 탭이 열려 있는 동안만 울리는 보조 알람', 'backup alarms that ring only while a browser tab is open'],
+        ['계정과 그룹은 만 16세 이상만', 'Accounts and groups are for people aged 16 or older'],
+        ['고의나 중대한 과실', 'gross negligence'], ['대한민국 법을 적용합니다', 'governed by the laws of the Republic of Korea'],
+        ['「민사소송법」에 따른 관할 법원', 'Korean Civil Procedure Act']]) expect(html).toContain(lang === 'ko' ? ko : en);
+      // A clause list broken by bullets or a table keeps its numbers.
+      expect(html).toContain('<ol start="3">');
+      expect(html).not.toMatch(/\[\^|<!--|준비 중|Coming soon|·/i);
     }
   });
 

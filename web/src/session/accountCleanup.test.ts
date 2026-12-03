@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { openRoundStore } from '../ringing/roundStore';
 import type { Occ } from '../ringing/ledger';
 import { forgetAccountStorage, keepOnlyAccount } from './accountCleanup';
-import { forgetAccount } from './forgetAccount';
+import { forgetAccount, welcomeAccount } from './forgetAccount';
 import '../test/dom';
 
 const occ = (id: string, o: Partial<Occ> = {}): Occ => ({
@@ -51,6 +51,22 @@ describe('W13 what this browser keeps after a session ends', () => {
     const kept = await openRoundStore('u5');
     expect(await kept.cachedPlan()).not.toBeNull();
     kept.close();
+  });
+
+  it('signing out forgets the group owner notices this account saw; the session running out keeps them; signing in drops other accounts\'', async () => {
+    localStorage.setItem('larmu.ownerSeen.u6.g1', '2026-12-01T00:00:00Z');
+    localStorage.setItem('larmu.ownerSeen.u6.g2', '2026-12-02T00:00:00Z');
+    localStorage.setItem('larmu.ownerSeen.u7.g1', '2026-12-01T00:00:00Z');
+    localStorage.setItem('larmu.ownerSeen.u66.g1', '2026-12-01T00:00:00Z');
+    await forgetAccount('u6', 'expired');
+    expect(localStorage.getItem('larmu.ownerSeen.u6.g1')).not.toBeNull();
+    await forgetAccount('u6', 'signedOut');
+    expect(localStorage.getItem('larmu.ownerSeen.u6.g1')).toBeNull();
+    expect(localStorage.getItem('larmu.ownerSeen.u6.g2')).toBeNull();
+    expect(localStorage.getItem('larmu.ownerSeen.u66.g1')).not.toBeNull();
+    await welcomeAccount('u7');
+    expect(localStorage.getItem('larmu.ownerSeen.u66.g1')).toBeNull();
+    expect(localStorage.getItem('larmu.ownerSeen.u7.g1')).not.toBeNull();
   });
 
   it('deleted: that account\'s ledger goes; signing in keeps only the signed-in account\'s', async () => {

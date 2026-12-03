@@ -42,6 +42,8 @@ interface PlatformPorts {
     val qrScan: QrScanPort get() = QrScanPort.None
     /** Alarm sound previews and this phone's own sound (docs/sound-plan.md); nothing on a platform without them yet. */
     val sounds: SoundPort get() = SoundPort.None
+    /** The terms, the privacy policy and the contact mail outside the app ([LarmuLinks]); none where nothing can open them. */
+    val links: LinkPort get() = LinkPort.None
 }
 
 val LocalPlatformPorts = staticCompositionLocalOf<PlatformPorts> { error("PlatformPorts not provided: wrap the UI in ProvidePlatformPorts") }
@@ -139,6 +141,20 @@ sealed interface AuthResult {
     }
     data object Cancelled : AuthResult
     data class Failed(val reason: String) : AuthResult
+}
+
+/**
+ * Opens an address outside the app: a page on the web (`https:`, the system's browser) or a new mail (`mailto:`, the mail app).
+ * False when nothing could open it (no browser or mail app, a headless desktop).
+ */
+interface LinkPort {
+    fun open(url: String): Boolean
+
+    companion object {
+        val None: LinkPort = object : LinkPort {
+            override fun open(url: String) = false
+        }
+    }
 }
 
 /** Invite links (`https://larmu.app/invite#<token>`) and other plain text. */
