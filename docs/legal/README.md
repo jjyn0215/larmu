@@ -10,27 +10,43 @@
 | `privacy-en.md` | `/en/privacy/` | 동등 번역. ko 외 모든 언어 사이트가 이 페이지로 연결 |
 | `terms-ko.md` | `/terms/` | 원본. 각주에 근거 |
 | `terms-en.md` | `/en/terms/` | 동등 번역 |
+| `effective.json` | (네 파일의 `{EFFECTIVE_DATE}`) | 시행일 한 값(`YYYY-MM-DD`, 아직 `null`). 0.2.3 배포 직전 여기 한 곳만 쓴다 |
 
 - **이 파일들이 게시본이다.** `web/scripts/legal.mjs`가 빌드 때 그대로 HTML로 그린다(엄격한 Markdown 부분집합, 모르는 문법은 빌드 실패). HTML 주석과 각주(`[^id]`, `[^id]: …`)는 게시하지 않는다.
 - 문구 원본 규칙의 예외: UI 문구는 `ui-contract/i18n/strings.json`이 원본이지만, 약관과 방침 본문은 이 폴더가 원본이다(표와 각주가 있는 긴 법률 문서, 검토본과 게시본을 하나로, 앱 리소스와 번역 파일에 싣지 않음). 이전 초안의 `web.site.privacy.*`, `web.site.terms.*` 키 62개(ko/en 31, ja 31)는 지웠다.
 - 다른 언어로 번역하지 않는다(사용자 결정 2026-12-02). ja 등은 en 페이지로 연결한다(`web/src/i18n/languages.ts` `policyBase`).
-- 자리표시자: `{OPERATOR_EMAIL}`은 `web/src/operator.json`에서 채운다. 그 밖의 `{UPPER_CASE}`(지금은 `{OFFICER_NAME}`, `{EFFECTIVE_DATE}`)는 사용자가 정할 값이라 개발 빌드에는 그대로 보이고 **릴리스 빌드(`LARMU_RELEASE=1 pnpm -C web build`, 배포 빌드)는 실패한다.** 정하면 ko와 en 파일에 직접 쓴다.
+- 자리표시자: `{OPERATOR_EMAIL}`은 `web/src/operator.json`, `{EFFECTIVE_DATE}`는 `effective.json`에서 채운다(ko는 `2026년 12월 10일`, en은 `December 10, 2026` 꼴). 값이 없는 자리표시자는 개발 빌드에 그대로 보이고 **배포 빌드(`pnpm -C web build:release`, `LARMU_RELEASE=1`)는 실패한다**(deploy/README “빌드와 배포”). 새 결정값은 ko와 en 파일에 직접 쓴다.
+- 문법 검사(`legal.mjs`): 링크는 `https://`, `mailto:`, `/경로`(`//호스트` 금지), `#절`만. https 링크에는 `rel="noopener noreferrer"`. 링크 주소는 따로 떼어 둔 뒤 굵게를 처리해 속성 안에 표시가 들어가지 않는다. 닫히지 않은 `<!--`나 짝 없는 `-->`는 빌드 실패(뒤 내용이 통째로 숨는 것을 막음).
 - 검사(`web/src/site/legal.test.ts`, `site.test.ts`): ko와 en의 절 id, 표 모양, 목록 길이, 자리표시자, 링크가 같다. 가운데 점 없음. 각주 정의와 사용이 맞다. 약관의 무료 한도 표가 서버 `Entitlements.kt` `PlanTable.FREE`와 웹 `FREE_PLAN`과 같다.
-- 고칠 때: ko를 먼저 고치고 en을 같은 구조로 고친다. 의미가 바뀌면 `## 15`/`부칙`의 시행일과 이전 버전 줄, 앱과 웹의 정책 버전(`PolicyVersions`, `web/src/session/policy.ts`)을 함께 본다.
+- 고칠 때: ko를 먼저 고치고 en을 같은 구조로 고친다. 의미가 바뀌면 `effective.json`의 시행일과 `## 15`/`부칙`의 이전 버전 줄, 앱과 웹의 정책 버전(`PolicyVersions`, `web/src/session/policy.ts`)을 함께 본다.
+- 방침 4절의 보유 기간은 서버 `Housekeeping.kt`가 실제로 지우는 기간이다(테스트 `RetentionTest`). 한쪽을 바꾸면 다른 쪽도 바꾼다.
+- 앱 링크: 공용 UI `LarmuLinks`(ko는 `/privacy/`, `/terms/`, 그 밖은 `/en/…`, 문의는 `mailto:`)를 플랫폼 `LinkPort`(Android 브라우저와 메일 앱, 데스크톱 AWT)로 연다. 설정의 문의, 이용약관, 개인정보 처리방침 행과 계정으로 시작 버튼 아래(시작, 설정, 함께, 초대, PC 로그인 화면)에 있다. 문의 주소는 `operator.json`과 같아야 한다(desktopTest).
 
-## 사용자 결정 목록(게시 전)
+## 사용자 결정 목록
 
-1. **개인정보 보호책임자 표기**: 성명 `{OFFICER_NAME}`(실명 권장, 「개인정보 보호법」 제31조와 시행령 제31조는 성명 또는 부서명과 연락처). 직책은 “운영자(개인 개발자)”로 썼다. 연락처는 이미 공개한 운영자 이메일.
-2. **시행일** `{EFFECTIVE_DATE}`: 현재 게시 중인 2026-12-02 초안보다 이용자 권리를 줄이지 않으므로 7일 전 게시가 기준이다. 정하면 같은 날짜를 정책 버전 값(`PolicyVersions.TERMS`, `PRIVACY`, `web/src/session/policy.ts`, 지금 `draft-2026-10`)에도 반영할지 정한다(기존 계정에 다시 동의를 받을지는 별도 결정).
-3. **이용 연령 만 16세**: PRD 개정 4(계정과 그룹 16+)를 따랐다. Play 대상 연령 신고(13+)와는 다르다(만 16세 미만은 로그인 없는 로컬 알람만).
-4. **준거법과 관할**: 대한민국 법, 「민사소송법」상 관할 법원(운영자 주소지 전속관할은 약관규제법 제14조 위험). 해외 소비자의 강행규정 보호는 유지한다고 썼다.
-5. **문의 메일 보관 1년**: 법정 기간이 아니라 제안값이다.
-6. **백업 최대 30일**: 지금 일일 덤프는 약 8일(7일 지난 덤프를 다음 실행 때 지움), PRD 6.7 PITR 계획(21일, 최대 30일)까지 덮는 상한으로 썼다. OCI 블록 볼륨 백업을 따로 켰다면 그 보관 기간도 30일 안인지 확인한다.
-7. **Oracle 계약 법인명**: “Oracle(Oracle Cloud Infrastructure)”로만 썼다. OCI 계정의 계약 주체(예: Oracle Corporation, 한국오라클)를 확인해 넣을지 정한다.
-8. **EU 대리인(GDPR 제27조)**: EU, 영국 이용자에게 계속 제공하면 대리인 지정 의무가 생길 수 있다(개인 운영자 예외는 “간헐적” 처리 등 좁다). 지정, 출시 국가에서 제외, 위험 수용 중 하나를 정한다.
-9. **Cloudflare 웹 분석의 EEA, 영국, 스위스 제외**: 쿠키 없는 통계지만 EU ePrivacy(단말 정보 접근)를 엄격히 보면 동의가 필요하다는 해석이 있다. Cloudflare 설정의 EEA 방문자 제외를 켜 두면 이 쟁점이 사라진다(권장).
-10. **수탁자 약관 확인**: 방침 6절은 각 회사의 데이터 처리 약관이 위탁 문서를 갈음한다고 썼다. Firebase 콘솔(프로젝트 설정, 개인정보 보호)의 데이터 처리 약관 수락 여부를 확인한다. Cloudflare와 Oracle은 가입 약관에 DPA가 포함된다.
-11. **문의 메일함**: 개인 Gmail에는 DPA가 없어 위탁이 아니라 Google 자체 약관으로 보관된다고 따로 적었다(6절). DPA가 있는 업무용 메일(예: Google Workspace)로 바꿀지 정한다.
+2026-12-03 사용자 결정으로 1~6, 8, 11을 정했다. 7, 9, 10은 사용자 콘솔이나 계약 확인으로 남는다.
+
+1. **개인정보 보호책임자**: 김준형(en `Junhyung Kim`, 서양식 이름 순), 직책 운영자(개인 개발자), 연락처는 공개한 운영자 이메일. 방침 13절에 썼다. (결정)
+2. **시행일**: 0.2.3을 배포하는 날. 날짜가 아직 없어 `effective.json`은 `null`이고, 배포 직전 그 한 곳만 쓴다(네 파일의 `{EFFECTIVE_DATE}`가 함께 채워진다). 기존 계정에 다시 동의를 받지 않는다(정책 버전 `PolicyVersions`, `web/src/session/policy.ts`는 그대로). 2026-12-02 초안보다 이용자 권리를 줄이지 않으므로 7일 전 게시 기준이다. (결정)
+3. **이용 연령 만 16세**: PRD 개정 4(계정과 그룹 16+). Play 대상 연령 신고(13+)와 다르다(만 16세 미만은 로그인 없는 로컬 알람만). (결정, 제안대로)
+4. **준거법과 관할**: 대한민국 법, 「민사소송법」상 관할 법원(운영자 주소지 전속관할은 약관규제법 제14조 위험). 해외 소비자의 강행규정 보호는 유지. (결정, 제안대로)
+5. **문의 메일 보관 1년**: 법정 기간이 아니라 제안값. (결정, 제안대로)
+6. **백업 최대 30일**: 지금 일일 덤프는 약 8일(7일 지난 덤프를 다음 실행 때 지움), PRD 6.7 PITR 계획(21일, 최대 30일)까지 덮는 상한. OCI 블록 볼륨 백업을 따로 켰다면 그 보관 기간도 30일 안인지 확인한다. (결정, 제안대로)
+7. **Oracle 계약 법인명**: “Oracle(Oracle Cloud Infrastructure)”로만 썼다. OCI 계정의 계약 주체(예: Oracle Corporation, 한국오라클)를 확인해 넣을지 정한다. (남음)
+8. **EU 대리인(GDPR 제27조)**: 지정하지 않고 출시하며 그 위험을 받아들인다. 유럽경제지역과 영국을 출시 국가에서 빼지 않는다. 방침 8절에 처리자(운영자, 대한민국)와 대리인을 두지 않았다는 사실, 직접 연락할 주소를 적었다(GDPR 제13조제1항(a)). (결정, 위험 수용)
+9. **Cloudflare 웹 분석의 EEA, 영국, 스위스 제외**: 쿠키 없는 통계지만 EU ePrivacy(단말 정보 접근)를 엄격히 보면 동의가 필요하다는 해석이 있다. 방침 7절은 방문 통계를 계약 이행 이전과 나눠, 운영자가 받는 것은 개인을 알아볼 수 없는 합계라는 판단과 정당한 이익을 근거로 적었다. Cloudflare 설정의 EEA 방문자 제외를 켜면 쟁점이 줄어든다(권장, 사용자 콘솔 작업). (남음)
+10. **수탁자 약관 확인**: 방침 6절은 각 회사의 데이터 처리 약관이 위탁 문서를 갈음한다고 썼다. Firebase 콘솔(프로젝트 설정, 개인정보 보호)의 데이터 처리 약관 수락 여부를 확인한다. Cloudflare와 Oracle은 가입 약관에 DPA가 포함된다. (남음)
+11. **문의 메일함**: 개인 Gmail을 그대로 쓴다. DPA가 없어 위탁이 아니라, 이용자가 직접 보낸 메일을 Google 약관에 따라 보관하는 것으로 방침 7절 “문의 메일”에 따로 적었다. (결정, 제안대로)
+
+### 2026-12-03 리뷰 반영(Gemini 반려 뒤)
+
+- 약관 제3조4항: 동의 의제는 불리한 변경을 개별로 알리면서 의제 사실을 함께 알린 경우만(약관규제법 제12조). 일반 변경에는 의제 문구가 없다.
+- 약관 제11조4항: 콘텐츠를 지우거나 숨기면 지체 없이 이유를 알리고, 7일 안의 이의 제기와 검토, 되돌리기.
+- 약관 제14조2항: 운영상 또는 기술상 상당한 이유가 있을 때만, 미리 알리고 불리하면 제3조3항대로.
+- 약관 제17조3항: 이용자의 배상 책임에 고의 또는 과실 요건.
+- 방침 7절: 계약 이행 이전(Firebase, FCM, Cloudflare 접속 전달)과 방문 통계, 문의 메일을 나눴다.
+- 방침 10절: 전체 화면 알림은 선택 권한(끄면 알림으로 울림).
+- 방침 2, 4, 9절: 울림 상태 보고(울리는 동안 20초마다, Android 앱과 PC 앱), 기기별 맞춤 확인, 알림 전달 확인, 알람 가져오기 기록, 끝난 내보내기와 삭제 요청, 내보낸 철회 원장 파일, 웹 저장소(`larmu.ownerSeen.*`, `larmu.ring.hiddenHint`, `firebase-heartbeat-database`)를 실제와 맞췄다. 서버는 이 기간대로 지우게 고쳤다(아래 사실 근거).
 
 ## 법정 기재사항 대조
 
@@ -61,15 +77,16 @@
 ## 사실 근거(2026-12-03 확인)
 
 - 처리 항목: 서버 Flyway V1~V12 스키마, `Accounts.kt`, `Rights.kt` `purgeUser`, Android `DeviceIdentity`(SSAID 다이제스트), 웹 저장소(`prefs.ts`, `roundStore.ts`, `signInReturn.ts`), 세션 쿠키(`Routes.kt` `__Host-la_session` 7일, HttpOnly, SameSite=Strict).
-- 보유 기간: `Housekeeping.kt`(회차 30일, 감사 90일, 영수증 30일, 대기열 7일, 미접속 기기 90일, 철회 토큰 1일, 끝난 웹 기기 30일, 철회 원장 90일), `Rights.kt`(내보내기 15분, 삭제는 다른 기기 로그아웃 알림 뒤 최대 10분 안에 처리), V9(QR 24시간), `deploy/backup/backup-once.sh`(일일 덤프 7일).
-- 운영 로그: 서버는 오류 종류와 requestId만, Caddy 접근 로그 없음.
+- 보유 기간: `Housekeeping.kt`(회차 30일, 감사 90일, 영수증 30일, 대기열 7일, 미접속 기기 90일, 철회 토큰 1일, 웹 기기는 마지막 세션이 끝나고(로그아웃, 제거, 교체, 7일 만료, 모든 기기 로그아웃) 30일, 철회 원장 행과 서버 밖 JSONL 파일 90일, 전달 확인 `delivery_acks`와 가져오기 기록 `imports`와 끝난 내보내기 `export_jobs` 30일, 끝난 삭제 작업 `deletion_jobs` 90일), `device_alarm_acks`(알람과 기기마다 1행, 기기와 함께 지움), `Rights.kt`(내보내기 15분, 삭제는 다른 기기 로그아웃 알림 뒤 최대 10분 안에 처리), V9(QR 24시간), `deploy/backup/backup-once.sh`(일일 덤프 7일). 테스트: `server/src/test/.../RetentionTest.kt`. 마이그레이션 없음.
+- 운영 로그: 서버는 예외의 종류, SQL 상태, 코드 위치(스택 프레임), requestId만 남기고 메시지는 남기지 않는다(`Http.kt` `redacted`, `Application.kt`). Exposed가 실패한 SQL을 값과 함께 남기는 로그는 끈다(`logback.xml`). Caddy 접근 로그 없음.
+- 울림 보고: Android 앱은 울리기 시작과 정지, 울리는 동안 20초마다 상태(`ExecutionReporting.HEARTBEAT`)와 알람 적용 확인을 보낸다. PC 앱(m10-desktop)도 같은 보고를 한다. 웹은 보내지 않는다.
 - Firebase: firebase.google.com/support/privacy(인증은 미국에서만 처리, 삭제 뒤 180일 안에 백업까지 제거, 로그인 IP 몇 주, FCM은 Firebase 설치 ID와 전 세계 인프라). FCM 메시지에는 동기화 이벤트 본문(알람 이름과 시각 등)이 4KB 예산 안에서 실린다(`Worker.kt` `PayloadBudget`).
 - Cloudflare: cloudflare.com/privacypolicy(Cloudflare, Inc., 101 Townsend St., privacyquestions@cloudflare.com, 주로 미국과 EEA 저장, DPF), Web Analytics FAQ와 “Data origin and collection”(쿠키 없음, IP 미저장, 프록시된 사이트는 같은 도메인 `/cdn-cgi/rum`으로 보고).
 - 웹 분석 적용 범위: 공개 페이지만(`deploy/Caddyfile` `site_headers`). 앱 화면은 초대와 PC 로그인 토큰이 주소의 `#` 뒤에 있어 제외했다(deploy/README).
 
 ## 알려진 차이와 후속
 
-- Android 앱 설정의 “개인정보 처리방침”, “문의 이메일” 행은 아직 누를 곳이 없고 약관 행이 없다(`SettingsScreen.kt`). Play 사용자 데이터 정책은 앱 안의 방침 링크를 요구하므로 출시 전에 연결해야 한다(ko는 `https://larmu.app/privacy/`, 그 밖은 `/en/privacy/`, 약관 행 추가, 문의는 mailto).
+- 앱 정책 링크(2026-12-03 연결): 설정의 문의, 이용약관, 개인정보 처리방침 행과 계정으로 시작 버튼 아래의 짧은 동의 문장과 두 링크. 알람 편집 화면의 작은 “계정으로 시작” 글자 버튼 아래에는 넣지 않았다(같은 경로의 다른 입구에서 보임).
 - 삭제된 계정의 빈 기록에 언어와 시간대 같은 설정값이 남는다(방침 4절에 그대로 적었다). 지우려면 `Rights.purgeUser`를 고친다.
 - 직접 지운 알람은 제목을 포함한 삭제 표시로 계정 삭제 때까지 남는다(방침 4절). 줄이려면 삭제 표시에서 제목을 비우는 서버 변경이 필요하다.
 - 「개인정보의 안전성 확보조치 기준」의 접속기록 보관(개인정보처리시스템 접속 기록 1년 이상)은 운영자의 관리 접속 기록 이야기라 방침에 쓰지 않았다. 지금 보관 여부를 확인한다.

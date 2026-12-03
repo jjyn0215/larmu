@@ -550,7 +550,9 @@ VM에서는 JRE 이미지에 배포본을 COPY하고 비특권 사용자를 만�
 
 ```bash
 ./gradlew -PenableAndroid=false -PenableIos=false :shared:jvmTest :server:test :server:installDist --no-daemon
-PATH="$HOME/.local/bin:$PATH" pnpm -C web build
+# 배포 웹 빌드는 언제나 build:release(LARMU_RELEASE=1)다. 약관과 방침의 자리표시자(시행일은 docs/legal/effective.json에 먼저 쓴다)나
+# 미완성 번역이 남으면 빌드가 실패해서, 자리표시자가 보이는 정책이 운영에 나가지 않는다. 그냥 build는 개발용이다.
+PATH="$HOME/.local/bin:$PATH" pnpm -C web build:release
 # 별도 staging 디렉터리에 다음 구조로 복사한다(.env/소스/Gradle 캐시 제외):
 # server/ = server/build/install/server/ 내용
 # web/dist/ = web/dist/
@@ -722,7 +724,13 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 - **사용자 콘솔 작업**(배포 뒤, 선택):
   - Cloudflare 대시보드 Web Analytics의 규칙으로 앱 경로를 측정에서 빼면 앱 화면의 CSP 위반 콘솔 오류도 사라진다. 하지 않아도 CSP가 막는다.
   - EEA, 영국, 스위스 방문자 제외를 켜는 것을 권한다(docs/legal/README 결정 9).
-- **운영 확인**(배포 뒤): 랜딩과 정책 페이지 콘솔에 비컨 CSP 위반이 없다. 앱 `/schedules`에는 비컨 차단 1건이 남는 것이 정상이다(규칙 전). 대시보드에 방문이 잡힌다.
+- **운영 확인**(배포 뒤, 끝 `/` 접두 경로 판단의 확인):
+  1. 브라우저 개발자 도구를 연 채 `https://larmu.app/`, `/privacy/`, `/en/terms/`를 새로 고친다.
+  2. 요소 탭에서 비컨 `<script src>`가 `https://static.cloudflareinsights.com/beacon.min.js/v<버전>` 모양인지 본다(Cloudflare가 경로를 바꿨다면 CSP를 다시 본다).
+  3. 콘솔에 `Refused to load the script 'https://static.cloudflareinsights.com/…'`(CSP 위반)이 없고, 네트워크 탭의 `beacon.min.js/v…`가 200, `/cdn-cgi/rum`이 막히지 않는지 본다.
+  4. 앱 `/schedules`에서는 같은 스크립트의 CSP 차단 1건이 콘솔에 남는 것이 정상이다(대시보드 규칙 전). 그 밖의 CSP 위반은 없어야 한다.
+  5. 몇 분 뒤 Cloudflare 대시보드 Web Analytics에 방문이 잡히는지 본다.
+  - 2나 3에서 막히면 비컨 주소를 그대로 적어 두고 `site_headers`의 경로를 고친 뒤 Caddy만 다시 올린다(앱 CSP는 건드리지 않는다).
 
 ## Google 로그인 도메인 — `larmu.app/__/auth` (2026-12-01, 배포 전)
 
@@ -736,7 +744,7 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 - **`.env`**: 새 필수값 `LARMU_FIREBASE_AUTH_UPSTREAM=letsalarm-dev.firebaseapp.com`이 생겼다. 없으면 `compose config`와 `up`이 멈춘다.
   - `LARMU_FIREBASE_AUTH_DOMAIN`은 웹 빌드와 같은 값인 `larmu.app`으로 바꾼다.
   - CSP `frame-src https://larmu.app`은 larmu.app에서는 `'self'`와 같다. 하지만 Tailscale 주소(`http://100.89.229.73`)에서는 다른 출처라 변수와 함께 남긴다.
-- **웹 빌드**: release worktree에서 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app pnpm -C web build`로 빌드한다. 셸 환경변수가 `web/.env.local` 값보다 우선한다. 로컬 개발의 `.env.local`은 그대로 둔다.
+- **웹 빌드**: release worktree에서 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app pnpm -C web build:release`로 빌드한다(배포 빌드, “빌드와 배포”). 셸 환경변수가 `web/.env.local` 값보다 우선한다. 로컬 개발의 `.env.local`은 그대로 둔다.
   - 로컬에서 auth 도메인을 `localhost:<port>`로 시험하려면 `VITE_FIREBASE_AUTH_UPSTREAM`을 함께 준다. 그러면 dev 서버와 preview도 같은 경로를 프록시한다(`web/vite.config.ts`). 그 출처의 `/__/auth/handler`는 승인된 리디렉션 URI에 있어야 한다.
 
 ### 로그인 방식 — Google로 갔다가 돌아오기(리디렉션) (2026-12-02, 브랜치 `web-redirect`, 2026-12-02 04:35 UTC 운영 배포 — 운영 기록 (11))

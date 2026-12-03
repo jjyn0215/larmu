@@ -1,7 +1,7 @@
 <!--
 Terms of Service, English. An equal translation of terms-ko.md (the original): same articles, ids, tables and order
 (web/src/site/legal.test.ts). Published as /en/terms (and linked from every other language). The legal basis of each clause is
-in terms-ko.md's footnotes. {EFFECTIVE_DATE} is an open decision; {OPERATOR_EMAIL} comes from web/src/operator.json.
+in terms-ko.md's footnotes. {EFFECTIVE_DATE} comes from docs/legal/effective.json; {OPERATOR_EMAIL} from web/src/operator.json.
 Not reviewed by a lawyer (docs/legal/README.md).
 -->
 # Terms of Service
@@ -25,7 +25,7 @@ These terms set out the rights, duties and responsibilities between you and the 
 1. The operator posts these terms on the service's website (larmu.app/terms) and links them from the sign-in screens of the app and the web.
 2. The operator may change these terms within the limits of the law.
 3. For a change, the operator posts what changes, why and from when, 7 days before it applies. A change that is unfavourable or important to you is posted 30 days before it applies and also announced to you in the app, on the web or by email.
-4. If you do not agree to a change, you can end the contract by deleting your account before it applies. If you do not object by then, you are taken to agree to the changed terms. The operator says so in the notice under paragraph 3.
+4. If you do not agree to a change, you can end the contract by deleting your account before it applies. For a change unfavourable to you, the individual notice under paragraph 3 says that you are taken to agree unless you object before it applies, and if you do not object by then, you are taken to agree to the changed terms.
 
 ## Article 4 (The service) {#service}
 
@@ -102,7 +102,7 @@ You must not:
 1. Your content belongs to you.
 2. You let the operator use your content free of charge as far as the service needs (storing it, syncing it to your devices, showing it to group members, backups). This ends when you delete the content or your account. Content shared with other members, such as group alarms, may stay in the group.
 3. Do not put sensitive information, such as about health or religion, into alarm or group names.
-4. If the operator finds that content breaks the law or these terms, the operator may delete or hide it.
+4. If the operator finds that content breaks the law or these terms, the operator may delete or hide it. The operator then tells you why without delay, by email or in the service, and you can object by email within 7 days of the notice. The operator reviews the objection, tells you the result and restores the content if the objection is right.
 
 ## Article 12 (The operator's duties) {#operator}
 
@@ -121,7 +121,7 @@ You must not:
 ## Article 14 (Changes and interruptions) {#interruption}
 
 1. The operator may pause all or part of the service for maintenance, faults, replacing equipment, or faults or policy changes at its processors (Google, Cloudflare, Oracle). The operator tells you in advance when possible, and otherwise afterwards.
-2. The operator may change features of the free service or end some of them.
+2. Where there is a substantial operational or technical reason, the operator may change features of the free service or end some of them. The operator announces what changes and why in advance on the service's website or in the app, and a change unfavourable to you is announced within the period and in the ways of Article 3(3).
 3. To end the whole service, the operator gives 30 days' notice and lets you export your data in that time. Android alarms already set on a device can keep ringing without the server.
 
 ## Article 15 (Restricting use and ending accounts) {#restriction}
@@ -146,7 +146,7 @@ You must not:
 - disputes between users, or between you and a third party
 - losses caused by content you entered
 2. Paragraph 1 does not limit liability for losses caused intentionally or by gross negligence of the operator, or any liability that the law applicable to you does not allow to be limited.
-3. If you break these terms and cause the operator a loss, you must compensate it.
+3. If you break these terms intentionally or negligently and cause the operator a loss, you must compensate it.
 
 ## Article 18 (Notices) {#notices}
 
