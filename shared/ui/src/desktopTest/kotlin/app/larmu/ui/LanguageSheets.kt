@@ -333,6 +333,8 @@ class LanguageSheets {
         }
         if (Regex("[가-힣]").containsMatchIn(outside)) return "Hangul"
         Regex("""\u0000[^\u0000\p{L}\p{N}]*?[\p{P}\p{S}][^\u0000\p{L}\p{N}]*?\u0000""").find(outside)?.let { return "joined outside the contract: “${it.value.replace("\u0000", "[…]")}”" }
-        return Regex("[A-Za-z]{2,}").findAll(outside.replace("\u0000", " ")).map { it.value }.firstOrNull { it !in data && it.lowercase() !in dateWords }
+        // The contact address (설정 > 문의) is data, the same in every language.
+        val words = outside.replace("\u0000", " ").replace(app.larmu.ui.platform.LarmuLinks.CONTACT_EMAIL, " ")
+        return Regex("[A-Za-z]{2,}").findAll(words).map { it.value }.firstOrNull { it !in data && it.lowercase() !in dateWords }
     }
 }
