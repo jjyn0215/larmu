@@ -65,3 +65,47 @@ test('LINE on iOS, the sign-in page: copy the link for Safari (no app scheme the
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${baseURL}/login?mock=out`);
   await context.close();
 });
+
+/*
+ * 앱에서 열기 (user decision 2026-12-03): on Android the invite page offers the app by an intent carrying the same link
+ * (`https://larmu.app/invite#<token>`, the App Link the app takes), the store page when it is not installed; never elsewhere.
+ */
+const CHROME_ANDROID = 'Mozilla/5.0 (Linux; Android 14; SM-S926N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+const APP_INTENT = `intent://larmu.app/invite#${TOKEN}#Intent;scheme=https;package=app.larmu;` +
+  `S.browser_fallback_url=${encodeURIComponent('https://play.google.com/store/apps/details?id=app.larmu')};end`;
+
+test('Chrome on Android, an invite: 앱에서 열기 is the intent with the token; the token in no request', async ({ browser }) => {
+  const context = await browser.newContext({ userAgent: CHROME_ANDROID, locale: 'ko-KR', viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  const leaks = watch(page);
+  await page.goto(`/invite?mock=out#${TOKEN}`);
+  const link = page.getByRole('link', { name: '앱에서 열기' });
+  await expect(link).toBeVisible();
+  expect(await link.getAttribute('href')).toBe(APP_INTENT);
+  await expect(page.getByRole('button', { name: 'Google로 계속하기' })).toBeVisible(); // the web's own way stays
+  await expect(page.getByText('안 열리면 다른 브라우저로 열어 주세요.')).toHaveCount(0);
+  expect(page.url()).not.toContain(TOKEN);
+  expect(leaks()).toEqual([]);
+  await context.close();
+});
+
+test('KakaoTalk on Android: 앱에서 열기 with one line to use another browser if it does not open', async ({ browser }) => {
+  const context = await browser.newContext({ userAgent: KAKAO, locale: 'ko-KR', viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await page.goto(`/invite?mock=out#${TOKEN}`);
+  expect(await page.getByRole('link', { name: '앱에서 열기' }).getAttribute('href')).toBe(APP_INTENT);
+  await expect(page.getByText('안 열리면 다른 브라우저로 열어 주세요.')).toBeVisible();
+  await expect(page.getByRole('link', { name: '브라우저로 열기' })).toBeVisible();
+  await context.close();
+});
+
+test('a desktop browser and iOS: no 앱에서 열기', async ({ browser }) => {
+  for (const userAgent of [undefined, LINE_IOS]) {
+    const context = await browser.newContext({ userAgent, locale: 'ko-KR' });
+    const page = await context.newPage();
+    await page.goto(`/invite?mock=1#${TOKEN}`);
+    await page.getByRole('button', { name: '가입하기' }).waitFor(); // the preview is there: the page is done
+    await expect(page.getByRole('link', { name: '앱에서 열기' })).toHaveCount(0);
+    await context.close();
+  }
+});

@@ -6,12 +6,14 @@ import { LoadProblem } from '../components/LoadProblem';
 import { useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { useToast } from '../layout/Toaster';
+import { inAppBrowser } from '../platform/inAppBrowser';
 import { isOnline } from '../platform/online';
 import { navigate } from '../router/router';
 import { useLoad } from '../schedules/data';
 import { SignInForm, SignupPanel } from '../session/LoginPage';
 import { useSession } from '../session/SessionProvider';
 import { forgetInviteToken, heldInviteToken, holdInviteToken, INVITE_TOKEN } from './inviteToken';
+import { isAndroid, openInAppUrl } from './openInApp';
 import { Orb } from './Orb';
 
 
@@ -64,6 +66,7 @@ export default function InvitePage({ route }: { route: RouteDef }) {
       <div className="web-head">
         <h1 tabIndex={-1}>{t(route.title)}</h1>
       </div>
+      {token === 'bad' || token === 'none' ? null : <OpenInApp token={token} />}
       {token === 'bad' || token === 'none' ? (
         <InviteProblem why={token === 'bad' ? 'web.inv.badLink' : 'web.inv.reopen'} />
       )
@@ -75,6 +78,25 @@ export default function InvitePage({ route }: { route: RouteDef }) {
           )
         ) : <InviteCard key={token} api={api} token={token} />}
     </>
+  );
+}
+
+/**
+ * “앱에서 열기” (user decision 2026-12-03), on Android only (an intent opens nothing on a desktop or iOS): the same invite in the
+ * app, signed in or not; joining here stays as it is. In an app's web view the intent may be refused (KakaoTalk…): one line
+ * says to use another browser then — the way there is the in-app notice below, before signing in.
+ */
+function OpenInApp({ token }: { token: string }) {
+  const t = useT();
+  const [where] = useState(() => ({ android: isAndroid(), inApp: inAppBrowser() !== null }));
+  const href = where.android ? openInAppUrl(token) : null;
+  if (!href) return null;
+  return (
+    <div className="invite-app">
+      {/* A link, not a script: the browser hands the intent to the system; this page goes nowhere itself. */}
+      <a className="btn btn-glass" href={href}>{t('web.inv.openApp')}</a>
+      {where.inApp ? <p className="muted small">{t('web.inv.openAppInApp')}</p> : null}
+    </div>
   );
 }
 
