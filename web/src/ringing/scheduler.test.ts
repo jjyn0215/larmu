@@ -20,7 +20,8 @@ function item(id: string, plannedAt: number, extra: Record<string, unknown> = {}
 }
 
 function setup(o: { skewMs?: number; items?: () => unknown[]; answer?: (s: Seen) => Answer | undefined; userId?: string;
-  store?: RoundStore; epoch?: number; onFenced?(): void; hang?: () => boolean; wakeFirst?: boolean } = {}) {
+  store?: RoundStore; epoch?: number; onFenced?(): void; hang?: () => boolean; wakeFirst?: boolean;
+  sessionGeneration?: () => number; onSessionRevoked?(opened: number): void } = {}) {
   const rings: RingDecision[][] = [];
   const opened: { cursor: string; handlers: EventsHandlers; closed: boolean }[] = [];
   let mismatch = 0;
@@ -36,6 +37,7 @@ function setup(o: { skewMs?: number; items?: () => unknown[]; answer?: (s: Seen)
   const doc = new EventTarget() as EventTarget & { visibilityState: DocumentVisibilityState };
   doc.visibilityState = 'visible';
   const win = new EventTarget();
+  let serverChanges = 0;
   const scheduler = new RingScheduler({
     // [hang]: the request gets no answer at all (a half-open connection).
     api: new ApiClient({ fetch: ((input: RequestInfo | URL, init?: RequestInit) => (o.hang?.() ? new Promise(() => {}) : fetcher(input, init))) as typeof fetch }), userId: USER,
@@ -51,9 +53,11 @@ function setup(o: { skewMs?: number; items?: () => unknown[]; answer?: (s: Seen)
     onAccountMismatch: () => { mismatch++; },
     doc: doc as unknown as Document, win: win as unknown as Window,
     store: o.store, epoch: o.epoch, onFenced: o.onFenced, wakeFirst: o.wakeFirst,
+    sessionGeneration: o.sessionGeneration, onSessionRevoked: o.onSessionRevoked,
+    onServerChange: () => { serverChanges++; },
   });
   const plans = () => seen.filter((r) => r.path === '/ring-plan').length;
-  return { scheduler, rings, opened, seen, plans, off, doc, win, mismatch: () => mismatch };
+  return { scheduler, rings, opened, seen, plans, off, doc, win, mismatch: () => mismatch, serverChanges: () => serverChanges };
 }
 const flush = async () => { await vi.advanceTimersByTimeAsync(0); };
 
@@ -93,6 +97,7 @@ describe('W8 scheduler (fake timers and Worker core; real background timing is t
     ev.onEnvelope(); ev.onEnvelope(); ev.onEnvelope();
     await vi.advanceTimersByTimeAsync(EVENTS_DEBOUNCE_MS);
     expect(t.plans()).toBe(2);
+    expect(t.serverChanges(), 'the pages are told once too (web-check bug 6: a change made on the phone)').toBe(1);
     t.doc.dispatchEvent(new Event('visibilitychange'));
     await flush();
     expect(t.plans()).toBe(3);
@@ -112,6 +117,24 @@ describe('W8 scheduler (fake timers and Worker core; real background timing is t
     await vi.advanceTimersByTimeAsync(EVENTS_RETRY_MS);
     expect(t.plans()).toBe(2);
     expect(t.opened.map((e) => e.cursor)).toEqual(['10', '11']);
+    t.scheduler.stop();
+  });
+
+  it('[5th round] the stream\'s “revoked” is told to the session with the generation noted as that stream opened — not the one the tab is in when it says so', async () => {
+    let generation = 3;
+    const told: number[] = [];
+    const t = setup({ sessionGeneration: () => generation, onSessionRevoked: (opened) => { told.push(opened); } });
+    t.scheduler.start();
+    await flush();
+    generation = 4; // the tab is in another session by the time the old stream speaks
+    t.opened[0].handlers.onRevoked('REPLACED_BY_NEW_WEB_SESSION');
+    expect(told).toEqual([3]);
+    expect(t.plans(), 'the session decides: no read of its own').toBe(1);
+    // The next read opens a stream again, in the generation of then.
+    await vi.advanceTimersByTimeAsync(REFRESH_EVERY_MS + TICK_MS);
+    expect(t.opened).toHaveLength(2);
+    t.opened[1].handlers.onRevoked();
+    expect(told).toEqual([3, 4]);
     t.scheduler.stop();
   });
 

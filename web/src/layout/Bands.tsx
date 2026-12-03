@@ -25,6 +25,7 @@ export const BANDS = [
   { kind: 'replaced', required: 'FR-031: replaced[]가 있으면 띠로 보인다(이전 브라우저를 보지 않으면 모르므로). PRD 11 웹 세션 1개: 로그인하는 쪽 안내' },
   { kind: 'access' },
   { kind: 'offline' },
+  { kind: 'unreachable' },
   { kind: 'soundLocked' },
   { kind: 'snoozed' },
 ] as const satisfies readonly { kind: string; required?: string }[];

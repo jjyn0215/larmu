@@ -93,8 +93,21 @@ export const defaultDevices = () => [
 ];
 
 export function backend(o: BackendOptions = {}) {
-  const state = { signedIn: o.signedIn ?? true, userId: USER_ID, reauthed: false, devices: o.deviceList ?? defaultDevices(), enrolled: o.enrolled ?? true,
-    name: '지민' };
+  // The cookie's session. A sign-in makes a new one — here (`POST /sessions/web`), or as a test says another tab did
+  // (`signedIn = true` after false, `userId = …` for another account) — and each has its own CSRF token (`csrf-<n>`), as the
+  // server's is the HMAC of the session id.
+  let signedIn = o.signedIn ?? true;
+  let userId = USER_ID;
+  let session = signedIn ? 1 : 0;
+  const state = {
+    get signedIn() { return signedIn; },
+    set signedIn(now: boolean) { if (now && !signedIn) session++; signedIn = now; },
+    get userId() { return userId; },
+    set userId(now: string) { if (now !== userId) session++; userId = now; },
+    /** Which session the cookie holds (counted from 1). */
+    get session() { return session; },
+    reauthed: false, devices: o.deviceList ?? defaultDevices(), enrolled: o.enrolled ?? true, name: '지민',
+  };
   const { fetcher, seen } = fakeFetch((s) => {
     const custom = o.handle?.(s);
     if (custom) return custom;
@@ -110,12 +123,13 @@ export function backend(o: BackendOptions = {}) {
     }
     if (s.path === '/sessions/web' && s.method === 'POST') {
       if (!state.enrolled) return { status: 403, body: errorBody('ENROLLMENT_REQUIRED') };
-      state.signedIn = true;
-      state.userId = o.signInAs?.() ?? state.userId;
-      return { status: 201, body: { userId: state.userId, deviceId: 'web-1', csrfToken: 'csrf-signin', sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z', ...o.webSession } };
+      session++;
+      signedIn = true;
+      userId = o.signInAs?.() ?? userId;
+      return { status: 201, body: { userId, deviceId: 'web-1', csrfToken: `csrf-${session}`, sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z', ...o.webSession } };
     }
     if (!state.signedIn) return { status: 401, body: errorBody('UNAUTHENTICATED') };
-    if (s.path === '/sessions/csrf') return { body: { csrfToken: 'csrf-1' } };
+    if (s.path === '/sessions/csrf') return { body: { csrfToken: `csrf-${session}` } };
     if (s.path === '/sessions/revoke') { state.signedIn = false; return { status: 204 }; }
     if (s.path === '/account/profile') return { body: profile(state.userId, state.userId === USER_ID ? state.name : '태오') };
     if (s.path === '/invites/preview') {

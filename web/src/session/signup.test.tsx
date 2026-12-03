@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { backend, errorBody, leftTo, renderApp, tokens } from '../test/backend';
 import '../test/dom';
 import { translate } from '../i18n/strings';
@@ -46,7 +46,7 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
     expect(b.seen.filter((r) => r.path === '/sessions/web').map((r) => r.body)).toEqual([{ idToken: 'id-token' }, { idToken: 'id-token' }]);
     expect(source.calls).toBe(1);
     expect(await screen.findByText('계정을 만들었어요')).toBeTruthy();
-    expect(localStorage.length).toBe(0); // the token was kept in memory only, for this step
+    expect(Object.keys(localStorage), 'the token was kept in memory only, for this step (the signed-in hint only)').toEqual(['larmu.session']);
   });
 
   it('no usable Google name: the field asks for one; the server rule is checked first', async () => {
@@ -115,6 +115,42 @@ describe('session ended in another browser (S1-d connection point, code name con
     expect(leftTo).toEqual([]); // not before it was read
     await act(async () => { fireEvent.click(within(said).getByRole('button', { name: '확인' })); });
     await waitFor(() => expect(leftTo).toEqual(['/']));
+  });
+
+  it.each([
+    ['DEVICE_REMOVED', '다른 기기에서 이 브라우저를 로그아웃했어요'],
+    ['REMOTE_SIGN_OUT', '모든 기기에서 로그아웃됐어요'],
+    ['ACCOUNT_DELETED', '계정 삭제를 시작했어요'],
+  ])('[web-check bug 9] %s from another device: why, in one dialog — not “sign in again” over a page left loading', async (reason, title) => {
+    let ended = false;
+    const b = backend({ handle: (s) => (ended && s.path !== '/sessions/csrf' ? { status: 401, body: errorBody('SESSION_REVOKED', { reason }) } : undefined) });
+    window.history.replaceState(null, '', '/groups');
+    renderApp({ fetcher: b.fetcher });
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
+    ended = true;
+    fireEvent.click(screen.getByRole('link', { name: '일정' }));
+    const said = await screen.findByRole('alertdialog', { name: title });
+    expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: '관리 메뉴' })).toBeNull());
+    await act(async () => { fireEvent.click(within(said).getByRole('button', { name: '확인' })); });
+    await waitFor(() => expect(leftTo).toEqual(['/']));
+  });
+
+  it('[web-check bug 9] an idle tab looks at its session when it is shown again', async () => {
+    let replaced = false;
+    const b = backend({ handle: (s) => (replaced && s.path !== '/sessions/csrf' ? { status: 401, body: errorBody('SESSION_REVOKED', { reason: 'REPLACED_BY_NEW_WEB_SESSION' }) } : undefined) });
+    window.history.replaceState(null, '', '/groups');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      renderApp({ fetcher: b.fetcher });
+      await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
+      replaced = true;
+      vi.setSystemTime(Date.now() + 20_000);
+      await act(async () => { window.dispatchEvent(new Event('focus')); });
+      await screen.findByRole('alertdialog', { name: '다른 브라우저에서 로그인해 로그아웃됐어요' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

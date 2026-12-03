@@ -46,11 +46,13 @@ export function snoozeUntil(clientActionAt: string, snoozeMinutes: number): stri
  * Body of `POST /occurrences/{id}/actions` for a web SELF action on a ring-plan item: `SELF_DEVICES` only (GROUP is 403 for the
  * web), the item's `memberRevision` as base, [clientActionAt] from the server-corrected clock.
  */
-export function selfAction(item: RingPlanEntry, type: OccurrenceActionRequest['type'], cycle: number, clientActionAt: Date, ids: ActionIds): OccurrenceActionRequest {
+export function selfAction(item: RingPlanEntry, type: OccurrenceActionRequest['type'], cycle: number, clientActionAt: Date, ids: ActionIds,
+  minutes?: number): OccurrenceActionRequest {
   const at = clientActionAt.toISOString();
   const body: OccurrenceActionRequest = {
     actionId: ids.idFor(item.occurrenceId, cycle, type), type, requestedScope: 'SELF_DEVICES', baseMemberRevision: item.memberRevision, clientActionAt: at,
   };
-  if (type === 'SNOOZE') body.snoozeUntil = snoozeUntil(at, item.snoozeMinutes);
+  // This snooze's length as chosen on the ring screen (a step before the occurrence closes, PRD 3.1 개정 10), else the alarm's.
+  if (type === 'SNOOZE') body.snoozeUntil = snoozeUntil(at, minutes ?? item.snoozeMinutes);
   return body;
 }

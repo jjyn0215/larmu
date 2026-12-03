@@ -20,7 +20,7 @@ const T = (key: Parameters<typeof translate>[1], params?: Parameters<typeof tran
 const KINDS: BandKind[] = BANDS.map((b) => b.kind);
 const REQUIRED = KINDS.filter(isRequired);
 const OTHERS = KINDS.filter((k) => !isRequired(k));
-/** Every combination of the bands, each in the table's order (2^7 = 128, the empty one included). */
+/** Every combination of the bands, each in the table's order (2^8 = 256, the empty one included). */
 const COMBOS: BandKind[][] = Array.from({ length: 1 << KINDS.length }, (_, mask) => KINDS.filter((_, i) => mask & (1 << i)));
 /** Shown: nothing around it is hidden (a folded band's slot is). */
 const visible = (el: Element) => el.closest('[hidden]') === null;
@@ -30,7 +30,7 @@ const shown = () => Array.from(document.querySelectorAll<HTMLElement>('.band-slo
 describe('the table (Bands.tsx BANDS): which bands the PRD asks to be seen at once', () => {
   it('required: missed alarms (PRD 11), blocked notifications (PRD 4 Web banner), a sign-in that signed another browser out (FR-031) — first, each with the PRD’s words', () => {
     expect(REQUIRED).toEqual(['missed', 'ringDenied', 'replaced']);
-    expect(OTHERS).toEqual(['access', 'offline', 'soundLocked', 'snoozed']);
+    expect(OTHERS).toEqual(['access', 'offline', 'unreachable', 'soundLocked', 'snoozed']);
     const words = Object.fromEntries(BANDS.flatMap((b) => ('required' in b ? [[b.kind, b.required]] : [])));
     expect(words.missed).toContain('놓친 알람 즉시 표시');
     expect(words.ringDenied).toContain('알림 차단');

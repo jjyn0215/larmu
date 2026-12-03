@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Alarm } from '../api';
 import { alarm as fixture } from '../test/backend';
 import { contentOf } from './content';
-import { isSpent, onAgain, shownOn, wallInstant } from './once';
+import { isSpent, onAgain, scheduledFor, shownOn, wallInstant } from './once';
 
 const ID = 'a1111111-1111-4111-8111-111111111111';
 /** The server's alarm as the test backend writes it, typed as the API client reads it. */
@@ -36,5 +36,27 @@ describe('DI-05 one-time alarms on the web (as on Android)', () => {
     expect(onAgain({ ...c, startDate: '2026-12-05' }, at('2026-12-02T09:00:00Z')).startDate, 'still ahead').toBe('2026-12-05');
     expect(onAgain({ ...c, enabled: false }, at('2026-12-02T09:00:00Z')).enabled).toBe(true);
     expect(onAgain({ ...c, weekdays: 31 }, at('2030-01-01T00:00:00Z')).startDate, 'repeating: as it was').toBe('2026-12-01');
+  });
+
+  it('a save moves a one-time alarm to its time today, or tomorrow once that passed — as Android’s editor (web-check bug 2)', () => {
+    const now = at('2026-12-03T07:53:00Z'); // 16:53 in Seoul
+    const blank = { title: '', localTime: '07:00', weekdays: 0, zoneId: 'Asia/Seoul', startDate: '2026-12-03', endDate: null, enabled: true };
+    expect(scheduledFor(blank, null, now).startDate, 'new, 07:00 already passed today').toBe('2026-12-04');
+    expect(scheduledFor({ ...blank, localTime: '18:00' }, null, now).startDate, 'new, 18:00 still ahead').toBe('2026-12-03');
+    expect(scheduledFor({ ...blank, startDate: '2026-12-01' }, null, now).startDate).toBe('2026-12-04');
+    const saved = { ...blank, localTime: '18:00', startDate: '2026-12-03' };
+    expect(scheduledFor({ ...saved, localTime: '09:00' }, saved, now).startDate, 'edited to an earlier time').toBe('2026-12-04');
+    const rang = { ...blank, startDate: '2026-12-01' };
+    expect(scheduledFor({ ...rang, title: '새 이름' }, rang, now), 'only the name: the rule stays (not armed again)').toEqual({ ...rang, title: '새 이름' });
+    const la = { ...blank, zoneId: 'America/Los_Angeles', startDate: '2026-12-02', localTime: '22:00' };
+    expect(scheduledFor(la, null, now).startDate, 'its own zone: still 2 December 23:53 there').toBe('2026-12-03');
+  });
+
+  it('a repeating rule starts today at the latest, its own earlier start kept', () => {
+    const now = at('2026-12-03T07:53:00Z');
+    const saved = { title: 'a', localTime: '07:00', weekdays: 31, zoneId: 'Asia/Seoul', startDate: '2026-11-01', endDate: null, enabled: true };
+    expect(scheduledFor({ ...saved, localTime: '08:00' }, saved, now).startDate).toBe('2026-11-01');
+    expect(scheduledFor({ ...saved, localTime: '08:00', startDate: '2026-12-20' }, saved, now).startDate).toBe('2026-12-03');
+    expect(scheduledFor({ ...saved, startDate: '2026-12-01' }, null, now).startDate, 'new: today in its zone').toBe('2026-12-03');
   });
 });

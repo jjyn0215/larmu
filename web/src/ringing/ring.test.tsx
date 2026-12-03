@@ -227,8 +227,12 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
   it('[M2] SSE session-revoked with the replaced reason: signed out with the reason, no re-login dialog', async () => {
     installNotification('granted', () => 'granted');
     localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
-    const t = setup({ path: '/groups' });
+    // The stream says so, and so does the cookie when asked (the session asks it: the stream's session may be an older one).
+    let replaced = false;
+    const t = setup({ path: '/groups', handle: () => (replaced
+      ? { status: 401, body: errorBody('SESSION_REVOKED', { reason: 'REPLACED_BY_NEW_WEB_SESSION' }) } : undefined) });
     await waitFor(() => expect(t.calls.handlers).toHaveLength(1));
+    replaced = true;
     act(() => { t.calls.handlers[0].onRevoked('REPLACED_BY_NEW_WEB_SESSION'); });
     expect(await screen.findByRole('alertdialog', { name: '다른 브라우저에서 로그인해 로그아웃됐어요' })).toBeTruthy(); // then the landing
     expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' })).toBeNull();

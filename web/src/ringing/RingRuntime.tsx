@@ -7,6 +7,7 @@ import { useIsMobileBrowser } from '../platform/media';
 import { isOnline } from '../platform/online';
 import { readPref, writePref } from '../platform/prefs';
 import { ringOffSet, subscribeRingPrefs } from '../schedules/ringPrefs';
+import { announceServerChange, subscribeAlarmsChanged } from '../schedules/alarmSync';
 import { useSession } from '../session/SessionProvider';
 import type { CommandOutcome, RingCommand } from './commands';
 import { useRingingEnv } from './env';
@@ -68,7 +69,7 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
   const toastRef = useRef(toast);
   toastRef.current = toast;
   const env = useRingingEnv();
-  const { sessionEnded } = useSession();
+  const { sessionEnded, sessionGeneration } = useSession();
   const mobile = useIsMobileBrowser();
   const [on, setOn] = useRingOn(userId);
   const permission = useNotificationPermission();
@@ -127,12 +128,13 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
     const execute = async (command: RingCommand): Promise<CommandOutcome> => {
       const s = scheduler;
       if (!s) return { ok: false, reason: 'noLeader' };
+      if (command.kind === 'snoozeHere') return s.snooze(command.occurrenceId, command.cycle, command.minutes);
       if (command.kind !== 'all') return (await s.act(command.kind, command.occurrenceId, command.cycle)) ? { ok: true } : { ok: false, reason: 'gone' };
       const round = lastView.ringing.find((r) => r.occurrenceId === command.occurrenceId && r.cycle === command.cycle);
       if (!round) return { ok: false, reason: 'gone' };
       if (!isOnline()) return { ok: false, reason: 'offline' };
       // One action ID per (occurrence, round, action): a press again — here or in another tab — is the same action on the server.
-      const body = selfAction(round.item, command.type, command.cycle, new Date(s.serverNow()), ids);
+      const body = selfAction(round.item, command.type, command.cycle, new Date(s.serverNow()), ids, command.type === 'SNOOZE' ? command.minutes : undefined);
       const had = sent.has(command.occurrenceId);
       sent.add(command.occurrenceId); // before the answer: a refresh racing it must not call it the phone's
       const r = await api.act(command.occurrenceId, body);
@@ -174,10 +176,13 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
         onView: showView, onStopped: (stopped) => { tellStops(stopped); leadership?.share({ type: 'stops', epoch: leading ?? 0, stopped }); },
         sentHere: (id) => sent.has(id),
         onAccountMismatch, onRingerDisabled: () => { halt(); void check(); },
-        onSessionRevoked: sessionEnded, store, epoch: leading, onFenced: verify, doc: document, win: window, wakeFirst: stolen,
+        sessionGeneration, onSessionRevoked: sessionEnded, onServerChange: announceServerChange, store, epoch: leading, onFenced: verify, doc: document, win: window, wakeFirst: stolen,
       });
       scheduler = s;
-      unsubscribe = subscribeRingPrefs(() => s.reevaluate());
+      const offPrefs = subscribeRingPrefs(() => s.reevaluate());
+      // An alarm written in this browser (any tab): the server does not tell this web device about its own writes.
+      const offAlarms = subscribeAlarmsChanged((source) => { if (source !== 'server') void s.refresh(); });
+      unsubscribe = () => { offPrefs(); offAlarms(); };
       wait = RETRY_FIRST_MS;
       s.start();
     };
@@ -300,7 +305,7 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
       channel?.close();
       store?.close();
     };
-  }, [active, api, userId, env, registration, onAccountMismatch, sessionEnded]);
+  }, [active, api, userId, env, registration, onAccountMismatch, sessionEnded, sessionGeneration]);
 
   // W12: the first time a ringing tab goes to the background, say once (per browser) what still stops it — on return, since a
   // toast shown while hidden is never seen.
@@ -332,7 +337,7 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
   return (
     <>
       <RingBands api={api} view={view} audio={env.audio} soundOutput={env.output} run={run} />
-      {view.ringing.length ? <RingScreen api={api} rounds={view.ringing} audio={env.audio} soundOutput={env.output} run={run} /> : null}
+      {view.ringing.length ? <RingScreen api={api} rounds={view.ringing} clockOffsetMs={view.clockOffsetMs} audio={env.audio} soundOutput={env.output} run={run} /> : null}
       {refused ? (
         <RingSetupDialog env={env} registration={registration} start="limit" refused={refused}
           onClose={() => { setRefused(null); setOn(null); }}

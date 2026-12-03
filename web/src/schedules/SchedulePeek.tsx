@@ -61,6 +61,8 @@ export interface SchedulePeekProps {
   onSound(sound: string): void;
   /** A participation write for this alarm is in flight. */
   partBusy: boolean;
+  /** Delete this alarm (shown where it may be edited: mine, or a group's for its owners and admins). */
+  onDelete?(): void;
   onRingSetup(): void;
   onClose(): void;
   /** The page's minute clock (a one-time alarm whose time went by shows off from then). */
@@ -96,7 +98,7 @@ const NAMED_DAYS = new Set([0, 31, 96, 127]);
 
 /** Side peek of one schedule (design web.js peek): edit, on/off, ring here, next rings and devices — all from the server. */
 export function SchedulePeek(props: SchedulePeekProps) {
-  const { api, userId, alarm, group, edit, f, view, online, saving, ringHere, onDraft, onReset, onSave, onToggleEnabled, onJoin, onRevoke, onSound, partBusy, onRingSetup, onClose, returnFallback, now } = props;
+  const { api, userId, alarm, group, edit, f, view, online, saving, ringHere, onDraft, onReset, onSave, onToggleEnabled, onJoin, onRevoke, onSound, partBusy, onRingSetup, onClose, returnFallback, now, onDelete } = props;
   const t = useT();
   const toast = useToast();
   const d = edit.draft;
@@ -128,10 +130,11 @@ export function SchedulePeek(props: SchedulePeekProps) {
 
   return (
     <SidePeek label={t('web.peekA11y')} title={d.title.trim() || t('alarm.default')} meta={meta} onClose={onClose} focusKey={edit.alarmId ?? 'new'} returnFallback={returnFallback}
-      footer={dirty ? (
+      // A new alarm can be saved as it opens (07:00 on weekdays, web-check bug 7); 취소 then closes the peek.
+      footer={dirty || !alarm ? (
         <>
           {online ? <span className="grow" /> : <span className="small grow" role="status">{t('web.offlineShort')}</span>}
-          <Button size="sm" onClick={onReset} disabled={saving}>{t('common.cancel')}</Button>
+          <Button size="sm" onClick={alarm ? onReset : onClose} disabled={saving}>{t('common.cancel')}</Button>
           <Button size="sm" variant="primary" onClick={onSave} disabled={!online || !valid || saving} aria-busy={saving || undefined}>{t('common.save')}</Button>
         </>
       ) : undefined}>
@@ -222,6 +225,11 @@ export function SchedulePeek(props: SchedulePeekProps) {
           ) : devices.status === 'error' ? <LoadProblem failure={devices.failure} onRetry={devices.reload} />
             : <p className="muted small">{t('web.loading')}</p>}
         </details>
+      ) : null}
+      {alarm && canEdit && onDelete ? (
+        <div className="peek-delete">
+          <Button size="sm" variant="danger" icon="trash" disabled={!online || saving} onClick={onDelete}>{t('da.confirm')}</Button>
+        </div>
       ) : null}
     </SidePeek>
   );

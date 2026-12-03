@@ -46,8 +46,19 @@ function takeInviteToken(): string | 'none' | 'bad' {
 export default function InvitePage({ route }: { route: RouteDef }) {
   const t = useT();
   const { state, signup, api } = useSession();
-  const [token] = useState(takeInviteToken);
-  useEffect(() => { navigate('/invite', { replace: true }); }, []); // tell the router the address changed (no fragment any more)
+  const [token, setToken] = useState(takeInviteToken);
+  useEffect(() => {
+    navigate('/invite', { replace: true }); // tell the router the address changed (no fragment any more)
+    // Another invite link opened in this same tab changes only the fragment: no new page load, so the token is taken again
+    // here — the last link's group must never stay with “가입하기” (web-check bug 3).
+    const onHash = () => {
+      if (!window.location.hash.replace(/^#/, '')) return;
+      setToken(takeInviteToken());
+      navigate('/invite', { replace: true });
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
   return (
     <>
       <div className="web-head">
@@ -62,7 +73,7 @@ export default function InvitePage({ route }: { route: RouteDef }) {
               <SignInForm />
             </section>
           )
-        ) : <InviteCard api={api} token={token} />}
+        ) : <InviteCard key={token} api={api} token={token} />}
     </>
   );
 }

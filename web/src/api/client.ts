@@ -5,9 +5,10 @@ import { randomUuid } from './uuid';
 
 /*
  * Web client for `/api/v1` (PRD 7.2, P9). The session is the HttpOnly cookie the server sets (same origin through Caddy, the
- * browser sends it); the web stores no token (W1). Writes carry `X-CSRF-Token` — kept in memory only, from the sign-in answer or
- * `GET /sessions/csrf` — and the caller's Idempotency-Key, reused on every repeat of the same write. Answers are read with the
- * zod schemas and judged by `classifyStatus` (shared ApiStatus).
+ * browser sends it); the web stores no token (W1). Writes carry `X-CSRF-Token` — kept in memory only: the token of the session
+ * the page works in ([SessionPort]; without one, from the sign-in answer or `GET /sessions/csrf`) — and the caller's
+ * Idempotency-Key, reused when the same write is made again. Answers are read with the zod schemas and judged by
+ * `classifyStatus` (shared ApiStatus).
  */
 
 export type ApiResult<T> =
@@ -29,8 +30,8 @@ export const ACCESS_LOGIN = 'ACCESS_LOGIN';
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 /**
- * A 401 here is the answer itself, never a reason to sign in again: signing in (`/sessions/web`, a bad ID token is 401
- * INVALID_ID_TOKEN) would wait on its own re-login, and signing out of a session that already ended is done anyway.
+ * A 401 here is the answer itself, never news of the session: signing in (`/sessions/web`, a bad ID token is 401
+ * INVALID_ID_TOKEN) is not about one, and signing out of a session that already ended is done anyway.
  */
 const NO_RELOGIN = new Set(['/sessions/web', '/sessions/revoke', '/account/enroll']);
 /** Unauthenticated writes: no session yet, so no CSRF token (the server checks the ID token). */
@@ -43,9 +44,9 @@ export const RECENT_SIGN_IN_CODES: ReadonlySet<string> = new Set(['REAUTH_REQUIR
 const KEY_SHAPE = /^[A-Za-z0-9._:-]{8,128}$/;
 
 /**
- * Whether a 401 means “this session ended, sign in again”. Not for the paths above, the rights API's recent-sign-in answers,
- * the deletion status (no session, its status token) or `/sessions/reauth` unless the session itself is gone (UNAUTHENTICATED;
- * its REAUTH_STALE or a bad ID token is the answer, W5 review L2).
+ * Whether a 401 may mean “this session ended” (the session looks into it). Not for the paths above, the rights API's
+ * recent-sign-in answers, the deletion status (no session, its status token) or `/sessions/reauth` unless the session itself is
+ * gone (UNAUTHENTICATED; its REAUTH_STALE or a bad ID token is the answer, W5 review L2).
  */
 function mayRelogin(path: string, code: string | undefined): boolean {
   if (NO_RELOGIN.has(path) || RECENT_SIGN_IN_CODES.has(code ?? '') || /^\/account\/deletion\/[^/]+$/.test(path)) return false;
@@ -67,10 +68,50 @@ export interface RequestOptions<T> {
   /** No answer by then → NO_ANSWER (default [REQUEST_TIMEOUT_MS]). */
   timeoutMs?: number;
   /**
-   * false: a 401 is this request's answer, never a reason to sign in again — a request made while signing in (the profile right
-   * after the session answer) would otherwise wait on its own re-login (W1·W2 review R1: only those, not every request then).
+   * false: a 401 is this request's answer, never news of the session — the requests the session's own question is made of (the
+   * profile after the CSRF token) would otherwise ask the question again (W1·W2 review R1: only those, not every request then).
    */
   relogin?: false;
+  /**
+   * The account (userId) this request is for (Codex H1): sent as `X-Expected-User` on it and on its repeat, and the server
+   * answers 409 [ACCOUNT_MISMATCH] — nothing done — when the browser's cookie session is another account's by then (another tab
+   * signed in after this page last asked).
+   */
+  expectUser?: string;
+}
+
+/** For the account a request names in `expectUser`, the browser's session is now another account's (409, Codex H1). */
+export const ACCOUNT_MISMATCH = 'ACCOUNT_MISMATCH';
+
+/**
+ * How a 401 reads when the page says nothing of its own about the session ([SessionPort.unauthorized] false): the request was
+ * not done, and nobody else will say so — not REAUTH (which the pages leave to the session's dialog), but “no answer”: the
+ * caller shows the failure, and making the request again (the same key) is right. The status and the server's code stay.
+ */
+export const UNSAID_401: ApiKind = 'BACKOFF';
+
+/**
+ * The session the page works in, as far as a request needs it (session/sessionCore.ts; 5th round). A request is about the
+ * session it went out in, and the browser's cookie may hold another by the time its answer arrives (signed out, signed in
+ * again, another account — in any tab): so each request notes its session's generation and carries that session's CSRF token,
+ * and what an answer says about the session is handed back with the generation. A 401 is never followed by sending the request
+ * again; a refused CSRF token is, once, only while the session is still the same.
+ */
+export interface SessionPort {
+  /** The session's generation and its CSRF token (null: no session), read together as each request goes out. */
+  now(): { generation: number; csrf: string | null };
+  /**
+   * A request that went out in [generation] was answered 401 ([error]: its body). True: the page itself says what became of the
+   * session — it ended (why, or “sign in again”), or it is no longer the one the request was made in — so the request's failure
+   * needs no words of its own (REAUTH). False: the cookie, asked anew, did not say the session is over — the failure is the
+   * caller's to show ([UNSAID_401]).
+   */
+  unauthorized(error: S.ApiErrorBody | undefined, generation: number): Promise<boolean>;
+  /**
+   * A write that went out in [generation] was refused for its CSRF token (403 CSRF_REQUIRED). True: the cookie, asked anew, still
+   * holds that generation's session — the write may go once more.
+   */
+  refused(generation: number): Promise<boolean>;
 }
 
 export interface ApiClientOptions {
@@ -78,10 +119,10 @@ export interface ApiClientOptions {
   baseUrl?: string;
   fetch?: typeof fetch;
   /**
-   * 401: sign in again (Firebase JS → `signIn`) and resolve true to repeat the request once with the same key. Without it a
-   * 401 is returned as REAUTH. [error] is the 401's body (a session replaced in another browser is not signed in again, S1-d).
+   * The page's session. Without it (a client on its own: tests) there is one generation, the token is fetched when a write needs
+   * it and once more when it is refused, and a 401 is returned as REAUTH.
    */
-  reauthenticate?: (error: S.ApiErrorBody | undefined) => Promise<boolean>;
+  session?: SessionPort;
   /** A request met Access's login redirect (`ACCESS_LOGIN`): the page should say so once (the session's band). */
   onAccessLogin?: () => void;
 }
@@ -101,18 +142,19 @@ export const EXPORT_TIMEOUT_MS = 120_000;
 export class ApiClient {
   readonly baseUrl: string;
   private readonly fetcher: typeof fetch;
-  private readonly relogin?: (error: S.ApiErrorBody | undefined) => Promise<boolean>;
+  private readonly session?: SessionPort;
   private readonly onAccessLogin?: () => void;
+  /** The token of a client on its own (no [SessionPort]). */
   private csrfToken: string | null = null;
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? '/api/v1').replace(/\/+$/, '');
     this.fetcher = options.fetch ?? ((input, init) => fetch(input, init));
-    this.relogin = options.reauthenticate;
+    this.session = options.session;
     this.onAccessLogin = options.onAccessLogin;
   }
 
-  /** Forget the CSRF token (sign-out, account switch). */
+  /** Forget the CSRF token of a client on its own (sign-out). With a [SessionPort] the token is the session's, not kept here. */
   clearSession(): void {
     this.csrfToken = null;
   }
@@ -121,25 +163,23 @@ export class ApiClient {
     return this.read(await this.exchange(method, path, options), options.schema);
   }
 
+  /**
+   * One request, and at most one repeat (5th round). The repeat is for a refused CSRF token only, same key, and only while the
+   * session is still the one the request went out in ([SessionPort.refused]). A 401 is never followed by a repeat: the session
+   * the request was made in is gone, and what was asked of it is not done in another — the session looks into what the 401
+   * means ([SessionPort.unauthorized]) and the caller gets the failure.
+   */
   private async exchange(method: string, path: string, options: Omit<RequestOptions<unknown>, 'schema'>): Promise<Raw> {
     const key = options.idempotencyKey;
     if (key !== undefined && !KEY_SHAPE.test(key)) throw new Error('Idempotency-Key must match ' + KEY_SHAPE.source);
     let answer = await this.send(method, path, options);
-    let refreshed = false;
-    let reloggedIn = false;
-    // Each repeat at most once, same key: a stale CSRF token is renewed; after a re-login the old session's token is dropped
-    // first, so the repeat carries the new session's token (fetched by `send`).
-    for (;;) {
-      if (!refreshed && answer.status === 403 && answer.error?.code === 'CSRF_REQUIRED' && (await this.refreshCsrf())) {
-        refreshed = true;
-      } else if (!reloggedIn && answer.status === 401 && this.relogin && options.relogin !== false && mayRelogin(path, answer.error?.code)
-        && (await this.relogin(answer.error))) {
-        reloggedIn = true;
-        this.clearSession();
-      } else {
-        break;
-      }
+    if (answer.status === 403 && answer.error?.code === 'CSRF_REQUIRED'
+      && (await (this.session ? this.session.refused(answer.sent) : this.refreshCsrf()))) {
       answer = await this.send(method, path, options);
+    }
+    if (answer.status === 401 && this.session && options.relogin !== false && mayRelogin(path, answer.error?.code)
+      && !(await this.session.unauthorized(answer.error, answer.sent))) {
+      answer = { ...answer, unsaid: true };
     }
     return answer;
   }
@@ -159,10 +199,14 @@ export class ApiClient {
     const headers: Record<string, string> = { ...options.headers, Accept: 'application/json' };
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
     if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
-    if (UNSAFE.has(method) && !NO_CSRF.has(path)) {
-      if (this.csrfToken === null) await this.refreshCsrf();
-      if (this.csrfToken !== null) headers['X-CSRF-Token'] = this.csrfToken;
-    }
+    if (options.expectUser) headers['X-Expected-User'] = options.expectUser;
+    const needsToken = UNSAFE.has(method) && !NO_CSRF.has(path);
+    if (needsToken && !this.session && this.csrfToken === null) await this.refreshCsrf();
+    // As the request goes out: the session it is made in, and that session's token — never another's.
+    const session = this.session?.now();
+    const csrf = session ? session.csrf : this.csrfToken;
+    if (needsToken && csrf !== null) headers['X-CSRF-Token'] = csrf;
+    const sent = session?.generation ?? 0;
     try {
       return await this.within(options.timeoutMs ?? REQUEST_TIMEOUT_MS, async (signal) => {
         const response = await this.fetcher(this.baseUrl + path + queryString(options.query), {
@@ -171,18 +215,18 @@ export class ApiClient {
         });
         if (response.type === 'opaqueredirect') {
           this.onAccessLogin?.();
-          return { status: null, text: '', headers: null, error: undefined, code: ACCESS_LOGIN };
+          return { status: null, text: '', headers: null, error: undefined, code: ACCESS_LOGIN, sent };
         }
         const text = await response.text();
-        return { status: response.status, text, headers: response.headers, error: errorBody(response.status, text) };
+        return { status: response.status, text, headers: response.headers, error: errorBody(response.status, text), sent };
       });
     } catch {
-      return { status: null, text: '', headers: null, error: undefined };
+      return { status: null, text: '', headers: null, error: undefined, sent };
     }
   }
 
   private read<T>(raw: Raw, schema: z.ZodType<T> | null): ApiResult<T> {
-    const kind = classifyStatus(raw.status);
+    const kind = raw.unsaid ? UNSAID_401 : classifyStatus(raw.status);
     if (kind !== 'OK') {
       const retryAfter = Number(raw.headers?.get('Retry-After') ?? NaN);
       return {
@@ -198,37 +242,64 @@ export class ApiClient {
     return parsed.success ? { ok: true, value: parsed.data, status: raw.status!, replayed } : unreadable();
   }
 
-  /** `GET /sessions/csrf` for the current cookie session; false when there is none (signed out). */
+  /**
+   * `GET /sessions/csrf` for a client on its own (no [SessionPort]), keeping the token; false when there is no session (signed
+   * out) or no answer says so.
+   */
   async refreshCsrf(): Promise<boolean> {
+    const answer = await this.csrfAnswer();
+    if (answer.session !== 'in') return false;
+    this.csrfToken = answer.csrf;
+    return true;
+  }
+
+  /** [csrfAnswer] in one word. */
+  async csrfSession(): Promise<'in' | 'out' | 'unknown'> {
+    return (await this.csrfAnswer()).session;
+  }
+
+  /**
+   * `GET /sessions/csrf`: `in` with the session's token — handed to the one who asked, not kept here (an answer that comes late
+   * must not put an older session's token over a newer one's: the session keeps its own, sessionCore.ts); `out` only when the API
+   * itself answered 401 (JSON with a code), with that body: why there is no session (`SESSION_REVOKED` and its reason, S1-d);
+   * `unknown` for anything else (no answer in time, offline, a proxy's page, Access's sign-in, 5xx), which says nothing about the
+   * session (Codex H2: the sign-in hint is not changed by those).
+   */
+  async csrfAnswer(): Promise<{ session: 'in'; csrf: string } | { session: 'out'; error: S.ApiErrorBody } | { session: 'unknown' }> {
     try {
       return await this.within(REQUEST_TIMEOUT_MS, async (signal) => {
         const response = await this.fetcher(this.baseUrl + '/sessions/csrf', {
           method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', signal, redirect: 'manual',
         });
         // Access's login instead of the API (opening the app, following another tab's sign-in): not “no session” — say so.
-        if (response.type === 'opaqueredirect') { this.onAccessLogin?.(); return false; }
-        if (!response.ok) return false;
+        if (response.type === 'opaqueredirect') { this.onAccessLogin?.(); return { session: 'unknown' as const }; }
+        if (response.status === 401) {
+          const error = errorBody(401, await response.text());
+          return error ? { session: 'out' as const, error } : { session: 'unknown' as const };
+        }
+        if (!response.ok) return { session: 'unknown' as const };
         const parsed = S.CsrfResponse.safeParse(JSON.parse(await response.text()));
-        if (!parsed.success) return false;
-        this.csrfToken = parsed.data.csrfToken;
-        return true;
+        if (!parsed.success) return { session: 'unknown' as const };
+        return { session: 'in' as const, csrf: parsed.data.csrfToken };
       });
     } catch {
-      return false;
+      return { session: 'unknown' };
     }
   }
 
   // ------------------------------------------------------------------ session / account
 
   /**
-   * `POST /sessions/web` with a fresh Firebase ID token: the server sets the cookie; the CSRF token is kept in memory.
+   * `POST /sessions/web` with a fresh Firebase ID token: the server sets the cookie. A client on its own keeps the answer's CSRF
+   * token; with a [SessionPort] the session asks the cookie whose session it is now and takes the token from that answer (the
+   * pages of the account before may still be making requests: they must not carry the new session's token).
    * [deviceName]: this browser's name for its device row (“Chrome · Windows”, `WebSessionRequest.deviceName` since S1-d3), sent
    * only when known.
    */
   async signIn(idToken: string, deviceName?: string | null): Promise<ApiResult<z.infer<typeof S.WebSessionResponse>>> {
     const body = deviceName ? { idToken, deviceName } : { idToken };
     const result = await this.request('POST', '/sessions/web', { body, schema: S.WebSessionResponse });
-    if (result.ok) this.csrfToken = result.value.csrfToken;
+    if (result.ok && !this.session) this.csrfToken = result.value.csrfToken;
     return result;
   }
   /** Ends this session on the server; the client forgets it only when the server did (or had: 401) — otherwise it may retry. */
@@ -324,7 +395,10 @@ export class ApiClient {
   alarms(query: { cursor?: string; limit?: number } = {}) { return this.request('GET', '/alarms', { query, schema: S.AlarmList }); }
   alarm(alarmId: string) { return this.request('GET', `/alarms/${seg(alarmId)}`, { schema: S.AlarmDto }); }
   alarmDevices(alarmId: string) { return this.request('GET', `/alarms/${seg(alarmId)}/devices`, { schema: S.AlarmDeviceList }); }
-  createAlarm(body: S.AlarmCreate, key: string) { return this.request('POST', '/alarms', { body, idempotencyKey: key, schema: S.AlarmDto }); }
+  /** [account.expectUser]: only in that account (실행 취소 of a delete, Codex H1). */
+  createAlarm(body: S.AlarmCreate, key: string, account: { expectUser?: string } = {}) {
+    return this.request('POST', '/alarms', { body, idempotencyKey: key, schema: S.AlarmDto, expectUser: account.expectUser });
+  }
   updateAlarm(alarmId: string, body: S.AlarmUpdate, key: string) { return this.request('PATCH', `/alarms/${seg(alarmId)}`, { body, idempotencyKey: key, schema: S.AlarmDto }); }
   deleteAlarm(alarmId: string, baseRevision: string, key: string) {
     return this.request('DELETE', `/alarms/${seg(alarmId)}`, { query: { baseRevision }, idempotencyKey: key, schema: S.AlarmDto });
@@ -341,8 +415,8 @@ export class ApiClient {
    * Join or leave a group alarm (W4, Kotlin `LarmuApi.setParticipation`): the whole participation with `baseRevision` (D6 CAS;
    * 409 REVISION_CONFLICT carries the server's `participation`). Leaving ends both remote consents on the server.
    */
-  setParticipation(alarmId: string, body: S.ParticipationUpdate, key: string) {
-    return this.request('PUT', `/alarms/${seg(alarmId)}/participation`, { body, idempotencyKey: key, schema: S.ParticipationDto });
+  setParticipation(alarmId: string, body: S.ParticipationUpdate, key: string, account: { expectUser?: string } = {}) {
+    return this.request('PUT', `/alarms/${seg(alarmId)}/participation`, { body, idempotencyKey: key, schema: S.ParticipationDto, expectUser: account.expectUser });
   }
   /** D9: the web only turns remote permissions off. */
   revokeConsent(alarmId: string, body: S.ConsentRevokeRequest, key: string) {
@@ -356,7 +430,11 @@ export class ApiClient {
   syncPage(cursor: string, limit?: number) { return this.request('GET', '/sync', { query: { cursor, limit }, schema: S.SyncPage }); }
 }
 
-type Raw = { status: number | null; text: string; headers: Headers | null; error: S.ApiErrorBody | undefined; code?: string };
+/**
+ * [sent]: the session's generation ([SessionPort.now]) as the request went out. [unsaid]: a 401 the session did not take for its
+ * end ([UNSAID_401]).
+ */
+type Raw = { status: number | null; text: string; headers: Headers | null; error: S.ApiErrorBody | undefined; code?: string; sent: number; unsaid?: boolean };
 
 function errorBody(status: number, text: string): S.ApiErrorBody | undefined {
   if (status >= 200 && status <= 299) return undefined;

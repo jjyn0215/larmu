@@ -215,23 +215,48 @@ export function dismissHere(ledger: Ledger, occurrenceId: string, cycle: number)
   return next;
 }
 
+/** This snooze's lengths (shared `Participation.SNOOZE_STEPS`, PRD 3.1 개정 10): −/+ on the ring screen, the setting unchanged. */
+export const SNOOZE_STEPS: readonly number[] = [1, 2, 3, 4, 5, 10, 15, 20, 25, 30];
+
+/**
+ * The lengths that end before the occurrence closes at [now] (server time), and the one shown: [chosen] when it fits, else the
+ * longest that fits below it, else the shortest (shared/ui RingScreen: the choice steps down when time runs short). Empty: no
+ * snooze fits.
+ */
+export function snoozeFit(chosen: number, expiresAt: number, now: number): { steps: number[]; minutes: number } {
+  const steps = SNOOZE_STEPS.filter((m) => now + m * 60_000 < expiresAt);
+  const minutes = steps.includes(chosen) ? chosen : [...steps].reverse().find((m) => m <= chosen) ?? steps[0] ?? chosen;
+  return { steps, minutes };
+}
+
+/** A “이 브라우저만” snooze: done for [minutes] (fewer than asked when the occurrence closes sooner), or why not. */
+export type SnoozeHere = { ledger: Map<string, Occ>; minutes: number } | { refused: 'gone' | 'closes' };
+
 /**
  * “이 브라우저만” 스누즈 (W9): the ringing round stops and the next cycle — always a new one, waiting (W11 review M2: a cycle
- * starts once) — is due [snoozeMinutes] (the member's setting) from now; at most [LOCAL_SNOOZES] per occurrence in this browser.
- * A later server snooze or dismiss still wins (2.4 ④).
+ * starts once) — is due [minutes] (chosen on the ring screen) or [snoozeMinutes] (the member's setting) from [now], the server's
+ * time when it is carried out; at most [LOCAL_SNOOZES] per occurrence in this browser. A later server snooze or dismiss still
+ * wins (2.4 ④). Checked against the occurrence's close at that moment (Codex M4: the screen's choice may be seconds old): a
+ * length that no longer ends before it steps down to the longest that does (said in the answer), none that does is `closes`.
+ * `gone`: that round is not there any more (another tab or the server got there first).
  */
-export function snoozeHere(ledger: Ledger, occurrenceId: string, cycle: number, now: number): Map<string, Occ> | null {
+export function snoozeHere(ledger: Ledger, occurrenceId: string, cycle: number, now: number, minutes?: number): SnoozeHere {
   const occ = ledger.get(occurrenceId);
-  if (!occ || occ.cycle !== cycle || occ.status !== 'ringing' || (occ.localSnoozes ?? 0) >= LOCAL_SNOOZES) return null;
+  if (!occ || occ.cycle !== cycle || occ.status !== 'ringing' || (occ.localSnoozes ?? 0) >= LOCAL_SNOOZES) return { refused: 'gone' };
   const width = occ.lateUntil - occ.dueAt;
-  const dueAt = now + occ.item.snoozeMinutes * 60_000;
+  // [minutes]: this snooze only, from the ring screen's −/+ (PRD 3.1 개정 10); the setting is not changed.
+  const asked = minutes ?? occ.item.snoozeMinutes;
+  const ends = (m: number) => now + m * 60_000 < occ.expiresAt;
+  const taken = ends(asked) ? asked : [...SNOOZE_STEPS].reverse().find((m) => m < asked && ends(m));
+  if (taken === undefined) return { refused: 'closes' };
+  const dueAt = now + taken * 60_000;
   const next = new Map(ledger);
   next.set(occurrenceId, {
     occurrenceId, alarmId: occ.alarmId, cycle: occ.cycle + 1, dueAt, lateUntil: dueAt + width, expiresAt: occ.expiresAt, status: 'waiting',
     why: 'localSnooze', item: occ.item, serverUntil: occ.serverUntil, localSnoozes: (occ.localSnoozes ?? 0) + 1, by: 'here',
     missedDue: occ.missedDue, missedSeen: occ.missedSeen,
   });
-  return next;
+  return { ledger: next, minutes: taken };
 }
 
 /** A round ringing now, as the ring screen shows it (W9). */
@@ -274,6 +299,11 @@ export interface RingView {
   ringing: RingingRound[];
   snoozed: SnoozedRound[];
   missed: MissedRound[];
+  /**
+   * Server time minus this PC's clock (ms), as the leader measured it: what the ring screen counts with (Codex M4: a PC clock
+   * off by minutes must not offer a snooze that ends after the occurrence closes). Absent: 0.
+   */
+  clockOffsetMs?: number;
 }
 
 export const EMPTY_VIEW: RingView = { ringing: [], snoozed: [], missed: [] };

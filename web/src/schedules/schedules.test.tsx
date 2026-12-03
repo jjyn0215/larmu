@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { alarm, backend, errorBody, group, GROUP_ID, planItem, profile, renderApp, type BackendOptions } from '../test/backend';
+import { alarm, backend, errorBody, group, GROUP_ID, OTHER_USER, planItem, profile, renderApp, USER_ID, type BackendOptions } from '../test/backend';
+import { ACCOUNT_MISMATCH } from '../api';
+import type { ChannelLike } from '../ringing/leader';
+import { announceServerChange } from './alarmSync';
 import '../test/dom';
 
 const A1 = 'a1111111-1111-4111-8111-111111111111';
@@ -290,7 +293,8 @@ describe('W2 peek of a one-time alarm whose time went by', () => {
       fireEvent.change(within(peek).getByRole('combobox', { name: '시' }), { target: { value: '8' } });
       await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
       await waitFor(() => expect(patches(b)).toHaveLength(1));
-      expect(patches(b)[0].schedule).toMatchObject({ localTime: '08:00', weekdays: 0, startDate: '2026-12-01', enabled: false });
+      // A new time moves it to its next date as on Android (Draft.rule; 08:00 passed on 2 December): still off as shown.
+      expect(patches(b)[0].schedule).toMatchObject({ localTime: '08:00', weekdays: 0, startDate: '2026-12-03', enabled: false });
     } finally {
       vi.useRealTimers();
     }
@@ -313,7 +317,8 @@ describe('W2 peek of a one-time alarm whose time went by', () => {
     at18();
     try {
       for (const [latest, enabled, startDate] of [
-        [alarm(A1, { title: '한 번', days: 0, startDate: '2026-12-01', rev: '13' }), false, '2026-12-01'],
+        // My new time goes to its next date (Draft.rule), whichever start the latest has.
+        [alarm(A1, { title: '한 번', days: 0, startDate: '2026-12-01', rev: '13' }), false, '2026-12-03'],
         [alarm(A1, { title: '한 번', days: 0, startDate: '2026-12-03', rev: '13' }), true, '2026-12-03'],
       ] as const) {
         let n = 0;
@@ -442,5 +447,236 @@ describe('review alt2 approval follow-ups', () => {
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '다시 편집' })); });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect((within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByRole('textbox', { name: '이름' }) as HTMLInputElement).value).toBe('  ');
+  });
+});
+
+describe('web-check 2026-12-03 fixes', () => {
+  it('[bug 7] a new alarm saves as it opens (07:00 on weekdays); 취소 closes', async () => {
+    const { seen } = setup((s) => (s.method === 'POST' && s.path === '/alarms'
+      ? { status: 201, body: alarm('a5555555-5555-4555-8555-555555555555', { title: '알람', time: '07:00', days: 31 }) } : undefined));
+    await screen.findByRole('table');
+    fireEvent.click(screen.getAllByRole('button', { name: '새 개인 일정' })[0]);
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+    const post = seen.find((r) => r.method === 'POST' && r.path === '/alarms')!;
+    expect(post.body).toMatchObject({ scope: 'PERSONAL', title: '알람', schedule: { localTime: '07:00', weekdays: 31, enabled: true } });
+  });
+
+  it('[bug 2] a new one-time alarm earlier than now is saved for tomorrow', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-03T07:53:00Z')); // 16:53 in Seoul
+    try {
+      const { seen } = setup((s) => (s.method === 'POST' && s.path === '/alarms'
+        ? { status: 201, body: alarm('a5555555-5555-4555-8555-555555555555', { days: 0, startDate: '2026-12-04' }) } : undefined));
+      await screen.findByRole('table');
+      fireEvent.click(screen.getAllByRole('button', { name: '새 개인 일정' })[0]);
+      const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+      for (const day of ['월요일', '화요일', '수요일', '목요일', '금요일']) fireEvent.click(within(peek).getByRole('button', { name: day }));
+      await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+      const post = seen.find((r) => r.method === 'POST' && r.path === '/alarms')!;
+      expect((post.body as { schedule: unknown }).schedule).toMatchObject({ localTime: '07:00', weekdays: 0, startDate: '2026-12-04' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('[bug 5] a 409 shows the latest alarm and reads its next ring again', async () => {
+    const latest = alarm(A1, { title: '출근 준비', time: '08:10', days: 31, rev: '13' });
+    const { seen } = setup((s) => (s.method === 'PATCH' ? { status: 409, body: errorBody('REVISION_CONFLICT', { currentRevision: '13', latestAlarm: latest }) } : undefined));
+    await screen.findByRole('table');
+    await waitFor(() => expect(seen.filter((r) => r.path === '/plan')).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    fireEvent.change(within(peek).getByRole('combobox', { name: '시' }), { target: { value: '6' } });
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+    await screen.findByRole('alertdialog');
+    await waitFor(() => expect(seen.filter((r) => r.path === '/plan')).toHaveLength(2));
+  });
+
+  it('[bug 6] another tab’s write reads the list and the plan again', async () => {
+    const { seen } = setup();
+    await screen.findByRole('table');
+    await waitFor(() => expect(seen.filter((r) => r.path === '/plan')).toHaveLength(1));
+    const lists = seen.filter((r) => r.path === '/alarms' && r.method === 'GET').length;
+    const other = new BroadcastChannel('larmu:alarms');
+    try {
+      await act(async () => { other.postMessage({ type: 'alarmsChanged' }); await new Promise((r) => setTimeout(r, 50)); });
+      await waitFor(() => expect(seen.filter((r) => r.path === '/alarms' && r.method === 'GET').length).toBe(lists + 1));
+      expect(seen.filter((r) => r.path === '/plan')).toHaveLength(2);
+    } finally {
+      other.close();
+    }
+  });
+
+  it('[A] a personal alarm is deleted at once with 실행 취소, which makes it again with its sound and snooze', async () => {
+    const A9 = 'a9999999-9999-4999-8999-999999999999';
+    const mine = { ...alarm(A1, { title: '출근 준비', time: '07:00', days: 31 }) } as Record<string, unknown> & { participation: Record<string, unknown> };
+    mine.participation = { ...mine.participation, snoozeMinutes: 10, sound: 'larmu_rain' };
+    const b = backend({
+      alarms: [mine], groups: [], plan: () => [], devices: () => [],
+      handle: (s) => {
+        if (s.method === 'DELETE' && s.path === `/alarms/${A1}`) return { body: { ...mine, definition: { ...(mine.definition as object), revision: '13' } } };
+        if (s.method === 'POST' && s.path === '/alarms') return { status: 201, body: alarm(A9, { title: '출근 준비', time: '07:00', days: 31 }) };
+        if (s.method === 'PUT' && s.path === `/alarms/${A9}/participation`) return { body: { ...(alarm(A9, {}) as { participation: object }).participation, ...(s.body as object), revision: '2' } };
+        return undefined;
+      },
+    });
+    window.history.replaceState(null, '', '/schedules');
+    renderApp({ fetcher: b.fetcher });
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '삭제' })); });
+    expect(screen.queryByRole('alertdialog'), 'personal: no question first (as the app’s list)').toBeNull();
+    const del = b.seen.find((r) => r.method === 'DELETE')!;
+    expect(del.query).toMatchObject({ baseRevision: '12' });
+    await waitFor(() => expect(screen.queryByRole('region', { name: '일정 사이드 피크' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('rowheader', { name: /출근 준비/ })).toBeNull());
+    expect(screen.queryByText('이 일정은 삭제됐어요.')).toBeNull();
+    const undo = await screen.findByRole('button', { name: '실행 취소' });
+    expect(undo.closest('.web-toast')!.textContent).toContain('삭제했어요');
+    await act(async () => { fireEvent.click(undo); });
+    await waitFor(() => expect(b.seen.find((r) => r.method === 'PUT')).toBeTruthy());
+    const post = b.seen.find((r) => r.method === 'POST' && r.path === '/alarms')!;
+    expect(post.body).toMatchObject({ scope: 'PERSONAL', title: '출근 준비', schedule: { localTime: '07:00', weekdays: 31 } });
+    expect(b.seen.find((r) => r.method === 'PUT')!.body).toMatchObject({ optedIn: true, snoozeMinutes: 10, sound: 'larmu_rain' });
+    // Codex H1: both requests name the account that deleted it; the server does nothing for another one.
+    expect([post, b.seen.find((r) => r.method === 'PUT')!].map((r) => r.headers['X-Expected-User'])).toEqual([USER_ID, USER_ID]);
+    await screen.findByRole('rowheader', { name: /출근 준비/ });
+  });
+
+  it('[A] a group alarm asks first (it goes for every member) and has no undo', async () => {
+    const { seen } = setup((s) => (s.method === 'DELETE' ? { body: alarm(A2, { groupId: GROUP_ID, rev: '43' }) } : undefined));
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    fireEvent.click(within(peek).getByRole('button', { name: '삭제' }));
+    const ask = await screen.findByRole('alertdialog', { name: '‘가족 아침 식사’을 삭제할까요?' });
+    expect(ask.textContent).toContain('그룹 알람은 모든 멤버에게서 사라져요.');
+    expect(seen.find((r) => r.method === 'DELETE')).toBeUndefined();
+    await act(async () => { fireEvent.click(within(ask).getByRole('button', { name: '삭제' })); });
+    await waitFor(() => expect(seen.find((r) => r.method === 'DELETE')).toBeTruthy());
+    expect(await screen.findByText('삭제했어요')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
+  });
+
+  /** A personal alarm deleted from its peek (the 실행 취소 toast up); [who]: the account the server's session is now. */
+  async function deletedWithUndo(who: () => string, sessionChannel?: () => ChannelLike) {
+    const A9 = 'a9999999-9999-4999-8999-999999999999';
+    const mine = alarm(A1, { title: '출근 준비', time: '07:00', days: 31 });
+    const b = backend({
+      alarms: [mine], groups: [], plan: () => [], devices: () => [],
+      handle: (s) => {
+        if (s.path === '/account/profile' && who() !== USER_ID) return { body: profile(who(), '태오') };
+        if (s.method === 'DELETE' && s.path === `/alarms/${A1}`) return { body: { ...mine, definition: { ...(mine.definition as object), revision: '13' } } };
+        if (s.method === 'POST' && s.path === '/alarms') return { status: 201, body: alarm(A9, { title: '출근 준비', time: '07:00', days: 31 }) };
+        return undefined;
+      },
+    });
+    window.history.replaceState(null, '', '/schedules');
+    renderApp({ fetcher: b.fetcher, sessionChannel });
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '삭제' })); });
+    await screen.findByRole('button', { name: '실행 취소' });
+    return b;
+  }
+
+  it('[Codex H1] 실행 취소 belongs to the account that deleted: another account signed in here, and the toast goes', async () => {
+    let channel: ChannelLike | null = null;
+    let who = USER_ID;
+    const b = await deletedWithUndo(() => who, () => (channel = { onmessage: null, postMessage: () => {}, close() {} }));
+    who = OTHER_USER; // another tab signed in as someone else
+    await act(async () => {
+      channel!.onmessage?.({ data: { type: 'signedIn', userId: OTHER_USER } } as MessageEvent);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull());
+    expect(b.seen.find((r) => r.method === 'POST' && r.path === '/alarms')).toBeUndefined();
+  });
+
+  it('[Codex H1] the cookie another account’s by the time 실행 취소 is sent — nothing is made there, and no token of that account’s is fetched for it', async () => {
+    // The server's checks, faked: the session is the cookie's ([who]), its CSRF token is bound to it, X-Expected-User is compared
+    // with it. CSRF first here (the worse order: the real server answers 409 before it). The refused token has the cookie asked
+    // anew: it is another account's session, so the write is not sent again (5th round) — it went once, naming the account that
+    // deleted, with that account's token.
+    let who = USER_ID;
+    const made: string[] = [];
+    const A9 = 'a9999999-9999-4999-8999-999999999999';
+    const mine = alarm(A1, { title: '출근 준비', time: '07:00', days: 31 });
+    const b = backend({
+      alarms: [mine], groups: [], plan: () => [], devices: () => [],
+      handle: (s) => {
+        if (s.path === '/sessions/csrf') return { body: { csrfToken: `csrf-${who}` } };
+        if (s.path === '/account/profile' && who !== USER_ID) return { body: profile(who, '태오') };
+        if (s.method === 'DELETE' && s.path === `/alarms/${A1}`) return { body: { ...mine, definition: { ...(mine.definition as object), revision: '13' } } };
+        if (s.method === 'POST' && s.path === '/alarms') {
+          if (s.headers['X-CSRF-Token'] !== `csrf-${who}`) return { status: 403, body: errorBody('CSRF_REQUIRED') };
+          const expected = s.headers['X-Expected-User'];
+          if (expected !== undefined && expected !== who) return { status: 409, body: errorBody(ACCOUNT_MISMATCH) };
+          made.push(who);
+          return { status: 201, body: alarm(A9, { title: '출근 준비', time: '07:00', days: 31 }) };
+        }
+        return undefined;
+      },
+    });
+    window.history.replaceState(null, '', '/schedules');
+    renderApp({ fetcher: b.fetcher });
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '삭제' })); });
+    const undo = await screen.findByRole('button', { name: '실행 취소' });
+    who = OTHER_USER; // another tab signed in as someone else; this one has not heard yet
+    await act(async () => { fireEvent.click(undo); });
+    expect(await screen.findByText('되돌리지 못했어요')).toBeTruthy();
+    const posts = b.seen.filter((r) => r.method === 'POST' && r.path === '/alarms');
+    expect(posts.map((r) => [r.headers['X-CSRF-Token'], r.headers['X-Expected-User']]), 'sent once: not again with the other account’s token')
+      .toEqual([[`csrf-${USER_ID}`, USER_ID]]);
+    expect(made).toEqual([]);
+    expect(b.seen.filter((r) => r.method === 'PUT')).toEqual([]);
+  });
+
+  it('[Codex M3] a read asked before a save and answered after it does not bring the old alarm back; reads do not run side by side', async () => {
+    let list = [alarm(A1, { title: '출근 준비', time: '07:00', days: 31 })];
+    const b = backend({
+      alarms: [], groups: [], plan: () => [], devices: () => [],
+      handle: (s) => {
+        if (s.method === 'GET' && s.path === '/alarms') return { body: { alarms: list } };
+        if (s.method === 'PATCH' && s.path === `/alarms/${A1}`) {
+          list = [alarm(A1, { title: '출근 준비', time: '07:00', days: 31, enabled: false, rev: '13' })];
+          return { body: list[0] };
+        }
+        return undefined;
+      },
+    });
+    let hold: Promise<void> | null = null;
+    let release!: () => void;
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const answer = b.fetcher(input, init); // answered with the list as it is now (a read made before the save)
+      if (hold && new URL(String(input), 'https://x').pathname.endsWith('/v1/alarms') && (init?.method ?? 'GET') === 'GET') await hold;
+      return answer;
+    }) as typeof fetch;
+    window.history.replaceState(null, '', '/schedules');
+    renderApp({ fetcher });
+    await screen.findByRole('table');
+    const reads = () => b.seen.filter((r) => r.method === 'GET' && r.path === '/alarms').length;
+    expect(reads()).toBe(1);
+
+    hold = new Promise<void>((r) => { release = r; });
+    await act(async () => { announceServerChange(); announceServerChange(); }); // the server's event and the tab coming back together
+    expect(reads(), 'one read in flight, not two').toBe(2);
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '출근 준비 켜기' })); });
+    await screen.findByText('껐어요');
+    expect(screen.getByRole('switch', { name: '출근 준비 켜기' }).getAttribute('aria-checked')).toBe('false');
+    hold = null;
+    await act(async () => { release(); await new Promise((r) => setTimeout(r, 0)); });
+    // The old list (asked before the save) came back: the save's answer stays over it.
+    expect(screen.getByRole('switch', { name: '출근 준비 켜기' }).getAttribute('aria-checked')).toBe('false');
+    // The reads asked meanwhile ran once more, after it — and it has the save.
+    await waitFor(() => expect(reads()).toBe(3));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.getByRole('switch', { name: '출근 준비 켜기' }).getAttribute('aria-checked')).toBe('false');
   });
 });

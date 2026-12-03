@@ -17,6 +17,7 @@ import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
+import io.ktor.server.response.respondTextWriter
 import io.ktor.util.AttributeKey
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
@@ -86,14 +87,43 @@ fun Application.installErrors(onDenied: suspend (ApplicationCall, ApiException) 
         exception<SerializationException> { call, _ -> call.respondText(errorBody(call, "INVALID_REQUEST"), ContentType.Application.Json, HttpStatusCode.BadRequest) }
         exception<BadRequestException> { call, _ -> call.respondText(errorBody(call, "INVALID_REQUEST"), ContentType.Application.Json, HttpStatusCode.BadRequest) }
         exception<IllegalArgumentException> { call, _ -> call.respondText(errorBody(call, "INVALID_REQUEST"), ContentType.Application.Json, HttpStatusCode.BadRequest) }
+        // A write to the client's own connection failed (ClientWriter): the client left mid-answer — debug, nothing to answer on it.
+        exception<ClientGoneException> { call, e -> log.debug("client gone requestId={} {}", call.requestId, e.redacted(frames = 0)) }
         exception<Throwable> { call, e ->
             log.error("unhandled requestId={} {}", call.requestId, e.redacted())
-            call.respondText(errorBody(call, "INTERNAL"), ContentType.Application.Json, HttpStatusCode.InternalServerError)
+            // An answer already under way (the event stream) cannot turn into a 500: answering again would only throw once more.
+            if (!call.response.isCommitted) call.respondText(errorBody(call, "INTERNAL"), ContentType.Application.Json, HttpStatusCode.InternalServerError)
         }
         status(HttpStatusCode.NotFound) { call, status -> call.respondText(errorBody(call, "NOT_FOUND"), ContentType.Application.Json, status) }
         status(HttpStatusCode.MethodNotAllowed) { call, status -> call.respondText(errorBody(call, "METHOD_NOT_ALLOWED"), ContentType.Application.Json, status) }
     }
 }
+
+/**
+ * The client went away while its streamed answer was written (a tab closed on the event stream, the network gone, the proxy's
+ * idle cut): the ordinary end of a connection, not a server fault — StatusPages logs it at debug (web-check 2026-12-03: every
+ * SSE disconnect was an ERROR “unhandled”). Only [ClientWriter] makes one, from the I/O failure of a write to the client's own
+ * connection (Codex M5): a failure anywhere else — the database, a file, a call to another service, also inside a stream — stays
+ * ERROR whatever its type or message. An IOException itself: StatusPages answers nothing on a broken stream, so Ktor passes the
+ * failure on to the engine, whose own log keeps I/O failures at debug (anything else there is an ERROR with the message).
+ */
+class ClientGoneException(cause: java.io.IOException) : java.io.IOException("client gone", cause)
+
+/** The call's response writer: its own I/O failures, and only those, are [ClientGoneException]. */
+class ClientWriter(private val out: java.io.Writer) : java.io.Writer() {
+    override fun write(cbuf: CharArray, off: Int, len: Int) = toClient { out.write(cbuf, off, len) }
+    override fun write(str: String, off: Int, len: Int) = toClient { out.write(str, off, len) }
+    override fun flush() = toClient { out.flush() }
+    override fun close() = toClient { out.close() }
+
+    private inline fun toClient(io: () -> Unit) {
+        try { io() } catch (e: java.io.IOException) { throw ClientGoneException(e) }
+    }
+}
+
+/** An answer streamed to the client (`GET /events`): [body] writes through a [ClientWriter] (Codex M5). */
+suspend fun ApplicationCall.respondClientStream(contentType: ContentType, body: suspend java.io.Writer.() -> Unit) =
+    respondTextWriter(contentType) { ClientWriter(this).body() }
 
 /**
  * What the logs keep of an unexpected failure: the types, SQL states and code locations of its cause chain, never a message. A

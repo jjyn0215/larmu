@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NAV_WIDE, resetNavChoiceForTests } from '../layout/navLayout';
-import { alarm, backend, errorBody, leftTo, pressSignOut, renderApp, tokens, USER_ID } from '../test/backend';
+import { alarm, backend, leftTo, pressSignOut, renderApp, tokens, USER_ID } from '../test/backend';
 import { media } from '../test/dom';
 import { installNotification, ME, testEnv } from '../test/ringing';
 
@@ -48,12 +48,11 @@ describe('the ways to the ringing setting open it', () => {
 describe('a session that ends goes to the landing', () => {
   it('“나중에” on “sign in again”: the landing, not the sign-in page', async () => {
     media.set(NAV_WIDE, true);
-    let expired = false;
-    const b = backend({ handle: (s) => (expired && s.path === '/devices' ? { status: 401, body: errorBody('UNAUTHENTICATED') } : undefined) });
+    const b = backend();
     window.history.replaceState(null, '', '/groups');
     renderApp({ fetcher: b.fetcher, tokenSource: tokens() });
     await screen.findByRole('navigation', { name: '관리 메뉴' });
-    expired = true;
+    b.state.signedIn = false; // the session ran out: 401 from here on, the cookie's own answer too
     fireEvent.click(screen.getByRole('link', { name: '기기' }));
     const ask = await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
     await act(async () => { fireEvent.click(within(ask).getByRole('button', { name: '나중에 할게요' })); });

@@ -54,3 +54,17 @@ export function onAgain(c: Content, now: number): Content {
   const today = dateIn(c.zoneId, now);
   return { ...on, startDate: wallInstant(today, c.localTime, c.zoneId) > now ? today : addDays(today, 1) };
 }
+
+/**
+ * The rule a peek's save sends at [now] (Android `Draft.rule`, shared/ui EditorModel): with the time, days and zone as [saved]
+ * has them (only the name edited) the saved rule stays as it is — a one-time alarm that already rang is not armed again.
+ * Otherwise a one-time alarm rings at its time today, or tomorrow when that has passed (web-check bug 2: an earlier time was
+ * saved for today and was over at once); a repeating one starts today at the latest (its own start if earlier). [saved] is
+ * null for a new alarm. Days are the alarm's own zone's.
+ */
+export function scheduledFor(c: Content, saved: Content | null, now: number): Content {
+  if (saved && c.localTime === saved.localTime && c.weekdays === saved.weekdays && c.zoneId === saved.zoneId) return c;
+  const today = dateIn(c.zoneId, now);
+  if (c.weekdays === 0) return { ...c, startDate: wallInstant(today, c.localTime, c.zoneId) > now ? today : addDays(today, 1) };
+  return { ...c, startDate: saved && c.startDate < today ? c.startDate : today };
+}

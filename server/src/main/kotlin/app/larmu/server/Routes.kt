@@ -1,6 +1,7 @@
 package app.larmu.server
 
 import app.larmu.server.http.badRequest
+import app.larmu.server.http.conflict
 import app.larmu.server.http.errorBody
 import app.larmu.server.service.PairingPolicy
 import app.larmu.server.service.Pairings
@@ -16,6 +17,7 @@ import app.larmu.server.http.parseUuid
 import app.larmu.server.http.receiveBody
 import app.larmu.server.http.requestId
 import app.larmu.server.http.respondJson
+import app.larmu.server.http.respondClientStream
 import app.larmu.server.http.respondRaw
 import app.larmu.server.http.tooMany
 import app.larmu.server.service.Accounts
@@ -80,7 +82,6 @@ import io.ktor.server.request.httpMethod
 import io.ktor.server.request.uri
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
-import io.ktor.server.response.respondTextWriter
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.delete
@@ -158,8 +159,18 @@ fun ApplicationCall.requireWebOrigin(app: App) {
 fun ApplicationCall.cachedPrincipal(): Principal? = attributes.getOrNull(PrincipalKey)
 
 /**
+ * The account a request is meant for (Codex H1), when the client names it: the userId it believes is signed in. A browser's
+ * cookie belongs to the browser, and another tab may have signed in as someone else after the page last asked — so the web's
+ * 실행 취소 sends this, and the server compares it with the session the request itself carries: 409 [ACCOUNT_MISMATCH], nothing
+ * read or written. Optional; requests without it are unchanged.
+ */
+const val EXPECTED_USER_HEADER = "X-Expected-User"
+const val ACCOUNT_MISMATCH = "ACCOUNT_MISMATCH"
+
+/**
  * Session principal. Web sessions additionally need the CSRF token (HMAC of the session ID) and an allowed Origin on every
- * unsafe method (PRD 7.2/8: HttpOnly 세션·CSRF·정확 CORS allowlist).
+ * unsafe method (PRD 7.2/8: HttpOnly 세션·CSRF·정확 CORS allowlist). [EXPECTED_USER_HEADER] is checked first: a session of another
+ * account is that answer, not a CSRF refusal the web client would answer by fetching that account's token and sending again.
  */
 suspend fun ApplicationCall.principal(api: Api, csrf: Boolean = true): Principal {
     attributes.getOrNull(PrincipalKey)?.let { return it }
@@ -167,6 +178,7 @@ suspend fun ApplicationCall.principal(api: Api, csrf: Boolean = true): Principal
     val bearer = auth?.takeIf { it.startsWith("Bearer ") }?.removePrefix("Bearer ")?.trim()
     val cookie = if (bearer == null) request.cookies[api.cookieName] else null
     val p = api.accounts.authenticate(bearer, cookie)
+    request.headers[EXPECTED_USER_HEADER]?.let { expected -> if (expected != p.userId.toString()) conflict(ACCOUNT_MISMATCH) }
     if (csrf && p.kind == SessionKind.WEB && request.httpMethod in UNSAFE) {
         val token = request.headers["X-CSRF-Token"]
         if (token == null || !Crypto.constantTimeEquals(token, api.accounts.csrfToken(p.sessionId))) forbidden("CSRF_REQUIRED")
@@ -557,6 +569,7 @@ private val SSE_PER_USER = java.util.concurrent.ConcurrentHashMap<UUID, java.uti
  * (user/group shards) with a 15s heartbeat. EVERY wake re-checks the session, re-reads the caller's current groups (listeners
  * follow joins/leaves) and drains the log (review M-5). `event: group` is a non-durable refresh hint, sent only while the caller
  * is still a member of a group in the woken shard; `event: user {"kind":"DEVICES"}` (G10) asks the devices screens to refetch.
+ * The frames go through [respondClientStream]: a failed write is the client gone (debug), any other failure here stays ERROR.
  */
 private suspend fun RoutingContext.streamEvents(api: Api) {
     val app = api.app
@@ -572,7 +585,7 @@ private suspend fun RoutingContext.streamEvents(api: Api) {
         val shard = app.db.tx(readOnly = true) { with(api.sync) { userShard(p.userId) } }
         call.response.header(HttpHeaders.CacheControl, "no-store")
         call.response.header("X-Accel-Buffering", "no")
-        call.respondTextWriter(ContentType.Text.EventStream) {
+        call.respondClientStream(ContentType.Text.EventStream) {
             var cursor = start
             val wake = Channel<String>(Channel.UNLIMITED)
             coroutineScope {

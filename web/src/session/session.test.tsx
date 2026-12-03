@@ -6,6 +6,7 @@ import { backend, errorBody, leftTo, OTHER_USER, pressSignOut, renderApp, tokens
 import '../test/dom';
 import { SignInError } from './googleSignIn';
 import { useSession } from './SessionProvider';
+import { sessionHint, setSessionHint } from './sessionHint';
 
 const signInButton = () => screen.getByRole('button', { name: 'Google로 계속하기' });
 
@@ -35,10 +36,61 @@ describe('W1 sign-in', () => {
     // The page and its query survive signing in; focus goes to the page heading.
     expect(window.location.pathname + window.location.search).toBe('/schedules?view=calendar');
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: '일정' })));
-    // The web keeps no token: nothing in web storage, no readable cookie set by the web.
-    expect(localStorage.length).toBe(0);
+    // The web keeps no token: nothing in web storage but the one-word hint that this browser is signed in (web-check bug 10),
+    // no readable cookie set by the web.
+    expect(Object.keys(localStorage)).toEqual(['larmu.session']);
+    expect(sessionHint()).toBe('in');
     expect(sessionStorage.length).toBe(0);
     expect(document.cookie).toBe('');
+  });
+
+  it('[Codex H2] the app asks the cookie at start and before making a session, whatever the hint says (it is the landing\'s)', async () => {
+    setSessionHint('out'); // fresh: the landing would not ask
+    window.history.replaceState(null, '', '/schedules');
+    const { fetcher, seen } = backend({ signedIn: false });
+    renderApp({ fetcher, tokenSource: tokens() });
+    await signInPage();
+    expect(seen.filter((r) => r.path === '/sessions/csrf'), 'asked at start').toHaveLength(1);
+    await act(async () => { fireEvent.click(signInButton()); });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    expect(seen.filter((r) => r.path === '/sessions/csrf').length, 'and right before making a session').toBeGreaterThanOrEqual(2);
+    expect(sessionHint()).toBe('in');
+    // Signed out here: known again.
+    await pressSignOut();
+    await waitFor(() => expect(sessionHint()).toBe('out'));
+  });
+
+  it.each([
+    ['no network', () => 'offline' as const],
+    ['a proxy\'s 502 page', () => ({ status: 502, body: '<html>bad gateway</html>', headers: { 'Content-Type': 'text/html' } })],
+    ['a 401 that is not the API\'s (HTML)', () => ({ status: 401, body: '<html>who?</html>', headers: { 'Content-Type': 'text/html' } })],
+    ['a 503 from the API', () => ({ status: 503, body: errorBody('UNAVAILABLE') })],
+  ])('[Codex H2] %s at start says nothing about the session: the hint stays as it was', async (_name, answer) => {
+    setSessionHint('in');
+    window.history.replaceState(null, '', '/schedules');
+    const { fetcher, seen } = backend({ handle: (s) => (s.path === '/sessions/csrf' ? answer() : undefined) });
+    renderApp({ fetcher, tokenSource: tokens() });
+    await signInPage();
+    expect(seen.filter((r) => r.path === '/sessions/csrf').length).toBeGreaterThanOrEqual(1);
+    expect(sessionHint()).toBe('in');
+  });
+
+  it('[Codex H2] the API\'s own 401 is “signed out”: learned as `out` (what crosses it is in sessionRaces.test.tsx)', async () => {
+    setSessionHint('in', Date.now() - 60_000); // an older sign-in whose session is gone
+    window.history.replaceState(null, '', '/schedules');
+    const { fetcher } = backend({ signedIn: false });
+    renderApp({ fetcher, tokenSource: tokens() });
+    await signInPage();
+    await waitFor(() => expect(sessionHint()).toBe('out'));
+  });
+
+  it('without the hint (an older version, storage cleared) the cookie session is asked about as before', async () => {
+    window.history.replaceState(null, '', '/schedules');
+    const { fetcher, seen } = backend();
+    renderApp({ fetcher, tokenSource: tokens() });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    expect(seen.filter((r) => r.path === '/sessions/csrf')).toHaveLength(1);
+    expect(sessionHint()).toBe('in');
   });
 
   it('names this browser’s device row at sign-in (S1-d3 deviceName, made from the user agent each time)', async () => {
@@ -53,7 +105,7 @@ describe('W1 sign-in', () => {
       await act(async () => { fireEvent.click(signInButton()); });
       await screen.findByRole('navigation', { name: '관리 메뉴' });
       expect(seen.find((r) => r.path === '/sessions/web')!.body).toEqual({ idToken: 'id-token', deviceName: 'Chrome (Windows)' });
-      expect(localStorage.length).toBe(0); // not stored
+      expect(Object.keys(localStorage), 'not stored (only the signed-in hint)').toEqual(['larmu.session']);
     } finally {
       delete (navigator as { userAgent?: string }).userAgent;
       Object.defineProperty(Object.getPrototypeOf(navigator), 'userAgent', real);
@@ -136,37 +188,39 @@ const participationAnswer = {
 };
 
 describe('W1 401 → sign in again', () => {
+  // The session runs out under the page: the write is the first to be told (401), and so is everything asked after it — the
+  // cookie too (GET /sessions/csrf) — until a new sign-in.
   function setup(signInAs = () => USER_ID) {
-    let expired = true;
+    let lasts = true;
     const done: { ok?: boolean; code?: string } = {};
     const b = backend({
       signInAs,
       handle: (s) => {
-        if (s.path.endsWith('/consents/revoke')) {
-          if (expired) return { status: 401, body: errorBody('UNAUTHENTICATED') };
-          return { body: participationAnswer };
-        }
-        if (s.path === '/sessions/web') { expired = false; return undefined; }
-        return undefined;
+        if (!s.path.endsWith('/consents/revoke')) return undefined;
+        if (lasts) { lasts = false; b.state.signedIn = false; } // gone by the first write
+        return b.state.signedIn ? { body: participationAnswer } : undefined;
       },
     });
     renderApp({ fetcher: b.fetcher, children: <Writer onDone={(ok, code) => { done.ok = ok; done.code = code; }} /> });
     return { ...b, done };
   }
 
-  it('asks in a dialog; the same account repeats the write once with the same key', async () => {
+  it('asks in a dialog; the write is not sent again — signed in again as the same account, the next press goes out in the new session', async () => {
     const { seen, done } = setup();
+    const writes = () => seen.filter((r) => r.path.endsWith('/consents/revoke'));
     await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     const dialog = await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
+    // The write has its answer already (nothing waits on the dialog): not done, and the dialog says why.
+    await waitFor(() => expect(done).toEqual({ ok: false, code: 'UNAUTHENTICATED' }));
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Google로 다시 로그인' })); });
-    await waitFor(() => expect(done.ok).toBe(true));
-    const writes = seen.filter((r) => r.path.endsWith('/consents/revoke'));
-    expect(writes).toHaveLength(2);
-    expect(writes.map((w) => w.headers['Idempotency-Key'])).toEqual([writeKey, writeKey]);
-    // The repeat carries the new session's CSRF token, not the old one.
-    expect(writes[1].headers['X-CSRF-Token']).toBe('csrf-1');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('button', { name: 'write' }), 'the page is as it was').toBeTruthy();
+    expect(writes(), 'what was asked of the session that ran out is not done in the new one').toHaveLength(1);
+    // The person presses again: the same write (the same key), in the new session — with its CSRF token, not the old one's.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
+    await waitFor(() => expect(done.ok).toBe(true));
+    expect(writes().map((w) => [w.headers['Idempotency-Key'], w.headers['X-CSRF-Token']])).toEqual([[writeKey, 'csrf-1'], [writeKey, 'csrf-2']]);
   });
 
   it('another account: the write is not repeated and the page starts over for that account', async () => {
@@ -199,7 +253,7 @@ describe('review alt2 [M1] — no re-login loop on the session endpoints', () =>
     const done: { ok?: boolean } = {};
     const b = backend({
       handle: (s) => {
-        if (s.path.endsWith('/consents/revoke')) return { status: 401, body: errorBody('UNAUTHENTICATED') };
+        if (s.path.endsWith('/consents/revoke')) { b.state.signedIn = false; return undefined; } // the session ran out: 401 from here on
         if (s.path === '/sessions/web') return { status: 401, body: errorBody('INVALID_ID_TOKEN') };
         return undefined;
       },
@@ -223,7 +277,7 @@ describe('review alt2 [M1] — no re-login loop on the session endpoints', () =>
     let signedInAgain = false;
     const b = backend({
       handle: (s) => {
-        if (s.path.endsWith('/consents/revoke')) return { status: 401, body: errorBody('UNAUTHENTICATED') };
+        if (s.path.endsWith('/consents/revoke')) { b.state.signedIn = false; return undefined; } // the session ran out: 401 from here on
         if (s.path === '/sessions/web') { signedInAgain = true; return undefined; }
         if (s.path === '/account/profile' && signedInAgain) return { status: 401, body: errorBody('UNAUTHENTICATED') };
         return undefined;

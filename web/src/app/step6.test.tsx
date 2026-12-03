@@ -265,9 +265,13 @@ describe('the peek keeps what was typed: leaving with changes asks first (step 3
 
   it('the session replaced in another browser with changes: the guard goes with the page (review c)', async () => {
     media.set(NAV_WIDE, true);
-    // Saving meets the server's answer that this browser's session was replaced by a sign-in elsewhere (S1-d).
-    open('/schedules', { handle: (s) => (s.method === 'PATCH'
-      ? { status: 401, body: { ...errorBody('SESSION_REVOKED'), reason: 'REPLACED_BY_NEW_WEB_SESSION' } } : undefined) });
+    // Saving meets the server's answer that this browser's session was replaced by a sign-in elsewhere (S1-d) — and so does
+    // everything asked after it, the cookie's own answer too.
+    let replaced = false;
+    open('/schedules', { handle: (s) => {
+      if (s.method === 'PATCH') replaced = true;
+      return replaced ? { status: 401, body: { ...errorBody('SESSION_REVOKED'), reason: 'REPLACED_BY_NEW_WEB_SESSION' } } : undefined;
+    } });
     await screen.findByRole('table');
     fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
     const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });

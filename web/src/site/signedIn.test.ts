@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PROFILE, signedIn, startLanding } from './signedIn';
+import { OUT_TRUSTED_MS, sessionHint, setSessionHint, SESSION_HINT_KEY } from '../session/sessionHint';
+import { PROFILE, probeSession, signedIn, startLanding } from './signedIn';
+import '../test/dom';
 
 /*
  * Step 2 review 1: only a real profile answer moves a visitor from the landing to their schedules. Cloudflare Access sends a
@@ -12,7 +14,15 @@ const answer = (body: string, init: { status?: number; type?: string; redirected
   json: () => Promise.resolve(JSON.parse(body)),
 }) as unknown as Response;
 
-afterEach(() => { vi.useRealTimers(); document.documentElement.removeAttribute('data-site'); });
+/** The landing's storage listeners of each test stop after it (a later test's storage event must not reach them). */
+const stops: (() => void)[] = [];
+const land = async (...args: Parameters<typeof startLanding>) => {
+  const stop = await startLanding(...args);
+  stops.push(stop);
+  return stop;
+};
+
+afterEach(() => { vi.useRealTimers(); document.documentElement.removeAttribute('data-site'); stops.splice(0).forEach((stop) => stop()); });
 
 describe('signedIn', () => {
   it('asks with the cookie, never from a cache, without following redirects', async () => {
@@ -49,17 +59,125 @@ describe('startLanding', () => {
   it('the landing goes to the schedules when signed in, and only then', async () => {
     document.documentElement.dataset.site = 'landing';
     const go = vi.fn();
-    await startLanding(document, vi.fn().mockResolvedValue(answer('{"userId":"u-1"}')), go);
+    await land(document, vi.fn().mockResolvedValue(answer('{"userId":"u-1"}')), go);
     expect(go).toHaveBeenCalledWith('/schedules');
     go.mockClear();
-    await startLanding(document, vi.fn().mockResolvedValue(answer('<html>', { contentType: 'text/html' })), go);
+    await land(document, vi.fn().mockResolvedValue(answer('<html>', { contentType: 'text/html' })), go);
     expect(go).not.toHaveBeenCalled();
+  });
+
+  it('[web-check bug 10] a browser known to be signed out is not asked again (that answer was a 401 every visit)', async () => {
+    localStorage.clear();
+    document.documentElement.dataset.site = 'landing';
+    const go = vi.fn();
+    const out = vi.fn().mockResolvedValue(new Response('{"code":"UNAUTHENTICATED"}', { status: 401, headers: { 'content-type': 'application/json' } }));
+    await land(document, out, go);
+    expect(out).toHaveBeenCalledTimes(1);
+    await land(document, out, go);
+    expect(out, 'learned once: signed out').toHaveBeenCalledTimes(1);
+    localStorage.setItem('larmu.session', 'in'); // signed in since (the app wrote it)
+    const yes = vi.fn().mockResolvedValue(answer('{"userId":"u-1"}'));
+    await land(document, yes, go);
+    expect(go).toHaveBeenCalledWith('/schedules');
+    localStorage.clear();
   });
 
   it('a policy page never asks', async () => {
     document.documentElement.dataset.site = 'privacy';
     const fetcher = vi.fn();
-    await startLanding(document, fetcher, vi.fn());
+    await land(document, fetcher, vi.fn());
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('[Codex H2] an answer that says nothing (no network, a proxy, no answer in time) leaves the hint: the next visit asks again', async () => {
+    localStorage.clear();
+    document.documentElement.dataset.site = 'landing';
+    const go = vi.fn();
+    for (const fetcher of [vi.fn().mockRejectedValue(new TypeError('offline')), vi.fn().mockResolvedValue(answer('', { status: 502, contentType: 'text/plain' })),
+      vi.fn().mockResolvedValue(answer('<html>', { status: 401, contentType: 'text/html' }))]) {
+      await land(document, fetcher, go);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(sessionHint()).toBeNull();
+    }
+    setSessionHint('in');
+    await land(document, vi.fn().mockRejectedValue(new TypeError('offline')), go);
+    expect(sessionHint(), 'a signed-in browser offline for a moment is not called signed out').toBe('in');
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('[Codex H2] a late 401 does not undo a sign-in another tab made after the probe went out', async () => {
+    localStorage.clear();
+    document.documentElement.dataset.site = 'landing';
+    let reply!: (r: Response) => void;
+    const fetcher = vi.fn(() => new Promise<Response>((resolve) => { reply = resolve; }));
+    const landing = land(document, fetcher as unknown as typeof fetch, vi.fn());
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalled());
+    setSessionHint('in');
+    reply(new Response('{"code":"UNAUTHENTICATED","messageKey":"x","requestId":"r"}', { status: 401, headers: { 'content-type': 'application/json' } }));
+    await landing;
+    expect(sessionHint()).toBe('in');
+  });
+
+  it('[Codex H2] known signed out, the landing still hears another tab sign in (storage event) and goes on', async () => {
+    localStorage.clear();
+    setSessionHint('out');
+    document.documentElement.dataset.site = 'landing';
+    const go = vi.fn();
+    const fetcher = vi.fn().mockResolvedValue(answer('{"userId":"u-1"}'));
+    await land(document, fetcher, go);
+    expect(fetcher, 'known signed out: not asked').not.toHaveBeenCalled();
+    window.dispatchEvent(new StorageEvent('storage', { key: 'larmu.lang', newValue: 'en' }));
+    window.dispatchEvent(new StorageEvent('storage', { key: SESSION_HINT_KEY, newValue: 'out:1' }));
+    expect(fetcher).not.toHaveBeenCalled();
+    setSessionHint('in');
+    window.dispatchEvent(new StorageEvent('storage', { key: SESSION_HINT_KEY, newValue: localStorage.getItem(SESSION_HINT_KEY) }));
+    await vi.waitFor(() => expect(go).toHaveBeenCalledWith('/schedules'));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['the older 401 first'], ['the newer answer first']])(
+    '[Codex H2] another tab signs in while the landing is still asking: asked again at once, only the latest answer counts (%s)', async (order) => {
+      localStorage.clear();
+      document.documentElement.dataset.site = 'landing';
+      const go = vi.fn();
+      const replies: ((r: Response) => void)[] = [];
+      const fetcher = vi.fn(() => new Promise<Response>((resolve) => { replies.push(resolve); }));
+      const landing = land(document, fetcher as unknown as typeof fetch, go);
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+      setSessionHint('in'); // another tab signed in; its `in` reaches this one as a storage event
+      window.dispatchEvent(new StorageEvent('storage', { key: SESSION_HINT_KEY, newValue: localStorage.getItem(SESSION_HINT_KEY) }));
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+      const late401 = () => replies[0](new Response('{"code":"UNAUTHENTICATED","messageKey":"x","requestId":"r"}',
+        { status: 401, headers: { 'content-type': 'application/json' } }));
+      if (order === 'the older 401 first') late401();
+      replies[1](answer('{"userId":"u-1"}'));
+      await vi.waitFor(() => expect(go).toHaveBeenCalledWith('/schedules'));
+      late401();
+      await landing;
+      await new Promise((r) => setTimeout(r, 0));
+      expect(go).toHaveBeenCalledTimes(1);
+      expect(sessionHint()).toBe('in');
+    });
+
+  it('[Codex H2] a “signed out” older than a day is asked about once more', async () => {
+    localStorage.clear();
+    setSessionHint('out', Date.now() - OUT_TRUSTED_MS - 1);
+    document.documentElement.dataset.site = 'landing';
+    const go = vi.fn();
+    await land(document, vi.fn().mockResolvedValue(answer('{"userId":"u-1"}')), go);
+    expect(go).toHaveBeenCalledWith('/schedules');
+    expect(sessionHint()).toBe('in');
+  });
+});
+
+describe('probeSession', () => {
+  it('in only from the profile, out only from the API\'s own 401, unknown otherwise', async () => {
+    expect(await probeSession(vi.fn().mockResolvedValue(answer('{"userId":"u-1"}')))).toBe('in');
+    expect(await probeSession(vi.fn().mockResolvedValue(answer('{"code":"UNAUTHENTICATED"}', { status: 401 })))).toBe('out');
+    expect(await probeSession(vi.fn().mockResolvedValue(answer('{}', { status: 401 })))).toBe('unknown');
+    expect(await probeSession(vi.fn().mockResolvedValue(answer('<html>', { status: 401, contentType: 'text/html' })))).toBe('unknown');
+    expect(await probeSession(vi.fn().mockResolvedValue(answer('', { status: 0, type: 'opaqueredirect' })))).toBe('unknown');
+    expect(await probeSession(vi.fn().mockResolvedValue(answer('{"code":"x"}', { status: 503 })))).toBe('unknown');
+    expect(await probeSession(vi.fn().mockRejectedValue(new TypeError('offline')))).toBe('unknown');
   });
 });

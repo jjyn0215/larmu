@@ -86,6 +86,9 @@ class WebContractTest {
             val mine = web.post("/alarms", """{"scope":"PERSONAL","title":"Mine","schedule":$DAILY_0700}""").expect(Created).golden("AlarmDto.personal")
                 .json["definition"]!!.jsonObject["alarmId"]!!.jsonPrimitive.content
             ann.participate(a).expect(OK); bob.participate(a).expect(OK)
+            // Codex H1: a write naming another account than the cookie's (실행 취소 after another tab signed in as someone else).
+            web.call(HttpMethod.Post, "/alarms", """{"scope":"PERSONAL","title":"Back","schedule":$DAILY_0700}""", extra = mapOf(EXPECTED_USER_HEADER to bob.userId))
+                .expect(Conflict, ACCOUNT_MISMATCH).golden("ApiError.accountMismatch")
             // A stale edit: the 409 carries the latest alarm for the comparison (G2).
             web.patch("/alarms/$a", """{"title":"Late","schedule":$DAILY_0700,"baseRevision":"0"}""").expect(Conflict).golden("ApiError")
             web.get("/alarms").expect(OK).golden("AlarmList")

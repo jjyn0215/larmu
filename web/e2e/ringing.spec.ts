@@ -84,10 +84,10 @@ test('W9: every tab shows the ring screen; a press in a following tab is carried
   const a = await openTab(context, at);
   await expect.poll(() => here(a)).toHaveLength(1);
   const b = await openTab(context, at); // says hello: the leader shares what rings
-  const screenB = b.getByRole('alertdialog', { name: /07:00\s*출근 준비/ });
+  const screenB = b.getByRole('alertdialog', { name: /^출근 준비/ });
   await expect(screenB).toBeVisible();
-  await expect(a.getByRole('alertdialog', { name: /07:00\s*출근 준비/ })).toBeVisible();
-  await screenB.getByRole('button', { name: '해제, 이 브라우저만' }).click();
+  await expect(a.getByRole('alertdialog', { name: /^출근 준비/ })).toBeVisible();
+  await screenB.getByRole('button', { name: '끄기', exact: true }).click();
   await expect(screenB).toBeHidden();
   await expect(a.getByRole('alertdialog')).toBeHidden();
   await expect(b.getByText(/이 브라우저에서 해제했어요/)).toBeVisible();
@@ -98,7 +98,7 @@ test('W9 with sound and notifications on: only the leader plays and notifies (on
   const a = await openTab(context, at);
   await expect.poll(() => here(a)).toHaveLength(1);
   const b = await openTab(context, at);
-  const screenB = b.getByRole('alertdialog', { name: /07:00\s*출근 준비/ });
+  const screenB = b.getByRole('alertdialog', { name: /^출근 준비/ });
   await expect(screenB).toBeVisible();
   const outputOf = (page: Page) => page.evaluate(() => ((window as unknown as { __larmuOutput?: { what: string; tag?: string }[] }).__larmuOutput ?? [])
     .map((o) => (o.tag ? `${o.what}:${o.tag}` : o.what)));
@@ -111,9 +111,9 @@ test('W9 with sound and notifications on: only the leader plays and notifies (on
   await b.waitForTimeout(2_000);
   expect(await outputOf(b)).toEqual(['start', `notify:${tag}`]);
   const c = await openTab(context, at);
-  const screenC = c.getByRole('alertdialog', { name: /07:00\s*출근 준비/ });
+  const screenC = c.getByRole('alertdialog', { name: /^출근 준비/ });
   await expect(screenC).toBeVisible();
-  await screenC.getByRole('button', { name: '해제, 이 브라우저만' }).click();
+  await screenC.getByRole('button', { name: '끄기', exact: true }).click();
   await expect(screenC).toBeHidden();
   await expect(screenB).toBeHidden();
   await expect.poll(() => outputOf(b)).toEqual(['start', `notify:${tag}`, 'stop', `close:${tag}`]);

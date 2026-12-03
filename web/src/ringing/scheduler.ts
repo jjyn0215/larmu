@@ -42,8 +42,15 @@ export interface SchedulerDeps {
   /** S1-d: `/ring-plan` 403 RINGER_NOT_ENABLED — this browser's row does not ring: turned off elsewhere, or a new row after signing
    * in again (review M1; the caller tells them apart). The scheduler has stopped. */
   onRingerDisabled?(): void;
-  /** The SSE stream says the session ended, with the server's reason (S1-d `REPLACED_BY_NEW_WEB_SESSION`). */
-  onSessionRevoked?(reason: string | undefined): void;
+  /** The session's generation now (session/sessionCore.ts): noted as the event stream opens, for [onSessionRevoked]. */
+  sessionGeneration?(): number;
+  /**
+   * The SSE stream says its session ended (S1-d). [opened]: the session's generation as that stream was opened — the session
+   * asks the cookie only when that is still the tab's, and the cookie's own answer says why (the stream's reason is not used).
+   */
+  onSessionRevoked?(opened: number): void;
+  /** The server's event stream said something changed (debounced, before the plan is read again): the pages may read too. */
+  onServerChange?(): void;
   now?(): number;
   /**
    * W11: the browser's round store and this tab's leader epoch. With them the ledger starts from the stored rounds (a reload, a
@@ -67,7 +74,7 @@ export interface SchedulerDeps {
  * Changes to the ledger from this browser (W9·W10): its own answers, a missed alarm acknowledged or notified, and “내 기기 모두”
  * accepted by the server (applied at once, review L3).
  */
-export type LedgerChange = 'dismissHere' | 'snoozeHere' | 'ackMissed' | 'missedNotified' | 'allDismissed' | 'allSnoozed';
+export type LedgerChange = 'dismissHere' | 'ackMissed' | 'missedNotified' | 'allDismissed' | 'allSnoozed';
 
 export const REFRESH_EVERY_MS = 15 * 60_000;
 /** Three ticks (15 s each) missing: the tab or the PC slept. */
@@ -89,6 +96,8 @@ export class RingScheduler {
   private ledger = new Map<string, Occ>();
   private plan: RingPlan | null = null;
   private offset = 0;
+  /** The offset last shown with the view (Codex M4: the ring screen counts on the server's clock). */
+  private viewOffset = 0;
   private timer: TimerHandle | null = null;
   private events: EventsHandle | null = null;
   private lastTick: number | null = null;
@@ -193,11 +202,11 @@ export class RingScheduler {
    * [cycle] of the occurrence only (any round for `ackMissed`) — a
    * round that changed meanwhile (another tab, the server) is left alone and the answer is false. Fenced like every write.
    */
+  /** [until]: the server's snooze end for `allSnoozed`. */
   act(kind: LedgerChange, occurrenceId: string, cycle: number, until?: number): Promise<boolean> {
     let done = false;
     return this.run(async () => {
       const next = kind === 'dismissHere' ? dismissHere(this.ledger, occurrenceId, cycle)
-        : kind === 'snoozeHere' ? snoozeHere(this.ledger, occurrenceId, cycle, this.serverNow())
         : kind === 'ackMissed' ? ackMissed(this.ledger, occurrenceId)
         : kind === 'missedNotified' ? markMissedNotified(this.ledger, occurrenceId)
         : settledByAll(this.ledger, occurrenceId, cycle, kind === 'allDismissed' ? 'DISMISS' : 'SNOOZE', until);
@@ -208,6 +217,24 @@ export class RingScheduler {
       done = true;
       await this.decideNow();
     }).then(() => done);
+  }
+
+  /**
+   * W9 “이 브라우저만” 스누즈 of round [cycle] for [minutes] (none: the alarm's own length), checked against the occurrence's
+   * close at the server's time when it is carried out (Codex M4) — `minutes` in the answer is what was taken (fewer than asked
+   * when the occurrence closes sooner); `closes`: no length ends before it; `gone`: the round changed meanwhile. Fenced.
+   */
+  snooze(occurrenceId: string, cycle: number, minutes?: number): Promise<{ ok: true; minutes: number } | { ok: false; reason: 'gone' | 'closes' }> {
+    let outcome: { ok: true; minutes: number } | { ok: false; reason: 'gone' | 'closes' } = { ok: false, reason: 'gone' };
+    return this.run(async () => {
+      const result = snoozeHere(this.ledger, occurrenceId, cycle, this.serverNow(), minutes);
+      if ('refused' in result) { outcome = { ok: false, reason: result.refused }; return; }
+      const { store, epoch } = this.deps;
+      if (store && epoch !== undefined && !(await store.replace([...result.ledger.values()], epoch))) { this.fenced(); return; }
+      this.ledger = result.ledger;
+      outcome = { ok: true, minutes: result.minutes };
+      await this.decideNow();
+    }).then(() => outcome);
   }
 
   /** Read the plan again (one at a time; a request during one runs once more after it). */
@@ -273,14 +300,15 @@ export class RingScheduler {
   }
 
   private listen(cursor: string): void {
+    const opened = this.deps.sessionGeneration?.() ?? 0; // the stream is the session's of now
     this.events = this.deps.openEvents(cursor, {
       onEnvelope: () => {
         if (this.debounce) clearTimeout(this.debounce);
-        this.debounce = setTimeout(() => { this.debounce = null; void this.refresh(); }, EVENTS_DEBOUNCE_MS);
+        this.debounce = setTimeout(() => { this.debounce = null; this.deps.onServerChange?.(); void this.refresh(); }, EVENTS_DEBOUNCE_MS);
       },
-      onRevoked: (reason) => {
+      onRevoked: () => {
         this.events = null;
-        if (this.deps.onSessionRevoked) this.deps.onSessionRevoked(reason);
+        if (this.deps.onSessionRevoked) this.deps.onSessionRevoked(opened);
         else void this.refresh(); // the read gets 401 and the session decides (W13)
       },
       onClosed: () => {
@@ -353,7 +381,9 @@ export class RingScheduler {
 
   /** The ring screen's view, when it changed (W9; the leader shares it with the other tabs). */
   private showView(): void {
-    const view = viewOf(this.ledger, this.serverNow());
+    // The offset the screens count with moves only by a second or more (each read measures it again, a few ms apart).
+    if (Math.abs(this.offset - this.viewOffset) >= 1000) this.viewOffset = Math.round(this.offset);
+    const view: RingView = { ...viewOf(this.ledger, this.serverNow()), clockOffsetMs: this.viewOffset };
     const key = JSON.stringify(view);
     if (key === this.lastView) return;
     this.lastView = key;

@@ -94,6 +94,8 @@
 .peek-more[open] > summary { margin-bottom: 4px; }
 .peek-more[open] > summary .ic { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .peek-more > summary .ic { transition: none; } }
+/* Delete last, apart from the settings (user decision 2026-12-03). */
+.peek-delete { display: flex; justify-content: flex-start; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 
 /* ───────── Week calendar (seven columns where the panel has room, else a list of days) ───────── */
 .wcal-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
