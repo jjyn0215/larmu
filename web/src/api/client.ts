@@ -71,7 +71,16 @@ export interface RequestOptions<T> {
    * after the session answer) would otherwise wait on its own re-login (W1·W2 review R1: only those, not every request then).
    */
   relogin?: false;
+  /**
+   * The account (userId) this request is for (Codex H1): sent as `X-Expected-User` on it and on every repeat (a renewed CSRF
+   * token, a re-login), and the server answers 409 [ACCOUNT_MISMATCH] — nothing done — when the browser's cookie session is
+   * another account's by then (another tab signed in after this page last asked).
+   */
+  expectUser?: string;
 }
+
+/** For the account a request names in `expectUser`, the browser's session is now another account's (409, Codex H1). */
+export const ACCOUNT_MISMATCH = 'ACCOUNT_MISMATCH';
 
 export interface ApiClientOptions {
   /** `/api/v1` (Caddy keeps the prefix); `VITE_API_BASE_URL` overrides it in development. */
@@ -159,6 +168,7 @@ export class ApiClient {
     const headers: Record<string, string> = { ...options.headers, Accept: 'application/json' };
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
     if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
+    if (options.expectUser) headers['X-Expected-User'] = options.expectUser;
     if (UNSAFE.has(method) && !NO_CSRF.has(path)) {
       if (this.csrfToken === null) await this.refreshCsrf();
       if (this.csrfToken !== null) headers['X-CSRF-Token'] = this.csrfToken;
@@ -334,7 +344,10 @@ export class ApiClient {
   alarms(query: { cursor?: string; limit?: number } = {}) { return this.request('GET', '/alarms', { query, schema: S.AlarmList }); }
   alarm(alarmId: string) { return this.request('GET', `/alarms/${seg(alarmId)}`, { schema: S.AlarmDto }); }
   alarmDevices(alarmId: string) { return this.request('GET', `/alarms/${seg(alarmId)}/devices`, { schema: S.AlarmDeviceList }); }
-  createAlarm(body: S.AlarmCreate, key: string) { return this.request('POST', '/alarms', { body, idempotencyKey: key, schema: S.AlarmDto }); }
+  /** [account.expectUser]: only in that account (실행 취소 of a delete, Codex H1). */
+  createAlarm(body: S.AlarmCreate, key: string, account: { expectUser?: string } = {}) {
+    return this.request('POST', '/alarms', { body, idempotencyKey: key, schema: S.AlarmDto, expectUser: account.expectUser });
+  }
   updateAlarm(alarmId: string, body: S.AlarmUpdate, key: string) { return this.request('PATCH', `/alarms/${seg(alarmId)}`, { body, idempotencyKey: key, schema: S.AlarmDto }); }
   deleteAlarm(alarmId: string, baseRevision: string, key: string) {
     return this.request('DELETE', `/alarms/${seg(alarmId)}`, { query: { baseRevision }, idempotencyKey: key, schema: S.AlarmDto });
@@ -351,8 +364,8 @@ export class ApiClient {
    * Join or leave a group alarm (W4, Kotlin `LarmuApi.setParticipation`): the whole participation with `baseRevision` (D6 CAS;
    * 409 REVISION_CONFLICT carries the server's `participation`). Leaving ends both remote consents on the server.
    */
-  setParticipation(alarmId: string, body: S.ParticipationUpdate, key: string) {
-    return this.request('PUT', `/alarms/${seg(alarmId)}/participation`, { body, idempotencyKey: key, schema: S.ParticipationDto });
+  setParticipation(alarmId: string, body: S.ParticipationUpdate, key: string, account: { expectUser?: string } = {}) {
+    return this.request('PUT', `/alarms/${seg(alarmId)}/participation`, { body, idempotencyKey: key, schema: S.ParticipationDto, expectUser: account.expectUser });
   }
   /** D9: the web only turns remote permissions off. */
   revokeConsent(alarmId: string, body: S.ConsentRevokeRequest, key: string) {

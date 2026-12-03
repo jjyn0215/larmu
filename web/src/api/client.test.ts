@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ACCESS_LOGIN, ApiClient, EXPORT_TIMEOUT_MS, NO_ANSWER, REQUEST_TIMEOUT_MS, UNREADABLE_ANSWER, newIdempotencyKey } from './client';
+import { ACCESS_LOGIN, ACCOUNT_MISMATCH, ApiClient, EXPORT_TIMEOUT_MS, NO_ANSWER, REQUEST_TIMEOUT_MS, UNREADABLE_ANSWER, newIdempotencyKey } from './client';
 import { classifyStatus } from './status';
 import { ALARM, USER, error, fakeFetch } from './testing';
 
@@ -112,6 +112,27 @@ describe('ApiClient', () => {
     expect(relogin.seen.filter((r) => r.method === 'POST').map((r) => r.headers['Idempotency-Key'])).toEqual(['revoke-key-5', 'revoke-key-5']);
     const noReauth = new ApiClient({ fetch: fakeFetch(() => ({ status: 401, body: error('SESSION_EXPIRED') })).fetcher });
     expect(await noReauth.profile()).toMatchObject({ ok: false, kind: 'REAUTH', code: 'SESSION_EXPIRED', status: 401 });
+  });
+
+  it('[Codex H1] names the account a write is for on the request and on every repeat; another account’s session is 409', async () => {
+    // The browser's cookie becomes another account's after the page asked: the old CSRF token is refused, the renewed one is the
+    // other account's — the repeat still names the first, and the server (faked) makes nothing.
+    let who = 'ann';
+    const { fetcher, seen } = fakeFetch((r) => {
+      if (r.path === '/sessions/csrf') return { body: { csrfToken: `csrf-${who}` } };
+      if (r.headers['X-CSRF-Token'] !== `csrf-${who}`) return { status: 403, body: error('CSRF_REQUIRED') };
+      return r.headers['X-Expected-User'] === who ? { status: 201, body: participation } : { status: 409, body: error(ACCOUNT_MISMATCH) };
+    });
+    const api = new ApiClient({ fetch: fetcher });
+    (api as unknown as { csrfToken: string }).csrfToken = 'csrf-ann';
+    who = 'bob';
+    const body = { scope: 'PERSONAL' as const, title: 'x', schedule: { localTime: '07:00', weekdays: 31, zoneId: 'Asia/Seoul', startDate: '2026-10-01' } };
+    expect(await api.createAlarm(body, 'undo-key-1', { expectUser: 'ann' })).toMatchObject({ ok: false, status: 409, kind: 'REJECTED', code: ACCOUNT_MISMATCH });
+    expect(seen.filter((r) => r.method === 'POST').map((r) => [r.headers['X-CSRF-Token'], r.headers['X-Expected-User'], r.headers['Idempotency-Key']]))
+      .toEqual([['csrf-ann', 'ann', 'undo-key-1'], ['csrf-bob', 'ann', 'undo-key-1']]);
+    // Without it the request is as before (no header).
+    await api.createAlarm(body, 'new-key-1');
+    expect(seen.at(-1)?.headers['X-Expected-User']).toBeUndefined();
   });
 
   it('after a re-login fetches the new session’s CSRF token before repeating (review alt2 5)', async () => {

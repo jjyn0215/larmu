@@ -339,15 +339,14 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
   /**
    * 실행 취소 of a personal delete: the same rule, title, sound and snooze, as a new alarm (shared TodayViewModel.undo) — only in
    * the account that deleted it, [owner] (Codex H1). The cookie is the browser's: another tab may have signed in as someone else
-   * before this one heard of it, so the server is asked whose session it is first; another account's or none, nothing is made.
+   * before this one heard of it, at any moment until the request arrives — so the requests name [owner] and the server makes
+   * nothing when the session they carry is another account's (409 ACCOUNT_MISMATCH, also on a repeat after a renewed CSRF token).
    */
   const restore = async (alarm: Alarm, owner: string) => {
     const failed = () => toast.show(t('app.undoFailed'));
     if (!isOnline()) { failed(); return; }
-    const who = await api.profile({ relogin: false });
-    if (!who.ok || who.value.userId !== owner) { failed(); return; }
     const before = contentOf(alarm);
-    const made = await api.createAlarm({ scope: 'PERSONAL', title: before.title, schedule: ruleOf(before) }, newIdempotencyKey());
+    const made = await api.createAlarm({ scope: 'PERSONAL', title: before.title, schedule: ruleOf(before) }, newIdempotencyKey(), { expectUser: owner });
     if (!made.ok) { if (made.kind !== 'REAUTH') failed(); return; }
     let saved = made.value;
     const was = participationOf(alarm);
@@ -357,7 +356,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
         optedIn: true, snoozeMinutes: was.snoozeMinutes, dismissScope: now.dismissScope, snoozeScope: now.snoozeScope,
         allowRemoteDismiss: now.allowRemoteDismiss, allowRemoteSnooze: now.allowRemoteSnooze, baseRevision: now.revision,
         ...(was.sound ? { sound: was.sound } : {}),
-      }, newIdempotencyKey());
+      }, newIdempotencyKey(), { expectUser: owner });
       if (p.ok) saved = { ...saved, participation: p.value };
       else failed(); // the alarm is back; only its sound or snooze length is the default
     }

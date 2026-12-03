@@ -7,7 +7,7 @@ export interface ToastAction {
   run(): void;
   /**
    * The account the action belongs to (실행 취소 of a delete, Codex H1): the toast goes as soon as another account — or none — is
-   * signed in here (`keepOwner`), so a press never acts in an account other than the one that asked.
+   * signed in here (`keepOwner`). That the press acts in no other account is the server's check: its requests name the account.
    */
   owner?: string;
 }

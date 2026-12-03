@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { alarm, backend, errorBody, group, GROUP_ID, OTHER_USER, planItem, profile, renderApp, USER_ID, type BackendOptions } from '../test/backend';
+import { ACCOUNT_MISMATCH } from '../api';
 import type { ChannelLike } from '../ringing/leader';
 import { announceServerChange } from './alarmSync';
 import '../test/dom';
@@ -513,6 +514,8 @@ describe('web-check 2026-12-03 fixes', () => {
     const post = b.seen.find((r) => r.method === 'POST' && r.path === '/alarms')!;
     expect(post.body).toMatchObject({ scope: 'PERSONAL', title: '출근 준비', schedule: { localTime: '07:00', weekdays: 31 } });
     expect(b.seen.find((r) => r.method === 'PUT')!.body).toMatchObject({ optedIn: true, snoozeMinutes: 10, sound: 'larmu_rain' });
+    // Codex H1: both requests name the account that deleted it; the server does nothing for another one.
+    expect([post, b.seen.find((r) => r.method === 'PUT')!].map((r) => r.headers['X-Expected-User'])).toEqual([USER_ID, USER_ID]);
     await screen.findByRole('rowheader', { name: /출근 준비/ });
   });
 
@@ -567,13 +570,45 @@ describe('web-check 2026-12-03 fixes', () => {
     expect(b.seen.find((r) => r.method === 'POST' && r.path === '/alarms')).toBeUndefined();
   });
 
-  it('[Codex H1] 실행 취소 asks the server whose session it is first: another account’s (not heard of here yet) — nothing is made', async () => {
+  it('[Codex H1] the cookie another account’s by the time 실행 취소 is sent, a renewed CSRF token too — nothing is made there', async () => {
+    // The server's checks, faked: the session is the cookie's ([who]), its CSRF token is bound to it, X-Expected-User is compared
+    // with it. CSRF first here (the worse order: the real server answers 409 before it), so the client renews the token for the
+    // cookie now there and sends again — still naming the account that deleted.
     let who = USER_ID;
-    const b = await deletedWithUndo(() => who);
-    who = OTHER_USER; // the browser's cookie is another account's; this tab has not heard yet
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '실행 취소' })); });
+    const made: string[] = [];
+    const A9 = 'a9999999-9999-4999-8999-999999999999';
+    const mine = alarm(A1, { title: '출근 준비', time: '07:00', days: 31 });
+    const b = backend({
+      alarms: [mine], groups: [], plan: () => [], devices: () => [],
+      handle: (s) => {
+        if (s.path === '/sessions/csrf') return { body: { csrfToken: `csrf-${who}` } };
+        if (s.path === '/account/profile' && who !== USER_ID) return { body: profile(who, '태오') };
+        if (s.method === 'DELETE' && s.path === `/alarms/${A1}`) return { body: { ...mine, definition: { ...(mine.definition as object), revision: '13' } } };
+        if (s.method === 'POST' && s.path === '/alarms') {
+          if (s.headers['X-CSRF-Token'] !== `csrf-${who}`) return { status: 403, body: errorBody('CSRF_REQUIRED') };
+          const expected = s.headers['X-Expected-User'];
+          if (expected !== undefined && expected !== who) return { status: 409, body: errorBody(ACCOUNT_MISMATCH) };
+          made.push(who);
+          return { status: 201, body: alarm(A9, { title: '출근 준비', time: '07:00', days: 31 }) };
+        }
+        return undefined;
+      },
+    });
+    window.history.replaceState(null, '', '/schedules');
+    renderApp({ fetcher: b.fetcher });
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '삭제' })); });
+    const undo = await screen.findByRole('button', { name: '실행 취소' });
+    who = OTHER_USER; // another tab signed in as someone else; this one has not heard yet
+    await act(async () => { fireEvent.click(undo); });
     expect(await screen.findByText('되돌리지 못했어요')).toBeTruthy();
-    expect(b.seen.find((r) => r.method === 'POST' && r.path === '/alarms')).toBeUndefined();
+    const posts = b.seen.filter((r) => r.method === 'POST' && r.path === '/alarms');
+    expect(posts.map((r) => [r.headers['X-CSRF-Token'], r.headers['X-Expected-User']]), 'sent, renewed for the cookie there, sent again')
+      .toEqual([[`csrf-${USER_ID}`, USER_ID], [`csrf-${OTHER_USER}`, USER_ID]]);
+    expect(made).toEqual([]);
+    expect(b.seen.filter((r) => r.method === 'PUT')).toEqual([]);
   });
 
   it('[Codex M3] a read asked before a save and answered after it does not bring the old alarm back; reads do not run side by side', async () => {

@@ -1,6 +1,7 @@
 package app.larmu.server
 
 import app.larmu.server.http.badRequest
+import app.larmu.server.http.conflict
 import app.larmu.server.http.errorBody
 import app.larmu.server.service.PairingPolicy
 import app.larmu.server.service.Pairings
@@ -158,8 +159,18 @@ fun ApplicationCall.requireWebOrigin(app: App) {
 fun ApplicationCall.cachedPrincipal(): Principal? = attributes.getOrNull(PrincipalKey)
 
 /**
+ * The account a request is meant for (Codex H1), when the client names it: the userId it believes is signed in. A browser's
+ * cookie belongs to the browser, and another tab may have signed in as someone else after the page last asked — so the web's
+ * 실행 취소 sends this, and the server compares it with the session the request itself carries: 409 [ACCOUNT_MISMATCH], nothing
+ * read or written. Optional; requests without it are unchanged.
+ */
+const val EXPECTED_USER_HEADER = "X-Expected-User"
+const val ACCOUNT_MISMATCH = "ACCOUNT_MISMATCH"
+
+/**
  * Session principal. Web sessions additionally need the CSRF token (HMAC of the session ID) and an allowed Origin on every
- * unsafe method (PRD 7.2/8: HttpOnly 세션·CSRF·정확 CORS allowlist).
+ * unsafe method (PRD 7.2/8: HttpOnly 세션·CSRF·정확 CORS allowlist). [EXPECTED_USER_HEADER] is checked first: a session of another
+ * account is that answer, not a CSRF refusal the web client would answer by fetching that account's token and sending again.
  */
 suspend fun ApplicationCall.principal(api: Api, csrf: Boolean = true): Principal {
     attributes.getOrNull(PrincipalKey)?.let { return it }
@@ -167,6 +178,7 @@ suspend fun ApplicationCall.principal(api: Api, csrf: Boolean = true): Principal
     val bearer = auth?.takeIf { it.startsWith("Bearer ") }?.removePrefix("Bearer ")?.trim()
     val cookie = if (bearer == null) request.cookies[api.cookieName] else null
     val p = api.accounts.authenticate(bearer, cookie)
+    request.headers[EXPECTED_USER_HEADER]?.let { expected -> if (expected != p.userId.toString()) conflict(ACCOUNT_MISMATCH) }
     if (csrf && p.kind == SessionKind.WEB && request.httpMethod in UNSAFE) {
         val token = request.headers["X-CSRF-Token"]
         if (token == null || !Crypto.constantTimeEquals(token, api.accounts.csrfToken(p.sessionId))) forbidden("CSRF_REQUIRED")
