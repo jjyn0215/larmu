@@ -81,7 +81,8 @@ describe('a session that ends never shows the sign-in page', () => {
 
   it('replaced by a sign-in elsewhere (the server says so): the dialog, not the sign-in page', async () => {
     let replaced = false;
-    const b = backend({ handle: (s) => (replaced && s.path === '/groups' ? { status: 401, body: errorBody('SESSION_REVOKED', { reason: 'REPLACED_BY_NEW_WEB_SESSION' }) } : undefined) });
+    // Replaced: every request with this browser's cookie is told so, the cookie's own answer included.
+    const b = backend({ handle: () => (replaced ? { status: 401, body: errorBody('SESSION_REVOKED', { reason: 'REPLACED_BY_NEW_WEB_SESSION' }) } : undefined) });
     renderApp({ fetcher: b.fetcher });
     await admin();
     replaced = true;

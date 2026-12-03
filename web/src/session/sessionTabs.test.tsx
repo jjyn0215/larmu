@@ -6,7 +6,7 @@ import { heldInviteToken, holdInviteToken } from '../groups/inviteToken';
 import { translate } from '../i18n/strings';
 import type { ChannelLike } from '../ringing/leader';
 import { emitRing, lastRingEvents } from '../ringing/ringBus';
-import { backend, errorBody, leftTo, OTHER_USER, renderApp, tokens, USER_ID } from '../test/backend';
+import { backend, leftTo, OTHER_USER, renderApp, tokens, USER_ID } from '../test/backend';
 import '../test/dom';
 import { useSession, type SessionMessage } from './SessionProvider';
 
@@ -102,18 +102,16 @@ describe('W13 the browser\'s tabs share one session', () => {
   });
 
   it('another tab signed in again as the same account: this tab\'s “sign in again” dialog closes and the write repeats in the new session', async () => {
-    let expired = true;
     const done: { ok?: boolean } = {};
     const t = tabs();
-    const b = backend({ handle: (s) => {
-      if (s.path.endsWith('/consents/revoke')) return expired ? { status: 401, body: errorBody('UNAUTHENTICATED') } : { body: participation };
-      return undefined;
-    } });
+    // Signed out on the server, everything is 401 (the cookie too); signed in, the write is answered.
+    const b = backend({ handle: (s) => (s.path.endsWith('/consents/revoke') && b.state.signedIn ? { body: participation } : undefined) });
     renderApp({ fetcher: b.fetcher, sessionChannel: t.factory, children: <Writer onDone={(ok) => { done.ok = ok; }} /> });
     await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
+    b.state.signedIn = false; // the session ran out
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
-    expired = false; // the other tab's sign-in made a new session (cookie)
+    b.state.signedIn = true; // the other tab's sign-in made a new session (cookie)
     await t.fromOther({ type: 'signedIn', userId: USER_ID });
     await waitFor(() => expect(done.ok).toBe(true));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -153,9 +151,10 @@ describe('W13 the browser\'s tabs share one session', () => {
   it('“later” after the session ran out: the other tabs follow; this account\'s settings stay for the next sign-in', async () => {
     localStorage.setItem('larmu.ring.on.' + USER_ID, 'row-1');
     const t = tabs();
-    const b = backend({ handle: (s) => (s.path.endsWith('/consents/revoke') ? { status: 401, body: errorBody('UNAUTHENTICATED') } : undefined) });
+    const b = backend();
     renderApp({ fetcher: b.fetcher, sessionChannel: t.factory, children: <Writer onDone={() => {}} /> });
     await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
+    b.state.signedIn = false; // the session ran out: 401 from here on, the cookie's answer too
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     const dialog = await screen.findByRole('dialog');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '나중에 할게요' })); });
@@ -189,15 +188,11 @@ describe('W13 a plan about another account', () => {
 
 describe('W1·W2 review R1 — only the sign-in\'s own requests skip “sign in again”', () => {
   it('a read that gets 401 while the Google popup is open joins the dialog and succeeds after signing in', async () => {
-    let expired = true;
     let googleDone: (() => void) | null = null;
     const done: { first?: boolean; second?: boolean } = {};
     const source = { calls: 0, prepare() {}, async googleAccount() { source.calls++; await new Promise<void>((r) => { googleDone = r; }); return { idToken: 'id-token', displayName: '지민' }; } };
-    const b = backend({ handle: (s) => {
-      if (s.path.endsWith('/consents/revoke')) return expired ? { status: 401, body: errorBody('UNAUTHENTICATED') } : { body: participation };
-      if (s.path === '/sessions/web') { expired = false; return undefined; }
-      return undefined;
-    } });
+    // Signed out on the server, everything is 401 (the cookie too) until the sign-in; signed in, the writes are answered.
+    const b = backend({ handle: (s) => (s.path.endsWith('/consents/revoke') && b.state.signedIn ? { body: participation } : undefined) });
     function TwoWriters() {
       const { api, state } = useSession();
       if (state.status !== 'signedIn') return null;
@@ -210,6 +205,7 @@ describe('W1·W2 review R1 — only the sign-in\'s own requests skip “sign in 
     }
     renderApp({ fetcher: b.fetcher, tokenSource: source, children: <TwoWriters /> });
     await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
+    b.state.signedIn = false; // the session ran out
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'first' })); });
     const dialog = await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Google로 다시 로그인' })); });

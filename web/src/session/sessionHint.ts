@@ -4,10 +4,11 @@ import { readPref, writePref } from '../platform/prefs';
  * What this browser last learned about its cookie session (web-check bug 10): `in` as soon as a sign-in's session answer sets the
  * cookie or a page finds one, `out` once the server said there is none (a 401 from the API itself — never a timeout, no network,
  * a proxy's or Access's page) or the session ended here; null when it never learned (storage cleared).
- * Read by the public landing only (Codex H2), to skip its “signed in → to the app” check when the answer is a known 401 — a stale
- * hint there only means the landing stays where it is. The app's pages always ask the cookie and never read this. The cookie is
- * HttpOnly, so this is all a page can know without asking. Nothing about the account is kept: one word and when it was learned,
- * shared by the tabs.
+ * Taken as an answer by the public landing only (Codex H2), to skip its “signed in → to the app” check when the answer is a known
+ * 401 — a stale hint there only means the landing stays where it is. The app's pages always ask the cookie and never take this
+ * for the answer: to them an `in` (another tab's sign-in, heard as a storage event or found newer than a “no session” they were
+ * just told) is only a reason to ask the cookie again (sessionCore.ts). The cookie is HttpOnly, so this is all a page can know
+ * without asking. Nothing about the account is kept: one word and when it was learned, shared by the tabs.
  */
 export type SessionHint = 'in' | 'out';
 const NAME = 'session';
@@ -27,6 +28,11 @@ export function sessionHint(): SessionHint | null {
   return parseSessionHint(readPref(NAME))?.hint ?? null;
 }
 
+/** The hint with when it was learned: which sign-in an `in` is (sessionCore.ts tells one it has not asked the cookie about yet). */
+export function sessionHintRecord(): { hint: SessionHint; at: number } | null {
+  return parseSessionHint(readPref(NAME));
+}
+
 /** Learned now, for certain: signed in here, signed out here or in another tab. */
 export function setSessionHint(hint: SessionHint, at = Date.now()): void {
   writePref(NAME, `${hint}:${at}`);
@@ -35,12 +41,12 @@ export function setSessionHint(hint: SessionHint, at = Date.now()): void {
 /**
  * A probe's answer, sent at [askedAt]: kept only when nothing else was learned since it was sent — a sign-in (here or in another
  * tab) after a probe went out writes `in` later than [askedAt], and that probe's late “no session” does not undo it (Codex H2).
- * Returns the hint in force afterwards.
+ * Returns the hint in force afterwards. [now]: when it is learned (the answer's arrival).
  */
-export function learnSessionHint(hint: SessionHint, askedAt: number): SessionHint {
-  const now = parseSessionHint(readPref(NAME));
-  if (now && now.hint !== hint && now.at >= askedAt) return now.hint;
-  setSessionHint(hint);
+export function learnSessionHint(hint: SessionHint, askedAt: number, now = Date.now()): SessionHint {
+  const known = parseSessionHint(readPref(NAME));
+  if (known && known.hint !== hint && known.at >= askedAt) return known.hint;
+  setSessionHint(hint, now);
   return hint;
 }
 

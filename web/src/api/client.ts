@@ -89,8 +89,15 @@ export interface ApiClientOptions {
   /**
    * 401: sign in again (Firebase JS → `signIn`) and resolve true to repeat the request once with the same key. Without it a
    * 401 is returned as REAUTH. [error] is the 401's body (a session replaced in another browser is not signed in again, S1-d).
+   * [sent]: what [sessionClock] said when the request that got this 401 went out.
    */
-  reauthenticate?: (error: S.ApiErrorBody | undefined) => Promise<boolean>;
+  reauthenticate?: (error: S.ApiErrorBody | undefined, sent: number) => Promise<boolean>;
+  /**
+   * The session's order (session/sessionCore.ts `turn`), read as each request goes out: a 401 is about the session its request
+   * carried, and the browser's may be another by the time it arrives (another tab signed in) — with this the session can tell a
+   * 401 older than what the cookie has said since (Codex H2). Without it: 0.
+   */
+  sessionClock?: () => number;
   /** A request met Access's login redirect (`ACCESS_LOGIN`): the page should say so once (the session's band). */
   onAccessLogin?: () => void;
 }
@@ -110,8 +117,9 @@ export const EXPORT_TIMEOUT_MS = 120_000;
 export class ApiClient {
   readonly baseUrl: string;
   private readonly fetcher: typeof fetch;
-  private readonly relogin?: (error: S.ApiErrorBody | undefined) => Promise<boolean>;
+  private readonly relogin?: (error: S.ApiErrorBody | undefined, sent: number) => Promise<boolean>;
   private readonly onAccessLogin?: () => void;
+  private readonly clock: () => number;
   private csrfToken: string | null = null;
 
   constructor(options: ApiClientOptions = {}) {
@@ -119,6 +127,7 @@ export class ApiClient {
     this.fetcher = options.fetch ?? ((input, init) => fetch(input, init));
     this.relogin = options.reauthenticate;
     this.onAccessLogin = options.onAccessLogin;
+    this.clock = options.sessionClock ?? (() => 0);
   }
 
   /** Forget the CSRF token (sign-out, account switch). */
@@ -142,7 +151,7 @@ export class ApiClient {
       if (!refreshed && answer.status === 403 && answer.error?.code === 'CSRF_REQUIRED' && (await this.refreshCsrf())) {
         refreshed = true;
       } else if (!reloggedIn && answer.status === 401 && this.relogin && options.relogin !== false && mayRelogin(path, answer.error?.code)
-        && (await this.relogin(answer.error))) {
+        && (await this.relogin(answer.error, answer.sent))) {
         reloggedIn = true;
         this.clearSession();
       } else {
@@ -173,6 +182,7 @@ export class ApiClient {
       if (this.csrfToken === null) await this.refreshCsrf();
       if (this.csrfToken !== null) headers['X-CSRF-Token'] = this.csrfToken;
     }
+    const sent = this.clock(); // as the request goes out (after its CSRF token was fetched, if it had to be)
     try {
       return await this.within(options.timeoutMs ?? REQUEST_TIMEOUT_MS, async (signal) => {
         const response = await this.fetcher(this.baseUrl + path + queryString(options.query), {
@@ -181,13 +191,13 @@ export class ApiClient {
         });
         if (response.type === 'opaqueredirect') {
           this.onAccessLogin?.();
-          return { status: null, text: '', headers: null, error: undefined, code: ACCESS_LOGIN };
+          return { status: null, text: '', headers: null, error: undefined, code: ACCESS_LOGIN, sent };
         }
         const text = await response.text();
-        return { status: response.status, text, headers: response.headers, error: errorBody(response.status, text) };
+        return { status: response.status, text, headers: response.headers, error: errorBody(response.status, text), sent };
       });
     } catch {
-      return { status: null, text: '', headers: null, error: undefined };
+      return { status: null, text: '', headers: null, error: undefined, sent };
     }
   }
 
@@ -219,22 +229,30 @@ export class ApiClient {
    * about the session (Codex H2: the sign-in hint is not changed by those).
    */
   async csrfSession(): Promise<'in' | 'out' | 'unknown'> {
+    return (await this.csrfAnswer()).session;
+  }
+
+  /** [csrfSession] with the API's own 401 body: why there is no session (`SESSION_REVOKED` and its reason, S1-d). */
+  async csrfAnswer(): Promise<{ session: 'in' } | { session: 'out'; error: S.ApiErrorBody } | { session: 'unknown' }> {
     try {
       return await this.within(REQUEST_TIMEOUT_MS, async (signal) => {
         const response = await this.fetcher(this.baseUrl + '/sessions/csrf', {
           method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', signal, redirect: 'manual',
         });
         // Access's login instead of the API (opening the app, following another tab's sign-in): not “no session” — say so.
-        if (response.type === 'opaqueredirect') { this.onAccessLogin?.(); return 'unknown'; }
-        if (response.status === 401) return errorBody(401, await response.text()) ? 'out' : 'unknown';
-        if (!response.ok) return 'unknown';
+        if (response.type === 'opaqueredirect') { this.onAccessLogin?.(); return { session: 'unknown' as const }; }
+        if (response.status === 401) {
+          const error = errorBody(401, await response.text());
+          return error ? { session: 'out' as const, error } : { session: 'unknown' as const };
+        }
+        if (!response.ok) return { session: 'unknown' as const };
         const parsed = S.CsrfResponse.safeParse(JSON.parse(await response.text()));
-        if (!parsed.success) return 'unknown';
+        if (!parsed.success) return { session: 'unknown' as const };
         this.csrfToken = parsed.data.csrfToken;
-        return 'in';
+        return { session: 'in' as const };
       });
     } catch {
-      return 'unknown';
+      return { session: 'unknown' };
     }
   }
 
@@ -379,7 +397,8 @@ export class ApiClient {
   syncPage(cursor: string, limit?: number) { return this.request('GET', '/sync', { query: { cursor, limit }, schema: S.SyncPage }); }
 }
 
-type Raw = { status: number | null; text: string; headers: Headers | null; error: S.ApiErrorBody | undefined; code?: string };
+/** [sent]: the session's order ([ApiClientOptions.sessionClock]) as the request went out. */
+type Raw = { status: number | null; text: string; headers: Headers | null; error: S.ApiErrorBody | undefined; code?: string; sent: number };
 
 function errorBody(status: number, text: string): S.ApiErrorBody | undefined {
   if (status >= 200 && status <= 299) return undefined;

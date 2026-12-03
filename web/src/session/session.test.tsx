@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { newIdempotencyKey } from '../api';
 import { backend, errorBody, leftTo, OTHER_USER, renderApp, tokens, USER_ID } from '../test/backend';
 import '../test/dom';
 import { SignInError } from './googleSignIn';
 import { useSession } from './SessionProvider';
-import type { ChannelLike } from '../ringing/leader';
-import { knownSignedOut, sessionHint, setSessionHint } from './sessionHint';
+import { sessionHint, setSessionHint } from './sessionHint';
 
 const signInButton = () => screen.getByRole('button', { name: 'Google로 계속하기' });
 
@@ -61,53 +60,6 @@ describe('W1 sign-in', () => {
     await waitFor(() => expect(sessionHint()).toBe('out'));
   });
 
-  it('[Codex H2] a sign-in whose profile read got no answer still leaves `in` (the cookie is set): the landing asks, the app finds it', async () => {
-    setSessionHint('out');
-    window.history.replaceState(null, '', '/schedules');
-    let profileDown = true;
-    const b = backend({ signedIn: false, handle: (s) => (s.path === '/account/profile' && profileDown ? 'offline' : undefined) });
-    renderApp({ fetcher: b.fetcher, tokenSource: tokens() });
-    await signInPage();
-    await act(async () => { fireEvent.click(signInButton()); });
-    expect(await screen.findByText('로그인하지 못했어요. 잠시 뒤 다시 시도하세요.')).toBeTruthy();
-    expect(b.seen.filter((r) => r.path === '/sessions/web')).toHaveLength(1);
-    expect(sessionHint(), 'the session answer set the cookie').toBe('in');
-    expect(knownSignedOut(), 'so the landing asks').toBe(false);
-    // The next page load at /schedules (from the landing, or typed in): the cookie is asked — even under a stale `out` — and found.
-    cleanup();
-    profileDown = false;
-    setSessionHint('out');
-    renderApp({ fetcher: b.fetcher, tokenSource: tokens() });
-    await screen.findByRole('navigation', { name: '관리 메뉴' });
-    expect(sessionHint()).toBe('in');
-  });
-
-  it('[Codex H2] the first check\'s late 401 does not undo another tab\'s sign-in this tab followed meanwhile', async () => {
-    window.history.replaceState(null, '', '/schedules');
-    const b = backend({ signedIn: false });
-    let release!: () => void;
-    const gate = new Promise<void>((r) => { release = r; });
-    let held = false;
-    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const answer = b.fetcher(input, init); // answered as the server is when asked: no session yet
-      if (!held && String(input).endsWith('/sessions/csrf')) { held = true; await gate; }
-      return answer;
-    }) as typeof fetch;
-    let channel: ChannelLike | null = null;
-    renderApp({ fetcher, tokenSource: tokens(), sessionChannel: () => (channel = { onmessage: null, postMessage: () => {}, close() {} }) });
-    await waitFor(() => expect(held && channel?.onmessage).toBeTruthy());
-    b.state.signedIn = true; // another tab signed in, and tells this one (W13)
-    await act(async () => {
-      channel!.onmessage?.({ data: { type: 'signedIn', userId: USER_ID } } as MessageEvent);
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    await screen.findByRole('navigation', { name: '관리 메뉴' });
-    await act(async () => { release(); await gate; await new Promise((r) => setTimeout(r, 0)); });
-    expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
-    expect(screen.queryByRole('heading', { level: 1, name: 'Larmu 로그인' })).toBeNull();
-    expect(sessionHint()).toBe('in');
-  });
-
   it.each([
     ['no network', () => 'offline' as const],
     ['a proxy\'s 502 page', () => ({ status: 502, body: '<html>bad gateway</html>', headers: { 'Content-Type': 'text/html' } })],
@@ -123,30 +75,13 @@ describe('W1 sign-in', () => {
     expect(sessionHint()).toBe('in');
   });
 
-  it('[Codex H2] the API\'s own 401 is “signed out”, but not over a sign-in another tab made after the probe went out', async () => {
+  it('[Codex H2] the API\'s own 401 is “signed out”: learned as `out` (what crosses it is in sessionRaces.test.tsx)', async () => {
+    setSessionHint('in', Date.now() - 60_000); // an older sign-in whose session is gone
     window.history.replaceState(null, '', '/schedules');
-    const plain = backend({ signedIn: false });
-    renderApp({ fetcher: plain.fetcher, tokenSource: tokens() });
+    const { fetcher } = backend({ signedIn: false });
+    renderApp({ fetcher, tokenSource: tokens() });
     await signInPage();
     await waitFor(() => expect(sessionHint()).toBe('out'));
-    cleanup();
-    localStorage.clear();
-
-    const b = backend({ signedIn: false });
-    let release!: () => void;
-    const gate = new Promise<void>((r) => { release = r; });
-    let asked = false;
-    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input).endsWith('/sessions/csrf') && !asked) { asked = true; await gate; }
-      return b.fetcher(input, init);
-    }) as typeof fetch;
-    renderApp({ fetcher, tokenSource: tokens() });
-    await waitFor(() => expect(asked).toBe(true));
-    setSessionHint('in'); // another tab signed in while this probe was on its way
-    await act(async () => { release(); await gate; });
-    await signInPage();
-    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-    expect(sessionHint(), 'the late 401 was asked before that sign-in').toBe('in');
   });
 
   it('without the hint (an older version, storage cleared) the cookie session is asked about as before', async () => {
@@ -253,18 +188,17 @@ const participationAnswer = {
 };
 
 describe('W1 401 → sign in again', () => {
+  // The session runs out under the page: the write is the first to be told (401), and so is everything asked after it — the
+  // cookie too (GET /sessions/csrf) — until a new sign-in.
   function setup(signInAs = () => USER_ID) {
-    let expired = true;
+    let lasts = true;
     const done: { ok?: boolean; code?: string } = {};
     const b = backend({
       signInAs,
       handle: (s) => {
-        if (s.path.endsWith('/consents/revoke')) {
-          if (expired) return { status: 401, body: errorBody('UNAUTHENTICATED') };
-          return { body: participationAnswer };
-        }
-        if (s.path === '/sessions/web') { expired = false; return undefined; }
-        return undefined;
+        if (!s.path.endsWith('/consents/revoke')) return undefined;
+        if (lasts) { lasts = false; b.state.signedIn = false; } // gone by the first write
+        return b.state.signedIn ? { body: participationAnswer } : undefined;
       },
     });
     renderApp({ fetcher: b.fetcher, children: <Writer onDone={(ok, code) => { done.ok = ok; done.code = code; }} /> });
@@ -316,7 +250,7 @@ describe('review alt2 [M1] — no re-login loop on the session endpoints', () =>
     const done: { ok?: boolean } = {};
     const b = backend({
       handle: (s) => {
-        if (s.path.endsWith('/consents/revoke')) return { status: 401, body: errorBody('UNAUTHENTICATED') };
+        if (s.path.endsWith('/consents/revoke')) { b.state.signedIn = false; return undefined; } // the session ran out: 401 from here on
         if (s.path === '/sessions/web') return { status: 401, body: errorBody('INVALID_ID_TOKEN') };
         return undefined;
       },
@@ -340,7 +274,7 @@ describe('review alt2 [M1] — no re-login loop on the session endpoints', () =>
     let signedInAgain = false;
     const b = backend({
       handle: (s) => {
-        if (s.path.endsWith('/consents/revoke')) return { status: 401, body: errorBody('UNAUTHENTICATED') };
+        if (s.path.endsWith('/consents/revoke')) { b.state.signedIn = false; return undefined; } // the session ran out: 401 from here on
         if (s.path === '/sessions/web') { signedInAgain = true; return undefined; }
         if (s.path === '/account/profile' && signedInAgain) return { status: 401, body: errorBody('UNAUTHENTICATED') };
         return undefined;
