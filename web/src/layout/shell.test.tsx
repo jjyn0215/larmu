@@ -5,6 +5,7 @@ import { translate } from '../i18n/strings';
 import { navigate } from '../router/router';
 import { backend, renderApp } from '../test/backend';
 import { media, renderUi } from '../test/dom';
+import { StrictMode } from 'react';
 import { BAND_RANK, Band, BandsProvider, BandStack } from './Bands';
 import { RingStatus } from './RingStatus';
 import { bannerState, type ShellStatus } from './shellStatus';
@@ -79,6 +80,19 @@ describe('bands at the top of the page: one at a time (web polish 2026-12-03)', 
     );
     await waitFor(() => expect(shown()).toEqual(['quiet']));
     expect(screen.queryByRole('button', { name: /더 보기/ })).toBeNull();
+  });
+
+  it('[StrictMode] React’s development double call of refs and effects settles (it once rendered for ever)', async () => {
+    renderUi(
+      <StrictMode>
+        <BandsProvider>
+          <BandStack />
+          <Band rank={BAND_RANK.missed}>{band('missed')}</Band>
+          <Band rank={BAND_RANK.quiet}><p>quiet</p></Band>
+        </BandsProvider>
+      </StrictMode>,
+    );
+    await waitFor(() => expect(Array.from(document.querySelectorAll('.band-slot:not([hidden])')).map((s) => s.textContent)).toEqual(['missed']));
   });
 });
 

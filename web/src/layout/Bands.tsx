@@ -61,18 +61,22 @@ export function BandStack() {
   const api = useContext(BandsContext);
   const [open, setOpen] = useState(false);
   const listId = useId();
-  /** One ref callback per band, so a render does not detach and attach every slot (which would render again). */
+  /**
+   * One ref callback per band for as long as it is there, so a render does not detach and attach every slot (which would
+   * render again — for ever under React's development double call of refs).
+   */
   const refs = useRef(new Map<string, (el: HTMLElement | null) => void>());
   const setSlot = api?.setSlot;
   const refFor = (id: string) => {
     let ref = refs.current.get(id);
     if (!ref && setSlot) {
-      ref = (el) => { setSlot(id, el); if (!el) refs.current.delete(id); };
+      ref = (el) => setSlot(id, el);
       refs.current.set(id, ref);
     }
     return ref;
   };
   if (!api) return null;
+  for (const id of refs.current.keys()) if (!api.entries.some((e) => e.id === id)) refs.current.delete(id);
   const sorted = [...api.entries].sort((a, b) => a.rank - b.rank || a.at - b.at);
   const bands = sorted.filter((e) => e.rank < BAND_RANK.quiet);
   const quiet = sorted.filter((e) => e.rank >= BAND_RANK.quiet);
