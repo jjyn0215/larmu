@@ -17,6 +17,7 @@ import app.larmu.server.http.parseUuid
 import app.larmu.server.http.receiveBody
 import app.larmu.server.http.requestId
 import app.larmu.server.http.respondJson
+import app.larmu.server.http.respondClientStream
 import app.larmu.server.http.respondRaw
 import app.larmu.server.http.tooMany
 import app.larmu.server.service.Accounts
@@ -81,7 +82,6 @@ import io.ktor.server.request.httpMethod
 import io.ktor.server.request.uri
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
-import io.ktor.server.response.respondTextWriter
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.delete
@@ -569,6 +569,7 @@ private val SSE_PER_USER = java.util.concurrent.ConcurrentHashMap<UUID, java.uti
  * (user/group shards) with a 15s heartbeat. EVERY wake re-checks the session, re-reads the caller's current groups (listeners
  * follow joins/leaves) and drains the log (review M-5). `event: group` is a non-durable refresh hint, sent only while the caller
  * is still a member of a group in the woken shard; `event: user {"kind":"DEVICES"}` (G10) asks the devices screens to refetch.
+ * The frames go through [respondClientStream]: a failed write is the client gone (debug), any other failure here stays ERROR.
  */
 private suspend fun RoutingContext.streamEvents(api: Api) {
     val app = api.app
@@ -584,7 +585,7 @@ private suspend fun RoutingContext.streamEvents(api: Api) {
         val shard = app.db.tx(readOnly = true) { with(api.sync) { userShard(p.userId) } }
         call.response.header(HttpHeaders.CacheControl, "no-store")
         call.response.header("X-Accel-Buffering", "no")
-        call.respondTextWriter(ContentType.Text.EventStream) {
+        call.respondClientStream(ContentType.Text.EventStream) {
             var cursor = start
             val wake = Channel<String>(Channel.UNLIMITED)
             coroutineScope {
