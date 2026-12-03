@@ -105,7 +105,8 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
     const r = await api.invites(group.groupId);
     return r.ok ? { ...r, value: r.value.invites } : r;
   }, [api, group.groupId]);
-  const [fresh, setFresh] = useState<string | null>(null);
+  /** The link just made (shown once), with its invite so revoking it takes it away too (web-check bug 4). */
+  const [made, setMade] = useState<{ inviteId: string; link: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const seats = Math.max(0, MEMBERS_PER_GROUP - memberCount);
   const [uses, setUses] = useState(INVITE_DEFAULT_USES);
@@ -122,7 +123,7 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
     setBusy(true);
     try {
       const r = await api.createInvite(group.groupId, body, attempt.current.key);
-      if (r.ok) { attempt.current = null; setFresh(inviteLink(r.value.token)); list.reload(); return; }
+      if (r.ok) { attempt.current = null; setMade({ inviteId: r.value.inviteId, link: inviteLink(r.value.token) }); list.reload(); return; }
       if (r.kind !== 'BACKOFF') attempt.current = null; // a definite answer: a new press is a new write
       if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
     } finally {
@@ -142,10 +143,17 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
   const revoke = async (invite: Invite) => {
     if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
     const r = await api.revokeInvite(invite.inviteId, newIdempotencyKey());
-    if (r.ok) { toast.show(t('web.il.revoked')); list.reload(); }
+    if (r.ok) {
+      if (made?.inviteId === invite.inviteId) setMade(null);
+      toast.show(t('web.il.revoked'));
+      list.reload();
+    }
     else if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
   };
   const now = Date.now();
+  // Revoked or expired meanwhile (here, in another tab, by another admin): the link no longer works, so it is not offered.
+  const madeRow = made && list.status === 'ok' ? list.value.find((i) => i.inviteId === made.inviteId) : undefined;
+  const fresh = made && !(madeRow && (madeRow.revoked || Date.parse(madeRow.expiresAt) <= now)) ? made.link : null;
   const when = (iso: string) => `${f.dayLabel(f.today(Date.parse(iso)))} ${f.instantTime(iso)}`;
 
   return (

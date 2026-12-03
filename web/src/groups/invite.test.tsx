@@ -55,6 +55,23 @@ describe('S1-d8: before joining, how many alarms and the orb colour (PRD 5.3: no
 });
 
 describe('web invite acceptance (user decision 2026-10-23): preview → join; signed out: sign in (or sign up) first', () => {
+  it('[web-check bug 3] another link opened in the same tab (only the fragment changes) is read again', async () => {
+    const OTHER = 'tok_ZYXWVUTSRQPONMLKJIHGFEDC';
+    const b = open({ handle: (r) => (r.path === '/invites/preview' && JSON.stringify(r.body).includes(OTHER)
+      ? { body: { ...PREVIEW, groupName: '산악회', inviterDisplayName: '태오' } } : undefined) });
+    await screen.findByRole('heading', { name: '우리 가족' });
+    await act(async () => {
+      window.history.replaceState(null, '', `/invite#${OTHER}`);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    await screen.findByRole('heading', { name: '산악회' });
+    expect(screen.queryByRole('heading', { name: '우리 가족' })).toBeNull();
+    expect(window.location.hash).toBe('');
+    const button = await join();
+    await act(async () => { fireEvent.click(button); });
+    expect(b.seen.find((r) => r.path === '/invites/accept')!.body).toEqual({ token: OTHER });
+  });
+
   it('signed in: the preview (token in the body only), what is shared, join → the group (token gone from the address)', async () => {
     const b = open();
     const card = (await screen.findByRole('heading', { name: '우리 가족' })).closest('section')!;

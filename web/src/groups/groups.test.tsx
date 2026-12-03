@@ -145,6 +145,27 @@ describe('W3 members & roles', () => {
     expect(seen.some((r) => r.method === 'DELETE' && r.path === '/invites/inv-1')).toBe(true);
     expect(await screen.findByText('링크를 회수했어요')).toBeTruthy();
   });
+
+  it('[web-check bug 4] revoking the link just made takes it out of “shown once” too', async () => {
+    let made: Record<string, unknown> | null = null;
+    const { seen } = setup({ handle: (r) => {
+      if (r.path === `/groups/${GROUP_ID}/invites` && r.method === 'POST') {
+        made = { inviteId: 'inv-new', createdAt: '2030-01-01T00:00:00Z', expiresAt: '2030-01-08T00:00:00Z', maxUses: 1, usedCount: 0, revoked: false };
+        return undefined; // the default answer (inv-new, its token)
+      }
+      if (r.path === `/groups/${GROUP_ID}/invites` && r.method === 'GET') return { body: { invites: made ? [made] : [] } };
+      if (r.path === '/invites/inv-new' && r.method === 'DELETE') { made = { ...made, revoked: true }; return { status: 204 }; }
+      return undefined;
+    } }, '/groups?tab=members');
+    const create = await screen.findByRole('button', { name: '초대 링크 만들기' });
+    await act(async () => { fireEvent.click(create); });
+    await screen.findByRole('textbox', { name: '초대 링크 주소' });
+    const revoke = await screen.findByRole('button', { name: /에 만든 초대 링크 회수/ });
+    await act(async () => { fireEvent.click(revoke); });
+    expect(seen.some((r) => r.method === 'DELETE' && r.path === '/invites/inv-new')).toBe(true);
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: '초대 링크 주소' })).toBeNull());
+    expect(screen.queryByRole('button', { name: '링크 복사' })).toBeNull();
+  });
 });
 
 describe('W3 alarms tab & sharing', () => {
