@@ -150,6 +150,8 @@ export const endedWhy = (e: { code?: string; reason?: string | null } | undefine
 /** A signed-in tab looks at its session when it comes back into view and while shown (an idle tab learns it ended elsewhere). */
 const SESSION_CHECK_MS = 60_000;
 const SESSION_CHECK_MIN_GAP_MS = 15_000;
+/** While the server is out of reach, a shown tab (signed in or not) asks again this often. */
+const UNREACHABLE_RETRY_MS = 30_000;
 /** How long the landing waits for the clean-up of what the browser keeps, and for the cookie when the end had it asked again. */
 const LEAVE_WAIT_MS = 3000;
 
@@ -286,7 +288,10 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const [returned] = useState(() => { const r = takeSignInReturn(); return r && source.redirectResult ? r : null; });
   const [arriving, setArriving] = useState(returned !== null);
   const [accessExpired, setAccessExpired] = useState(false);
-  const [unreachable, setUnreachable] = useState(false);
+  const [unreachable, setUnreachableState] = useState(false);
+  /** [unreachable] as last set, for listeners that outlive a render (the `online` one). */
+  const outOfReach = useRef(false);
+  const setUnreachable = useCallback((value: boolean) => { outOfReach.current = value; setUnreachableState(value); }, []);
   /** What a request's 401 does ([unauthorized] below: it needs the session, which needs the client). */
   const unauthorizedRef = useRef<(error: Ended, sent: number) => Promise<boolean>>(() => Promise.resolve(true));
   /**
@@ -458,7 +463,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     } else {
       over(answer.error);
     }
-  }), [core, over]);
+  }), [core, over, setUnreachable]);
 
   // Start: is there a cookie session? Always asked on the app's pages — the hint (sessionHint.ts) only spares the public
   // landing a known 401, never decides here that this browser is signed out (Codex H2).
@@ -651,13 +656,25 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', check); window.removeEventListener('focus', check); };
   }, [signedIn, core]);
 
-  // The server was out of reach while the browser was offline or as it went back online: asked again as the connection comes back,
-  // so the band says what is so now and not what the last question was told (the minute's check above is for signed-in tabs).
+  // The server out of reach, or a question still out, as the connection comes back: asked again at once, so the band says what is
+  // so now and not what the last question was told. Listened to from the start (6th review): a question that went out offline
+  // and is still waiting for its time-out as the browser comes back online is out of reach only after the event has passed.
   useEffect(() => {
-    if (!unreachable) return;
-    const back = () => { void core.ask(); };
+    const back = () => { if (outOfReach.current || core.asking) void core.ask(); };
     window.addEventListener('online', back);
     return () => window.removeEventListener('online', back);
+  }, [core]);
+  // While out of reach the band is never left for good: a shown tab asks again every half minute — before signing in too
+  // (the sign-in page, public pages), where there is no minute's check.
+  useEffect(() => {
+    if (!unreachable) return;
+    const retry = () => {
+      if (document.visibilityState === 'hidden' || !isOnline() || core.asking) return;
+      if (deleted.current || deletionOpen.current || reauthRef.current) return;
+      void core.ask();
+    };
+    const timer = setInterval(retry, UNREACHABLE_RETRY_MS);
+    return () => clearInterval(timer);
   }, [unreachable, core]);
 
   const cancelSignup = useCallback(() => {

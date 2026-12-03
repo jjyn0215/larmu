@@ -783,6 +783,75 @@ describe('[5th review M1] the server out of reach while the browser is online', 
   });
 });
 
+describe('[6th review] the band out of reach is never left for good', () => {
+  const slot = (kind: string) => document.querySelector<HTMLElement>(`.band-slot[data-band="${kind}"]`);
+  const band = () => screen.queryByText(T('web.conn.unreachableB'));
+  const setOnline = (on: boolean) => Object.defineProperty(navigator, 'onLine', { value: on, configurable: true });
+
+  it('back online while the question asked offline still waits for its time-out: asked again at once, no band once it has timed out', async () => {
+    let hangs = false;
+    const b = backend();
+    const fetcher = ((input: RequestInfo | URL, init?: RequestInit) => (hangs && String(input).endsWith('/sessions/csrf')
+      ? new Promise<Response>((_resolve, reject) => { init!.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))); })
+      : b.fetcher(input, init))) as typeof fetch;
+    const t = tabs();
+    renderApp({ fetcher, sessionChannel: t.factory });
+    await admin();
+    hangs = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      setOnline(false);
+      await act(async () => { window.dispatchEvent(new Event('offline')); await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { t.post({ type: 'signedIn', userId: USER_ID }); await vi.advanceTimersByTimeAsync(0); }); // out, hanging
+      const before = asked(b, '/sessions/csrf');
+      hangs = false;
+      setOnline(true);
+      await act(async () => { window.dispatchEvent(new Event('online')); await vi.advanceTimersByTimeAsync(0); });
+      expect(asked(b, '/sessions/csrf'), 'asked again as the connection came back').toBe(before + 1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS); }); // the old question times out: old news
+    } finally {
+      setOnline(true);
+      vi.useRealTimers();
+    }
+    await settle();
+    expect(slot('unreachable')).toBeNull();
+    expect(slot('offline')).toBeNull();
+    expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
+  });
+
+  it('before signing in (no minute\'s check): a shown tab asks again every half minute while out of reach, a hidden one does not', async () => {
+    let down = true;
+    const b = backend({ signedIn: false, handle: (s) => (down && s.path === '/sessions/csrf' ? 'offline' : undefined) });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    const hidden = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+    try {
+      renderApp({ fetcher: b.fetcher, tokenSource: tokens() });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(band(), 'the sign-in frame has no stack: the band in place').not.toBeNull();
+      const first = asked(b, '/sessions/csrf');
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(asked(b, '/sessions/csrf'), 'not while hidden').toBe(first);
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(asked(b, '/sessions/csrf'), 'still out of reach: asked, the band stays').toBe(first + 1);
+      expect(band()).not.toBeNull();
+      down = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(asked(b, '/sessions/csrf')).toBe(first + 2);
+    } finally {
+      delete (document as { visibilityState?: unknown }).visibilityState;
+      if (hidden) Object.defineProperty(Document.prototype, 'visibilityState', hidden);
+      vi.useRealTimers();
+    }
+    await signInPage();
+    expect(band()).toBeNull();
+    const settledAt = asked(b, '/sessions/csrf');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(asked(b, '/sessions/csrf'), 'answered: no more half-minute questions').toBe(settledAt);
+  });
+});
+
 describe('[5th review M2] another tab\'s “signed out” is about the session this tab was in as it heard it', () => {
   /** Another tab signed out (a plain sign-out: no word, the landing at once), heard while the cookie cannot be asked. */
   async function signOutHeardUnanswered() {
