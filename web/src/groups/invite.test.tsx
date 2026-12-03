@@ -109,7 +109,9 @@ describe('web invite acceptance (user decision 2026-10-23): preview → join; si
     renderApp({ fetcher: b.fetcher, tokenSource: source });
     await screen.findByRole('heading', { level: 1, name: '초대' });
     expect(window.location.pathname + window.location.search + window.location.hash).toBe('/invite');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 계속하기' })); });
+    // The button comes once the cookie has been asked (the heading shows before that answer: no button while checking).
+    const google = await screen.findByRole('button', { name: 'Google로 계속하기' });
+    await act(async () => { fireEvent.click(google); });
     expect(hrefs).toHaveLength(1);
     expect(hrefs[0]).not.toContain('#');
     expect(hrefs[0]).not.toContain(TOKEN);
