@@ -1,13 +1,15 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error — a plain ES module of the build (scripts/), typed by use here
-import { LEGAL_DOCS, LEGAL_LANGS, legalReleaseProblems, openPlaceholders, publishedSource, readLegal, renderLegal } from '../../scripts/legal.mjs';
+import { effectiveDate, formatDate, LEGAL_DOCS, LEGAL_LANGS, legalReleaseProblems, openPlaceholders, placeholderValues, publishedSource, readLegal, renderLegal } from '../../scripts/legal.mjs';
 import { FREE_PLAN } from '../session/plan';
 
 /* The terms and the privacy policy (docs/legal, user decision 2026-12-03): the Markdown subset, ko and en as equals, the free
    plan's numbers. */
 type Rendered = { title: string; html: string; headings: { id: string; text: string }[] };
-const render = (md: string, lang = 'ko'): Rendered => renderLegal(md, lang, 'test.md');
+const render = (md: string, lang = 'ko', values?: Record<string, string>): Rendered => renderLegal(md, lang, 'test.md', values);
 
 describe('legal Markdown', () => {
   it('headings with ids, a contents box, paragraphs, lists (numbers kept), tables, inline marks', () => {
@@ -36,7 +38,33 @@ describe('legal Markdown', () => {
   it('text is escaped; the operator email filled; open decisions listed, other placeholders untouched', () => {
     expect(render('# T\n\n## A {#a}\n\nFish & "chips" by {OPERATOR_EMAIL}, {OFFICER_NAME}.\n').html)
       .toContain('<p>Fish &amp; &quot;chips&quot; by jjyn0215@gmail.com, {OFFICER_NAME}.</p>');
-    expect(openPlaceholders('# T\n{OFFICER_NAME} {EFFECTIVE_DATE} {OPERATOR_EMAIL} {OFFICER_NAME} {#id}\n[^x]: {HIDDEN}\n')).toEqual(['EFFECTIVE_DATE', 'OFFICER_NAME']);
+    const md = '# T\n{OFFICER_NAME} {EFFECTIVE_DATE} {OPERATOR_EMAIL} {OFFICER_NAME} {#id}\n[^x]: {HIDDEN}\n';
+    expect(openPlaceholders(md, placeholderValues('ko', null))).toEqual(['EFFECTIVE_DATE', 'OFFICER_NAME']);
+    expect(openPlaceholders(md, placeholderValues('ko', '2026-12-10'))).toEqual(['OFFICER_NAME']);
+  });
+
+  it('links: https, mailto, a path or a section; no mark reaches an attribute; bold around and inside a label', () => {
+    expect(render('# T\n\nSee **[a](https://e.com/x_y)** and [**b** c](/terms/) and [d](mailto:x@y.z)\n').html).toBe(
+      '<p>See <strong><a href="https://e.com/x_y" rel="noopener noreferrer">a</a></strong> and <a href="/terms/"><strong>b</strong> c</a> and <a href="mailto:x@y.z">d</a></p>');
+    // Only an https link leaves the site: it carries rel; a path, a section and mail do not.
+    const html = render('# T\n\n## A {#a}\n\n[1](https://e.com) [2](/privacy/) [3](#a) [4](mailto:a@b.c)\n').html;
+    expect(html.match(/rel="noopener noreferrer"/g)).toHaveLength(1);
+  });
+
+  it('the effective date: one value (docs/legal/effective.json), written as each language writes a date', () => {
+    expect(formatDate('2026-12-10', 'ko')).toBe('2026년 12월 10일');
+    expect(formatDate('2026-12-10', 'en')).toBe('December 10, 2026');
+    const md = '# T\n\n## A {#a}\n\n- Effective: {EFFECTIVE_DATE}\n';
+    expect(render(md, 'en', placeholderValues('en', '2027-01-05')).html).toContain('<li>Effective: January 5, 2027</li>');
+    expect(render(md, 'ko', placeholderValues('ko', null)).html).toContain('<li>Effective: {EFFECTIVE_DATE}</li>');
+    const dir = mkdtempSync(join(tmpdir(), 'legal-'));
+    const file = (value: unknown) => { const f = join(dir, `${String(value)}.json`); writeFileSync(f, JSON.stringify({ effectiveDate: value })); return f; };
+    expect(effectiveDate(file(null))).toBeNull();
+    expect(effectiveDate(file('2026-12-10'))).toBe('2026-12-10');
+    for (const bad of ['2026-12-32', '2026-2-1', 'December 10', 20261210]) expect(() => effectiveDate(file(bad))).toThrow();
+    // The repository's value is a date or still null (a release build refuses null).
+    const value = effectiveDate();
+    expect(value === null || /^\d{4}-\d{2}-\d{2}$/.test(value)).toBe(true);
   });
 
   it.each([
@@ -50,6 +78,12 @@ describe('legal Markdown', () => {
     ['a table without its rule', '# T\n\n| a | b |\n| 1 | 2 |\n| 3 | 4 |\n'],
     ['a short table row', '# T\n\n| a | b |\n|---|---|\n| 1 |\n'],
     ['a link of another scheme', '# T\n\n[x](http://example.com)\n'],
+    ['a scheme-relative link', '# T\n\n[x](//example.com/a)\n'],
+    ['a script link', '# T\n\n[x](javascript:alert(1))\n'],
+    ['a mark in a link target', '# T\n\n[x](https://example.com/a**b**)\n'],
+    ['bold across a link', '# T\n\n**a [b** c](https://example.com)\n'],
+    ['an unclosed comment', '# T\n\n<!-- note\n\n## A {#a}\n\nHidden?\n'],
+    ['a stray comment end', '# T\n\ntext --> more\n'],
     ['a link to no section', '# T\n\n## A {#a}\n\n[x](#b)\n'],
     ['a list number out of order', '# T\n\n1. a\n3. b\n'],
     ['the same id twice', '# T\n\n## A {#a}\n\n## B {#a}\n'],
@@ -132,7 +166,9 @@ describe('docs/legal', () => {
     const problems: string[] = legalReleaseProblems();
     for (const name of LEGAL_DOCS as string[]) {
       for (const lang of LEGAL_LANGS as string[]) {
-        for (const open of openPlaceholders(readLegal(name, lang)) as string[]) expect(problems).toContain(`docs/legal/${name}-${lang}.md: {${open}} is still open (a decision to write in)`);
+        for (const open of openPlaceholders(readLegal(name, lang)) as string[]) {
+          expect(problems).toContainEqual(expect.stringContaining(`docs/legal/${name}-${lang}.md: {${open}} is still open`));
+        }
       }
     }
     expect(problems.length).toBe((LEGAL_DOCS as string[]).flatMap((n) => (LEGAL_LANGS as string[]).flatMap((l) => openPlaceholders(readLegal(n, l)))).length);

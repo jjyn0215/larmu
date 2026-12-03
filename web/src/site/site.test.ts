@@ -34,7 +34,7 @@ describe('public site pages', () => {
     // Every string filled — but for the decisions the policies still wait for (docs/legal, refused by a release build) —, nothing
     // inline that the CSP would refuse, nothing of the app.
     const open: string[] = POLICY_PAGES.includes(p.page) ? openPlaceholders(readLegal(p.page, p.lang)) : [];
-    expect(open.every((name) => ['OFFICER_NAME', 'EFFECTIVE_DATE'].includes(name))).toBe(true);
+    expect(open.every((name) => name === 'EFFECTIVE_DATE')).toBe(true);
     expect(open.reduce((h, name) => h.replaceAll(`{${name}}`, ''), html)).not.toMatch(/\{\w+\}|\{\{/);
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/);
     expect(html).not.toMatch(/\sstyle=/);

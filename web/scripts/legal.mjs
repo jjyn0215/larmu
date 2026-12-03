@@ -6,20 +6,43 @@
 //
 // Written by hand, read by people: one `# Title`, `## Heading {#id}` and `### Subheading`, paragraphs, `- ` and `1. ` lists (one
 // level), pipe tables with a header row, `**bold**`, `[text](https://… | mailto:… | /path | #id)`, `` `code` ``. Review notes for
-// the reader of the file are not published: HTML comments (`<!-- … -->`) and footnotes (`[^id]` and their `[^id]: …` lines,
-// the legal basis of a clause). Placeholders are `{UPPER_CASE}`: `{OPERATOR_EMAIL}` comes from src/operator.json; any other is
-// a value the user still has to decide (the privacy officer's name, the effective date) and stays visible until it is written
-// into the files — a release build (LARMU_RELEASE=1) refuses to publish one.
+// the reader of the file are not published: HTML comments (`<!-- … -->`, an unclosed one fails) and footnotes (`[^id]` and their
+// `[^id]: …` lines, the legal basis of a clause). Placeholders are `{UPPER_CASE}`: `{OPERATOR_EMAIL}` comes from
+// src/operator.json, `{EFFECTIVE_DATE}` from docs/legal/effective.json (one date for the four files, written just before the
+// release that publishes them; null until then). Any placeholder without a value stays visible — a release build
+// (LARMU_RELEASE=1, `pnpm build:release`) refuses to publish one.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const LEGAL_DOCS = ['privacy', 'terms'];
 export const LEGAL_LANGS = ['ko', 'en'];
 const OPERATOR = JSON.parse(readFileSync(fileURLToPath(new URL('../src/operator.json', import.meta.url)), 'utf8'));
-/** Placeholders this module fills; every other `{UPPER_CASE}` is a decision still open. */
-const KNOWN = { OPERATOR_EMAIL: OPERATOR.email };
 /** The table of contents' name (the documents exist in ko and en only). */
 const TOC = { ko: '목차', en: 'Contents' };
+
+/** docs/legal/effective.json `effectiveDate`: the day the published versions take effect (YYYY-MM-DD), or null while undecided. */
+export const EFFECTIVE_FILE = fileURLToPath(new URL('../../docs/legal/effective.json', import.meta.url));
+export function effectiveDate(file = EFFECTIVE_FILE) {
+  const value = JSON.parse(readFileSync(file, 'utf8')).effectiveDate ?? null;
+  if (value === null) return null;
+  const date = new Date(`${value}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    throw new Error(`${file}: effectiveDate ${value} must be a date, YYYY-MM-DD`);
+  }
+  return value;
+}
+
+/** [iso] (YYYY-MM-DD) as each document writes a date: `2026년 12월 10일`, `December 10, 2026`. */
+export function formatDate(iso, lang) {
+  const [y, m, d] = iso.split('-').map(Number);
+  if (lang === 'ko') return `${y}년 ${m}월 ${d}일`;
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+}
+
+/** The placeholders this module fills in [lang]; every other `{UPPER_CASE}` (and the date while it is null) is still open. */
+export function placeholderValues(lang, effective = effectiveDate()) {
+  return { OPERATOR_EMAIL: OPERATOR.email, ...(effective ? { EFFECTIVE_DATE: formatDate(effective, lang) } : {}) };
+}
 
 /** docs/legal/<name>-<lang>.md */
 export const legalFile = (name, lang) => fileURLToPath(new URL(`../../docs/legal/${name}-${lang}.md`, import.meta.url));
@@ -27,31 +50,48 @@ export const readLegal = (name, lang) => readFileSync(legalFile(name, lang), 'ut
 
 const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const PLACEHOLDER = /\{([A-Z][A-Z0-9_]*)\}/g;
+/** Link targets: https, mailto, a path on this site (never `//host`, a scheme-relative address) or a section. */
+const LINK = /^(https:\/\/|mailto:|\/(?!\/)|#)/;
 
 /** The source without what is never published: HTML comments and footnotes (their marks and their lines). */
 export function publishedSource(md) {
-  return md.replace(/<!--[\s\S]*?-->/g, '').split('\n').filter((line) => !/^\[\^[\w-]+\]:/.test(line)).join('\n')
-    .replace(/\[\^[\w-]+\]/g, '');
+  const uncommented = md.replace(/<!--[\s\S]*?-->/g, '');
+  const stray = /<!--|-->/.exec(uncommented);
+  if (stray) {
+    const line = uncommented.slice(0, stray.index).split('\n').length;
+    throw new Error(`line ${line} (after comments): ${stray[0]} without its pair — a comment that never ends would hide the rest`);
+  }
+  return uncommented.split('\n').filter((line) => !/^\[\^[\w-]+\]:/.test(line)).join('\n').replace(/\[\^[\w-]+\]/g, '');
 }
 
-/** Placeholders left after the known ones are filled: the decisions still open in [md]. */
-export function openPlaceholders(md) {
-  return [...new Set([...publishedSource(md).matchAll(PLACEHOLDER)].map((m) => m[1]).filter((name) => !(name in KNOWN)))].sort();
+/** Placeholders left after the known ones are filled ([values], ko's by default): the decisions still open in [md]. */
+export function openPlaceholders(md, values = placeholderValues('ko')) {
+  return [...new Set([...publishedSource(md).matchAll(PLACEHOLDER)].map((m) => m[1]).filter((name) => !(name in values)))].sort();
 }
 
-function inline(text, where) {
-  const filled = text.replace(PLACEHOLDER, (whole, name) => KNOWN[name] ?? whole);
-  if (/<|>/.test(filled.replace(/<!--|-->/g, ''))) throw new Error(`${where}: no HTML in the text (${text.trim()})`);
-  // Code first, so what is inside it stays as written; then links, then bold.
+const bold = (s) => s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+
+function inline(text, where, values) {
+  const filled = text.replace(PLACEHOLDER, (whole, name) => values[name] ?? whole);
+  if (/<|>/.test(filled)) throw new Error(`${where}: no HTML in the text (${text.trim()})`);
+  // Code first, so what is inside it stays as written; then links, set aside so that no mark reaches an attribute; then bold
+  // (in the text and in a link's label).
   const codes = [];
+  const links = [];
   let out = escape(filled).replace(/`([^`]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
   out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, href) => {
-    if (!/^(https:\/\/|mailto:|\/|#)/.test(href)) throw new Error(`${where}: link ${href} must be https:, mailto:, /path or #id`);
-    const external = href.startsWith('https://');
-    return `<a href="${href}"${external ? ' rel="noopener noreferrer"' : ''}>${label}</a>`;
+    if (!LINK.test(href)) throw new Error(`${where}: link ${href} must be https:, mailto:, /path or #id`);
+    if (/[*`\u0000]/.test(href)) throw new Error(`${where}: link ${href} carries a mark`);
+    return `\u0001${links.push({ label, href }) - 1}\u0001`;
   });
-  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  if (/[*_]{2}|\[[^\]]*\]\(/.test(out.replace(/<[^>]+>/g, ''))) throw new Error(`${where}: unknown inline mark in ${text.trim()}`);
+  out = bold(out);
+  const rest = out.replace(/<\/?strong>/g, '') + links.map((l) => bold(l.label).replace(/<\/?strong>/g, '')).join(' ');
+  if (/[*_]{2}|\[[^\]]*\]\(/.test(rest)) throw new Error(`${where}: unknown inline mark in ${text.trim()}`);
+  out = out.replace(/\u0001(\d+)\u0001/g, (_, i) => {
+    const { label, href } = links[Number(i)];
+    const external = href.startsWith('https://');
+    return `<a href="${href}"${external ? ' rel="noopener noreferrer"' : ''}>${bold(label)}</a>`;
+  });
   return out.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[Number(i)]}</code>`);
 }
 
@@ -61,8 +101,10 @@ const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(
  * [md] → { title, html, headings }: the `# Title` apart (the page's own heading and <title>), every `##` a section with its id,
  * a table of contents after the opening paragraphs. [where] names the file in errors.
  */
-export function renderLegal(md, lang, where = 'legal') {
-  const lines = publishedSource(md).split('\n');
+export function renderLegal(md, lang, where = 'legal', values = placeholderValues(lang)) {
+  let source;
+  try { source = publishedSource(md); } catch (e) { throw new Error(`${where}: ${e.message}`); }
+  const lines = source.split('\n');
   let title = null;
   const blocks = []; // { type, … }
   for (let i = 0; i < lines.length;) {
@@ -112,23 +154,23 @@ export function renderLegal(md, lang, where = 'legal') {
   let open = false;
   let tocDone = false;
   const toc = () => `<nav class="site-toc" aria-labelledby="toc-title"><h2 id="toc-title">${TOC[lang]}</h2><ol>` +
-    headings.map((h) => `<li><a href="#${h.id}">${inline(h.text, h.at)}</a></li>`).join('') + '</ol></nav>';
+    headings.map((h) => `<li><a href="#${h.id}">${inline(h.text, h.at, values)}</a></li>`).join('') + '</ol></nav>';
   for (const b of blocks) {
     if (b.type === 'h2') {
       if (!tocDone) { html.push(toc()); tocDone = true; }
       if (open) html.push('</section>');
-      html.push(`<section aria-labelledby="${b.id}"><h2 id="${b.id}">${inline(b.text, b.at)}</h2>`);
+      html.push(`<section aria-labelledby="${b.id}"><h2 id="${b.id}">${inline(b.text, b.at, values)}</h2>`);
       open = true;
-    } else if (b.type === 'h3') html.push(`<h3>${inline(b.text, b.at)}</h3>`);
-    else if (b.type === 'p') html.push(`<p>${inline(b.text, b.at)}</p>`);
+    } else if (b.type === 'h3') html.push(`<h3>${inline(b.text, b.at, values)}</h3>`);
+    else if (b.type === 'p') html.push(`<p>${inline(b.text, b.at, values)}</p>`);
     else if (b.type === 'ul' || b.type === 'ol') {
-      html.push(`<${b.type}${b.start > 1 ? ` start="${b.start}"` : ''}>${b.items.map((t) => `<li>${inline(t, b.at)}</li>`).join('')}</${b.type}>`);
+      html.push(`<${b.type}${b.start > 1 ? ` start="${b.start}"` : ''}>${b.items.map((t) => `<li>${inline(t, b.at, values)}</li>`).join('')}</${b.type}>`);
     }
     else if (b.type === 'table') {
       // Wide tables scroll in their own box on a narrow screen; the first column names the row.
       html.push(`<div class="site-table" tabindex="0" role="region" aria-label="${escape(b.head.join(', '))}"><table><thead><tr>` +
-        b.head.map((c) => `<th scope="col">${inline(c, b.at)}</th>`).join('') + '</tr></thead><tbody>' +
-        b.rows.map((r) => `<tr>${r.map((c, k) => (k === 0 ? `<th scope="row">${inline(c, b.at)}</th>` : `<td>${inline(c, b.at)}</td>`)).join('')}</tr>`).join('') +
+        b.head.map((c) => `<th scope="col">${inline(c, b.at, values)}</th>`).join('') + '</tr></thead><tbody>' +
+        b.rows.map((r) => `<tr>${r.map((c, k) => (k === 0 ? `<th scope="row">${inline(c, b.at, values)}</th>` : `<td>${inline(c, b.at, values)}</td>`)).join('')}</tr>`).join('') +
         '</tbody></table></div>');
     }
   }
@@ -137,7 +179,7 @@ export function renderLegal(md, lang, where = 'legal') {
   const dup = ids.find((id, k) => ids.indexOf(id) !== k);
   if (dup) throw new Error(`${where}: section id #${dup} twice`);
   for (const [, href] of html.join('').matchAll(/href="#([^"]+)"/g)) if (!ids.includes(href) && href !== 'toc-title') throw new Error(`${where}: link to #${href}, no such section`);
-  return { title: inline(title, where), html: html.join(''), headings: headings.map((h) => ({ id: h.id, text: h.text })) };
+  return { title: inline(title, where, values), html: html.join(''), headings: headings.map((h) => ({ id: h.id, text: h.text })) };
 }
 
 /** The page body of document [name] in [lang] (ko or en). */
@@ -146,5 +188,7 @@ export const legalPage = (name, lang) => renderLegal(readLegal(name, lang), lang
 /** What a release build must not publish: every open placeholder, per file. */
 export function legalReleaseProblems() {
   return LEGAL_DOCS.flatMap((name) => LEGAL_LANGS.flatMap((lang) =>
-    openPlaceholders(readLegal(name, lang)).map((p) => `docs/legal/${name}-${lang}.md: {${p}} is still open (a decision to write in)`)));
+    openPlaceholders(readLegal(name, lang), placeholderValues(lang)).map((p) => p === 'EFFECTIVE_DATE'
+      ? `docs/legal/${name}-${lang}.md: {EFFECTIVE_DATE} is still open (write the date in docs/legal/effective.json)`
+      : `docs/legal/${name}-${lang}.md: {${p}} is still open (a decision to write in)`)));
 }
