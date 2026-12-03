@@ -278,7 +278,7 @@ VM 기록은 `~/letsalarm/records/20261202T000752Z-*`다. 비밀값은 출력하
 남은 것:
 - GIS 클라이언트가 넣는 인라인 스타일이 CSP `style-src`에 막혀 콘솔 오류 4건이 난다(`<style id="googleidentityservice_button_styles">`와 style 속성 3곳).
   - 보이는 버튼은 Google 프레임이라 정상이다(스크린샷 확인). 없애려면 CSP를 바꿔야 하므로 별도로 정한다.
-- Cloudflare가 넣는 Web Analytics 비컨(`static.cloudflareinsights.com`)을 CSP가 막는다(이전부터). 쓰지 않으면 Cloudflare에서 끄고, 쓰려면 CSP에 더한다.
+- Cloudflare가 넣는 Web Analytics 비컨(`static.cloudflareinsights.com`)을 CSP가 막는다(이전부터). 쓰지 않으면 Cloudflare에서 끄고, 쓰려면 CSP에 더한다. → 2026-12-03 사용자 결정으로 켠다. 공개 페이지에만 허용(브랜치 `legal-analytics`, 아래 “Cloudflare Web Analytics” 절).
 - Cloudflare 이메일 난독화 때문에 JS 없는 클라이언트에는 정책 페이지 연락처가 `[email protected]`로 보인다.
 - `/__/auth/*` 응답에는 HSTS가 두 개 붙는다(Caddy, Firebase의 `includeSubDomains; preload`). 브라우저는 첫 것을 쓰고, `.app`은 HSTS 프리로드 TLD라 영향이 없다.
 - 실제 로그인은 사용자 몫이다(계정 필요):
@@ -702,6 +702,27 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 4. healthcheck가 `/api/health/ready`(DB+LISTEN 연결)로 바뀌었다. `revocations` 볼륨(외부 철회 원장 sink)이 추가됐다.
 5. PITR(pgBackRest) 이미지는 아직 oracle 구성에 넣지 않았다. VM은 런타임 전용(빌드 금지)이므로 CI buildx의 arm64
    `deploy/postgres-pitr.Dockerfile` 이미지를 digest로 가져오는 경로와 OCI Object Storage 자격증명이 준비된 뒤 별도 승인으로 전환한다.
+
+## Cloudflare Web Analytics — 공개 페이지만 (2026-12-03, 브랜치 `legal-analytics`, 배포 전)
+
+사용자 결정(2026-12-03): Cloudflare Web Analytics를 켠다. 쿠키 없는 방문 통계이고 개인정보처리방침 2, 6, 7, 9절에 적었다.
+
+- **비컨**: 프록시된 zone의 자동 설정이라 Cloudflare 엣지가 HTML에 직접 넣는다. 2026-12-03 `https://larmu.app/`과 `/schedules` 응답 모두에서 확인했다(토큰 값은 기록하지 않음).
+  - 모양: `<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/v<버전>" integrity="sha512-…" data-cf-beacon='{"version":…,"token":…,"r":1,"spa":2}' crossorigin="anonymous">`.
+- **CSP**(`deploy/Caddyfile`): 공개 페이지(`site_headers`, 빌드의 `<경로>/index.html`이 있는 주소 = `SITE_PAGES`)에만 `script-src`에 `https://static.cloudflareinsights.com/beacon.min.js/` 하나를 더했다.
+  - 경로: 공식 FAQ의 예는 `…/beacon.min.js`(경로 정확 일치)다. 자동 설정의 주소는 `/beacon.min.js/v<버전>`이라 끝 `/`(접두 일치)가 있어야 맞는다. 호스트 전체는 열지 않는다.
+  - `connect-src`는 그대로다. 프록시된 사이트의 비컨은 같은 도메인의 `/cdn-cgi/rum`(엣지가 응답)으로 보내므로 `'self'`로 충분하다(Web Analytics FAQ, “Data origin and collection”). `cloudflareinsights.com`은 수동 스니펫용이라 더하지 않았다(오케스트레이터 제안과 다름, 최소 출처).
+  - SRI는 Cloudflare가 `integrity`를 넣는다. 외부 스크립트라 nonce나 해시가 필요 없다.
+- **앱 화면은 제외**(app.html의 모든 경로, 정적 파일): CSP가 계속 막는다.
+  - 초대(`/invite#…`)와 PC 로그인(`/pair#…`) 토큰이 주소의 `#` 뒤에 있다. 비컨이 보내는 주소에 fragment가 들어가는지 공식 문서에 없다.
+  - 로그인한 사람의 사용 기록은 방문 통계가 아니다(최소 수집).
+- **e2e**(`web/e2e/caddy.spec.ts`, `LARMU_CADDY`):
+  - 공개 페이지 12개 주소(두 리스너)의 CSP = 앱 CSP + 비컨 경로 하나, 앱 주소와 정적 파일은 앱 CSP.
+  - 엣지 주입을 흉내 낸 브라우저 시험: 같은 모양의 태그(버전 경로, SRI, module)를 HTML에 넣으면 공개 페이지에서는 실행되고 `/cdn-cgi/rum` 보고도 막히지 않는다. 같은 호스트의 다른 스크립트는 막힌다. 앱 화면에서는 둘 다 막힌다.
+- **사용자 콘솔 작업**(배포 뒤, 선택):
+  - Cloudflare 대시보드 Web Analytics의 규칙으로 앱 경로를 측정에서 빼면 앱 화면의 CSP 위반 콘솔 오류도 사라진다. 하지 않아도 CSP가 막는다.
+  - EEA, 영국, 스위스 방문자 제외를 켜는 것을 권한다(docs/legal/README 결정 9).
+- **운영 확인**(배포 뒤): 랜딩과 정책 페이지 콘솔에 비컨 CSP 위반이 없다. 앱 `/schedules`에는 비컨 차단 1건이 남는 것이 정상이다(규칙 전). 대시보드에 방문이 잡힌다.
 
 ## Google 로그인 도메인 — `larmu.app/__/auth` (2026-12-01, 배포 전)
 

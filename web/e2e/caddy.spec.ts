@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -22,6 +23,8 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const TUNNEL = `http://127.0.0.1:${TUNNEL_PORT}`;
 
 const AUTH_DOMAIN = 'example-project.firebaseapp.com';
+/** Cloudflare Web Analytics' beacon script, the one source the public site's pages add (deploy/Caddyfile site_headers). */
+const BEACON = 'https://static.cloudflareinsights.com/beacon.min.js/';
 const web = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(web, 'dist');
 
@@ -69,6 +72,7 @@ test.describe('deploy Caddyfile on the built app', () => {
     const config = readFileSync(join(web, '../deploy/Caddyfile'), 'utf8').replace('\n:80 {', `\nhttp://127.0.0.1:${PORT} {`)
       .replace('reverse_proxy server:{$SERVER_PORT:8080}', 'reverse_proxy 127.0.0.1:{$SERVER_PORT:8080}')
       .replace('\n:8081 {', `\nhttp://127.0.0.1:${TUNNEL_PORT} {`).replace('servers :8081 {', `servers :${TUNNEL_PORT} {`).replaceAll('root * /srv', `root * ${dist}`)
+      .replaceAll('root /srv', `root ${dist}`) // the site pages' matcher (file { root … })
       // The Firebase Hosting upstream is HTTPS in production; here the stand-in speaks plain HTTP.
       .replace('reverse_proxy https://{$LARMU_FIREBASE_AUTH_UPSTREAM}', `reverse_proxy http://${firebaseHost}`);
     writeFileSync(join(dir, 'Caddyfile'), config);
@@ -88,7 +92,8 @@ test.describe('deploy Caddyfile on the built app', () => {
   });
 
   test('headers: CSP (worker-src, the auth domain frame), no-referrer, nosniff; the page no-cache, hashed assets immutable; missing files 404', async ({ request }) => {
-    const page = await request.get(BASE + '/');
+    // The app's page (the public site's pages add the analytics beacon: the Cloudflare Web Analytics tests).
+    const page = await request.get(BASE + '/schedules');
     const csp = page.headers()['content-security-policy'];
     expect(csp).toContain("default-src 'self'");
     // Firebase's sign-in (to Google and back, or its popup): Google's API script, the auth domain's frame, its two endpoints.
@@ -230,6 +235,69 @@ test.describe('deploy Caddyfile on the built app', () => {
     await page.waitForLoadState('networkidle');
     expect(seen.some((p) => /^\/assets\/three-[\w-]+\.js$/.test(p))).toBe(true);
     expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
+  });
+
+  test('Cloudflare Web Analytics: the public site pages add its beacon script and nothing else; the app and its files do not', async ({ request }) => {
+    const app = (await request.get(BASE + '/schedules')).headers()['content-security-policy'];
+    expect(app).toContain("script-src 'self' https://apis.google.com;");
+    expect(app).not.toContain('cloudflareinsights');
+    // The app's policy with one script source: the beacon's path, not its host; connect-src unchanged (on a site proxied through
+    // Cloudflare the beacon reports to this origin's /cdn-cgi/rum, which 'self' covers).
+    const site = app.replace("script-src 'self' https://apis.google.com;", `script-src 'self' https://apis.google.com ${BEACON};`);
+    for (const base of [BASE, TUNNEL]) {
+      for (const path of ['/', '/en/', '/en', '/ja/', '/privacy', '/privacy/', '/terms/', '/en/privacy/', '/en/terms', '/support/', '/en/support', '/ja/support/']) {
+        const r = await request.get(base + path);
+        expect(r.status(), path).toBe(200);
+        expect(await r.text(), path).toContain('data-site=');
+        expect(r.headers()['content-security-policy'], `${base}${path}`).toBe(site);
+        expect(r.headers()['cache-control'], path).toBe('no-cache');
+      }
+      const asset = readdirSync(join(dist, 'assets')).find((f) => f.endsWith('.js'))!;
+      for (const path of ['/login', '/login?lang=en', '/invite', '/pair', '/schedules', '/groups?g=x', '/en/schedules', `/assets/${asset}`, '/scheme.js?v=1',
+        '/site/sched-ko-640.avif', '/fonts/pretendard/PretendardVariable.subset.0.woff2']) {
+        const r = await request.get(base + path);
+        expect(r.status(), path).toBe(200);
+        expect(r.headers()['content-security-policy'], `${base}${path}`).toBe(app);
+      }
+    }
+  });
+
+  test('Cloudflare Web Analytics: the beacon as the Cloudflare edge injects it runs on the public site and is refused in the app', async ({ page }) => {
+    // The beacon stand-in: notes that it ran and reports like the real one (a POST to this origin's /cdn-cgi/rum).
+    const beacon = "window.__beacon = location.pathname; fetch('/cdn-cgi/rum', { method: 'POST', body: '{}', keepalive: true }).catch(() => {});";
+    const other = 'window.__other = 1;';
+    const sri = (code: string) => `sha512-${createHash('sha512').update(code).digest('base64')}`;
+    // As Cloudflare's automatic setup writes it (versioned path, its own SRI hash, a module), and one more script of the same host.
+    const tags = `<script type="module" src="${BEACON}vTEST" integrity="${sri(beacon)}" data-cf-beacon='{"version":"2024.11.0","token":"t","r":1,"spa":2}' crossorigin="anonymous"></script>` +
+      `<script type="module" src="https://static.cloudflareinsights.com/other.js" integrity="${sri(other)}" crossorigin="anonymous"></script>`;
+    await page.route('https://static.cloudflareinsights.com/**', (route) => route.fulfill({
+      contentType: 'application/javascript', headers: { 'access-control-allow-origin': '*' },
+      body: new URL(route.request().url()).pathname === '/other.js' ? other : beacon,
+    }));
+    await page.route(`${TUNNEL}/**`, async (route) => {
+      if (route.request().resourceType() !== 'document') return route.continue();
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace('</body>', `${tags}</body>`) });
+    });
+    await page.addInitScript(() => {
+      const found: string[] = [];
+      (window as unknown as { __csp: string[] }).__csp = found;
+      document.addEventListener('securitypolicyviolation', (e) => found.push(`${e.violatedDirective} ${e.blockedURI}`));
+    });
+    type Seen = { __beacon?: string; __other?: number; __csp: string[] };
+    const seen = () => page.evaluate(() => { const w = window as unknown as Seen; return { beacon: w.__beacon, other: w.__other, csp: w.__csp }; });
+    for (const path of ['/', '/privacy/', '/en/terms/', '/ja/support/']) {
+      await page.goto(TUNNEL + path);
+      await expect.poll(async () => (await seen()).beacon, path).toBe(path);
+      await expect.poll(async () => (await seen()).csp, path).toEqual(['script-src-elem https://static.cloudflareinsights.com/other.js']);
+      expect((await seen()).other, path).toBeUndefined();
+    }
+    for (const path of ['/schedules', '/invite', '/login']) {
+      await page.goto(TUNNEL + path);
+      await expect.poll(async () => [...(await seen()).csp].sort(), path)
+        .toEqual([`script-src-elem ${BEACON}vTEST`, 'script-src-elem https://static.cloudflareinsights.com/other.js']);
+      expect(await seen(), path).toMatchObject({ beacon: undefined, other: undefined });
+    }
   });
 
   test('I4: the tunnel site is the same app with HSTS; the Tailscale HTTP site has none; well-known files are never the app page', async ({ request }) => {
