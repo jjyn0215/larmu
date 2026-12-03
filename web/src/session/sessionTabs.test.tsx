@@ -6,7 +6,7 @@ import { heldInviteToken, holdInviteToken } from '../groups/inviteToken';
 import { translate } from '../i18n/strings';
 import type { ChannelLike } from '../ringing/leader';
 import { emitRing, lastRingEvents } from '../ringing/ringBus';
-import { backend, leftTo, OTHER_USER, renderApp, tokens, USER_ID } from '../test/backend';
+import { backend, leftTo, OTHER_USER, pressSignOut, renderApp, tokens, USER_ID } from '../test/backend';
 import '../test/dom';
 import { useSession, type SessionMessage } from './SessionProvider';
 
@@ -61,7 +61,7 @@ describe('W13 the browser\'s tabs share one session', () => {
     const b = backend();
     renderApp({ fetcher: b.fetcher, sessionChannel: t.factory });
     await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await pressSignOut();
     // This browser rang: one dialog says it stopped (Gemini review), then the landing once the account is forgotten here.
     const said = await screen.findByRole('alertdialog', { name: T('web.end.generic') });
     await act(async () => { fireEvent.click(within(said).getByRole('button', { name: '확인' })); });
@@ -82,7 +82,7 @@ describe('W13 the browser\'s tabs share one session', () => {
     const before = csrf();
     await t.fromOther({ type: 'signedIn', userId: USER_ID }); // heard: it takes the new session's CSRF token
     expect(csrf()).toBe(before + 1);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await pressSignOut();
     await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(t.sent).toEqual([{ type: 'signedOut', userId: USER_ID, notice: null }]);
   });

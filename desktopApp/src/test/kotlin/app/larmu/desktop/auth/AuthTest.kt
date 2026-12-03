@@ -71,6 +71,8 @@ class AuthTest {
         assertIs<GoogleSignIn.Done>(result)
         assertEquals("google-id", result.idToken)
         assertTrue(link.startsWith(LoopbackOAuth.AUTH) && "code_challenge_method=S256" in link && "redirect_uri=http%3A%2F%2F127.0.0.1%3A" in link, link)
+        // The desktop opens it the way it opens the policies (DesktopNetwork.openBrowser): it must pass the same check, unchanged.
+        assertEquals(link, app.larmu.ui.platform.LarmuLinks.check(link)?.url, "the sign-in's link is one the desktop opens")
         assertTrue("code=the-code" in sent && "code_verifier=" in sent && "grant_type=authorization_code" in sent && "client_secret=secret-1" in sent, sent)
     }
 

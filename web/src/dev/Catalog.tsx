@@ -12,7 +12,7 @@ import { RoleMenu, type GroupRole } from '../components/RadioMenu';
 import { Switch } from '../components/Switch';
 import { Table, type Column } from '../components/Table';
 import { useI18n } from '../i18n/I18nProvider';
-import { TopBar } from '../layout/TopBar';
+import { RingStatus } from '../layout/RingStatus';
 import type { BannerState } from '../layout/shellStatus';
 import { useSearchParam } from '../router/router';
 import { StatusLine } from '../schedules/StatusLine';
@@ -91,7 +91,7 @@ export default function Catalog({ route }: { route: RouteDef }) {
           </div>
         </section>
         <section className="panel glass" aria-label="Banner states">
-          {STATES.map((s) => <div key={s} style={{ marginBottom: 8 }}><TopBar state={s} onAction={() => {}} /></div>)}
+          {STATES.map((s) => <div key={s} style={{ marginBottom: 8 }}><RingStatus state={s} onFix={() => {}} /></div>)}
         </section>
       </div>
 

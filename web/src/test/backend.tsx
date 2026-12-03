@@ -2,7 +2,7 @@
  * A fake `/api/v1` for app-level tests (W1~W5): cookie session on/off, profile, groups, alarms, `/plan`, per-alarm plan and
  * devices, own devices, recent sign-in, export and deletion, plus a per-test hook for anything else. Requests are recorded (api/testing fakeFetch).
  */
-import { render } from '@testing-library/react';
+import { act, fireEvent, render, within } from '@testing-library/react';
 import { StrictMode, type ReactNode } from 'react';
 import { fakeFetch, type Answer, type Seen } from '../api/testing';
 import { AppRoutes } from '../app/App';
@@ -261,4 +261,14 @@ export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell,
   );
   const tree = shell ? <ShellStatusContext.Provider value={{ signedIn: false, ringEnabled: false, notificationPermission: 'default', ...shell }}>{app}</ShellStatusContext.Provider> : app;
   return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
+}
+
+/**
+ * Sign-out is in the account menu at the bottom of the nav (web polish 2026-12-03): open the menu, then press 로그아웃 (and let
+ * what it starts settle, as `await act(async () => click)` did).
+ */
+export async function pressSignOut(scope: HTMLElement = document.body, name: string | RegExp = /^(로그아웃|Sign out)$/): Promise<void> {
+  fireEvent.click(within(scope).getByRole('button', { name: /계정 메뉴$|^Account menu for/ }));
+  const item = within(scope).getByRole('menuitem', { name });
+  await act(async () => { fireEvent.click(item); });
 }

@@ -21,26 +21,35 @@ function open(path: string, o: Partial<BackendOptions> = {}, lang: 'ko' | 'en' =
 }
 afterEach(() => { vi.useRealTimers(); resetNavChoiceForTests(); });
 
-describe('top bar', () => {
-  it('wide: one bar above the nav — the ringing state with its way to the setting, and “도움말”; no repeated sentences', async () => {
+describe('the frame’s top (web polish 2026-12-03)', () => {
+  it('wide: no bar above the nav — it reaches the top; off (the default) is not shown; “도움말” is in the nav', async () => {
     media.set(NAV_WIDE, true);
     open('/schedules');
-    await screen.findByRole('navigation', { name: '관리 메뉴' });
-    const bar = screen.getByRole('banner');
-    const ring = within(bar).getByRole('note', { name: '이 브라우저의 울림' });
-    expect(ring.textContent).toBe('보조 울림 꺼짐켜기');
-    expect(within(bar).getByRole('button', { name: '도움말' })).toBeTruthy();
-    expect(within(bar).queryByRole('button', { name: '메뉴 열기' })).toBeNull();
+    const nav = await screen.findByRole('navigation', { name: '관리 메뉴' });
+    expect(screen.queryByRole('banner')).toBeNull();
+    expect(screen.queryByRole('note', { name: '이 브라우저의 울림' })).toBeNull();
+    expect(document.body.textContent).not.toContain('보조 울림 꺼짐');
+    expect(within(nav).getByRole('button', { name: '도움말' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '메뉴 열기' })).toBeNull();
     expect(document.body.textContent).not.toContain('켜면 탭이 열려 있을 때만 보조 알람으로 울려요');
   });
 
-  it('up to 1023px: the menu, the name, the ringing and “도움말” share the one bar', async () => {
+  it('on: one quiet line at the top of the page, inside <main>', async () => {
+    media.set(NAV_WIDE, true);
+    window.history.replaceState(null, '', '/schedules');
+    renderApp({ fetcher: backend({ plan: () => [] }).fetcher, tokenSource: tokens(), shell: { ringEnabled: true, notificationPermission: 'granted' } });
+    const line = await screen.findByRole('note', { name: '이 브라우저의 울림' });
+    expect(line.textContent).toBe('보조 알람이라 탭, 브라우저, PC가 깨어 있어야 울려요');
+    expect(screen.getByRole('main').contains(line)).toBe(true);
+  });
+
+  it('up to 1023px: the bar holds only the menu and the name', async () => {
     media.set(NAV_DRAWER, true);
     open('/schedules');
     const bar = (await screen.findByRole('button', { name: '메뉴 열기' })).closest('header')!;
     expect(screen.getAllByRole('banner')).toEqual([bar]);
-    expect(within(bar).getByRole('note').dataset.state).toBe('off');
-    expect(within(bar).getByRole('button', { name: '도움말' })).toBeTruthy();
+    expect(within(bar).getAllByRole('button')).toHaveLength(1);
+    expect(within(bar).queryByRole('note')).toBeNull();
   });
 
   it('“도움말” pressed without taking focus (Safari): closing the help still gives focus back to it (review 3)', async () => {
@@ -221,7 +230,7 @@ describe('account', () => {
 describe('sign-in', () => {
   it('the web sign-in limit in one sentence right above the button (FR-031); the public header leads home and switches language (web v3)', async () => {
     open('/login', { signedIn: false });
-    const note = await screen.findByText('무료 웹 로그인은 1곳만 가능해요. 새 브라우저에서 로그인하면 이전 브라우저는 로그아웃돼요.');
+    const note = await screen.findByText('무료 플랜은 웹 로그인이 1곳까지라 넘으면 먼저 로그인한 브라우저가 로그아웃돼요');
     expect(note.closest('section')!.querySelector('details')).toBeNull();
     expect(note.nextElementSibling?.textContent).toBe('Google로 계속하기');
     const header = screen.getByRole('banner');

@@ -76,3 +76,22 @@ test('where the page cannot leave: the popup instead, in this page', async ({ pa
   expect(await marked(page)).toBe(true); // the same page
   expect(await signIns(page)).toBe(1);
 });
+
+test('[FR-031] a sign-in that signed another browser out: its band is required, open beside offline (never folded behind it)', async ({ page, context }) => {
+  await page.goto('/schedules?mock=out&replaced=ringing');
+  await Promise.all([page.waitForEvent('framenavigated'), page.getByRole('button', { name: 'Google로 계속하기' }).click()]);
+  await expect(page.getByRole('navigation', { name: '관리 메뉴' })).toBeVisible();
+  const replaced = page.locator('.band-slot[data-band="replaced"]');
+  await expect(replaced).toBeVisible();
+  await expect(replaced).toContainText('Chrome (Windows)');
+  await expect(replaced).toContainText('그 브라우저의 보조 울림도 꺼졌어요.');
+  await context.setOffline(true);
+  try {
+    await expect(page.locator('.band-slot[data-band="offline"]')).toBeVisible(); // the first of the bands that may fold
+    await expect(replaced).toBeVisible();
+    await expect(replaced.getByRole('button', { name: '확인' })).toBeVisible();
+    await expect(page.locator('.bands-more')).toHaveCount(0);
+  } finally {
+    await context.setOffline(false);
+  }
+});

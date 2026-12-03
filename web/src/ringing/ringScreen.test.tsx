@@ -486,6 +486,29 @@ describe('W10 late and missed alarms', () => {
     expect(screen.queryByText(T('web.missed.title', { n: 1 }))).toBeNull();
   });
 
+  it('[Codex fix2 H1] the missed band shows at once above the others, a required band (PRD 11), never folded; the backup alarm line stays', async () => {
+    setup({ item: () => due(at(20)) });
+    const title = await screen.findByText(T('web.missed.title', { n: 1 }));
+    const ringLine = screen.getByRole('note', { name: T('web.top.ringLabel') });
+    expect(ringLine.textContent).toBe(T('web.top.on'));
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    try {
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      await screen.findByText(T('web.conn.offlineB'));
+      // Missed first and open; offline is the first of the bands that may fold, so it shows too and nothing is folded.
+      const slots = () => Array.from(document.querySelectorAll<HTMLElement>('.band-slot:not([hidden])')).map((el) => el.textContent ?? '');
+      expect(slots()).toHaveLength(2);
+      expect(slots()[0]).toContain(T('web.missed.title', { n: 1 }));
+      expect(slots()[1]).toContain(T('web.conn.offlineB'));
+      expect(screen.queryByRole('button', { name: T('web.bands.more', { n: 1 }) })).toBeNull();
+      expect(title.checkVisibility?.() ?? true).toBe(true);
+      expect(screen.getByRole('note', { name: T('web.top.ringLabel') })).toBe(ringLine); // a status line, not a band: still there
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+      act(() => { window.dispatchEvent(new Event('online')); });
+    }
+  });
+
   it('[review L5] the missed alarm\'s notification is shown once — not again after a reload', async () => {
     const store = memoryRoundStore();
     const env = testEnv({ output: true, store });

@@ -37,6 +37,7 @@ import app.larmu.ui.platform.HapticKind
 import app.larmu.ui.platform.Haptics
 import app.larmu.ui.platform.HistoryEntry
 import app.larmu.ui.platform.HistoryPort
+import app.larmu.ui.platform.LinkPort
 import app.larmu.ui.platform.LocalSummary
 import app.larmu.ui.platform.LocaleFormat
 import app.larmu.ui.platform.LogoutCheck
@@ -92,6 +93,8 @@ class DesktopPlatformPorts(
     override val conflicts: ConflictPort = ConflictPort.None,
     /** 소리 고르기's preview (sound-plan L7b); none without the system watchers (tests). */
     override val sounds: app.larmu.ui.platform.SoundPort = app.larmu.ui.platform.SoundPort.None,
+    /** 약관·방침·문의 (legal review M1): `xdg-open`, else AWT, in the graph's scope (it ends with the app). */
+    override val links: LinkPort,
     window: () -> Frame? = { null },
     rights: ((DesktopPlatformPorts) -> RightsPort)? = null,
 ) : PlatformPorts {

@@ -103,11 +103,147 @@ test('review 1 · 1440px folded: Esc hides the name beside a focused icon; sign-
   await page.keyboard.press('Escape');
   await expect(tip).toHaveCSS('opacity', '0');
   await expect(nav.getByRole('link', { name: '일정' })).toBeFocused(); // focus stays where it was
-  const out = nav.getByRole('button', { name: '로그아웃' });
-  await out.focus();
+  // The account menu (web polish 2026-12-03: sign-out is inside it): its name beside the avatar, from the keyboard too.
+  const me = nav.getByRole('button', { name: '지민 계정 메뉴' });
+  await me.focus();
   await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab'); // focus-visible from the keyboard
-  await expect(nav.locator('.me-out-host .nav-tip')).toHaveCSS('opacity', '1');
-  await expect(nav.locator('.me-out-host .nav-tip')).toHaveText('로그아웃');
+  const meTip = nav.locator('.me-anchor > .nav-tip');
+  await expect(meTip).toHaveCSS('opacity', '1');
+  expect(await meTip.evaluate((el) => getComputedStyle(el, '::after').content)).toBe('"지민"');
+  await page.keyboard.press('Enter');
+  await expect(nav.getByRole('menuitem', { name: '로그아웃' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(me).toBeFocused();
+  // Codex fix2 M3: Esc hid the names; the focus it gave back to the button does not bring its name back, Tab on does.
+  await expect(nav).toHaveAttribute('data-tips', 'hidden');
+  await expect(meTip).toHaveCSS('opacity', '0');
+  await page.keyboard.press('Shift+Tab');
+  await expect(nav).not.toHaveAttribute('data-tips', 'hidden');
+  await expect(nav.locator('.tip-host', { has: page.getByRole('button', { name: '도움말' }) }).locator('.nav-tip')).toHaveCSS('opacity', '1');
+});
+
+test('review · 1440px wide: the fold button\'s name is beside it past the nav, over no page link, and Esc hides it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/schedules?mock=1');
+  const nav = page.getByRole('navigation', { name: '관리 메뉴' });
+  const fold = nav.getByRole('button', { name: '사이드바 접기' });
+  const tip = nav.locator('.tip-host', { has: page.getByRole('button', { name: '사이드바 접기' }) }).locator('.nav-tip');
+  await page.getByRole('heading', { level: 1 }).focus();
+  await fold.hover();
+  await expect(tip).toHaveCSS('opacity', '1');
+  await expect(tip).toHaveText('사이드바 접기');
+  const t = (await tip.boundingBox())!;
+  const n = (await nav.boundingBox())!;
+  expect(t.x).toBeGreaterThanOrEqual(n.x + n.width); // past the nav's edge, not clipped by it
+  for (const name of ['일정', '그룹', '기기']) {
+    const l = (await nav.getByRole('link', { name }).boundingBox())!;
+    const apart = t.x >= l.x + l.width || t.x + t.width <= l.x || t.y >= l.y + l.height || t.y + t.height <= l.y;
+    expect(apart).toBe(true);
+  }
+  expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.nav-tip'), [t.x + t.width / 2, t.y + t.height / 2])).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(tip).toHaveCSS('opacity', '0');
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  // From the keyboard: Tab onto it shows it, Esc hides it and leaves focus on it.
+  await nav.getByRole('link', { name: '일정' }).focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(fold).toBeFocused();
+  await expect(tip).toHaveCSS('opacity', '1');
+  await page.keyboard.press('Escape');
+  await expect(tip).toHaveCSS('opacity', '0');
+  await expect(fold).toBeFocused();
+});
+
+/** In the window and on top where its middle is: a click there reaches it. */
+const reachable = (el: Element) => {
+  const r = el.getBoundingClientRect();
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  return r.height > 0 && y >= 0 && y <= innerHeight && x >= 0 && x <= innerWidth && el.contains(document.elementFromPoint(x, y));
+};
+
+// Review of 527a337: letting the wide nav's fold name out (overflow: visible) stopped the nav scrolling, and a low window
+// left the help and the account below its bottom. 1440×480 (under 560px nothing sticks: the page scrolls) and 1440×600 with
+// a nav taller than the window (the nav sticks and scrolls itself; more pages or larger text, stood in by a gap under the
+// pages — the four pages fit 600px as they are).
+for (const { height, tall } of [{ height: 480, tall: false }, { height: 600, tall: true }]) {
+  test(`review · 1440×${height}${tall ? ' with a nav taller than the window' : ''} wide: the help and the account menu are reachable, the fold button's name still past the nav`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height });
+    await page.goto('/schedules?mock=1');
+    await page.getByRole('heading', { level: 1 }).waitFor();
+    if (tall) await page.addStyleTag({ content: '.web-nav .nav-list { margin-bottom: 360px; }' });
+    expect(await shellMode(page)).toBe('wide');
+    const nav = page.getByRole('navigation', { name: '관리 메뉴' });
+    if (tall) {
+      expect(await nav.evaluate((el) => getComputedStyle(el).position)).toBe('sticky');
+      expect(await nav.evaluate((el) => getComputedStyle(el).overflowY)).toBe('auto');
+      expect(await nav.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true); // taller than the window: it scrolls
+    }
+    const help = nav.getByRole('button', { name: '도움말' });
+    const me = nav.getByRole('button', { name: '지민 계정 메뉴' });
+    await help.scrollIntoViewIfNeeded();
+    expect(await help.evaluate(reachable)).toBe(true);
+    await me.scrollIntoViewIfNeeded();
+    expect(await me.evaluate(reachable)).toBe(true);
+    if (tall) expect(await nav.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await me.click();
+    const out = nav.getByRole('menuitem', { name: '로그아웃' });
+    await expect(out).toBeVisible();
+    expect(await out.evaluate(reachable)).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(me).toBeFocused();
+
+    // Back at the top, the fold button's name shows past the nav's edge, beside the button, and takes the pointer.
+    await nav.evaluate((el) => { el.scrollTop = 0; });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const fold = nav.getByRole('button', { name: '사이드바 접기' });
+    const tip = nav.locator('.tip-host', { has: page.getByRole('button', { name: '사이드바 접기' }) }).locator('.nav-tip');
+    await fold.hover();
+    await expect(tip).toHaveCSS('opacity', '1');
+    const t = (await tip.boundingBox())!;
+    const n = (await nav.boundingBox())!;
+    const b = (await fold.boundingBox())!;
+    expect(t.x).toBeGreaterThanOrEqual(n.x + n.width);
+    expect(Math.abs(t.y + t.height / 2 - (b.y + b.height / 2))).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.nav-tip'), [t.x + t.width / 2, t.y + t.height / 2])).toBe(true);
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2); // onto the name: it stays (hoverable)
+    await expect(tip).toHaveCSS('opacity', '1');
+    if (tall) {
+      // Scrolled, it moves with the button.
+      await nav.evaluate((el) => { el.scrollTop = 20; });
+      await fold.focus();
+      await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
+      await expect(fold).toBeFocused();
+      const b2 = (await fold.boundingBox())!;
+      const t2 = (await tip.boundingBox())!;
+      expect(Math.abs(t2.y + t2.height / 2 - (b2.y + b2.height / 2))).toBeLessThanOrEqual(1);
+    }
+  });
+}
+
+test('Codex M3 · 1440px folded: the pointer can move onto a name (hoverable); Esc with focus in the page hides it (dismissible)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/schedules?mock=1');
+  const nav = page.getByRole('navigation', { name: '관리 메뉴' });
+  await nav.getByRole('button', { name: '사이드바 접기' }).click();
+  const link = nav.getByRole('link', { name: '그룹' });
+  const tip = nav.locator('li', { has: page.getByRole('link', { name: '그룹' }) }).locator('.nav-tip');
+  await page.getByRole('heading', { level: 1 }).focus(); // focus outside the nav
+  await link.hover();
+  await expect(tip).toHaveCSS('opacity', '1');
+  // Across the gap and onto the name, in small steps: it stays.
+  const from = (await link.boundingBox())!;
+  const to = (await tip.boundingBox())!;
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  expect(to.x).toBeGreaterThan(from.x + from.width);
+  await expect(tip).toHaveCSS('opacity', '1');
+  expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.nav-tip'), [to.x + to.width / 2, to.y + to.height / 2])).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(tip).toHaveCSS('opacity', '0');
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  await page.mouse.move(to.x + to.width / 2 + 2, to.y + to.height / 2); // a little, still on its place: stays hidden
+  await expect(tip).toHaveCSS('opacity', '0');
+  await nav.getByRole('link', { name: '기기' }).hover(); // another item: its name shows
+  await expect(nav.locator('li', { has: page.getByRole('link', { name: '기기' }) }).locator('.nav-tip')).toHaveCSS('opacity', '1');
 });
 
 test('review 1 · 900px: the current page link closes the drawer onto the heading; Ctrl+click opens a tab and keeps the drawer', async ({ page, context }) => {

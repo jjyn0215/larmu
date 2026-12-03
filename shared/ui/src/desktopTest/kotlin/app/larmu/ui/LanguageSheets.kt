@@ -155,6 +155,8 @@ class LanguageSheets {
     @Test fun devices() = app("devices", emptyList(), nav = pushed(Route.Devices))
     @Test fun data() = app("data", emptyList(), nav = pushed(Route.Data), height = 3000f)
     @Test fun welcome() = shot("welcome") { app.larmu.ui.start.WelcomeScreen({}, {}, {}) }
+    /** Legal review L3: the terms and policy buttons wrap at 360 dp and 200 % rather than being cut. */
+    @Test fun policyLinks() = shot("policy-links", height = 400f) { app.larmu.ui.together.SignInPolicyLinks() }
     @Test fun readiness() = shot("readiness-sheet", height = 2400f) {
         app.larmu.ui.readiness.ReadinessSheet(true, false, mapOf(ReadinessIssue.EXACT_ALARM to app.larmu.ui.platform.ReadinessState.OFF,
             ReadinessIssue.NOTIFICATIONS to app.larmu.ui.platform.ReadinessState.ASK, ReadinessIssue.BATTERY_OPTIMIZATION to app.larmu.ui.platform.ReadinessState.CHECK), {}, {}, {})
@@ -331,6 +333,8 @@ class LanguageSheets {
         }
         if (Regex("[가-힣]").containsMatchIn(outside)) return "Hangul"
         Regex("""\u0000[^\u0000\p{L}\p{N}]*?[\p{P}\p{S}][^\u0000\p{L}\p{N}]*?\u0000""").find(outside)?.let { return "joined outside the contract: “${it.value.replace("\u0000", "[…]")}”" }
-        return Regex("[A-Za-z]{2,}").findAll(outside.replace("\u0000", " ")).map { it.value }.firstOrNull { it !in data && it.lowercase() !in dateWords }
+        // The contact address (설정 > 문의) is data, the same in every language.
+        val words = outside.replace("\u0000", " ").replace(app.larmu.ui.platform.LarmuLinks.CONTACT_EMAIL, " ")
+        return Regex("[A-Za-z]{2,}").findAll(words).map { it.value }.firstOrNull { it !in data && it.lowercase() !in dateWords }
     }
 }

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { newIdempotencyKey, REQUEST_TIMEOUT_MS } from '../api';
 import { translate } from '../i18n/strings';
 import type { ChannelLike } from '../ringing/leader';
-import { backend, errorBody, leftTo, OTHER_USER, renderApp, tokens, USER_ID } from '../test/backend';
+import { backend, errorBody, leftTo, OTHER_USER, pressSignOut, renderApp, tokens, USER_ID } from '../test/backend';
 import '../test/dom';
 import { resetSignInReturn } from './signInReturn';
 import { knownSignedOut, SESSION_HINT_KEY, sessionHint, setSessionHint } from './sessionHint';
@@ -398,7 +398,7 @@ describe('an end and a sign-in that cross', () => {
     await admin();
     await t.say({ type: 'signedIn', userId: USER_ID }); // asks the cookie: a session, and the profile is slow
     expect(g.held).toHaveLength(1);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await pressSignOut();
     await waitFor(() => expect(leftTo).toEqual(['/']));
     await g.held[0].go();
     await settle();
@@ -467,8 +467,8 @@ describe('an end and a sign-in that cross', () => {
     const g = gated(b, (path) => path === '/sessions/revoke');
     renderApp({ fetcher: g.fetcher });
     await admin();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); await tick(); });
-    expect(g.held).toHaveLength(1); // the server ended the session; its answer is on its way
+    await pressSignOut();
+    await waitFor(() => expect(g.held).toHaveLength(1)); // the server ended the session; its answer is on its way
     await new Promise((r) => setTimeout(r, 5));
     await otherTabSignedIn(b, { heard: false }); // signed in again elsewhere before it arrives
     await g.held[0].go();

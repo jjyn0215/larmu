@@ -186,7 +186,8 @@ fun LarmuNavHost(
             ) {
                 saveable.SaveableStateProvider(entry.id) {
                     ProvideEntryOwner(entry, stores) {
-                        CompositionLocalProvider(LocalNavEntryOnTop provides (entry == navigator.top)) { content(entry) }
+                        val shown = remember(entry, navigator) { { navigator.top == entry } }
+                        CompositionLocalProvider(LocalNavEntryOnTop provides (entry == navigator.top), LocalNavEntryShown provides shown) { content(entry) }
                     }
                 }
             }
@@ -325,6 +326,12 @@ private fun Modifier.backUnder(g: BackGestureState, reduce: Boolean): Modifier =
  * the top screen (the editor's sky of the edited hour) turns back with the change itself. True outside a host.
  */
 val LocalNavEntryOnTop = compositionLocalOf { true }
+
+/**
+ * [LocalNavEntryOnTop] read live, for what a screen learns later (a link that did not open): whether this screen is still the
+ * one navigated to — false from the moment back or a push leaves it, while its transition still draws it. True outside a host.
+ */
+val LocalNavEntryShown = compositionLocalOf<() -> Boolean> { { true } }
 
 /** css `.phone.backing .screen`'s shadow, at the corners it ends with. */
 private val BACK_CARD_SHAPE = RoundedCornerShape(36.dp)

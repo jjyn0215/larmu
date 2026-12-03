@@ -157,6 +157,11 @@ describe('session ended in another browser (S1-d connection point, code name con
 describe('FR-031 the signing-in side (PRD revision 8: sign-in limit note, `replaced[]` band)', () => {
   // Matched by key (the wording may change): the free plan's one web sign-in before signing in.
   const NOTE = translate('ko', 'web.login.limit', { n: 1 });
+  it('the note names the free plan and what happens past it (FR-031)', () => {
+    expect(NOTE).toContain('무료 플랜');
+    expect(NOTE).toContain('넘으면');
+    expect(translate('en', 'web.login.limit', { n: 1 })).toMatch(/free plan.*1 web sign-in;/);
+  });
   const NAMED = translate('ko', 'wso.replaced', { name: '회사 PC' });
   function signInWith(replaced: unknown) {
     const b = backend({ signedIn: false, webSession: { replaced } });
@@ -182,11 +187,19 @@ describe('FR-031 the signing-in side (PRD revision 8: sign-in limit note, `repla
     await waitFor(() => expect(screen.queryByText(NAMED)).toBeNull());
   });
 
-  it('none named: “다른 브라우저”; not ringing: nothing about ringing', async () => {
+  it('[Codex fix2 M2] none named: “다른 브라우저”; not ringing: nothing about ringing — still a band that stays until “확인”, not a toast', async () => {
     signInWith([{ wasRinging: false }, { wasRinging: false }]);
     await signInHere();
-    const band = await screen.findByText(translate('ko', 'wso.replacedAnon'));
-    expect(band.closest('[role="status"]')!.textContent).not.toContain(translate('ko', 'wso.replacedRinger'));
+    const text = translate('ko', 'wso.replacedAnon');
+    const band = (await screen.findByText(text)).closest('.wband') as HTMLElement;
+    expect(band.closest('.band-slot')).toBeTruthy();
+    expect(band.textContent).not.toContain(translate('ko', 'wso.replacedRinger'));
+    fireEvent.click(screen.getByRole('link', { name: '기기' }));
+    await screen.findByRole('heading', { level: 1, name: '기기' });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.getAllByText(text)).toHaveLength(1);
+    fireEvent.click(within(screen.getByText(text).closest('.wband') as HTMLElement).getByRole('button', { name: '확인' }));
+    await waitFor(() => expect(screen.queryByText(text)).toBeNull());
   });
 
   it('[W6 · R2] a named and a nameless browser: the name and how many more', async () => {

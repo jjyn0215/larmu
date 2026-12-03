@@ -21,6 +21,8 @@ import { BUNDLED_SOUNDS, playPreview, SOUND_DEFAULT, stopPreview, SYSTEM_DEFAULT
 import { useRingHere } from './ringPrefs';
 import { armed, isPersonal } from './ScheduleTable';
 import { StatusLine } from './StatusLine';
+import { TimeFields } from './TimeFields';
+import { useZonePlaces } from './zoneNames';
 
 /**
  * The peek's working copy: [base] is what it was opened (or last saved/rebased) from, compared on 409 — the server's own
@@ -69,19 +71,30 @@ export interface SchedulePeekProps {
   returnFallback?: () => HTMLElement | null;
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
-
-/**
- * Every minute, 00–59 (user decision 2026-10-29): the phone's dial snaps to 5 minutes but its input field and −/+ reach any
- * minute, and the design had carried over only the snap. With two-digit labels the select's type-ahead goes to “37” as typed.
- */
-const MINUTES = Array.from({ length: 60 }, (_, m) => m);
-
 let zoneList: string[] | null = null;
 function zones(): string[] {
   zoneList ??= (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return []; } })();
   return zoneList;
 }
+
+/** Offset east of UTC in minutes now, for the picker's order. */
+function offsetMinutes(zone: string, at: number): number {
+  const name = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' }).formatToParts(at).find((p) => p.type === 'timeZoneName')?.value ?? '';
+  const m = /GMT([+-])(\d{2}):(\d{2})/.exec(name);
+  return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
+}
+
+/** The time zone picker's options: west to east, then by place (as the app's zone sheet), named `뉴욕 (UTC−5)`. */
+function zoneOptionsOf(current: string, f: Formats): { id: string; label: string }[] {
+  const at = Date.now();
+  const ids = zones().includes(current) ? zones() : [current, ...zones()];
+  return ids.map((id) => ({ id, offset: offsetMinutes(id, at), label: f.zoneLabel(id, at), place: f.zoneName(id) }))
+    .sort((a, b) => a.offset - b.offset || a.place.localeCompare(b.place, f.locale))
+    .map(({ id, label }) => ({ id, label }));
+}
+
+/** Days that have a name (매일, 평일, 주말, or none: 한 번) say it under the buttons; any other set is the buttons themselves. */
+const NAMED_DAYS = new Set([0, 31, 96, 127]);
 
 /** Side peek of one schedule (design web.js peek): edit, on/off, ring here, next rings and devices — all from the server. */
 export function SchedulePeek(props: SchedulePeekProps) {
@@ -93,8 +106,8 @@ export function SchedulePeek(props: SchedulePeekProps) {
   const dirty = !sameContent(d, edit.start);
   const valid = validContent({ ...d, title: d.title.trim() || t('alarm.default') });
   const nameId = useId();
-  const [hour, minute] = d.localTime.split(':').map(Number);
-  const zoneOptions = useMemo(() => (zones().includes(d.zoneId) ? zones() : [d.zoneId, ...zones()]), [d.zoneId]);
+  const places = useZonePlaces(f.lang);
+  const zoneOptions = useMemo(() => zoneOptionsOf(d.zoneId, f), [d.zoneId, f, places]);
   const set = (patch: Partial<Content>) => onDraft({ ...d, ...patch });
 
   const plan = useLoad<z.infer<typeof schemas.AlarmPlanProjection> | null>(async () => (alarm ? api.alarmPlan(alarm.definition.alarmId, view) : { ok: true as const, status: 200, replayed: false, value: null }),
@@ -126,18 +139,8 @@ export function SchedulePeek(props: SchedulePeekProps) {
         </>
       ) : undefined}>
       <PeekProp icon="clock" label={t('web.p.time')}>
-        {canEdit ? (
-          <div className="peek-time">
-            <select className="field sm" aria-label={t('edit.unit.h')} value={hour} onChange={(e) => set({ localTime: `${pad(Number(e.target.value))}:${pad(minute)}` })}>
-              {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{pad(h)}</option>)}
-            </select>
-            <span className="colon" aria-hidden="true">:</span>
-            <select className="field sm" aria-label={t('edit.unit.m')} value={minute} onChange={(e) => set({ localTime: `${pad(hour)}:${pad(Number(e.target.value))}` })}>
-              {MINUTES.map((m) => <option key={m} value={m}>{pad(m)}</option>)}
-            </select>
-            <span className="muted small">{f.wallTime(d.localTime)}</span>
-          </div>
-        ) : <span className="tm thin">{f.wallTime(d.localTime)}</span>}
+        {canEdit ? <TimeFields value={d.localTime} f={f} onChange={(localTime) => set({ localTime })} />
+          : <span className="tm thin">{f.wallTime(d.localTime)}</span>}
       </PeekProp>
       <PeekProp icon="calendar" label={t('web.p.repeat')} stack>
         <div className="days sm" role="group" aria-label={t('edit.repeatDays')}>
@@ -151,7 +154,7 @@ export function SchedulePeek(props: SchedulePeekProps) {
             );
           })}
         </div>
-        <span className="sub">{f.days(d.weekdays)}</span>
+        {NAMED_DAYS.has(d.weekdays) ? <span className="sub">{f.days(d.weekdays)}</span> : null}
       </PeekProp>
       <PeekProp icon="edit" label={<label htmlFor={nameId}>{t('edit.name')}</label>}>
         {canEdit
@@ -161,14 +164,14 @@ export function SchedulePeek(props: SchedulePeekProps) {
       <PeekProp icon="tz" label={t('edit.tz')}>
         {canEdit ? (
           <select className="field sm" aria-label={t('edit.tz')} value={d.zoneId} onChange={(e) => set({ zoneId: e.target.value })}>
-            {zoneOptions.map((z) => <option key={z} value={z}>{`${f.zoneCity(z)} (${f.utcOffset(z)})`}</option>)}
+            {zoneOptions.map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}
           </select>
-        ) : <span>{f.zoneLong(d.zoneId)}</span>}
+        ) : <span>{f.zoneLabel(d.zoneId)}</span>}
       </PeekProp>
       {!canEdit ? <p className="muted small lock-line"><Icon name="lock" size={16} />{t('web.onlyAdmin')}</p> : null}
 
       {alarm ? (
-        <PeekProp icon="users" label={t(isPersonal(alarm) ? 'sw.on' : 'sw.join')}>
+        <PeekProp icon={isPersonal(alarm) ? 'power' : 'users'} label={t(isPersonal(alarm) ? 'sw.on' : 'sw.join')}>
           {isPersonal(alarm)
             ? <Switch checked={shownOn(alarm, now)} disabled={!canEdit || !online} label={`${alarm.definition.title} ${t('sw.on')}`} onChange={onToggleEnabled} />
             : <Switch checked={participationOf(alarm).optedIn} disabled={!online || partBusy} aria-busy={partBusy || undefined}
@@ -268,7 +271,8 @@ function RingHereRow({ userId, alarm, on, now, onSetup, onChanged }: { userId: s
   const [here, setHere] = useRingHere(userId, alarm.definition.alarmId);
   let value;
   if (!on) {
-    value = <span className="pv-row"><span>{t('wrp.peekOff')}</span><Button size="sm" onClick={onSetup}>{t('web.ringTurnOn')}</Button></span>;
+    // “꺼짐 [켜기]”: the row's name already says it is this browser (web polish 2026-12-03).
+    value = <span className="pv-row"><span>{t('badge.off')}</span><Button size="sm" onClick={onSetup}>{t('web.ringTurnOn')}</Button></span>;
   } else if (!armed(alarm, now)) {
     value = <span>{t('wrp.peekNotArmed')}</span>;
   } else {

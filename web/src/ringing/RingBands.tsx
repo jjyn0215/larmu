@@ -3,6 +3,7 @@ import type { ApiClient } from '../api';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { useI18n } from '../i18n/I18nProvider';
+import { Band } from '../layout/Bands';
 import { useToast } from '../layout/Toaster';
 import { makeFormats } from '../schedules/format';
 import { useProfile } from '../session/SessionProvider';
@@ -18,6 +19,8 @@ import { useSoundState } from './sound';
  * it — needed after every reload; until then only the notification), and each round waiting after a snooze — “{name} ·
  * {time}에 다시 울려요” with who snoozed it and “스누즈 끝내기” (ends it in this browser only); W10: the alarms this browser
  * missed (the tab slept, the PC was off — no cause asserted) in one band until they expire or “닫기” (design/web-v2 문제 9).
+ * Each is a Band (layout/Bands BANDS): the missed alarms are required (PRD 11: 놓친 알람 즉시 표시) and always open; the sound
+ * and the snoozes are among the bands of which only the first shows, the rest behind “{n}개 더 보기”.
  */
 export function RingBands({ api, view, audio, soundOutput, run }: {
   api: ApiClient; view: RingView; audio: AudioPort; soundOutput: boolean; run(command: RingCommand): Promise<CommandOutcome>;
@@ -27,11 +30,13 @@ export function RingBands({ api, view, audio, soundOutput, run }: {
   return (
     <>
       {soundOutput && sound === 'locked' && !view.ringing.length ? (
-        <div className="note glass wband" role="status">
-          <Icon name="volume" size={20} />
-          <div className="grow"><b>{t('wr.soundLockedB').trim()}</b></div>
-          <Button size="sm" onClick={() => { void audio.unlock(); }}>{t('wr.soundOn')}</Button>
-        </div>
+        <Band kind="soundLocked">
+          <div className="note glass wband" role="status">
+            <Icon name="volume" size={20} />
+            <div className="grow"><b>{t('wr.soundLockedB').trim()}</b></div>
+            <Button size="sm" onClick={() => { void audio.unlock(); }}>{t('wr.soundOn')}</Button>
+          </div>
+        </Band>
       ) : null}
       {view.snoozed.map((s) => <SnoozedBand key={`${s.occurrenceId}#${s.cycle}`} api={api} round={s} run={run} />)}
       {view.missed.length ? <MissedBand rounds={view.missed} run={run} /> : null}
@@ -59,11 +64,13 @@ function SnoozedBand({ api, round, run }: { api: ApiClient; round: SnoozedRound;
     }
   };
   return (
-    <div className="note glass wband" role="status">
-      <Icon name="snooze" size={20} />
-      <div className="grow"><b>{name}</b><div className="small">{t('web.wr.snzAt', { time: f.instantTime(new Date(round.until).toISOString()) })}</div></div>
-      <Button size="sm" disabled={busy} onClick={() => { void end(); }}>{t('wr.endSnooze')}</Button>
-    </div>
+    <Band kind="snoozed">
+      <div className="note glass wband" role="status">
+        <Icon name="snooze" size={20} />
+        <div className="grow"><b>{name}</b><div className="small">{t('web.wr.snzAt', { time: f.instantTime(new Date(round.until).toISOString()) })}</div></div>
+        <Button size="sm" disabled={busy} onClick={() => { void end(); }}>{t('wr.endSnooze')}</Button>
+      </div>
+    </Band>
   );
 }
 
@@ -91,6 +98,7 @@ function MissedBand({ rounds, run }: { rounds: readonly MissedRound[]; run(comma
     }
   };
   return (
+    <Band kind="missed">
     <div className="note glass wband warn missed-band" role="status">
       <Icon name="alert" size={20} />
       <div className="grow">
@@ -110,5 +118,6 @@ function MissedBand({ rounds, run }: { rounds: readonly MissedRound[]; run(comma
         <Button size="sm" disabled={busy} aria-busy={busy || undefined} onClick={() => { void close(); }}>{t('web.missed.close')}</Button>
       </div>
     </div>
+    </Band>
   );
 }

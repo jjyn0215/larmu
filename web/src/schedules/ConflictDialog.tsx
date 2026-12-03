@@ -7,6 +7,7 @@ import type { StringKey } from '../i18n/strings';
 import { contentOf, sameContent, type Content } from './content';
 import type { Formats } from './format';
 import { threeWay, type Field, type Side } from './merge';
+import { useZonePlaces } from './zoneNames';
 
 /** A save answered 409 REVISION_CONFLICT with the latest alarm (G2). [base] is what the edit started from. */
 export interface Conflict {
@@ -61,11 +62,15 @@ export function ConflictDialog({ conflict, f, online, saving, onApply, onKeepLat
 
 function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onReedit }: ConflictDialogProps & { conflict: Conflict }) {
   const t = useT();
+  useZonePlaces(f.lang);
   const latest = useMemo(() => contentOf(conflict.latest), [conflict]);
   const merge = useMemo(() => threeWay(conflict.base, conflict.mine, latest), [conflict, latest]);
   const [choices, setChoices] = useState<Partial<Record<Field, Side>>>({});
   const resolved = merge.resolve(choices);
-  const name = conflict.latest.definition.updatedByDisplayName ?? null;
+  // A personal alarm only I can change: whoever saved first was me, in another tab or on another device (web polish
+  // 2026-12-03: not “지민님이 먼저 저장했어요”).
+  const mine = conflict.latest.definition.scope === 'PERSONAL';
+  const name = mine ? null : conflict.latest.definition.updatedByDisplayName ?? null;
   const updatedAt = conflict.latest.definition.updatedAt ?? null;
   const ago = updatedAt ? f.ago(updatedAt) : '';
   const byName = name ?? t('cf.someone');
@@ -74,7 +79,7 @@ function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onRe
       case 'TITLE': return c.title || '—';
       case 'TIME': return f.wallTime(c.localTime);
       case 'REPEAT': return c.endDate ? t('web.cf.repeatUntil', { days: f.days(c.weekdays), end: f.dayLabel(c.endDate) }) : f.days(c.weekdays);
-      case 'ZONE': return `${f.zoneCity(c.zoneId)} (${f.utcOffset(c.zoneId)})`;
+      case 'ZONE': return f.zoneLabel(c.zoneId);
       case 'START_DATE': return f.dayLabel(c.startDate);
       case 'ENABLED': return t(c.enabled ? 'web.cf.on' : 'badge.off');
     }
@@ -83,7 +88,7 @@ function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onRe
   return (
     <>
       {/* Who saved first and when; revisions and the 409 stay in the diagnostics (copy-diet §3). */}
-      <p>{name ? t('web.cf.savedBy', { name, ago }) : t('web.cf.savedAnon', { ago })}</p>
+      <p>{mine ? t('web.cf.savedElsewhere', { ago }) : name ? t('web.cf.savedBy', { name, ago }) : t('web.cf.savedAnon', { ago })}</p>
       <div className="cf-list">
         {rows.map((row) => {
           const choose = merge.needsChoice.includes(row.field);
@@ -95,13 +100,13 @@ function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onRe
                 <RadioCards label={label} value={choices[row.field] ?? (row.defaultSide === 'MINE' ? 'MINE' : 'LATEST')}
                   onChange={(side) => setChoices((c) => ({ ...c, [row.field]: side }))}
                   options={[
-                    { value: 'LATEST', label: name ? t('web.cf.theirs', { name }) : t('web.cf.theirsAnon'), detail: show(row.field, latest), thin: row.field === 'TIME' },
+                    { value: 'LATEST', label: mine ? t('web.cf.elsewhere') : name ? t('web.cf.theirs', { name }) : t('web.cf.theirsAnon'), detail: show(row.field, latest), thin: row.field === 'TIME' },
                     { value: 'MINE', label: t('cf.useMine'), detail: show(row.field, conflict.mine), thin: row.field === 'TIME' },
                   ]} />
               ) : (
                 <div className="cf-one">
                   <span className={row.field === 'TIME' ? 'cf-o-v thin' : 'cf-o-v'}>{show(row.field, row.latestChanged ? latest : conflict.mine)}</span>
-                  <span className="muted small">{row.latestChanged && row.mineChanged ? t('cf.same') : row.latestChanged ? t('web.cf.onlyTheirs', { name: byName }) : t('web.cf.onlyMine')}</span>
+                  <span className="muted small">{row.latestChanged && row.mineChanged ? t('cf.same') : row.latestChanged ? (mine ? t('web.cf.onlyElsewhere') : t('web.cf.onlyTheirs', { name: byName })) : t('web.cf.onlyMine')}</span>
                 </div>
               )}
             </div>

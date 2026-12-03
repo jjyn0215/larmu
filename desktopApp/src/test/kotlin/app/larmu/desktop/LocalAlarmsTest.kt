@@ -4,7 +4,15 @@ import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.WeekdaySet
 import app.larmu.storage.ReservationApi
 import app.larmu.ui.platform.AlarmEdit
+import app.larmu.ui.platform.DesktopLinkPort
+import app.larmu.ui.platform.LarmuLinks
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.minus
@@ -69,5 +77,33 @@ class LocalAlarmsTest {
             val on = assertNotNull(graph.alarms.setEnabled(id, true))
             assertTrue(on.enabled && on.next != null, "the switch does")
         }
+    }
+
+    /** Legal review M1: the desktop's ports open the policies and the contact (they were [app.larmu.ui.platform.LinkPort.None]). */
+    @Test fun theDesktopPortsOpenLinks() {
+        DesktopGraph(paths, systemWatchers = false).use { graph ->
+            kotlin.test.assertIs<app.larmu.ui.platform.DesktopLinkPort>(graph.ports.links)
+        }
+    }
+
+    /**
+     * Review of legal-followup M2: the app ending (Main's `graph.close()`) ends the openings it owns. One whose `xdg-open` says it
+     * failed while the app closes goes no further: AWT is not asked.
+     */
+    @Test fun closingTheAppEndsTheOpeningsItOwns() = runBlocking {
+        val asked = CompletableDeferred<Unit>()
+        val xdgAnswer = CompletableDeferred<Boolean?>()
+        val awtAsked = AtomicInteger()
+        val graph = DesktopGraph(paths, systemWatchers = false, linkPort = { scope ->
+            // NonCancellable: like the real wait, the answer comes whatever happens meanwhile; only the scope can stop what follows.
+            DesktopLinkPort(scope, xdgOpen = { asked.complete(Unit); withContext(NonCancellable) { xdgAnswer.await() } }, awt = { awtAsked.incrementAndGet(); true })
+        })
+        val opening = graph.ports.links.open(LarmuLinks.check(LarmuLinks.CONTACT)!!)
+        withTimeout(5.seconds) { asked.await() }
+        graph.close()
+        xdgAnswer.complete(false)
+        withTimeout(5.seconds) { runCatching { opening.await() } }
+        assertTrue(opening.isCancelled, "the opening ended with the app")
+        assertEquals(0, awtAsked.get(), "no AWT after the app ended")
     }
 }

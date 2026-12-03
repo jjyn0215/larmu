@@ -77,7 +77,7 @@ describe('web invite acceptance (user decision 2026-10-23): preview → join; si
     const card = (await screen.findByRole('heading', { name: '우리 가족' })).closest('section')!;
     expect(card.textContent).toContain('민아님의 초대멤버 3명');
     // What joining shares, in one sentence (web-simple): it decides.
-    expect(card.textContent).toContain('가입하면 표시 이름과 참여하는 알람이 그룹에 보이고, 응답 공개, 원격 해제와 스누즈는 꺼진 채 시작해요.');
+    expect(card.textContent).toContain('가입하면 그룹에는 내 이름과 참여하는 알람만 보여요.');
     const preview = b.seen.find((r) => r.path === '/invites/preview')!;
     expect(preview).toMatchObject({ method: 'POST', body: { token: TOKEN }, query: {} });
     { const b = await join(); await act(async () => { fireEvent.click(b); }); }

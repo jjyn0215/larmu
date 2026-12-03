@@ -33,6 +33,15 @@ const confirmIdentity = async () => {
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: /이 계정으로 확인/ })); });
 };
 
+describe('W5 account: formats', () => {
+  it('the default time zone as everywhere else: the place in the UI language with the offset, not the IANA id', async () => {
+    setup();
+    const row = (await screen.findByText('기본 시간대')).closest('.prop')!;
+    expect(row.querySelector('.pv')!.textContent).toBe('대한민국 (UTC+9)');
+    expect(row.textContent).not.toContain('Asia/Seoul');
+  });
+});
+
 describe('W5 account: recent sign-in (D8)', () => {
   it('the dialog shows the signed-in account (masked e-mail) and goes through Google → /sessions/reauth, never /sessions/web', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
