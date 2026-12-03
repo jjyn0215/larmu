@@ -134,15 +134,16 @@
   .web-nav { position: static; height: auto; min-height: 100vh; }
 }
 
-/* The top of <main> (web polish 2026-12-03): one band at a time, the others behind “{n}개 더 보기” under it; with no band,
-   this browser's ringing when it is on, in one quiet line. */
+/* The top of <main> (web polish 2026-12-03): this browser's ringing when it is on, in one quiet line, then one band at a time
+   (missed alarms first), the others behind “{n}개 더 보기” under it. */
 .bands { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-bottom: 14px; }
 .bands-list, .band-slot { width: 100%; }
 .bands-list { display: flex; flex-direction: column; gap: 8px; }
 .band-slot[hidden] { display: none; }
 .band-slot:empty { display: none; }
 .bands:not(:has(.band-slot:not([hidden]):not(:empty))) { display: none; }
-.ring-line { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--w-text-2); font-size: var(--fs-label); }
+/* This browser rings: a status line above the bands (not one of them), so it stays whatever they are. */
+.ring-line { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; color: var(--w-text-2); font-size: var(--fs-label); }
 .ring-line > .ic { flex: none; }
 
 /* A band above the page (design web.css .wband); in the stack the stack spaces them. */

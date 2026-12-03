@@ -21,11 +21,27 @@ describe('this browser’s ringing (PRD 개정 7: “탭이 열려 있을 때만
     expect(bannerState(status({ ringEnabled: false, notificationPermission: 'denied' }), null)).toBe('off');
   });
 
-  it('on: “only while the tab is open” in one short line, no button', () => {
+  it('on: a backup alarm that needs the tab, the browser and the PC awake (PRD 11), in one short line, no button', () => {
     renderUi(<RingStatus state="on" onFix={() => {}} />);
     const note = screen.getByRole('note', { name: '이 브라우저의 울림' });
-    expect(note.textContent).toBe('탭이 열려 있을 때만 울려요');
+    expect(note.textContent).toBe(translate('ko', 'web.top.on'));
+    for (const word of ['보조 알람', '탭', '브라우저', 'PC']) expect(note.textContent).toContain(word);
+    expect(translate('en', 'web.top.on')).toMatch(/^Backup alarm.*tab, browser and PC/);
     expect(within(note).queryByRole('button')).toBeNull();
+  });
+
+  it('on is a status line, not a band: it stays with bands there, above them', async () => {
+    renderUi(
+      <BandsProvider>
+        <RingStatus state="on" onFix={() => {}} />
+        <BandStack />
+        <Band rank={BAND_RANK.offline}><div className="note glass wband" role="status"><b>offline</b></div></Band>
+      </BandsProvider>,
+    );
+    await waitFor(() => expect(document.querySelector('.band-slot:not([hidden])')?.textContent).toBe('offline'));
+    const note = screen.getByRole('note', { name: '이 브라우저의 울림' });
+    expect(note.closest('.bands')).toBeNull();
+    expect(note.compareDocumentPosition(document.querySelector('.bands')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('blocked: a band with the way to fix it; off (the default), phone and tablet: nothing', () => {
@@ -44,7 +60,7 @@ describe('this browser’s ringing (PRD 개정 7: “탭이 열려 있을 때만
     for (const key of ['web.top.on', 'web.top.denied'] as const) {
       for (const lang of ['ko', 'en'] as const) {
         const text = translate(lang, key);
-        expect(text.length).toBeLessThanOrEqual(lang === 'ko' ? 24 : 48);
+        expect(text.length).toBeLessThanOrEqual(lang === 'ko' ? 32 : 64);
         expect(text).not.toMatch(/[.。]$/);
       }
     }
@@ -53,33 +69,45 @@ describe('this browser’s ringing (PRD 개정 7: “탭이 열려 있을 때만
 
 describe('bands at the top of the page: one at a time (web polish 2026-12-03)', () => {
   const band = (text: string) => <div className="note glass wband" role="status"><b>{text}</b></div>;
-  it('the most important shows; the others fold behind “{n}개 더 보기”; the quiet line only without a band', async () => {
+  const shown = () => Array.from(document.querySelectorAll<HTMLElement>('.band-slot:not([hidden])')).map((s) => s.textContent);
+  it('the most important shows; the others fold behind “{n}개 더 보기”', async () => {
     const { rerender } = renderUi(
       <BandsProvider>
         <BandStack />
         <Band rank={BAND_RANK.replaced}>{band('replaced')}</Band>
-        <Band rank={BAND_RANK.missed}>{band('missed')}</Band>
+        <Band rank={BAND_RANK.snoozed}>{band('snoozed')}</Band>
         <Band rank={BAND_RANK.offline}>{band('offline')}</Band>
-        <Band rank={BAND_RANK.quiet}><p>quiet</p></Band>
       </BandsProvider>,
     );
-    const shown = () => Array.from(document.querySelectorAll<HTMLElement>('.band-slot:not([hidden])')).map((s) => s.textContent);
     await waitFor(() => expect(shown()).toEqual(['offline']));
     const more = screen.getByRole('button', { name: '2개 더 보기' });
     expect(more.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(more);
-    expect(shown()).toEqual(['offline', 'missed', 'replaced']);
+    expect(shown()).toEqual(['offline', 'snoozed', 'replaced']);
     fireEvent.click(screen.getByRole('button', { name: '접기' }));
     expect(shown()).toEqual(['offline']);
 
-    rerender(
+    rerender(<BandsProvider><BandStack /></BandsProvider>);
+    await waitFor(() => expect(document.querySelector('.bands')).toBeNull());
+    expect(screen.queryByRole('button', { name: /더 보기/ })).toBeNull();
+  });
+
+  it('[Codex fix2 H1] missed alarms show at once (PRD 11: 놓친 알람 즉시 표시), above offline, blocked notifications and the access check', async () => {
+    renderUi(
       <BandsProvider>
         <BandStack />
-        <Band rank={BAND_RANK.quiet}><p>quiet</p></Band>
+        <RingStatus state="denied" onFix={() => {}} />
+        <Band rank={BAND_RANK.offline}>{band('offline')}</Band>
+        <Band rank={BAND_RANK.access}>{band('access')}</Band>
+        <Band rank={BAND_RANK.missed}>{band('missed')}</Band>
       </BandsProvider>,
     );
-    await waitFor(() => expect(shown()).toEqual(['quiet']));
-    expect(screen.queryByRole('button', { name: /더 보기/ })).toBeNull();
+    await waitFor(() => expect(shown()).toEqual(['missed']));
+    fireEvent.click(screen.getByRole('button', { name: '3개 더 보기' }));
+    expect(shown()[1]).toBe('access');
+    expect(shown()[2]).toBe('offline');
+    expect(shown()[3]).toContain('알림이 차단돼 울리지 않아요');
+    expect(Object.entries(BAND_RANK).sort((a, b) => a[1] - b[1])[0][0]).toBe('missed');
   });
 
   it('[StrictMode] React’s development double call of refs and effects settles (it once rendered for ever)', async () => {
@@ -87,12 +115,12 @@ describe('bands at the top of the page: one at a time (web polish 2026-12-03)', 
       <StrictMode>
         <BandsProvider>
           <BandStack />
+          <Band rank={BAND_RANK.offline}>{band('offline')}</Band>
           <Band rank={BAND_RANK.missed}>{band('missed')}</Band>
-          <Band rank={BAND_RANK.quiet}><p>quiet</p></Band>
         </BandsProvider>
       </StrictMode>,
     );
-    await waitFor(() => expect(Array.from(document.querySelectorAll('.band-slot:not([hidden])')).map((s) => s.textContent)).toEqual(['missed']));
+    await waitFor(() => expect(shown()).toEqual(['missed']));
   });
 });
 

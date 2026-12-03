@@ -120,7 +120,7 @@
 | 띠 | 소리 잠김 설명, 스누즈 띠의 누가 스누즈했는지, 놓친 목록의 원인 문장, 오프라인·접속 만료 둘째 문장 | 굵은 한 줄(+버튼) | 스누즈 원인은 그때의 토스트 |
 | 랜딩 | 히어로 노트·캡션, 기능 설명 4개, ‘이렇게 써요’ 노트·예시 2장, Android 두 문장, FAQ 4개, 상단 앵커 | 히어로 제목+한 줄+버튼, 기능 제목 4개, 단계 제목 3개, Android `web.site.android.short` 한 줄+링크 | — |
 
-새 `web.*` 키: `web.end.replaced`·`web.end.deleted`·`web.end.generic`, `web.empty.alarms`, `web.offlineShort`, `web.dev.noPhonesShort`, `web.share.risk`, `web.inv.freshShort`, `web.inv.sharedLine`, `web.ring.subShort`·`mobileShort`·`unsupportedShort`, `web.setup.limits`, `web.del.continues`, `web.login.limit`(+`.one`), `web.wr.lateShort`, `web.own.transferShort`, `web.site.android.short`.
+새 `web.*` 키: `web.end.replaced`·`web.end.deleted`·`web.end.generic`, `web.empty.alarms`, `web.offlineShort`, `web.dev.noPhonesShort`, `web.share.risk`, `web.inv.freshShort`, `web.inv.sharedLine`, `web.ring.subShort`·`mobileShort`·`unsupportedShort`, `web.del.continues`, `web.login.limit`(+`.one`), `web.wr.lateShort`, `web.own.transferShort`, `web.site.android.short`.
 
 ### 문장 전수 목록
 

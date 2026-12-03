@@ -31,8 +31,8 @@ export interface AppShellProps {
 /**
  * Page frame of the web (design/web-v2 관리 레이아웃; web polish 2026-12-03): skip link, the side nav from the top of the window
  * (wide or folded to icons; up to 1023px a top bar with the menu button that opens it as a modal drawer) beside <main>, and a
- * slot for the side peek beside <main>. At the top of <main>, one band at a time (the others folded under it) or this
- * browser's ringing in one quiet line. The help is one dialog for every page, opened from the nav. Signed in only: before
+ * slot for the side peek beside <main>. At the top of <main>, this browser's ringing when it is on in one quiet line, then
+ * one band at a time (missed alarms first, the others folded under it). The help is one dialog for every page, opened from the nav. Signed in only: before
  * signing in the pages use PublicShell.
  */
 export function AppShell({ nav, current, children, navFooter, ringSettingsPath = '/devices' }: AppShellProps) {
@@ -113,8 +113,8 @@ export function AppShell({ nav, current, children, navFooter, ringSettingsPath =
           ) : null}
           <div className="web-body">
             <main ref={main} id="main" className="web-main" tabIndex={-1}>
-              <BandStack />
               <RingStatus state={bannerState(status, mobile)} onFix={() => navigate(`${ringSettingsPath}?ring=fix`)} />
+              <BandStack />
               <PeekSlotContext.Provider value={slot}>{children}</PeekSlotContext.Provider>
             </main>
             <div ref={setSlot} className="peek-slot" />

@@ -1481,7 +1481,7 @@
   "web.toast.on": { "t": "オンにしました", "src": "b1e06e10" },
   "web.toast.saved": { "t": "保存しました", "src": "b5c120b3" },
   "web.top.denied": { "t": "通知がブロックされているため鳴りません", "src": "faf17f35" },
-  "web.top.on": { "t": "タブが開いている間だけ鳴ります", "src": "950306c5" },
+  "web.top.on": { "t": "補助アラームなので、タブとブラウザ、PCがスリープしていない間だけ鳴ります", "src": "c28d1428" },
   "web.top.ringLabel": { "t": "このブラウザのアラーム", "src": "a08b6326" },
   "web.viewCal": { "t": "カレンダー", "src": "d5d0a30b" },
   "web.viewLabel": { "t": "表示", "src": "dcc839a4" },

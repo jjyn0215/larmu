@@ -1503,7 +1503,7 @@
   "web.toast.on": { "ko": "켰어요", "en": "Turned on" },
   "web.toast.saved": { "ko": "저장했어요", "en": "Saved" },
   "web.top.denied": { "ko": "알림이 차단돼 울리지 않아요", "en": "Notifications are blocked, so it won’t ring" },
-  "web.top.on": { "ko": "탭이 열려 있을 때만 울려요", "en": "Rings only while the tab is open" },
+  "web.top.on": { "ko": "보조 알람이라 탭, 브라우저, PC가 깨어 있어야 울려요", "en": "Backup alarm: rings only while the tab, browser and PC are awake" },
   "web.top.ringLabel": { "ko": "이 브라우저의 울림", "en": "Ringing in this browser" },
   "web.viewCal": { "ko": "캘린더", "en": "Calendar" },
   "web.viewLabel": { "ko": "보기", "en": "View" },

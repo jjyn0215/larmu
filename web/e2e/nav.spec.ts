@@ -114,6 +114,12 @@ test('review 1 · 1440px folded: Esc hides the name beside a focused icon; sign-
   await expect(nav.getByRole('menuitem', { name: '로그아웃' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(me).toBeFocused();
+  // Codex fix2 M3: Esc hid the names; the focus it gave back to the button does not bring its name back, Tab on does.
+  await expect(nav).toHaveAttribute('data-tips', 'hidden');
+  await expect(meTip).toHaveCSS('opacity', '0');
+  await page.keyboard.press('Shift+Tab');
+  await expect(nav).not.toHaveAttribute('data-tips', 'hidden');
+  await expect(nav.locator('.tip-host', { has: page.getByRole('button', { name: '도움말' }) }).locator('.nav-tip')).toHaveCSS('opacity', '1');
 });
 
 test('Codex M3 · 1440px folded: the pointer can move onto a name (hoverable); Esc with focus in the page hides it (dismissible)', async ({ page }) => {

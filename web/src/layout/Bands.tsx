@@ -4,23 +4,22 @@ import { Button } from '../components/Button';
 import { useT } from '../i18n/I18nProvider';
 
 /*
- * The bands above the page (web polish 2026-12-03: three cards could push the heading down): at most one shows, the most
- * important; the others fold behind “{n}개 더” under it. Each band stays where its owner renders it (its state, its live
- * region) and is drawn into its place in the stack through a portal. A quiet line (this browser rings while the tab is open)
- * shows only when there is no band.
+ * The bands above the page (web polish 2026-12-03: three cards could push the heading down): one shows, the most important;
+ * the others fold behind “{n}개 더 보기” under it. The alarms this browser missed come first, so they show at once (PRD 11 웹 보조
+ * 울림 과신: 놓친 알람 즉시 표시) whatever else is there. Each band stays where its owner renders it (its state, its live region)
+ * and is drawn into its place in the stack through a portal. This browser's ringing being on is not a band: its line stays
+ * above them (RingStatus).
  */
 
-/** Lower first: what blocks use of the page, then what this browser cannot do, then what happened, then what was done. */
+/** Lower first: what was missed, then what blocks use of the page, then what this browser cannot do, then what happened. */
 export const BAND_RANK = {
-  access: 0,
-  offline: 1,
-  ringDenied: 2,
-  missed: 3,
+  missed: 0,
+  access: 1,
+  offline: 2,
+  ringDenied: 3,
   soundLocked: 4,
   snoozed: 5,
   replaced: 6,
-  /** Not a band: the quiet status line, shown when nothing else is. */
-  quiet: 100,
 } as const;
 
 interface Entry { id: string; rank: number; at: number }
@@ -77,18 +76,15 @@ export function BandStack() {
   };
   if (!api) return null;
   for (const id of refs.current.keys()) if (!api.entries.some((e) => e.id === id)) refs.current.delete(id);
-  const sorted = [...api.entries].sort((a, b) => a.rank - b.rank || a.at - b.at);
-  const bands = sorted.filter((e) => e.rank < BAND_RANK.quiet);
-  const quiet = sorted.filter((e) => e.rank >= BAND_RANK.quiet);
+  const bands = [...api.entries].sort((a, b) => a.rank - b.rank || a.at - b.at);
   const more = bands.length - 1;
   if (open && more <= 0) setOpen(false); // folded again for the next time there are several
-  const shown = (e: Entry, i: number) => (e.rank >= BAND_RANK.quiet ? bands.length === 0 && i === bands.length : i === 0 || (open && more > 0));
-  if (!sorted.length) return null;
+  if (!bands.length) return null;
   return (
     <div className="bands">
       <div id={listId} className="bands-list">
-        {[...bands, ...quiet].map((e, i) => (
-          <div key={e.id} ref={refFor(e.id)} className="band-slot" hidden={!shown(e, i)} />
+        {bands.map((e, i) => (
+          <div key={e.id} ref={refFor(e.id)} className="band-slot" hidden={!(i === 0 || open)} />
         ))}
       </div>
       {more > 0 ? (

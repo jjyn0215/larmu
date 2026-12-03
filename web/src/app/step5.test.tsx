@@ -39,7 +39,7 @@ describe('the frame’s top (web polish 2026-12-03)', () => {
     window.history.replaceState(null, '', '/schedules');
     renderApp({ fetcher: backend({ plan: () => [] }).fetcher, tokenSource: tokens(), shell: { ringEnabled: true, notificationPermission: 'granted' } });
     const line = await screen.findByRole('note', { name: '이 브라우저의 울림' });
-    expect(line.textContent).toBe('탭이 열려 있을 때만 울려요');
+    expect(line.textContent).toBe('보조 알람이라 탭, 브라우저, PC가 깨어 있어야 울려요');
     expect(screen.getByRole('main').contains(line)).toBe(true);
   });
 

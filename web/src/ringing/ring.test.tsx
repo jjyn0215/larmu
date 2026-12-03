@@ -61,7 +61,7 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     expect(p.textContent).toContain('소리 허용됨(이 페이지)');
     expect(p.textContent).toContain('울릴 알람 1개');
     expect(screen.getByRole('note').dataset.state).toBe('on'); // the top bar follows
-    expect(screen.getByRole('note').textContent).toBe('탭이 열려 있을 때만 울려요');
+    expect(screen.getByRole('note').textContent).toBe('보조 알람이라 탭, 브라우저, PC가 깨어 있어야 울려요');
     // web-simple: how to keep the tab awake is in the help (top bar), not a button here.
     expect(within(p).queryByRole('button', { name: '탭이 잠들지 않게 하는 법' })).toBeNull();
     // The scheduler starts: /ring-plan, then SSE from its cursor.

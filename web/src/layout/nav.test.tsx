@@ -276,6 +276,7 @@ describe('review 1: names shown beside the folded icons', () => {
     within(nav).getByRole('link', { name: '그룹' }).focus();
     fireEvent.keyDown(within(nav).getByRole('link', { name: '그룹' }), { key: 'Escape' });
     expect(nav.dataset.tips).toBe('hidden');
+    fireEvent.keyDown(within(nav).getByRole('link', { name: '그룹' }), { key: 'Tab' });
     act(() => within(nav).getByRole('link', { name: '기기' }).focus());
     expect(nav.dataset.tips).toBeUndefined();
     const tipOf = (name: string) => {
@@ -330,5 +331,37 @@ describe('review 1: names shown beside the folded icons', () => {
     fireEvent.keyDown(item, { key: 'Escape' });
     expect(within(nav).queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(me);
+  });
+
+  it('WCAG 1.4.13: Esc that closes the account menu or the help gives focus back without showing the name again; Tab or the pointer does', async () => {
+    media.set(NAV_WIDE, true);
+    localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify({ nav: 'rail' }));
+    await renderShell();
+    const nav = sideNav();
+    const me = within(nav).getByRole('button', { name: '지민 계정 메뉴' });
+    act(() => me.focus());
+    fireEvent.keyDown(me, { key: 'ArrowDown' });
+    const item = await within(nav).findByRole('menuitem', { name: '로그아웃' });
+    await waitFor(() => expect(document.activeElement).toBe(item));
+    fireEvent.keyDown(item, { key: 'Escape' });
+    expect(document.activeElement).toBe(me);
+    expect(nav.dataset.tips).toBe('hidden');
+    // Tab on to the next one: names again.
+    fireEvent.keyDown(me, { key: 'Tab', shiftKey: true });
+    act(() => within(nav).getByRole('button', { name: '도움말' }).focus());
+    expect(nav.dataset.tips).toBeUndefined();
+
+    // The help, opened from the nav and closed with Esc, gives focus back to its button: still hidden.
+    const helpButton = within(nav).getByRole('button', { name: '도움말' });
+    fireEvent.pointerDown(helpButton);
+    fireEvent.click(helpButton);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(helpButton));
+    expect(nav.dataset.tips).toBe('hidden');
+    // A click on the page, then focus into the nav: names again.
+    fireEvent.pointerDown(document.body);
+    act(() => within(nav).getByRole('link', { name: '그룹' }).focus());
+    expect(nav.dataset.tips).toBeUndefined();
   });
 });
