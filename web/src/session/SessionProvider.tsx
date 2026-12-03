@@ -645,7 +645,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     if (!signedIn) return;
     let last = Date.now();
     const check = () => {
-      if (document.visibilityState === 'hidden' || Date.now() - last < SESSION_CHECK_MIN_GAP_MS || !isOnline()) return;
+      if (document.visibilityState === 'hidden' || Date.now() - last < SESSION_CHECK_MIN_GAP_MS || !isOnline() || core.asking) return;
       if (deleted.current || deletionOpen.current || reauthRef.current) return;
       last = Date.now();
       void core.ask();

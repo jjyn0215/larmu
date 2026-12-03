@@ -850,6 +850,38 @@ describe('[6th review] the band out of reach is never left for good', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(asked(b, '/sessions/csrf'), 'answered: no more half-minute questions').toBe(settledAt);
   });
+
+  it('the minute\'s check and the half-minute retry overlapping: one question goes out, the one still out is not dropped', async () => {
+    let mode: 'ok' | 'offline' | 'hang' = 'ok';
+    const b = backend({ handle: (s) => (mode === 'offline' && s.path === '/sessions/csrf' ? 'offline' : undefined) });
+    let questions = 0;
+    const fetcher = ((input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/sessions/csrf')) return b.fetcher(input, init);
+      questions += 1;
+      return mode === 'hang'
+        ? new Promise<Response>((_resolve, reject) => { init!.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))); })
+        : b.fetcher(input, init);
+    }) as typeof fetch;
+    const t = tabs();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    try {
+      renderApp({ fetcher, sessionChannel: t.factory });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      mode = 'offline';
+      await act(async () => { t.post({ type: 'signedIn', userId: USER_ID }); await vi.advanceTimersByTimeAsync(0); });
+      expect(band(), 'out of reach at 20s: the half-minute retry runs (50s, 80s)').not.toBeNull();
+      mode = 'hang';
+      const before = questions;
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); }); // 50s: the retry asks, no answer yet
+      expect(questions, 'the half-minute retry asked').toBe(before + 1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(11_000); }); // 60s: the minute's check, the retry's question still out
+      expect(questions, 'the minute\'s check waits for the question still out').toBe(before + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('[5th review M2] another tab\'s “signed out” is about the session this tab was in as it heard it', () => {
