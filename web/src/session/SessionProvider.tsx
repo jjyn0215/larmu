@@ -17,7 +17,7 @@ import { firebaseIdTokenSource, SignInError, type GoogleAccount, type IdTokenSou
 import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
 import { navigate } from '../router/router';
 import { forgetSignInReturn, rememberSignInReturn, takeSignInReturn } from './signInReturn';
-import { sessionHint, setSessionHint } from './sessionHint';
+import { knownSignedOut, learnSessionHint, sessionHint, setSessionHint } from './sessionHint';
 import { regionTag, siteBase, type Lang } from '../i18n/languages';
 
 /**
@@ -351,12 +351,19 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   useEffect(() => {
     let live = true;
     (async () => {
-      // Known to be signed out (web-check bug 10): no probe whose answer is a 401. Coming back from Google this page makes the
-      // session itself; another tab's sign-in writes `in` first and tells this one (W13).
-      if (sessionHint() === 'out') { setState({ status: 'signedOut' }); return; }
-      const hasSession = await api.refreshCsrf();
+      // Known to be signed out (web-check bug 10): no probe whose answer is a 401 — for a day, then asked once more. Coming back
+      // from Google this page makes the session itself; another tab's sign-in writes `in` first and tells this one (W13).
+      if (knownSignedOut()) { setState({ status: 'signedOut' }); return; }
+      const askedAt = Date.now();
+      const session = await api.csrfSession();
       if (!live) return;
-      if (!hasSession) { setSessionHint('out'); setState({ status: 'signedOut' }); return; }
+      if (session !== 'in') {
+        // Only the API's own 401 says “no session” (Codex H2): no answer, a proxy or Access leaves the hint as it was, and a
+        // sign-in in another tab after this probe went out is not undone by its late answer.
+        if (session === 'out') learnSessionHint('out', askedAt);
+        setState({ status: 'signedOut' });
+        return;
+      }
       const profile = await loadProfile();
       if (!live) return;
       if (profile.ok) {
@@ -527,6 +534,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   // bug 9): the profile's 401 says why (above). A success changes nothing here.
   const signedIn = state.status === 'signedIn';
   useEffect(() => { if (signedIn) setSessionHint('in'); }, [signedIn, accountKey]);
+  // A toast's action that belongs to another account (실행 취소 of a delete) goes with it: signed out, or another account (Codex H1).
+  const owner = state.status === 'signedIn' ? state.profile.userId : null;
+  useEffect(() => { toast.keepOwner(owner); }, [owner, toast]);
   useEffect(() => {
     if (!signedIn) return;
     let last = Date.now();

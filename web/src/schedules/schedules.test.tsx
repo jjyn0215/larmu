@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { alarm, backend, errorBody, group, GROUP_ID, planItem, renderApp, type BackendOptions } from '../test/backend';
+import { alarm, backend, errorBody, group, GROUP_ID, OTHER_USER, planItem, profile, renderApp, USER_ID, type BackendOptions } from '../test/backend';
+import type { ChannelLike } from '../ringing/leader';
+import { announceServerChange } from './alarmSync';
 import '../test/dom';
 
 const A1 = 'a1111111-1111-4111-8111-111111111111';
@@ -527,5 +529,92 @@ describe('web-check 2026-12-03 fixes', () => {
     await waitFor(() => expect(seen.find((r) => r.method === 'DELETE')).toBeTruthy());
     expect(await screen.findByText('삭제했어요')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
+  });
+
+  /** A personal alarm deleted from its peek (the 실행 취소 toast up); [who]: the account the server's session is now. */
+  async function deletedWithUndo(who: () => string, sessionChannel?: () => ChannelLike) {
+    const A9 = 'a9999999-9999-4999-8999-999999999999';
+    const mine = alarm(A1, { title: '출근 준비', time: '07:00', days: 31 });
+    const b = backend({
+      alarms: [mine], groups: [], plan: () => [], devices: () => [],
+      handle: (s) => {
+        if (s.path === '/account/profile' && who() !== USER_ID) return { body: profile(who(), '태오') };
+        if (s.method === 'DELETE' && s.path === `/alarms/${A1}`) return { body: { ...mine, definition: { ...(mine.definition as object), revision: '13' } } };
+        if (s.method === 'POST' && s.path === '/alarms') return { status: 201, body: alarm(A9, { title: '출근 준비', time: '07:00', days: 31 }) };
+        return undefined;
+      },
+    });
+    window.history.replaceState(null, '', '/schedules');
+    renderApp({ fetcher: b.fetcher, sessionChannel });
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '삭제' })); });
+    await screen.findByRole('button', { name: '실행 취소' });
+    return b;
+  }
+
+  it('[Codex H1] 실행 취소 belongs to the account that deleted: another account signed in here, and the toast goes', async () => {
+    let channel: ChannelLike | null = null;
+    let who = USER_ID;
+    const b = await deletedWithUndo(() => who, () => (channel = { onmessage: null, postMessage: () => {}, close() {} }));
+    who = OTHER_USER; // another tab signed in as someone else
+    await act(async () => {
+      channel!.onmessage?.({ data: { type: 'signedIn', userId: OTHER_USER } } as MessageEvent);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull());
+    expect(b.seen.find((r) => r.method === 'POST' && r.path === '/alarms')).toBeUndefined();
+  });
+
+  it('[Codex H1] 실행 취소 asks the server whose session it is first: another account’s (not heard of here yet) — nothing is made', async () => {
+    let who = USER_ID;
+    const b = await deletedWithUndo(() => who);
+    who = OTHER_USER; // the browser's cookie is another account's; this tab has not heard yet
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '실행 취소' })); });
+    expect(await screen.findByText('되돌리지 못했어요')).toBeTruthy();
+    expect(b.seen.find((r) => r.method === 'POST' && r.path === '/alarms')).toBeUndefined();
+  });
+
+  it('[Codex M3] a read asked before a save and answered after it does not bring the old alarm back; reads do not run side by side', async () => {
+    let list = [alarm(A1, { title: '출근 준비', time: '07:00', days: 31 })];
+    const b = backend({
+      alarms: [], groups: [], plan: () => [], devices: () => [],
+      handle: (s) => {
+        if (s.method === 'GET' && s.path === '/alarms') return { body: { alarms: list } };
+        if (s.method === 'PATCH' && s.path === `/alarms/${A1}`) {
+          list = [alarm(A1, { title: '출근 준비', time: '07:00', days: 31, enabled: false, rev: '13' })];
+          return { body: list[0] };
+        }
+        return undefined;
+      },
+    });
+    let hold: Promise<void> | null = null;
+    let release!: () => void;
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const answer = b.fetcher(input, init); // answered with the list as it is now (a read made before the save)
+      if (hold && new URL(String(input), 'https://x').pathname.endsWith('/v1/alarms') && (init?.method ?? 'GET') === 'GET') await hold;
+      return answer;
+    }) as typeof fetch;
+    window.history.replaceState(null, '', '/schedules');
+    renderApp({ fetcher });
+    await screen.findByRole('table');
+    const reads = () => b.seen.filter((r) => r.method === 'GET' && r.path === '/alarms').length;
+    expect(reads()).toBe(1);
+
+    hold = new Promise<void>((r) => { release = r; });
+    await act(async () => { announceServerChange(); announceServerChange(); }); // the server's event and the tab coming back together
+    expect(reads(), 'one read in flight, not two').toBe(2);
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '출근 준비 켜기' })); });
+    await screen.findByText('껐어요');
+    expect(screen.getByRole('switch', { name: '출근 준비 켜기' }).getAttribute('aria-checked')).toBe('false');
+    hold = null;
+    await act(async () => { release(); await new Promise((r) => setTimeout(r, 0)); });
+    // The old list (asked before the save) came back: the save's answer stays over it.
+    expect(screen.getByRole('switch', { name: '출근 준비 켜기' }).getAttribute('aria-checked')).toBe('false');
+    // The reads asked meanwhile ran once more, after it — and it has the save.
+    await waitFor(() => expect(reads()).toBe(3));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.getByRole('switch', { name: '출근 준비 켜기' }).getAttribute('aria-checked')).toBe('false');
   });
 });

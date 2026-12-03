@@ -128,10 +128,8 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
     const execute = async (command: RingCommand): Promise<CommandOutcome> => {
       const s = scheduler;
       if (!s) return { ok: false, reason: 'noLeader' };
-      if (command.kind !== 'all') {
-        const minutes = command.kind === 'snoozeHere' ? command.minutes : undefined;
-        return (await s.act(command.kind, command.occurrenceId, command.cycle, minutes)) ? { ok: true } : { ok: false, reason: 'gone' };
-      }
+      if (command.kind === 'snoozeHere') return s.snooze(command.occurrenceId, command.cycle, command.minutes);
+      if (command.kind !== 'all') return (await s.act(command.kind, command.occurrenceId, command.cycle)) ? { ok: true } : { ok: false, reason: 'gone' };
       const round = lastView.ringing.find((r) => r.occurrenceId === command.occurrenceId && r.cycle === command.cycle);
       if (!round) return { ok: false, reason: 'gone' };
       if (!isOnline()) return { ok: false, reason: 'offline' };
@@ -339,7 +337,7 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
   return (
     <>
       <RingBands api={api} view={view} audio={env.audio} soundOutput={env.output} run={run} />
-      {view.ringing.length ? <RingScreen api={api} rounds={view.ringing} audio={env.audio} soundOutput={env.output} run={run} /> : null}
+      {view.ringing.length ? <RingScreen api={api} rounds={view.ringing} clockOffsetMs={view.clockOffsetMs} audio={env.audio} soundOutput={env.output} run={run} /> : null}
       {refused ? (
         <RingSetupDialog env={env} registration={registration} start="limit" refused={refused}
           onClose={() => { setRefused(null); setOn(null); }}

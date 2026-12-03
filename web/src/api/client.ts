@@ -198,23 +198,33 @@ export class ApiClient {
     return parsed.success ? { ok: true, value: parsed.data, status: raw.status!, replayed } : unreadable();
   }
 
-  /** `GET /sessions/csrf` for the current cookie session; false when there is none (signed out). */
+  /** `GET /sessions/csrf` for the current cookie session; false when there is none (signed out) or no answer says so. */
   async refreshCsrf(): Promise<boolean> {
+    return (await this.csrfSession()) === 'in';
+  }
+
+  /**
+   * `GET /sessions/csrf`, keeping the token: `in`; `out` only when the API itself answered 401 (JSON with a code) — no session
+   * here; `unknown` for anything else (no answer in time, offline, a proxy's page, Access's sign-in, 5xx), which says nothing
+   * about the session (Codex H2: the sign-in hint is not changed by those).
+   */
+  async csrfSession(): Promise<'in' | 'out' | 'unknown'> {
     try {
       return await this.within(REQUEST_TIMEOUT_MS, async (signal) => {
         const response = await this.fetcher(this.baseUrl + '/sessions/csrf', {
           method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', signal, redirect: 'manual',
         });
         // Access's login instead of the API (opening the app, following another tab's sign-in): not “no session” — say so.
-        if (response.type === 'opaqueredirect') { this.onAccessLogin?.(); return false; }
-        if (!response.ok) return false;
+        if (response.type === 'opaqueredirect') { this.onAccessLogin?.(); return 'unknown'; }
+        if (response.status === 401) return errorBody(401, await response.text()) ? 'out' : 'unknown';
+        if (!response.ok) return 'unknown';
         const parsed = S.CsrfResponse.safeParse(JSON.parse(await response.text()));
-        if (!parsed.success) return false;
+        if (!parsed.success) return 'unknown';
         this.csrfToken = parsed.data.csrfToken;
-        return true;
+        return 'in';
       });
     } catch {
-      return false;
+      return 'unknown';
     }
   }
 

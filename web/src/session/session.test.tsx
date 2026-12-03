@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { newIdempotencyKey } from '../api';
 import { backend, errorBody, leftTo, OTHER_USER, renderApp, tokens, USER_ID } from '../test/backend';
 import '../test/dom';
 import { SignInError } from './googleSignIn';
 import { useSession } from './SessionProvider';
+import { OUT_TRUSTED_MS, sessionHint, setSessionHint } from './sessionHint';
 
 const signInButton = () => screen.getByRole('button', { name: 'Google로 계속하기' });
 
@@ -38,13 +39,13 @@ describe('W1 sign-in', () => {
     // The web keeps no token: nothing in web storage but the one-word hint that this browser is signed in (web-check bug 10),
     // no readable cookie set by the web.
     expect(Object.keys(localStorage)).toEqual(['larmu.session']);
-    expect(localStorage.getItem('larmu.session')).toBe('in');
+    expect(sessionHint()).toBe('in');
     expect(sessionStorage.length).toBe(0);
     expect(document.cookie).toBe('');
   });
 
   it('[web-check bug 10] a browser known to be signed out asks nothing at start, and signing in sends no CSRF probe (no 401s)', async () => {
-    localStorage.setItem('larmu.session', 'out');
+    setSessionHint('out');
     window.history.replaceState(null, '', '/schedules');
     const { fetcher, seen } = backend({ signedIn: false });
     renderApp({ fetcher, tokenSource: tokens() });
@@ -52,10 +53,61 @@ describe('W1 sign-in', () => {
     await act(async () => { fireEvent.click(signInButton()); });
     await screen.findByRole('navigation', { name: '관리 메뉴' });
     expect(seen.filter((r) => r.path === '/sessions/csrf')).toEqual([]);
-    expect(localStorage.getItem('larmu.session')).toBe('in');
+    expect(sessionHint()).toBe('in');
     // Signed out here: known again.
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
-    await waitFor(() => expect(localStorage.getItem('larmu.session')).toBe('out'));
+    await waitFor(() => expect(sessionHint()).toBe('out'));
+  });
+
+  it.each([
+    ['no network', () => 'offline' as const],
+    ['a proxy\'s 502 page', () => ({ status: 502, body: '<html>bad gateway</html>', headers: { 'Content-Type': 'text/html' } })],
+    ['a 401 that is not the API\'s (HTML)', () => ({ status: 401, body: '<html>who?</html>', headers: { 'Content-Type': 'text/html' } })],
+    ['a 503 from the API', () => ({ status: 503, body: errorBody('UNAVAILABLE') })],
+  ])('[Codex H2] %s at start says nothing about the session: the hint stays as it was', async (_name, answer) => {
+    setSessionHint('in');
+    window.history.replaceState(null, '', '/schedules');
+    const { fetcher, seen } = backend({ handle: (s) => (s.path === '/sessions/csrf' ? answer() : undefined) });
+    renderApp({ fetcher, tokenSource: tokens() });
+    await signInPage();
+    expect(seen.filter((r) => r.path === '/sessions/csrf').length).toBeGreaterThanOrEqual(1);
+    expect(sessionHint()).toBe('in');
+  });
+
+  it('[Codex H2] the API\'s own 401 is “signed out”, but not over a sign-in another tab made after the probe went out', async () => {
+    window.history.replaceState(null, '', '/schedules');
+    const plain = backend({ signedIn: false });
+    renderApp({ fetcher: plain.fetcher, tokenSource: tokens() });
+    await signInPage();
+    await waitFor(() => expect(sessionHint()).toBe('out'));
+    cleanup();
+    localStorage.clear();
+
+    const b = backend({ signedIn: false });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let asked = false;
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/sessions/csrf') && !asked) { asked = true; await gate; }
+      return b.fetcher(input, init);
+    }) as typeof fetch;
+    renderApp({ fetcher, tokenSource: tokens() });
+    await waitFor(() => expect(asked).toBe(true));
+    setSessionHint('in'); // another tab signed in while this probe was on its way
+    await act(async () => { release(); await gate; });
+    await signInPage();
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(sessionHint(), 'the late 401 was asked before that sign-in').toBe('in');
+  });
+
+  it('[Codex H2] a “signed out” learned more than a day ago is asked about once more', async () => {
+    setSessionHint('out', Date.now() - OUT_TRUSTED_MS - 1);
+    window.history.replaceState(null, '', '/schedules');
+    const { fetcher, seen } = backend({ signedIn: true });
+    renderApp({ fetcher, tokenSource: tokens() });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    expect(seen.filter((r) => r.path === '/sessions/csrf')).toHaveLength(1);
+    expect(sessionHint()).toBe('in');
   });
 
   it('without the hint (an older version, storage cleared) the cookie session is asked about as before', async () => {
@@ -64,7 +116,7 @@ describe('W1 sign-in', () => {
     renderApp({ fetcher, tokenSource: tokens() });
     await screen.findByRole('navigation', { name: '관리 메뉴' });
     expect(seen.filter((r) => r.path === '/sessions/csrf')).toHaveLength(1);
-    expect(localStorage.getItem('larmu.session')).toBe('in');
+    expect(sessionHint()).toBe('in');
   });
 
   it('names this browser’s device row at sign-in (S1-d3 deviceName, made from the user agent each time)', async () => {

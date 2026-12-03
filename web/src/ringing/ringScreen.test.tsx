@@ -27,7 +27,11 @@ function due(extra: Record<string, unknown> = {}) {
 /** Ringing on in this browser, one item due now; [item] may change (the server's state), [acted] records SELF actions. */
 function setup(o: { item?: () => Record<string, unknown>; env?: ReturnType<typeof testEnv>; phoneApplied?: boolean; groups?: unknown[];
   /** `/ring-plan` gets no answer after the first “내 기기 모두” was accepted. */
-  readFailsAfterAct?: boolean } = {}) {
+  readFailsAfterAct?: boolean;
+  /** The server's clock is this far ahead of the PC's (ms). */
+  serverAhead?: number;
+  /** More items of the plan (another alarm). */
+  more?: () => Record<string, unknown>[] } = {}) {
   installNotification('granted', () => 'granted');
   localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
   const t = o.env ?? testEnv();
@@ -40,8 +44,8 @@ function setup(o: { item?: () => Record<string, unknown>; env?: ReturnType<typeo
       if (s.path === '/ring-plan') {
         if (o.readFailsAfterAct && acted.length) return 'offline';
         const now = Date.now();
-        return { body: { userId: USER_ID, serverNow: iso(now), generatedAt: iso(now), cursor: '1', from: iso(now - 3_600_000), to: iso(now + 172_800_000),
-          truncated: false, items: [item()] } };
+        return { body: { userId: USER_ID, serverNow: iso(now + (o.serverAhead ?? 0)), generatedAt: iso(now), cursor: '1', from: iso(now - 3_600_000),
+          to: iso(now + 172_800_000), truncated: false, items: [item(), ...(o.more?.() ?? [])] } };
       }
       if (/^\/occurrences\/[^/]+\/actions$/.test(s.path) && s.method === 'POST') {
         const body = s.body as Record<string, unknown>;
@@ -129,6 +133,53 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     dlg = await ringScreen();
     expect(within(dlg).queryByRole('button', { name: /뒤 다시/ })).toBeNull();
     expect(dlg.textContent).toContain(T('app.ring.noMore'));
+  });
+
+  it('[Codex M4] the lengths that fit are counted on the server’s clock, not this PC’s', async () => {
+    // The PC is 6 minutes behind: on its clock 14 minutes are left, on the server's 8 — the alarm's 10 does not fit there.
+    setup({ serverAhead: 6 * 60_000, item: () => due({ expiresAt: iso(Date.now() + 14 * 60_000) }) });
+    const dlg = await ringScreen();
+    expect(again(dlg, 5)).toBeTruthy();
+    expect((within(dlg).getByRole('button', { name: T('app.ring.longer') }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('[Codex M4] the leader checks the length again when it carries a snooze here out: a shorter one, said; none: 더 미룰 수 없어요', async () => {
+    let t = setup({ item: () => due({ expiresAt: iso(Date.now() + 12 * 60_000) }) });
+    await ringScreen();
+    let ch = t.channels[0];
+    // Another tab's screen, a few seconds old, asks for 30: on the server's time now only 10 ends before the close.
+    await act(async () => {
+      ch.onmessage?.({ data: { type: 'ask', id: 'q1', command: { kind: 'snoozeHere', occurrenceId: OCC, cycle: 0, minutes: 30 } } } as MessageEvent);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(ch.sent).toContainEqual({ type: 'answer', id: 'q1', outcome: { ok: true, minutes: 10 } }));
+    cleanup();
+    localStorage.clear();
+    t = setup({ item: () => due({ expiresAt: iso(Date.now() + 50_000) }) });
+    await ringScreen();
+    ch = t.channels[0];
+    await act(async () => {
+      ch.onmessage?.({ data: { type: 'ask', id: 'q2', command: { kind: 'snoozeHere', occurrenceId: OCC, cycle: 0, minutes: 1 } } } as MessageEvent);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(ch.sent).toContainEqual({ type: 'answer', id: 'q2', outcome: { ok: false, reason: 'closes' } }));
+    expect(screen.getByRole('alertdialog', { name: /^출근/ }), 'still ringing: nothing was snoozed').toBeTruthy();
+  });
+
+  it('[Codex L6] the minutes −/+ chose and a new 이어서 line are said politely', async () => {
+    let more: Record<string, unknown>[] = [];
+    const t = setup({ more: () => more });
+    const dlg = await ringScreen();
+    const live = dlg.querySelector('[aria-live="polite"]')!;
+    expect(live.textContent).toBe('');
+    fireEvent.click(within(dlg).getByRole('button', { name: T('app.ring.longer') }));
+    expect(live.textContent).toBe(T('app.ring.again', { min: 15 }));
+    fireEvent.click(within(dlg).getByRole('button', { name: T('app.ring.shorter') }));
+    expect(live.textContent).toBe(T('app.ring.again', { min: 10 }));
+    more = [due({ occurrenceId: 'occ-2', alarmId: 'a2222222-2222-4222-8222-222222222222', title: '약', plannedAt: iso(Date.now() - 10_000) })];
+    await serverChanged(t);
+    await waitFor(() => expect(dlg.querySelector('.wr-next')?.textContent).toContain('약'));
+    expect(live.textContent).toBe(dlg.querySelector('.wr-next')!.textContent);
   });
 
   it('a group alarm shows its group under the name; nothing is held (the web never sends to the group)', async () => {
@@ -392,7 +443,7 @@ describe('W9 across tabs (W11 channel)', () => {
       ch.onmessage?.({ data: { type: 'ask', id: 'q1', command: { kind: 'snoozeHere', occurrenceId: OCC, cycle: 0 } } } as MessageEvent);
       await new Promise((r) => setTimeout(r, 0));
     });
-    await waitFor(() => expect(ch.sent).toContainEqual({ type: 'answer', id: 'q1', outcome: { ok: true } }));
+    await waitFor(() => expect(ch.sent).toContainEqual({ type: 'answer', id: 'q1', outcome: { ok: true, minutes: 10 } }));
     // The press was taken first (review L2): an ack before the answer.
     const ackAt = ch.sent.findIndex((m) => (m as { type: string; id?: string }).type === 'ack' && (m as { id: string }).id === 'q1');
     expect(ackAt).toBeGreaterThanOrEqual(0);

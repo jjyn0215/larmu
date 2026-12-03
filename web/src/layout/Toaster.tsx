@@ -5,6 +5,11 @@ import { Button } from '../components/Button';
 export interface ToastAction {
   label: string;
   run(): void;
+  /**
+   * The account the action belongs to (실행 취소 of a delete, Codex H1): the toast goes as soon as another account — or none — is
+   * signed in here (`keepOwner`), so a press never acts in an account other than the one that asked.
+   */
+  owner?: string;
 }
 
 interface Toast {
@@ -19,6 +24,8 @@ interface ToastValue {
    * [action] (실행 취소) it stays longer and the button is reachable by Tab.
    */
   show(message: string, action?: ToastAction): void;
+  /** The account signed in now ([current], null when none): a toast whose action belongs to another one goes. */
+  keepOwner(current: string | null): void;
 }
 
 const ToastContext = createContext<ToastValue | null>(null);
@@ -38,7 +45,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const timer = setTimeout(() => setToast((t) => (t?.id === toast.id ? null : t)), toast.action ? TOAST_ACTION_MS : TOAST_MS);
     return () => clearTimeout(timer);
   }, [toast, held]);
-  const value = useMemo(() => ({ show }), [show]);
+  const keepOwner = useCallback((current: string | null) => {
+    setToast((t) => (t?.action?.owner !== undefined && t.action.owner !== current ? null : t));
+  }, []);
+  // A toast taken away under the pointer or focus does not hold the next one.
+  useEffect(() => { if (!toast) setHeld(false); }, [toast]);
+  const value = useMemo(() => ({ show, keepOwner }), [show, keepOwner]);
   return (
     <ToastContext.Provider value={value}>
       {children}
@@ -58,6 +70,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
+const NO_TOASTS: ToastValue = { show: () => {}, keepOwner: () => {} };
+
 export function useToast(): ToastValue {
-  return useContext(ToastContext) ?? { show: () => {} };
+  return useContext(ToastContext) ?? NO_TOASTS;
 }

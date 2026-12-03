@@ -77,26 +77,11 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     return () => clearInterval(timer);
   }, []);
 
-  // The loaded list, with the answers of this page's own writes applied on top until the next full load.
-  const loadedAlarms = data.alarms.status === 'ok' ? data.alarms.value : null;
-  const [local, setAlarms] = useState<{ from: Alarm[]; list: Alarm[] } | null>(null);
-  const alarms = useMemo(() => (local && local.from === loadedAlarms ? local.list : loadedAlarms ? [...loadedAlarms].sort(order) : null), [local, loadedAlarms, order]);
+  // The loaded list with the answers of this page's own writes on top (data.ts useAlarmList: kept over reads asked before them).
+  const listed = data.alarms.status === 'ok' ? data.alarms.value : null;
+  const alarms = useMemo(() => (listed ? [...listed].sort(order) : null), [listed, order]);
   const alarmsById = useMemo(() => new Map((alarms ?? []).map((a) => [a.definition.alarmId, a])), [alarms]);
-  const upsert = useCallback((a: Alarm) => {
-    if (!loadedAlarms) return;
-    setAlarms((cur) => {
-      const list = cur && cur.from === loadedAlarms ? cur.list : loadedAlarms;
-      return { from: loadedAlarms, list: [...list.filter((x) => x.definition.alarmId !== a.definition.alarmId), a].sort(order) };
-    });
-  }, [loadedAlarms, order]);
-  /** Take [alarmId] out of the list shown until the next full load (deleted here). */
-  const drop = useCallback((alarmId: string) => {
-    if (!loadedAlarms) return;
-    setAlarms((cur) => {
-      const list = cur && cur.from === loadedAlarms ? cur.list : [...loadedAlarms].sort(order);
-      return { from: loadedAlarms, list: list.filter((x) => x.definition.alarmId !== alarmId) };
-    });
-  }, [loadedAlarms, order]);
+  const { upsert, drop } = data.alarms;
   const groups = useMemo(() => new Map((data.groups.status === 'ok' ? data.groups.value : []).map((g) => [g.groupId, g])), [data.groups]);
   const next = useMemo(() => nextByAlarm(data.plan.status === 'ok' ? data.plan.value : undefined, now), [data.plan, now]);
   const ids = useMemo(() => (alarms ?? []).map((a) => a.definition.alarmId), [alarms]);
@@ -343,16 +328,24 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
         reloadPlans();
         announceAlarmsChanged();
         if (group || !result.ok) { toast.show(t(result.ok ? 'da.toast' : 'web.alarmGone')); return; }
-        toast.show(t('da.toast'), { label: t('snack.undo'), run: () => { void restore(alarm); } });
+        // Bound to the account that deleted it (Codex H1): another account signed in, or none, and the toast goes (Toaster).
+        const owner = profile.userId;
+        toast.show(t('da.toast'), { label: t('snack.undo'), owner, run: () => { void restore(alarm, owner); } });
       } finally {
         setSaving(false);
       }
     })();
   };
-  /** 실행 취소 of a personal delete: the same rule, title, sound and snooze, as a new alarm (shared TodayViewModel.undo). */
-  const restore = async (alarm: Alarm) => {
+  /**
+   * 실행 취소 of a personal delete: the same rule, title, sound and snooze, as a new alarm (shared TodayViewModel.undo) — only in
+   * the account that deleted it, [owner] (Codex H1). The cookie is the browser's: another tab may have signed in as someone else
+   * before this one heard of it, so the server is asked whose session it is first; another account's or none, nothing is made.
+   */
+  const restore = async (alarm: Alarm, owner: string) => {
     const failed = () => toast.show(t('app.undoFailed'));
     if (!isOnline()) { failed(); return; }
+    const who = await api.profile({ relogin: false });
+    if (!who.ok || who.value.userId !== owner) { failed(); return; }
     const before = contentOf(alarm);
     const made = await api.createAlarm({ scope: 'PERSONAL', title: before.title, schedule: ruleOf(before) }, newIdempotencyKey());
     if (!made.ok) { if (made.kind !== 'REAUTH') failed(); return; }

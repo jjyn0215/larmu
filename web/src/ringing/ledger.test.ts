@@ -189,7 +189,10 @@ describe('W9 this browser\'s answers and the view every tab draws', () => {
     let l: Ledger = ringing();
     for (let k = 0; k < LOCAL_SNOOZES; k++) {
       const now = T0 + k * 6 * MIN;
-      const next = snoozeHere(l, 'o1', k, now)!;
+      const done = snoozeHere(l, 'o1', k, now);
+      if ('refused' in done) throw new Error('refused');
+      expect(done.minutes).toBe(5);
+      const next = done.ledger;
       expect(next.get('o1')).toMatchObject({ cycle: k + 1, status: 'waiting', why: 'localSnooze', dueAt: now + 5 * MIN, localSnoozes: k + 1 });
       expect(viewOf(next, now).snoozed).toEqual([expect.objectContaining({ cycle: k + 1, until: now + 5 * MIN, by: 'here' })]);
       const rung = decide(next, now + 5 * MIN);
@@ -197,7 +200,23 @@ describe('W9 this browser\'s answers and the view every tab draws', () => {
       l = rung.ledger;
     }
     expect(viewOf(l, T0 + 18 * MIN).ringing[0].snoozesLeft).toBe(0);
-    expect(snoozeHere(l, 'o1', LOCAL_SNOOZES, T0 + 18 * MIN)).toBeNull();
+    expect(snoozeHere(l, 'o1', LOCAL_SNOOZES, T0 + 18 * MIN)).toEqual({ refused: 'gone' });
+  });
+
+  it('[Codex M4] a snooze here is checked against the occurrence\'s close when it is carried out: a shorter length, or none', () => {
+    const l: Ledger = ringing();
+    const closes = l.get('o1')!.expiresAt;
+    // 12 minutes left: 15 asked does not end before the close, 10 does — taken and said.
+    const shorter = snoozeHere(l, 'o1', 0, closes - 12 * MIN, 15);
+    expect(shorter).toMatchObject({ minutes: 10 });
+    if ('refused' in shorter) throw new Error('refused');
+    expect(shorter.ledger.get('o1')).toMatchObject({ cycle: 1, status: 'waiting', dueAt: closes - 2 * MIN });
+    // 10 asked with exactly 10 left: ends AT the close, not before — 5.
+    expect(snoozeHere(l, 'o1', 0, closes - 10 * MIN, 10)).toMatchObject({ minutes: 5 });
+    // Less than a minute left: nothing fits.
+    expect(snoozeHere(l, 'o1', 0, closes - 30_000, 1)).toEqual({ refused: 'closes' });
+    // The member's own length (5) when the screen chose none.
+    expect(snoozeHere(l, 'o1', 0, closes - 60 * MIN)).toMatchObject({ minutes: 5 });
   });
 
   it('the view: ringing rounds (late, resumed, snoozes left), rounds waiting after a snooze, nothing for alarms turned off here', () => {

@@ -2,19 +2,51 @@ import { readPref, writePref } from '../platform/prefs';
 
 /**
  * What this browser last learned about its cookie session (web-check bug 10): `in` after a sign-in or a probe that found one,
- * `out` once the server said there is none or the session ended here; null when it never learned (an older version, storage
- * cleared) — then the pages ask the server as before. The cookie is HttpOnly, so only this hint lets the landing and the
- * sign-in page skip a probe whose answer is a known 401 (one per visit in the console before). Nothing about the account is
- * kept: one word, shared by the tabs (another tab's sign-in writes `in` before anything here reads it).
+ * `out` once the server said there is none (a 401 from the API itself — never a timeout, no network, a proxy's or Access's page:
+ * Codex H2) or the session ended here; null when it never learned (storage cleared) — then the pages ask the server as before.
+ * The cookie is HttpOnly, so only this hint lets the landing and the sign-in page skip a probe whose answer is a known 401 (one
+ * per visit in the console before). Nothing about the account is kept: one word and when it was learned, shared by the tabs
+ * (another tab's sign-in writes `in` before anything here reads it).
  */
 export type SessionHint = 'in' | 'out';
 const NAME = 'session';
+/** The localStorage key (prefs.ts adds `larmu.`): the landing listens for another tab's sign-in on it. */
+export const SESSION_HINT_KEY = 'larmu.' + NAME;
+/**
+ * A known `out` is trusted this long: after it the landing and the app ask once more (one 401 a day at most when signed out),
+ * so a hint gone stale some other way never keeps a signed-in browser out for long.
+ */
+export const OUT_TRUSTED_MS = 24 * 60 * 60_000;
 
-export function sessionHint(): SessionHint | null {
-  const v = readPref(NAME);
-  return v === 'in' || v === 'out' ? v : null;
+/** `in:<ms>` / `out:<ms>`, when it was learned (a bare word: time 0). */
+export function parseSessionHint(raw: string | null): { hint: SessionHint; at: number } | null {
+  const m = raw ? /^(in|out)(?::(\d{1,16}))?$/.exec(raw) : null;
+  return m ? { hint: m[1] as SessionHint, at: m[2] ? Number(m[2]) : 0 } : null;
 }
 
-export function setSessionHint(hint: SessionHint): void {
-  writePref(NAME, hint);
+export function sessionHint(): SessionHint | null {
+  return parseSessionHint(readPref(NAME))?.hint ?? null;
+}
+
+/** Learned now, for certain: signed in here, signed out here or in another tab. */
+export function setSessionHint(hint: SessionHint, at = Date.now()): void {
+  writePref(NAME, `${hint}:${at}`);
+}
+
+/**
+ * A probe's answer, sent at [askedAt]: kept only when nothing else was learned since it was sent — a sign-in (here or in another
+ * tab) after a probe went out writes `in` later than [askedAt], and that probe's late “no session” does not undo it (Codex H2).
+ * Returns the hint in force afterwards.
+ */
+export function learnSessionHint(hint: SessionHint, askedAt: number): SessionHint {
+  const now = parseSessionHint(readPref(NAME));
+  if (now && now.hint !== hint && now.at >= askedAt) return now.hint;
+  setSessionHint(hint);
+  return hint;
+}
+
+/** Known to be signed out, learned within [OUT_TRUSTED_MS]: no probe (its answer would be a known 401). */
+export function knownSignedOut(now = Date.now()): boolean {
+  const h = parseSessionHint(readPref(NAME));
+  return h?.hint === 'out' && Math.abs(now - h.at) < OUT_TRUSTED_MS; // a clock set back far: asked again too
 }
