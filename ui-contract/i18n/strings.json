@@ -1106,6 +1106,7 @@
   "web.del.auto": { "ko": "자동 ({name})", "en": "Automatic ({name})" },
   "web.del.autoNone": { "ko": "자동 (넘겨받을 사람 없음)", "en": "Automatic (no one to take it)" },
   "web.del.autoUnknown": { "ko": "자동 (관리자 먼저, 그다음 가입 순)", "en": "Automatic (admins first, then by join date)" },
+  "web.del.changed": { "ko": "다른 곳에서 바뀌어 삭제하지 않았어요", "en": "Changed elsewhere, so not deleted" },
   "web.del.continues": { "ko": "이 화면을 닫아도 삭제는 계속돼요.", "en": "Deletion continues even if you close this screen." },
   "web.del.impact": { "ko": "삭제하면", "en": "What deletion does" },
   "web.del.permanent": { "ko": "삭제한 계정과 계정 데이터는 되돌릴 수 없어요.", "en": "A deleted account and its data can’t be restored." },

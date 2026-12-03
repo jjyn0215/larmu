@@ -13,11 +13,12 @@ import { useIsMobileBrowser, useMediaQuery } from '../platform/media';
 import { isOnline, useOnline } from '../platform/online';
 import { useWidthAtLeast } from '../platform/useWidth';
 import { leaveFreely, navigate, setLeaveGuard, useSearchParam } from '../router/router';
-import { useParticipationActions } from '../participation/participation';
+import { participationOf, useParticipationActions } from '../participation/participation';
 import { useProfile, useSession } from '../session/SessionProvider';
 import type { Conflict } from './ConflictDialog';
 import { blankContent, contentOf, ruleOf, sameContent, type Content } from './content';
-import { isSpent, onAgain, openedContent } from './once';
+import { isSpent, onAgain, openedContent, scheduledFor } from './once';
+import { announceAlarmsChanged, useAlarmsChangedElsewhere } from './alarmSync';
 import { nextByAlarm, useAlarmDevices, useLoad, useScheduleData } from './data';
 import { addDays, isoDayOf, makeFormats } from './format';
 import type { PeekEdit } from './SchedulePeek';
@@ -88,6 +89,14 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
       return { from: loadedAlarms, list: [...list.filter((x) => x.definition.alarmId !== a.definition.alarmId), a].sort(order) };
     });
   }, [loadedAlarms, order]);
+  /** Take [alarmId] out of the list shown until the next full load (deleted here). */
+  const drop = useCallback((alarmId: string) => {
+    if (!loadedAlarms) return;
+    setAlarms((cur) => {
+      const list = cur && cur.from === loadedAlarms ? cur.list : [...loadedAlarms].sort(order);
+      return { from: loadedAlarms, list: list.filter((x) => x.definition.alarmId !== alarmId) };
+    });
+  }, [loadedAlarms, order]);
   const groups = useMemo(() => new Map((data.groups.status === 'ok' ? data.groups.value : []).map((g) => [g.groupId, g])), [data.groups]);
   const next = useMemo(() => nextByAlarm(data.plan.status === 'ok' ? data.plan.value : undefined, now), [data.plan, now]);
   const ids = useMemo(() => (alarms ?? []).map((a) => a.definition.alarmId), [alarms]);
@@ -105,6 +114,13 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     [api, mode, weekStart, view],
   );
 
+  // Another tab of this browser wrote an alarm, or this tab comes back after a while (web-check bug 6): read again.
+  useAlarmsChangedElsewhere(() => {
+    data.alarms.reload();
+    data.plan.reload();
+    if (mode === 'calendar') weekPlan.reload();
+  });
+
   // ------------------------------------------------------------------ peek
   const { peek, openPeek, closePeek } = usePeek();
   const [edit, setEdit] = useState<PeekEdit | null>(null);
@@ -121,7 +137,8 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     }
     const alarm = alarmsById.get(peek);
     if (!alarm) {
-      if (alarms !== null) { toast.show(t('web.alarmGone')); leaveFreely(closePeek); } // gone: nothing left to save
+      // Gone: nothing left to save. Deleted here: its own toast said so.
+      if (alarms !== null) { if (!deletedHere.current.has(peek)) toast.show(t('web.alarmGone')); leaveFreely(closePeek); }
       return;
     }
     setEdit((e) => {
@@ -173,17 +190,24 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     return key;
   };
 
-  const afterWrite = useCallback((alarm: Alarm) => {
-    upsert(alarm);
+  /** The plans (next ring, the week) read again: an alarm changed. */
+  const reloadPlans = useCallback(() => {
     data.plan.reload();
     if (mode === 'calendar') weekPlan.reload();
+  }, [data.plan, weekPlan, mode]);
+  const afterWrite = useCallback((alarm: Alarm) => {
+    upsert(alarm);
+    reloadPlans();
     deviceState.refresh(alarm.definition.alarmId);
-  }, [upsert, data.plan, weekPlan, mode, deviceState]);
+    announceAlarmsChanged();
+  }, [upsert, reloadPlans, deviceState]);
 
   /** [start]: what the peek opened with (its save only), to tell an off it showed from an off the user chose. */
   const write = async (alarm: Alarm | null, base: Content, baseRevision: string | null, content: Content, toggle?: boolean, start?: Content): Promise<boolean> => {
     if (!isOnline()) { toast.show(t(toggle === undefined ? 'web.offlineSave' : 'web.offlineWrite')); return false; }
-    const c = { ...content, title: content.title.trim() || t('alarm.default') };
+    const typed = { ...content, title: content.title.trim() || t('alarm.default') };
+    // A peek's save: a one-time alarm whose time today has passed goes to tomorrow, as on Android (web-check bug 2).
+    const c = toggle === undefined ? scheduledFor(typed, alarm ? base : null, Date.now()) : typed;
     const signature = JSON.stringify([alarm?.definition.alarmId ?? 'new', baseRevision, c]);
     setSaving(true);
     try {
@@ -201,6 +225,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
       if (alarm && result.status === 409 && result.code === 'REVISION_CONFLICT' && result.error?.latestAlarm) {
         const latest = result.error.latestAlarm;
         upsert(latest);
+        reloadPlans(); // the row shows the latest: its next ring must too (web-check bug 5)
         // DI-05 review: the base stays the server's (on). A spent one-time alarm opened off: that off is mine while the latest is
         // spent too (a change elsewhere does not switch it back on); switched on or moved ahead there, the latest's on stands —
         // my edit never asked for off.
@@ -227,13 +252,17 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     const updated = await part.setJoined(alarm, on);
     if (!updated) return;
     upsert(updated);
-    data.plan.reload();
-    if (mode === 'calendar') weekPlan.reload();
+    reloadPlans();
     deviceState.refresh(alarm.definition.alarmId);
+    announceAlarmsChanged();
   };
   const revokeConsent = async (alarm: Alarm, type: 'DISMISS' | 'SNOOZE') => {
     const updated = await part.revoke(alarm, type);
-    if (updated) upsert(updated);
+    if (updated) { upsert(updated); announceAlarmsChanged(); }
+  };
+  const setSound = async (alarm: Alarm, sound: string) => {
+    const updated = await part.setSound(alarm, sound);
+    if (updated) { upsert(updated); data.plan.reload(); announceAlarmsChanged(); }
   };
 
   // On: a one-time alarm whose time went by (shown off, DI-05) moves to today or tomorrow, so on means it rings.
@@ -276,6 +305,70 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     setConflict(null);
     if (peek === conflict.alarmId) setEdit(kept);
     else { pendingEdit.current = kept; openPeek(conflict.alarmId); }
+  };
+
+  // ------------------------------------------------------------------ delete (user decision 2026-12-03, as the app's list)
+  /** Alarms deleted from this page: their peek closes without “this alarm is gone”. */
+  const deletedHere = useRef(new Set<string>());
+  /** A group alarm waiting for “삭제” in the dialog (the app asks first: it goes for every member, no undo). */
+  const [asking, setAsking] = useState<Alarm | null>(null);
+  /**
+   * Deletes [alarm] on the server (CAS on its revision). A personal one goes at once with 실행 취소, which makes it again as a
+   * new alarm with its rule, sound and snooze (the app's undo); a group one only after the dialog, and never undone (the
+   * server keeps the tombstone, NFR-004). Offline: nothing happens, said once.
+   */
+  const remove = (alarm: Alarm, confirmed = false) => {
+    const group = alarm.definition.scope !== 'PERSONAL';
+    if (!isOnline()) { toast.show(t(group ? 'offline.groupDelete' : 'web.offlineWrite')); return; }
+    if (group && !confirmed) { setAsking(alarm); return; }
+    void (async () => {
+      const id = alarm.definition.alarmId;
+      setSaving(true);
+      try {
+        const result = await api.deleteAlarm(id, alarm.definition.revision, keyFor(JSON.stringify(['delete', id, alarm.definition.revision])));
+        if (!result.ok && result.status === 409 && result.error?.latestAlarm) {
+          // Changed elsewhere first: nothing deleted, the latest shown (a delete is never made on a version the user did not see).
+          upsert(result.error.latestAlarm);
+          reloadPlans();
+          toast.show(t('web.del.changed'));
+          return;
+        }
+        if (!result.ok && result.status !== 404 && result.status !== 410) {
+          if (result.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: result.code }));
+          return;
+        }
+        deletedHere.current.add(id);
+        if (peek === id) leaveFreely(closePeek);
+        drop(id);
+        reloadPlans();
+        announceAlarmsChanged();
+        if (group || !result.ok) { toast.show(t(result.ok ? 'da.toast' : 'web.alarmGone')); return; }
+        toast.show(t('da.toast'), { label: t('snack.undo'), run: () => { void restore(alarm); } });
+      } finally {
+        setSaving(false);
+      }
+    })();
+  };
+  /** 실행 취소 of a personal delete: the same rule, title, sound and snooze, as a new alarm (shared TodayViewModel.undo). */
+  const restore = async (alarm: Alarm) => {
+    const failed = () => toast.show(t('app.undoFailed'));
+    if (!isOnline()) { failed(); return; }
+    const before = contentOf(alarm);
+    const made = await api.createAlarm({ scope: 'PERSONAL', title: before.title, schedule: ruleOf(before) }, newIdempotencyKey());
+    if (!made.ok) { if (made.kind !== 'REAUTH') failed(); return; }
+    let saved = made.value;
+    const was = participationOf(alarm);
+    const now = participationOf(saved);
+    if (was.snoozeMinutes !== now.snoozeMinutes || (was.sound ?? null) !== (now.sound ?? null)) {
+      const p = await api.setParticipation(saved.definition.alarmId, {
+        optedIn: true, snoozeMinutes: was.snoozeMinutes, dismissScope: now.dismissScope, snoozeScope: now.snoozeScope,
+        allowRemoteDismiss: now.allowRemoteDismiss, allowRemoteSnooze: now.allowRemoteSnooze, baseRevision: now.revision,
+        ...(was.sound ? { sound: was.sound } : {}),
+      }, newIdempotencyKey());
+      if (p.ok) saved = { ...saved, participation: p.value };
+      else failed(); // the alarm is back; only its sound or snooze length is the default
+    }
+    afterWrite(saved);
   };
 
   // ------------------------------------------------------------------ render
@@ -359,9 +452,16 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
           onDraft={(draft) => setEdit((e) => (e ? { ...e, draft } : e))} onReset={() => setEdit((e) => (e ? { ...e, draft: e.start } : e))}
           onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices?ring=setup')} onClose={requestClose} now={now}
           onJoin={(on) => { if (peekAlarm) void join(peekAlarm, on); }} onRevoke={(type) => { if (peekAlarm) void revokeConsent(peekAlarm, type); }}
-          onSound={(sound) => { if (peekAlarm) void part.setSound(peekAlarm, sound).then((updated) => { if (updated) { upsert(updated); data.plan.reload(); } }); }}
+          onSound={(sound) => { if (peekAlarm) void setSound(peekAlarm, sound); }} onDelete={() => { if (peekAlarm) remove(peekAlarm); }}
           partBusy={peekAlarm ? part.busy.has(peekAlarm.definition.alarmId) : false} returnFallback={peekReturn} /></Suspense>
       ) : null}
+
+      <Dialog open={asking !== null} role="alertdialog" onClose={() => setAsking(null)}
+        title={asking ? t('da.title', { name: asking.definition.title.trim() || t('alarm.groupDefault') }) : ''} description={t('da.bodyGroup')}
+        actions={<>
+          <Button onClick={() => setAsking(null)}>{t('common.cancel')}</Button>
+          <Button variant="danger-solid" onClick={() => { const a = asking; setAsking(null); if (a) remove(a, true); }}>{t('da.confirm')}</Button>
+        </>} />
 
       <Dialog open={leaving !== null} role="alertdialog" onClose={() => setLeaving(null)} title={t('web.leave.title')}
         actions={<>

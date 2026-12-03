@@ -1091,6 +1091,7 @@
   "web.del.auto": { "t": "自動（{name}）", "src": "96cf270e" },
   "web.del.autoNone": { "t": "自動（引き継ぐ人なし）", "src": "865943c7" },
   "web.del.autoUnknown": { "t": "自動（管理者を優先、その後は参加順）", "src": "5d8d5477" },
+  "web.del.changed": { "t": "ほかの場所で変更されたため削除しませんでした", "src": "64d389e4" },
   "web.del.continues": { "t": "この画面を閉じても削除は続きます。", "src": "bdb64192" },
   "web.del.impact": { "t": "削除すると", "src": "1281ee15" },
   "web.del.permanent": { "t": "削除したアカウントとそのデータは元に戻せません。", "src": "06f75296" },
