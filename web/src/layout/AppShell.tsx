@@ -1,14 +1,17 @@
-import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { focusElement } from '../a11y/focus';
 import { useModal } from '../a11y/useModal';
 import { IconButton } from '../components/Button';
+import { leaveGhost } from '../components/exitGhost';
 import { Logo } from '../components/Logo';
 import { PeekSlotContext } from '../components/SidePeek';
 import { HelpProvider } from '../help/help';
 import { useT } from '../i18n/I18nProvider';
 import { useMobileKind } from '../platform/media';
 import { navigate } from '../router/router';
+import { BandsProvider, BandStack } from './Bands';
 import { useNavLayout } from './navLayout';
+import { RingStatus } from './RingStatus';
 import { bannerState, useShellStatus } from './shellStatus';
 import { SideNav, type NavItem } from './SideNav';
 import { TopBar } from './TopBar';
@@ -21,15 +24,16 @@ export interface AppShellProps {
   children: ReactNode;
   /** Bottom of the side nav (signed-in account, W1). */
   navFooter?: ReactNode;
-  /** Where the top bar's “turn on / how to fix” goes (the devices page holds the ringing setting, W7). */
+  /** Where “how to fix” for blocked notifications goes (the devices page holds the ringing setting, W7). */
   ringSettingsPath?: string;
 }
 
 /**
- * Page frame of the web (design/web-v2 관리 레이아웃): skip link, the top bar across the top (this browser's ringing in a few
- * words and “도움말”; up to 1023px also the menu button that opens the nav as a modal drawer), then the side nav (wide or folded
- * to icons) beside <main>, and a slot for the side peek beside <main>. The help is one dialog for every page. Signed in only:
- * before signing in the pages use PublicShell.
+ * Page frame of the web (design/web-v2 관리 레이아웃; web polish 2026-12-03): skip link, the side nav from the top of the window
+ * (wide or folded to icons; up to 1023px a top bar with the menu button that opens it as a modal drawer) beside <main>, and a
+ * slot for the side peek beside <main>. At the top of <main>, one band at a time (the others folded under it) or this
+ * browser's ringing in one quiet line. The help is one dialog for every page, opened from the nav. Signed in only: before
+ * signing in the pages use PublicShell.
  */
 export function AppShell({ nav, current, children, navFooter, ringSettingsPath = '/devices' }: AppShellProps) {
   const t = useT();
@@ -50,16 +54,18 @@ export function AppShell({ nav, current, children, navFooter, ringSettingsPath =
   /** After the drawer went for its own page's link: that page's heading takes focus. */
   const headingNext = useRef(false);
 
+  const withNav = !!nav;
+  const topBar = withNav && mode === 'drawer';
   useEffect(() => {
-    // The nav and the peek stick below the top bar, whose height changes with wrapping text and zoom.
+    // The peek sticks below the top bar (up to 1023px), whose height changes with wrapping text and zoom; without it, at the top.
     const el = banner.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
+    shell.current?.style.setProperty('--banner-h', '0px');
+    if (!topBar || !el || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => shell.current?.style.setProperty('--banner-h', `${el.offsetHeight}px`));
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [topBar]);
 
-  const withNav = !!nav;
   const page = current ?? '';
   const drawerShown = withNav && mode === 'drawer' && drawer === page;
   if (drawer !== null && !drawerShown) {
@@ -87,29 +93,34 @@ export function AppShell({ nav, current, children, navFooter, ringSettingsPath =
 
   return (
     <HelpProvider>
-      <div ref={shell} className="shell" data-nav={withNav ? mode : undefined}>
-        <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); focusElement(main.current); }}>{t('web.skipToMain')}</a>
-        <TopBar ref={banner} state={bannerState(status, mobile)} onAction={(s) => navigate(`${ringSettingsPath}?ring=${s === 'denied' ? 'fix' : 'setup'}`)} lead={nav && mode === 'drawer' ? (
-          <>
-            {/* Focused on press, so the drawer gives focus back to it even where a click does not focus a button (Safari). */}
-            <IconButton ref={menuButton} icon="menu" label={t('web.nav.open')} aria-controls={drawerId} aria-expanded={drawerShown}
-              onClick={(e) => { e.currentTarget.focus(); drawerReturn.current = true; setDrawer(page); }} />
-            <span className="logo"><Logo size={24} /><span>{t('appName')}</span></span>
-          </>
-        ) : null} />
-        {nav && mode !== 'drawer' ? <SideNav id={navId} items={nav} current={page} mode={mode} footer={navFooter} onToggle={toggle} /> : null}
-        {nav && drawerShown ? (
-          <NavDrawer id={drawerId} onClose={() => closeDrawer(true)} returnFocus={() => drawerReturn.current} menuButton={menuButton}>
-            <SideNav id={navId} items={nav} current={page} mode="drawer" footer={navFooter} onClose={() => closeDrawer(true)} onNavigate={linkInDrawer} />
-          </NavDrawer>
-        ) : null}
-        <div className="web-body">
-          <main ref={main} id="main" className="web-main" tabIndex={-1}>
-            <PeekSlotContext.Provider value={slot}>{children}</PeekSlotContext.Provider>
-          </main>
-          <div ref={setSlot} className="peek-slot" />
+      <BandsProvider>
+        <div ref={shell} className="shell" data-nav={withNav ? mode : undefined}>
+          <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); focusElement(main.current); }}>{t('web.skipToMain')}</a>
+          {topBar ? (
+            <TopBar ref={banner}>
+              {/* Focused on press, so the drawer gives focus back to it even where a click does not focus a button (Safari). */}
+              <IconButton ref={menuButton} icon="menu" label={t('web.nav.open')} aria-controls={drawerId} aria-expanded={drawerShown}
+                onClick={(e) => { e.currentTarget.focus(); drawerReturn.current = true; setDrawer(page); }} />
+              <span className="logo"><Logo size={24} /><span>{t('appName')}</span></span>
+            </TopBar>
+          ) : null}
+          {nav && mode !== 'drawer' ? <SideNav id={navId} items={nav} current={page} mode={mode} footer={navFooter} onToggle={toggle} /> : null}
+          {nav && drawerShown ? (
+            <NavDrawer id={drawerId} onClose={() => closeDrawer(true)} returnFocus={() => drawerReturn.current} menuButton={menuButton}>
+              <SideNav id={navId} items={nav} current={page} mode="drawer" footer={navFooter} onClose={() => closeDrawer(true)} onNavigate={linkInDrawer}
+                helpReturn={() => menuButton.current} />
+            </NavDrawer>
+          ) : null}
+          <div className="web-body">
+            <main ref={main} id="main" className="web-main" tabIndex={-1}>
+              <BandStack />
+              <RingStatus state={bannerState(status, mobile)} onFix={() => navigate(`${ringSettingsPath}?ring=fix`)} />
+              <PeekSlotContext.Provider value={slot}>{children}</PeekSlotContext.Provider>
+            </main>
+            <div ref={setSlot} className="peek-slot" />
+          </div>
         </div>
-      </div>
+      </BandsProvider>
     </HelpProvider>
   );
 }
@@ -134,6 +145,11 @@ function NavDrawer({ id, onClose, returnFocus, menuButton, children }: {
   const panel = useRef<HTMLDivElement>(null);
   const start = useRef<HTMLElement | null>(null);
   useModal(panel, true, { onEscape: onClose, initialFocus: start, layer, returnFocus, fallbackFocus: () => afterDrawer(menuButton) });
+  // It slides back out as it came in (web polish 2026-12-03), over whatever is shown next.
+  useLayoutEffect(() => {
+    const el = layer.current;
+    return () => leaveGhost(el);
+  }, []);
   return (
     <div ref={layer} className="drawer-layer">
       <div className="drawer-scrim" aria-hidden="true" onClick={onClose} />

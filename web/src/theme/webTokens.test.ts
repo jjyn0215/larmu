@@ -54,6 +54,9 @@ describe('web v3 tokens', () => {
     expect(contrast('w-toast-text', 'w-toast-bg', set)).toBeGreaterThanOrEqual(4.5);
     expect(contrast('w-toast-link', 'w-toast-bg', set)).toBeGreaterThanOrEqual(4.5);
     expect(contrast('w-logo-hand', 'w-logo-ink', set)).toBeGreaterThanOrEqual(3); // the bell's hands on its face
+    // The nav's current page (web polish 2026-12-03): its words and icon, and the keyboard ring around it; no control sits on it.
+    for (const fg of ['w-text', 'w-text-2', 'w-link']) expect(contrast(fg, 'w-nav-on', set), `${fg} on w-nav-on`).toBeGreaterThanOrEqual(4.5);
+    expect(contrast('w-focus', 'w-nav-on', set)).toBeGreaterThanOrEqual(3);
   });
 
   it('light: the focus ring stands out around a focused accent button too', () => {

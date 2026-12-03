@@ -152,7 +152,8 @@ test('an invite link that expired: why, ask the inviter for a new one, and back 
 test('sign out: the landing (a page of its own), not the sign-in page; “로그인” there leads to it', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/schedules?mock=1');
-  await page.getByRole('button', { name: '로그아웃' }).click();
+  await page.getByRole('button', { name: '지민 계정 메뉴' }).click();
+  await page.getByRole('menuitem', { name: '로그아웃' }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { level: 1, name: '그룹 알람 시간을 함께 정하세요' })).toBeVisible();
   await page.getByRole('banner').getByRole('link', { name: '로그인' }).click();
@@ -160,10 +161,10 @@ test('sign out: the landing (a page of its own), not the sign-in page; “로그
   await expect(page.getByRole('button', { name: 'Google로 계속하기' })).toBeVisible();
 });
 
-test('the top bar’s “켜기”: the devices page with the ringing setup already open', async ({ page }) => {
+test('the peek’s “켜기” (ringing here off): the devices page with the ringing setup already open', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/schedules?mock=1');
-  await page.getByRole('banner').getByRole('button', { name: '켜기' }).click();
+  await page.goto('/schedules?mock=1&peek=a0000000-0000-4000-8000-000000000001');
+  await page.getByRole('region', { name: '일정 사이드 피크' }).getByRole('button', { name: '켜기' }).click();
   await expect(page.getByRole('alertdialog', { name: '보조 알람이에요' })).toBeVisible();
   await expect(page).toHaveURL(/\/devices$/);
 });

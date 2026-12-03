@@ -5,13 +5,14 @@ import { translate } from '../i18n/strings';
 import { navigate } from '../router/router';
 import { backend, renderApp } from '../test/backend';
 import { media, renderUi } from '../test/dom';
+import { BAND_RANK, Band, BandsProvider, BandStack } from './Bands';
+import { RingStatus } from './RingStatus';
 import { bannerState, type ShellStatus } from './shellStatus';
-import { RING_COPY, TopBar } from './TopBar';
 
 const status = (s: Partial<ShellStatus>): ShellStatus => ({ signedIn: true, ringEnabled: false, notificationPermission: 'default', ...s });
 
-describe('top bar: this browser’s ringing in a few words (PRD 개정 7: “탭이 열려 있을 때만 보조로 울려요”, web v2 step 5)', () => {
-  it('state priority: phone or tablet browser > blocked notifications > on > off (signed out has no top bar: web v3)', () => {
+describe('this browser’s ringing (PRD 개정 7: “탭이 열려 있을 때만 보조로 울려요”; web polish 2026-12-03: only when it matters)', () => {
+  it('state priority: phone or tablet browser > blocked notifications > on > off (signed out has no frame: web v3)', () => {
     expect(bannerState(status({ ringEnabled: true }), 'phone')).toBe('mobile');
     expect(bannerState(status({ signedIn: false, ringEnabled: true }), 'tablet')).toBe('tablet');
     expect(bannerState(status({ ringEnabled: true, notificationPermission: 'denied' }), null)).toBe('denied');
@@ -19,41 +20,65 @@ describe('top bar: this browser’s ringing in a few words (PRD 개정 7: “탭
     expect(bannerState(status({ ringEnabled: false, notificationPermission: 'denied' }), null)).toBe('off');
   });
 
-  it('on: “only while the tab is open” stays in view, in one short line, no button', () => {
-    renderUi(<TopBar state="on" onAction={() => {}} />);
+  it('on: “only while the tab is open” in one short line, no button', () => {
+    renderUi(<RingStatus state="on" onFix={() => {}} />);
     const note = screen.getByRole('note', { name: '이 브라우저의 울림' });
     expect(note.textContent).toBe('탭이 열려 있을 때만 울려요');
     expect(within(note).queryByRole('button')).toBeNull();
   });
 
-  it('off and blocked offer the way to the setting; phone and tablet only say what applies', () => {
-    const onAction = vi.fn();
-    const { rerender } = renderUi(<TopBar state="off" onAction={onAction} />);
-    expect(screen.getByRole('note').textContent).toBe('보조 울림 꺼짐켜기');
-    fireEvent.click(screen.getByRole('button', { name: '켜기' }));
-    expect(onAction).toHaveBeenCalledWith('off');
-
-    rerender(<TopBar state="denied" onAction={onAction} />);
+  it('blocked: a band with the way to fix it; off (the default), phone and tablet: nothing', () => {
+    const onFix = vi.fn();
+    const { rerender, container } = renderUi(<RingStatus state="denied" onFix={onFix} />);
     expect(screen.getByRole('note').textContent).toContain('알림이 차단돼 울리지 않아요');
     fireEvent.click(screen.getByRole('button', { name: '고치는 법' }));
-    expect(onAction).toHaveBeenLastCalledWith('denied');
-
-    for (const [state, text] of [['mobile', '휴대폰 브라우저에서는 울리지 않아요'], ['tablet', '태블릿 브라우저에서는 울리지 않아요']] as const) {
-      rerender(<TopBar state={state} onAction={onAction} />);
-      expect(screen.getByRole('note').textContent).toBe(text);
-      expect(within(screen.getByRole('note')).queryByRole('button')).toBeNull();
+    expect(onFix).toHaveBeenCalled();
+    for (const state of ['off', 'mobile', 'tablet'] as const) {
+      rerender(<RingStatus state={state} onFix={onFix} />);
+      expect(container.textContent).toBe('');
     }
   });
 
-  it('every state has a short ko and en line (no sentence of explanation: that is the help’s)', () => {
-    for (const copy of Object.values(RING_COPY)) {
+  it('its words are short in ko and en (no sentence of explanation: that is the help’s)', () => {
+    for (const key of ['web.top.on', 'web.top.denied'] as const) {
       for (const lang of ['ko', 'en'] as const) {
-        const text = translate(lang, copy.text);
-        expect(text.trim()).not.toBe('');
+        const text = translate(lang, key);
         expect(text.length).toBeLessThanOrEqual(lang === 'ko' ? 24 : 48);
         expect(text).not.toMatch(/[.。]$/);
       }
     }
+  });
+});
+
+describe('bands at the top of the page: one at a time (web polish 2026-12-03)', () => {
+  const band = (text: string) => <div className="note glass wband" role="status"><b>{text}</b></div>;
+  it('the most important shows; the others fold behind “{n}개 더 보기”; the quiet line only without a band', async () => {
+    const { rerender } = renderUi(
+      <BandsProvider>
+        <BandStack />
+        <Band rank={BAND_RANK.replaced}>{band('replaced')}</Band>
+        <Band rank={BAND_RANK.missed}>{band('missed')}</Band>
+        <Band rank={BAND_RANK.offline}>{band('offline')}</Band>
+        <Band rank={BAND_RANK.quiet}><p>quiet</p></Band>
+      </BandsProvider>,
+    );
+    const shown = () => Array.from(document.querySelectorAll<HTMLElement>('.band-slot:not([hidden])')).map((s) => s.textContent);
+    await waitFor(() => expect(shown()).toEqual(['offline']));
+    const more = screen.getByRole('button', { name: '2개 더 보기' });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(more);
+    expect(shown()).toEqual(['offline', 'missed', 'replaced']);
+    fireEvent.click(screen.getByRole('button', { name: '접기' }));
+    expect(shown()).toEqual(['offline']);
+
+    rerender(
+      <BandsProvider>
+        <BandStack />
+        <Band rank={BAND_RANK.quiet}><p>quiet</p></Band>
+      </BandsProvider>,
+    );
+    await waitFor(() => expect(shown()).toEqual(['quiet']));
+    expect(screen.queryByRole('button', { name: /더 보기/ })).toBeNull();
   });
 });
 
@@ -116,22 +141,20 @@ describe('app shell: side nav, skip link, routes', () => {
     expect(document.activeElement).toBe(link);
   });
 
-  it('signed in, the banner reflects the ringing setting and its button opens the devices page', async () => {
+  it('signed in with ringing off (the default): nothing about it on the page', async () => {
     window.history.replaceState(null, '', '/groups');
     await renderShell({ ringEnabled: false });
-    expect(screen.getByRole('note').dataset.state).toBe('off');
-    fireEvent.click(within(screen.getByRole('note')).getByRole('button', { name: '켜기' }));
-    expect(window.location.pathname).toBe('/devices');
+    expect(screen.queryByRole('note', { name: '이 브라우저의 울림' })).toBeNull();
   });
 
-  it('a phone or tablet browser (touch only: coarse pointer, no hover) gets the phone banner', async () => {
+  it('a phone or tablet browser (touch only: coarse pointer, no hover) never rings, and the frame does not say it on every page', async () => {
     media.set('(pointer: coarse) and (hover: none)', true);
     window.history.replaceState(null, '', '/groups');
     await renderShell({ ringEnabled: true });
-    expect(screen.getByRole('note').dataset.state).toBe('mobile');
+    expect(screen.queryByRole('note', { name: '이 브라우저의 울림' })).toBeNull();
   });
 
-  it('[W6] a tablet (touch only, the shorter screen side 600px or more) is called a tablet, not a phone', async () => {
+  it('[W6] a tablet (touch only, the shorter screen side 600px or more) likewise', async () => {
     media.set('(pointer: coarse) and (hover: none)', true);
     const size = { width: window.screen.width, height: window.screen.height };
     Object.defineProperty(window.screen, 'width', { value: 800, configurable: true });
@@ -139,7 +162,7 @@ describe('app shell: side nav, skip link, routes', () => {
     try {
       window.history.replaceState(null, '', '/groups');
       await renderShell({ ringEnabled: true });
-      expect(screen.getByRole('note').dataset.state).toBe('tablet');
+      expect(screen.queryByRole('note', { name: '이 브라우저의 울림' })).toBeNull();
     } finally {
       Object.defineProperty(window.screen, 'width', { value: size.width, configurable: true });
       Object.defineProperty(window.screen, 'height', { value: size.height, configurable: true });
@@ -149,7 +172,7 @@ describe('app shell: side nav, skip link, routes', () => {
   it('a touch PC whose primary pointer is a mouse or trackpad keeps the setting (W7 rule)', async () => {
     media.set('(pointer: coarse)', true); // a touch screen is there, but not the only way to point
     window.history.replaceState(null, '', '/groups');
-    await renderShell({ ringEnabled: true });
-    expect(screen.getByRole('note').dataset.state).toBe('on');
+    await renderShell({ ringEnabled: true, notificationPermission: 'granted' });
+    expect((await screen.findByRole('note', { name: '이 브라우저의 울림' })).dataset.state).toBe('on');
   });
 });

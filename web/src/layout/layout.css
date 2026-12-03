@@ -1,77 +1,97 @@
-/* Page frame (design/final css/web.css; web v2 layout: design/web-v2 관리 레이아웃). The frame fills the browser: the top bar
-   sticky on top, side nav sticky under it — wide (224px) or folded to icons (72px), the person's remembered choice; until they
-   choose, 1200px and wider starts wide, 1024–1199px folded — and the peek column beside <main>. Up to 1023px (and 200% zoom on
-   a 1280px screen) the top bar's menu button opens the nav as a modal drawer. Web-only layout values (no contract tokens).
-   Web v3 (design/web-v3 관리): the nav, the work area and the peek are each one flat colour, parted by thin lines. */
+/* Page frame (design/final css/web.css; web v2 layout: design/web-v2 관리 레이아웃). The frame fills the browser: the side nav
+   from the top of the window to its bottom — wide (224px) or folded to icons (72px), the person's remembered choice; until
+   they choose, 1200px and wider starts wide, 1024–1199px folded — and the peek column beside <main>. Up to 1023px (and 200%
+   zoom on a 1280px screen) a top bar with the menu button opens the nav as a modal drawer. Web-only layout values (no
+   contract tokens). Web v3 (design/web-v3 관리): the nav, the work area and the peek are each one flat colour, parted by thin
+   lines. Web polish (2026-12-03): no bar across the nav's top; this browser's ringing and the bands are at the top of <main>. */
 
 .shell { --banner-h: 0px; --web-nav-wide: 224px; --web-nav-rail: 72px; --web-header-height: 56px; --web-content-max: 1280px;
   --web-drawer-max: 320px; --web-peek-width: 400px; --web-gutter: 32px;
   position: relative; isolation: isolate; min-height: 100vh; min-height: 100dvh; display: grid;
-  grid-template-columns: var(--web-nav-wide) minmax(0, 1fr); grid-template-rows: auto 1fr; background: var(--w-page); color: var(--w-text); font-size: var(--fs-body-s); line-height: 1.45; }
+  grid-template-columns: var(--web-nav-wide) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); background: var(--w-page); color: var(--w-text); font-size: var(--fs-body-s); line-height: 1.45; }
 .shell[data-nav='rail'] { grid-template-columns: var(--web-nav-rail) minmax(0, 1fr); }
-.shell[data-nav='drawer'] { grid-template-columns: minmax(0, 1fr); }
+.shell[data-nav='drawer'] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 
 .skip-link { position: absolute; z-index: 100; top: 8px; inset-inline-start: 12px; padding: 10px 16px; border-radius: var(--w-r-control);
   background: var(--accent); color: var(--on-accent); font-weight: 650; text-decoration: none; transform: translateY(-160%); }
 .skip-link:focus { transform: none; }
 
-/* The top bar (web v2 step 5, design 관리 레이아웃 상단 바): up to 1023px the menu button and the name; this browser's ringing
-   in a few words — always in view, “only while the tab is open” when on — with the way to its setting; “도움말” at the end.
-   Up to 599px the ringing takes its own line under the menu, the name and the help. */
-.web-top { grid-column: 1 / -1; position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
-  min-height: var(--web-header-height); padding: 6px 24px; background: var(--w-surface); border-bottom: 1px solid var(--w-line); }
-.shell[data-nav='drawer'] .web-top { padding-inline: 12px 16px; }
-.web-top .logo { margin-inline-end: auto; }
-.top-ring { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; }
-.top-ring > .ic { flex: none; color: var(--ink-2); }
-.top-ring > .warn-ink { color: var(--warn); }
-.top-ring-t { min-width: 0; font-size: var(--fs-label); font-weight: 600; overflow-wrap: anywhere; }
-.top-ring .btn, .top-help { flex: none; }
-.top-help { margin-inline-start: auto; }
-.web-top .logo ~ .top-help { margin-inline-start: 0; } /* with the name: the ringing and the help together at the end */
+/* The top bar, up to 1023px only (web v2 step 5; web polish 2026-12-03): the menu button and the name. */
+.web-top { grid-column: 1 / -1; position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 4px 12px;
+  min-height: var(--web-header-height); padding: 6px 16px 6px 12px; background: var(--w-surface); border-bottom: 1px solid var(--w-line); }
 
-.web-nav { position: sticky; top: var(--banner-h); align-self: start; height: calc(100vh - var(--banner-h)); height: calc(100dvh - var(--banner-h));
-  overflow-y: auto; padding: 14px 12px 20px; display: flex; flex-direction: column; gap: 2px; background: var(--w-nav); border-inline-end: 1px solid var(--w-line); }
+/* The side nav from the top of the window to its bottom: the brand, the pages, then the help and the account at the end. */
+.web-nav { position: sticky; top: 0; align-self: start; height: 100vh; height: 100dvh;
+  overflow-y: auto; padding: 14px 12px 16px; display: flex; flex-direction: column; gap: 2px; background: var(--w-nav); border-inline-end: 1px solid var(--w-line); }
 .nav-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 0 14px 8px; }
 .web-nav .logo, .web-top .logo { display: flex; align-items: center; gap: 10px; min-width: 0; font-weight: 650; font-size: 1.0625rem; }
 .nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .tip-host { position: relative; }
-/* The current page: heavier words and a mark on the start side (with the keyboard ring when focused), no filled pill. */
-.web-nav a { position: relative; display: flex; align-items: center; gap: 12px; min-height: var(--w-touch); padding: 4px 14px;
-  border-radius: var(--w-r-control); color: var(--w-text-2); font-weight: 550; text-decoration: none; transition: background-color var(--w-dur-out) linear; }
-.web-nav a:hover { background: var(--w-hover); color: var(--w-text); }
-.web-nav a[aria-current='page'] { color: var(--w-text); font-weight: 700; background: var(--w-surface); }
-.web-nav a[aria-current='page']::before { content: ''; position: absolute; inset-block: 8px; inset-inline-start: 0; width: 3px; border-radius: 2px; background: var(--w-focus); }
-.web-nav .me { margin-top: auto; display: flex; gap: 10px; align-items: center; padding: 10px; font-size: var(--fs-label); min-width: 0; overflow-wrap: anywhere; }
+/* The current page: a tinted square behind it, heavier words and its icon in the link colour (web polish 2026-12-03: white
+   on the light nav was too faint to see at a glance). The help is a button that looks like the links. */
+.web-nav :is(a, .nav-btn) { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--w-touch); padding: 4px 14px;
+  border: 0; border-radius: var(--w-r-control); background: transparent; color: var(--w-text-2); font: inherit; font-weight: 550; text-align: start;
+  text-decoration: none; cursor: pointer; transition: background-color var(--w-dur-out) linear; }
+.web-nav :is(a, .nav-btn):hover { background: var(--w-hover); color: var(--w-text); }
+.web-nav a[aria-current='page'] { color: var(--w-text); font-weight: 700; background: var(--w-nav-on); }
+.web-nav a[aria-current='page'] > .ic { color: var(--w-link); }
+.nav-end { margin-top: auto; display: flex; flex-direction: column; gap: 4px; padding-top: 12px; }
+.web-nav .me { display: flex; min-width: 0; padding-top: 6px; border-top: 1px solid var(--w-line); }
+
+/* The account at the bottom: a menu button (avatar, name, masked email) whose menu holds sign-out, opening above it. */
+.me-anchor { position: relative; width: 100%; min-width: 0; }
+.me-menu-btn { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 6px 8px; border: 0; border-radius: var(--w-r-control);
+  background: transparent; color: var(--w-text); font: inherit; font-size: var(--fs-label); text-align: start; cursor: pointer; transition: background-color var(--w-dur-out) linear; }
+.me-menu-btn:hover, .me-menu-btn[aria-expanded='true'] { background: var(--w-hover); }
+.me-text { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+.me-n { font-weight: 600; overflow-wrap: anywhere; }
+.me-e { font-size: var(--fs-micro); overflow-wrap: anywhere; }
+.me-menu { top: auto; bottom: calc(100% + 6px); width: 100%; min-width: 200px; }
+.me-item { min-height: var(--w-touch); justify-content: center; }
 
 /* Folded to icons: names stay for screen readers and show past the rail on hover and keyboard focus (the nav does not clip
-   them: it holds four links and needs no scrolling at this width). */
+   them: it holds a few items and needs no scrolling at this width). The brand is the button that unfolds it. */
 .web-nav[data-mode='rail'] { z-index: 5; overflow: visible; padding-inline: 12px; }
-.web-nav[data-mode='rail'] .nav-top { flex-direction: column; padding: 0 0 14px; }
+.web-nav[data-mode='rail'] .nav-top { justify-content: center; padding: 0 0 14px; }
 .web-nav[data-mode='rail'] .nav-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
   clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
-.web-nav[data-mode='rail'] a { justify-content: center; padding: 4px; }
-.web-nav[data-mode='rail'] .me { flex-direction: column; padding: 8px 0; }
+.web-nav[data-mode='rail'] :is(a, .nav-btn) { justify-content: center; padding: 4px; }
+.web-nav[data-mode='rail'] .me-menu-btn { justify-content: center; padding: 4px; }
 .web-nav[data-mode='rail'] .me-text { display: none; }
-.web-nav[data-mode='rail'] .me-out { min-width: var(--touch); min-height: var(--touch); padding: 0; justify-content: center; }
-.web-nav:not([data-mode='rail']) .me-out .ic { display: none; }
+.web-nav[data-mode='rail'] .me-menu { bottom: 0; inset-inline-start: calc(100% + 10px); }
+.rail-toggle { display: grid; place-items: center; width: var(--w-touch); height: var(--w-touch); padding: 0; border: 0; border-radius: var(--w-r-control);
+  background: transparent; color: var(--w-text-2); cursor: pointer; }
+.rail-toggle > * { grid-area: 1 / 1; }
+.rail-toggle > .ic { opacity: 0; }
+.rail-toggle:is(:hover, :focus-visible) { background: var(--w-hover); color: var(--w-text); }
+.rail-toggle:is(:hover, :focus-visible) > .logo-mark { opacity: 0; }
+.rail-toggle:is(:hover, :focus-visible) > .ic { opacity: 1; }
 .nav-tip { position: absolute; z-index: 30; inset-inline-start: calc(100% + 22px); top: 50%; transform: translateY(-50%); padding: 6px 10px;
   border-radius: var(--w-r-control); border: 1px solid var(--w-line); background: var(--w-surface); color: var(--w-text); box-shadow: var(--w-lift);
   font-size: var(--fs-label); font-weight: 550; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s linear; }
+.nav-tip[data-tip]::after { content: attr(data-tip); }
+/* The fold button of the wide nav (an icon among words): its name under it. */
+.nav-tip.tip-below { inset-inline-start: auto; inset-inline-end: 0; top: calc(100% + 6px); transform: none; }
 .tip-host:hover > .nav-tip, .tip-host:has(> :focus-visible) > .nav-tip { opacity: 1; }
-.web-nav:not([data-mode='rail']) .nav-tip, .web-nav[data-tips='hidden'] .tip-host > .nav-tip { opacity: 0; }
-.web-nav:not([data-mode='rail']) .nav-tip { display: none; }
+.web-nav[data-tips='hidden'] .tip-host > .nav-tip, .tip-host:has(> [aria-expanded='true']) > .nav-tip:not(.tip-below) { opacity: 0; }
+.web-nav:not([data-mode='rail']) .nav-tip:not(.tip-below) { display: none; }
 
-/* Up to 1023px the nav opens as a modal drawer from the start edge (the top bar's menu button). */
+/* Up to 1023px the nav opens as a modal drawer from the start edge (the top bar's menu button): an opaque panel slides in
+   whole (web polish 2026-12-03: a fading one showed the page's text through it) and slides back out (leaveGhost). Reduced
+   motion: it appears and goes at once, the scrim still fades. */
 .drawer-layer { position: fixed; inset: 0; z-index: 60; }
 .drawer-layer > .drawer-scrim { position: absolute; inset: 0; background: var(--w-scrim); animation: fadeIn var(--w-dur-in) linear; }
 .drawer { position: absolute; inset-block: 0; inset-inline-start: 0; width: min(var(--web-drawer-max), calc(100% - 48px)); overflow-y: auto;
   overscroll-behavior: contain; background: var(--w-nav); box-shadow: var(--w-lift); animation: drawerIn var(--w-dur-in) var(--w-ease-in); }
 .drawer .web-nav { position: static; height: auto; min-height: 100%; border-inline-end: 0; }
-@keyframes drawerIn { from { transform: translateX(calc(-3 * var(--w-move) * var(--dx, 1))); opacity: 0; } }
+.drawer-layer[data-state='closing'] > .drawer-scrim { animation: fadeOut var(--w-dur-out) linear forwards; }
+.drawer-layer[data-state='closing'] > .drawer { animation: drawerOut var(--w-dur-out) var(--w-ease-out) forwards; }
+@keyframes drawerIn { from { transform: translateX(calc(-100% * var(--dx, 1))); } }
+@keyframes drawerOut { to { transform: translateX(calc(-100% * var(--dx, 1))); } }
 :dir(rtl) .drawer { --dx: -1; }
 @media (prefers-reduced-motion: reduce) {
-  .drawer, .drawer-layer > .drawer-scrim { animation: none; }
+  .drawer, .drawer-layer[data-state='closing'] > .drawer { animation: none; }
+  .drawer-layer[data-state='closing'] > .drawer { visibility: hidden; }
   .nav-tip { transition: none; }
 }
 
@@ -100,26 +120,29 @@
 @media (max-width: 1199px) { .shell { --web-gutter: 24px; } }
 @media (max-width: 599px) {
   .shell { --web-gutter: 16px; }
-  .web-top { padding-inline: 16px; }
-  .top-ring { order: 3; flex-basis: 100%; padding-bottom: 4px; }
   .web-main { padding-top: 20px; padding-bottom: 40px; }
 }
 
 /* Short viewports (landscape phones, high zoom): nothing sticks, so content keeps the whole height. */
 @media (max-height: 560px) {
   .web-top { position: static; }
-  .web-nav { position: static; height: auto; }
+  .web-nav { position: static; height: auto; min-height: 100vh; }
 }
 
-/* Account at the bottom of the side nav. */
-.web-nav .me-text { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
-.web-nav .me-n { font-weight: 600; overflow-wrap: anywhere; }
-.web-nav .me-e { font-size: var(--fs-micro); overflow-wrap: anywhere; }
-.web-nav .me { flex-wrap: wrap; }
-.web-nav .me-out { flex: none; }
+/* The top of <main> (web polish 2026-12-03): one band at a time, the others behind “{n}개 더 보기” under it; with no band,
+   this browser's ringing when it is on, in one quiet line. */
+.bands { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-bottom: 14px; }
+.bands-list, .band-slot { width: 100%; }
+.bands-list { display: flex; flex-direction: column; gap: 8px; }
+.band-slot[hidden] { display: none; }
+.band-slot:empty { display: none; }
+.bands:not(:has(.band-slot:not([hidden]):not(:empty))) { display: none; }
+.ring-line { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--w-text-2); font-size: var(--fs-label); }
+.ring-line > .ic { flex: none; }
 
-/* A one-time band above the page (design web.css .wband): after a sign-in that signed other browsers out. */
+/* A band above the page (design web.css .wband); in the stack the stack spaces them. */
 .wband { margin-bottom: 14px; align-items: center; }
+.band-slot > .wband { margin-bottom: 0; }
 .wband .grow { flex: 1 1 14rem; min-width: 0; } /* beside its icon; the buttons wrap below when narrow */
 .wband .btn { flex: none; }
 /* The terms and privacy policy right before “계정 만들기” (web v2 step 5). */

@@ -103,11 +103,17 @@ test('review 1 · 1440px folded: Esc hides the name beside a focused icon; sign-
   await page.keyboard.press('Escape');
   await expect(tip).toHaveCSS('opacity', '0');
   await expect(nav.getByRole('link', { name: '일정' })).toBeFocused(); // focus stays where it was
-  const out = nav.getByRole('button', { name: '로그아웃' });
-  await out.focus();
+  // The account menu (web polish 2026-12-03: sign-out is inside it): its name beside the avatar, from the keyboard too.
+  const me = nav.getByRole('button', { name: '지민 계정 메뉴' });
+  await me.focus();
   await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab'); // focus-visible from the keyboard
-  await expect(nav.locator('.me-out-host .nav-tip')).toHaveCSS('opacity', '1');
-  await expect(nav.locator('.me-out-host .nav-tip')).toHaveText('로그아웃');
+  const meTip = nav.locator('.me-anchor > .nav-tip');
+  await expect(meTip).toHaveCSS('opacity', '1');
+  expect(await meTip.evaluate((el) => getComputedStyle(el, '::after').content)).toBe('"지민"');
+  await page.keyboard.press('Enter');
+  await expect(nav.getByRole('menuitem', { name: '로그아웃' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(me).toBeFocused();
 });
 
 test('review 1 · 900px: the current page link closes the drawer onto the heading; Ctrl+click opens a tab and keeps the drawer', async ({ page, context }) => {

@@ -45,6 +45,18 @@ const SHOTS: Shot[] = [
   { name: 'a11-conflict-mine', url: () => `/schedules?mock=conflict-mine&peek=${ME}`, act: (p) => conflict(p) },
   { name: 'a12-ring-setup', url: () => '/devices?mock=1&ring=setup', act: (p) => p.getByRole('alertdialog').waitFor() },
   { name: 'p04-login', url: () => '/schedules?mock=out' },
+  // After only: several bands at once (offline and a missed alarm), folded and opened; the folded nav's brand under the pointer.
+  { name: 'a13-bands-stack', ring: true, url: () => `/groups?mock=e2e&ringAt=${Date.now() - 20 * 60_000}`, act: async (p) => {
+    await p.locator('.wband').first().waitFor({ timeout: 10_000 });
+    await p.context().setOffline(true);
+    await p.locator('.bands-more').waitFor({ timeout: 10_000 });
+  } },
+  { name: 'a14-bands-open', ring: true, url: () => `/groups?mock=e2e&ringAt=${Date.now() - 20 * 60_000}`, act: async (p) => {
+    await p.locator('.wband').first().waitFor({ timeout: 10_000 });
+    await p.context().setOffline(true);
+    await p.locator('.bands-more').click();
+  } },
+  { name: 'a15-rail-hover', widths: [1024], url: () => '/schedules?mock=1', act: (p) => p.locator('.rail-toggle').hover() },
 ];
 
 async function conflict(page: Page) {
@@ -108,7 +120,8 @@ test.describe('polish shots', () => {
       await record(ctx, page, cdp, `${tag}-peek-open`, () => open.click());
       await record(ctx, page, cdp, `${tag}-peek-close`, () => page.locator('.peek-top button').first().click());
       await settle(page);
-      await record(ctx, page, cdp, `${tag}-help-open`, () => page.locator('.top-help, .help-btn').first().click());
+      if (width === 390) await page.locator('.web-top button[aria-controls]').first().click().then(() => settle(page));
+      await record(ctx, page, cdp, `${tag}-help-open`, () => page.locator('.top-help, .nav-btn').first().click());
       await record(ctx, page, cdp, `${tag}-help-close`, () => page.keyboard.press('Escape'));
       if (width === 390) {
         await record(ctx, page, cdp, `${tag}-drawer-open`, () => page.locator('.web-top button[aria-controls]').first().click());

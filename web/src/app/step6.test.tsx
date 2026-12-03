@@ -7,7 +7,7 @@ import { ToastProvider } from '../layout/Toaster';
 import type { MissedRound } from '../ringing/ledger';
 import { RingBands } from '../ringing/RingBands';
 import { navigate } from '../router/router';
-import { alarm, backend, errorBody, group, leftTo, renderApp, tokens, type BackendOptions } from '../test/backend';
+import { alarm, backend, errorBody, group, leftTo, pressSignOut, renderApp, tokens, type BackendOptions } from '../test/backend';
 import { media, renderUi } from '../test/dom';
 
 /*
@@ -253,7 +253,7 @@ describe('the peek keeps what was typed: leaving with changes asks first (step 3
 
   it('signed out with changes: nothing is held any more — no question, no beforeunload (review c)', async () => {
     await editPeek();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await pressSignOut();
     await waitFor(() => expect(leftTo).toEqual(['/']));
     const leave = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(leave);

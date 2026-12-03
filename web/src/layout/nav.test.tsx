@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tabbables } from '../a11y/focus';
-import { backend, leftTo, renderApp } from '../test/backend';
+import { backend, leftTo, pressSignOut, renderApp } from '../test/backend';
 import { changeMedia, media } from '../test/dom';
 import { NAV_DRAWER, NAV_STORAGE_KEY, NAV_WIDE, resetNavChoiceForTests } from './navLayout';
 
@@ -34,7 +34,7 @@ describe('side nav: wide, folded to icons, remembered', () => {
     expect(nav.dataset.mode).toBe('wide');
     const order = tabbables(nav).length;
 
-    fold.focus(); // as from the keyboard: the same button stays focused with its new name
+    fold.focus(); // as from the keyboard: focus goes to the button that unfolds it (the brand, folded)
     fireEvent.click(fold);
     expect(nav.dataset.mode).toBe('rail');
     const unfold = within(nav).getByRole('button', { name: '사이드바 펼치기' });
@@ -43,7 +43,8 @@ describe('side nav: wide, folded to icons, remembered', () => {
     expect(linkNames(nav)).toEqual(['일정', '그룹', '기기', '계정']);
     expect(within(nav).getByRole('link', { name: '일정' }).getAttribute('aria-current')).toBe('page');
     expect(tabbables(nav).length).toBe(order);
-    expect(within(nav).getByRole('button', { name: '로그아웃' })).toBeTruthy();
+    expect(within(nav).getByRole('button', { name: '지민 계정 메뉴' })).toBeTruthy();
+    expect(within(nav).getByRole('button', { name: '도움말' })).toBeTruthy();
     expect(JSON.parse(localStorage.getItem(NAV_STORAGE_KEY)!)).toEqual({ nav: 'rail' });
   });
 
@@ -184,7 +185,7 @@ describe('review 1: the drawer keeps focus and state right', () => {
     media.set(NAV_DRAWER, true);
     await renderShell('/schedules');
     fireEvent.click(screen.getByRole('button', { name: '메뉴 열기' }));
-    await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '로그아웃' })); });
+    await pressSignOut(screen.getByRole("dialog"));
     await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Google로 계속하기' })).toBeNull();
@@ -267,7 +268,7 @@ describe('review 1: the web UI setting', () => {
 });
 
 describe('review 1: names shown beside the folded icons', () => {
-  it('Esc hides them until focus moves; sign-out has one too', async () => {
+  it('Esc hides them until focus moves; the unfold button, the help and the account menu have one too', async () => {
     media.set(NAV_WIDE, true);
     localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify({ nav: 'rail' }));
     await renderShell();
@@ -277,7 +278,29 @@ describe('review 1: names shown beside the folded icons', () => {
     expect(nav.dataset.tips).toBe('hidden');
     act(() => within(nav).getByRole('link', { name: '기기' }).focus());
     expect(nav.dataset.tips).toBeUndefined();
-    const out = within(nav).getByRole('button', { name: '로그아웃' });
-    expect(out.parentElement!.querySelector('.nav-tip')?.textContent).toBe('로그아웃');
+    const tipOf = (name: string) => {
+      const tip = within(nav).getByRole('button', { name }).parentElement!.querySelector<HTMLElement>('.nav-tip');
+      return tip?.dataset.tip ?? tip?.textContent;
+    };
+    expect(tipOf('사이드바 펼치기')).toBe('사이드바 펼치기');
+    expect(tipOf('도움말')).toBe('도움말');
+    expect(tipOf('지민 계정 메뉴')).toBe('지민');
+  });
+
+  it('sign-out is one step further, in the account menu: Esc closes it back to its button (web polish 2026-12-03)', async () => {
+    media.set(NAV_WIDE, true);
+    await renderShell();
+    const nav = sideNav();
+    expect(within(nav).queryByRole('button', { name: '로그아웃' })).toBeNull();
+    const me = within(nav).getByRole('button', { name: '지민 계정 메뉴' });
+    expect(me.getAttribute('aria-haspopup')).toBe('menu');
+    me.focus();
+    fireEvent.keyDown(me, { key: 'ArrowDown' });
+    const item = await within(nav).findByRole('menuitem', { name: '로그아웃' });
+    await waitFor(() => expect(document.activeElement).toBe(item));
+    expect(me.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.keyDown(item, { key: 'Escape' });
+    expect(within(nav).queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(me);
   });
 });

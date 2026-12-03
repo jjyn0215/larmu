@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { newIdempotencyKey } from '../api';
-import { backend, errorBody, leftTo, OTHER_USER, renderApp, tokens, USER_ID } from '../test/backend';
+import { backend, errorBody, leftTo, OTHER_USER, pressSignOut, renderApp, tokens, USER_ID } from '../test/backend';
 import '../test/dom';
 import { SignInError } from './googleSignIn';
 import { useSession } from './SessionProvider';
@@ -111,7 +111,7 @@ describe('W1 sign-in', () => {
     const { fetcher, seen } = backend();
     renderApp({ fetcher });
     await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await pressSignOut();
     await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(seen.find((r) => r.path === '/sessions/revoke')?.method).toBe('POST');
     expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -242,7 +242,7 @@ describe('review alt2 [M1] — no re-login loop on the session endpoints', () =>
     const b = backend({ handle: (s) => (s.path === '/sessions/revoke' ? { status: 401, body: errorBody('UNAUTHENTICATED') } : undefined) });
     renderApp({ fetcher: b.fetcher });
     await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await pressSignOut();
     await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
