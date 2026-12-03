@@ -32,6 +32,7 @@ class GlassPolicyTest {
             // Selected/accent surfaces stay as they are (design: 선택 상태의 강조 배경은 그대로).
             assertEquals(blur.accent, solid.accent)
             assertEquals(blur.segOn, solid.segOn)
+            assertEquals(blur.tabOn, solid.tabOn)
         }
     }
 

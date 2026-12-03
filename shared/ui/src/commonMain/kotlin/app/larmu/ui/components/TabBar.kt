@@ -182,6 +182,9 @@ private fun TabPill(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit,
         landed[0] = selected
         if (!reduce) { squash.snapTo(0f); squash.animateTo(1f, tween(440)) }
     }
+    // Its own tokens, not the segmented control's (2026-12-03 실기기: light seg-on is white on the white bar, so the selected
+    // tab did not show): a light accent tint under the selected tab and a weaker ink on the others (check-tokens: AA on the bar).
+    val off = rememberColor(c.tabInk)
     val labelSize = with(density) { if (12.sp.toDp() > 17.dp) 17.dp.toSp() else 12.sp } // min(.75rem, 17px)
     Layout(
         content = {
@@ -190,7 +193,7 @@ private fun TabPill(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit,
                     val t = squash.value
                     val k = if (t < 0.35f) t / 0.35f else (1f - t) / 0.65f
                     scaleX = 1f + 0.14f * k; scaleY = 1f - 0.1f * k
-                }.background(c.segOn, PillShape),
+                }.background(c.tabOn, PillShape),
             )
             tabs.forEachIndexed { i, tab ->
                 val on = i == selected
@@ -199,7 +202,7 @@ private fun TabPill(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit,
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                 ) {
-                    val ink = if (on) live.ink else live.ink2
+                    val ink = if (on) live.ink else off
                     Icon(tab.icon, contentDescription = null, size = 22.dp, tint = ink)
                     AppText(tab.label, style = type.label.copy(fontSize = labelSize, fontWeight = FontWeight(600), lineHeight = 1.15.em), color = ink, textAlign = TextAlign.Center)
                 }
