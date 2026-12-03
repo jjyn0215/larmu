@@ -708,3 +708,147 @@ describe('an end and a sign-in that cross', () => {
     expect(sessionHint()).toBe('in');
   });
 });
+
+/*
+ * 6th round (the fifth review's M, M): a question about the session that gets no answer while the browser says it is online
+ * says so in the connection band; another tab's “signed out” is about the session this tab was in as it heard it, and the
+ * cookie's own word for why comes first.
+ */
+describe('[5th review M1] the server out of reach while the browser is online', () => {
+  const slot = (kind: string) => document.querySelector<HTMLElement>(`.band-slot[data-band="${kind}"]`);
+
+  it('a question that fails (network error, navigator.onLine true) shows the band; the next one answered takes it away — the page stays', async () => {
+    let down = false;
+    const b = backend({ handle: (s) => (down && s.path === '/sessions/csrf' ? 'offline' : undefined) });
+    renderApp({ fetcher: b.fetcher, children: <Page done={{}} /> });
+    await admin();
+    expect(navigator.onLine).toBe(true);
+    expect(slot('unreachable')).toBeNull();
+    down = true;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'stream says revoked' })); await tick(); });
+    await waitFor(() => expect([slot('unreachable')?.hidden, slot('unreachable')?.textContent]).toEqual([false, T('web.conn.unreachableB')]));
+    expect(slot('offline')).toBeNull();
+    expect(screen.getByRole('navigation', { name: '관리 메뉴' }), 'nothing ends for a question without an answer').toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    down = false;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'stream says revoked' })); await tick(); });
+    await waitFor(() => expect(slot('unreachable')).toBeNull());
+    expect(screen.queryByText(T('web.conn.unreachableB'))).toBeNull();
+  });
+
+  it('a question that gets no answer in time (a hung request) shows it too', async () => {
+    let hangs = false;
+    const b = backend();
+    const fetcher = ((input: RequestInfo | URL, init?: RequestInit) => (hangs && String(input).endsWith('/sessions/csrf')
+      ? new Promise<Response>((_resolve, reject) => { init!.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))); })
+      : b.fetcher(input, init))) as typeof fetch;
+    const t = tabs();
+    renderApp({ fetcher, sessionChannel: t.factory });
+    await admin();
+    hangs = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      await act(async () => { t.post({ type: 'signedIn', userId: USER_ID }); await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.queryByText(T('web.conn.unreachableB')), 'not while the question is still out').toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS); });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect([slot('unreachable')?.hidden, slot('unreachable')?.textContent]).toEqual([false, T('web.conn.unreachableB')]);
+    expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
+  });
+
+  it('failed while offline: the offline band, and back online the cookie is asked at once — no band says the server is out of reach', async () => {
+    let down = false;
+    const b = backend({ handle: (s) => (down ? 'offline' : undefined) });
+    const t = tabs();
+    renderApp({ fetcher: b.fetcher, sessionChannel: t.factory });
+    await admin();
+    down = true;
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    try {
+      await act(async () => { window.dispatchEvent(new Event('offline')); });
+      await t.say({ type: 'signedIn', userId: USER_ID }); // asked while offline: no answer
+      await waitFor(() => expect(slot('offline')?.textContent).toBe(T('web.conn.offlineB')));
+      expect(slot('unreachable'), 'offline says it all').toBeNull();
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+    }
+    const before = asked(b, '/sessions/csrf');
+    down = false;
+    await act(async () => { window.dispatchEvent(new Event('online')); await tick(); });
+    await waitFor(() => expect(asked(b, '/sessions/csrf')).toBe(before + 1));
+    await waitFor(() => expect(document.querySelector('.band-slot')).toBeNull());
+  });
+});
+
+describe('[5th review M2] another tab\'s “signed out” is about the session this tab was in as it heard it', () => {
+  /** Another tab signed out (a plain sign-out: no word, the landing at once), heard while the cookie cannot be asked. */
+  async function signOutHeardUnanswered() {
+    let down = false;
+    let revoked: string | null = null;
+    const done: Done = {};
+    const b = withWrites({ handle: (s) => (down && s.path === '/sessions/csrf' ? 'offline'
+      : revoked && s.path !== '/sessions/web' ? { status: 401, body: { ...errorBody('SESSION_REVOKED'), reason: revoked } } : undefined) });
+    const t = tabs();
+    renderApp({ fetcher: b.fetcher, sessionChannel: t.factory, children: <Page done={done} /> });
+    await admin();
+    down = true;
+    await t.say({ type: 'signedOut', userId: USER_ID, notice: null });
+    await screen.findByText(T('web.conn.unreachableB'));
+    expect(screen.getByRole('navigation', { name: '관리 메뉴' }), 'not followed on the message alone').toBeTruthy();
+    return { b, t, up: () => { down = false; }, revoke: (reason: string) => { revoked = reason; } };
+  }
+
+  it('the same account signed in again elsewhere, unseen here, and that session removed from the phone: the cookie\'s word (removed), not the old message\'s quiet landing', async () => {
+    const s = await signOutHeardUnanswered();
+    // Signed in again in another tab, which this one did not get to see (no answer); that session was then removed from the phone.
+    s.b.state.signedIn = true;
+    s.revoke('DEVICE_REMOVED');
+    s.up();
+    await pressWrite(); // the next request is told 401, the cookie asked anew: SESSION_REVOKED DEVICE_REMOVED
+    expect(await screen.findByRole('alertdialog', { name: T('web.end.removed') })).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(leftTo, 'the dialog first, then the landing').toEqual([]);
+    expect(s.t.sent, 'the other tabs are told why').toEqual([{ type: 'signedOut', userId: USER_ID, notice: 'web.end.removed' }]);
+    fireEvent.click(screen.getByRole('button', { name: T('common.ok') }));
+    await waitFor(() => expect(leftTo).toEqual(['/']));
+  });
+
+  it('another tab signed in after that message (heard, not answered): the message is dropped — a later plain “no session” asks to sign in again, it does not leave', async () => {
+    const s = await signOutHeardUnanswered();
+    s.b.state.signedIn = true; // the newer session…
+    await s.t.say({ type: 'signedIn', userId: USER_ID }); // …heard, but the cookie still cannot be asked
+    s.b.state.signedIn = false; // …and it ran out
+    s.up();
+    await pressWrite();
+    expect(await screen.findByRole('dialog', { name: '다시 로그인해 주세요' })).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(leftTo).toEqual([]);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('the cookie then shows a session (the message was older): dropped — a later plain “no session” asks to sign in again', async () => {
+    const s = await signOutHeardUnanswered();
+    s.up();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'stream says revoked' })); await tick(); });
+    await waitFor(() => expect(screen.queryByText(T('web.conn.unreachableB'))).toBeNull());
+    s.b.state.signedIn = false;
+    await pressWrite();
+    expect(await screen.findByRole('dialog', { name: '다시 로그인해 주세요' })).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(leftTo).toEqual([]);
+  });
+
+  it('the session it was about, and the cookie gives no word of its own: followed with that tab\'s (a plain sign-out — the landing at once)', async () => {
+    const s = await signOutHeardUnanswered();
+    s.b.state.signedIn = false;
+    s.up();
+    await pressWrite();
+    await waitFor(() => expect(leftTo).toEqual(['/']));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' })).toBeNull();
+    expect(s.t.sent, 'it does not echo').toEqual([]);
+  });
+});

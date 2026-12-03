@@ -1114,6 +1114,7 @@
   "web.col.toggle": { "t": "オン", "src": "13001175" },
   "web.conn.accessB": { "t": "アクセスの確認が期限切れになりました。", "src": "f327576f" },
   "web.conn.offlineB": { "t": "オフラインです。", "src": "0c228b57" },
+  "web.conn.unreachableB": { "t": "サーバーに接続できません。", "src": "783d2b8f" },
   "web.del.archive": { "t": "引き継げる人がいないためアーカイブされ、今後のアラームは取り消されます", "src": "7aeb22ea" },
   "web.del.auto": { "t": "自動（{name}）", "src": "96cf270e" },
   "web.del.autoNone": { "t": "自動（引き継ぐ人なし）", "src": "865943c7" },

@@ -1129,6 +1129,7 @@
   "web.col.toggle": { "ko": "켜기", "en": "On" },
   "web.conn.accessB": { "ko": "접속 확인이 만료됐어요.", "en": "Your access check expired." },
   "web.conn.offlineB": { "ko": "오프라인이에요.", "en": "You’re offline." },
+  "web.conn.unreachableB": { "ko": "서버에 연결할 수 없어요.", "en": "Can’t reach the server." },
   "web.del.archive": { "ko": "넘겨받을 멤버가 없어 보관되고 앞으로 울림이 취소돼요", "en": "No one can take over, so it’s archived and upcoming alarms are cancelled" },
   "web.del.auto": { "ko": "자동 ({name})", "en": "Automatic ({name})" },
   "web.del.autoNone": { "ko": "자동 (넘겨받을 사람 없음)", "en": "Automatic (no one to take it)" },

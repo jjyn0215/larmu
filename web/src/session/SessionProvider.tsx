@@ -85,6 +85,11 @@ export interface SessionValue {
   dismissReplaced(): void;
   /** A request met Cloudflare Access's login instead of the API (`ACCESS_LOGIN`, web v2 step 6): reloading the page cures it. */
   accessExpired: boolean;
+  /**
+   * The last question about the session got nothing that tells (no answer in time, a network error, 5xx) while the browser says
+   * it is online: the server is out of reach (the connection band says so). Until the next question is answered either way.
+   */
+  unreachable: boolean;
 }
 
 /**
@@ -281,6 +286,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const [returned] = useState(() => { const r = takeSignInReturn(); return r && source.redirectResult ? r : null; });
   const [arriving, setArriving] = useState(returned !== null);
   const [accessExpired, setAccessExpired] = useState(false);
+  const [unreachable, setUnreachable] = useState(false);
   /** What a request's 401 does ([unauthorized] below: it needs the session, which needs the client). */
   const unauthorizedRef = useRef<(error: Ended, sent: number) => Promise<boolean>>(() => Promise.resolve(true));
   /**
@@ -401,19 +407,24 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const pendingSignup = useRef<string | null>(null);
   /**
    * Another tab said it ended this account's session (W13), and the cookie is being asked about it ([fromOtherTab]): followed
-   * with what that tab said once the cookie agrees. Kept until the cookie tells — no session (followed), or a session (the
-   * message was older than a sign-in: dropped); an answer that does not come leaves it for the next question.
+   * with what that tab said once the cookie agrees. It is about one session — the one this tab was in as it heard
+   * ([generation]) — and kept only while that may still be the cookie's: until the cookie tells (no session, or a session:
+   * dropped either way), another tab signs in (its `signedIn` message, sent by every sign-in as it sets the cookie: whatever the
+   * cookie holds now is newer than the message), or this tab's generation changes. An answer that does not come leaves it for
+   * the next question. Even when it applies, the cookie's own word for why comes first (the listener).
    */
-  const told = useRef<{ userId: string; notice: StringKey | null } | null>(null);
+  const told = useRef<{ userId: string; notice: StringKey | null; generation: number } | null>(null);
   useEffect(() => () => { told.current = null; }, []);
 
   // What the page does about each change of the session: the one place its state is set (sessionCore.ts).
   useEffect(() => core.listen(({ state: next, before, answer }: SessionChange) => {
     setSessionState(next);
-    if (!answer) return; // ended here: [endHere] does the rest
-    // Nothing that tells (no answer in time, offline, a proxy's page): nothing changes — the page and what the tab holds stay,
-    // and the connection band says what it can (5th round: a question without an answer used to end the session after 3 s).
-    if (answer.session === 'unknown') return;
+    if (!answer) { setUnreachable(false); return; } // ended here: [endHere] does the rest
+    // Nothing that tells (no answer in time, a network error, offline, a proxy's page): nothing changes — the page and what the
+    // tab holds stay, and the connection band says what it can (5th round: a question without an answer used to end the
+    // session after 3 s) — offline, Access's sign-in, or else that the server is out of reach, until the next answer.
+    if (answer.session === 'unknown') { setUnreachable(true); return; }
+    setUnreachable(false);
     const followed = told.current;
     told.current = null;
     if (answer.session === 'in') {
@@ -438,9 +449,10 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       return;
     }
     if (before.status !== 'signedIn') return;
-    if (followed && followed.userId === before.profile.userId) {
-      // No session, as another tab said: this one follows, with that tab's word for why. The tab that ended it cleaned up what
-      // the browser keeps.
+    // No session, as another tab said of the session this tab is in: this one follows, with that tab's word for why (the tab
+    // that ended it cleaned up what the browser keeps) — unless the cookie gives its own (removed from the phone, replaced…):
+    // that is about the session the cookie holds now, whatever the message was about.
+    if (followed && followed.userId === before.profile.userId && followed.generation === core.generation && !endedWhy(answer.error)) {
       reauthRef.current?.close();
       endHere.current(followed.notice, 'followed');
     } else {
@@ -639,6 +651,15 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', check); window.removeEventListener('focus', check); };
   }, [signedIn, core]);
 
+  // The server was out of reach while the browser was offline or as it went back online: asked again as the connection comes back,
+  // so the band says what is so now and not what the last question was told (the minute's check above is for signed-in tabs).
+  useEffect(() => {
+    if (!unreachable) return;
+    const back = () => { void core.ask(); };
+    window.addEventListener('online', back);
+    return () => window.removeEventListener('online', back);
+  }, [unreachable, core]);
+
   const cancelSignup = useCallback(() => {
     pendingSignup.current = null;
     setSignup(null);
@@ -726,11 +747,15 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
    */
   const fromOtherTab = useCallback((message: SessionMessage) => {
     if (!message || deleted.current) return;
-    if (message.type === 'signedIn') { void core.ask(); return; }
+    if (message.type === 'signedIn') {
+      told.current = null; // signed in after any sign-out heard before: a newer session, which that message is not about
+      void core.ask();
+      return;
+    }
     if (message.type !== 'signedOut') return;
     const current = core.state;
     if (current.status !== 'signedIn' || current.profile.userId !== message.userId) return;
-    told.current = { userId: message.userId, notice: message.notice };
+    told.current = { userId: message.userId, notice: message.notice, generation: core.generation };
     void core.ask();
   }, [core]);
   useEffect(() => {
@@ -788,10 +813,10 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
 
   const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity,
     signup, completeSignup, cancelSignup, sessionGeneration, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped,
-    replaced, dismissReplaced, accessExpired }),
+    replaced, dismissReplaced, accessExpired, unreachable }),
   [state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup,
     sessionGeneration, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced, dismissReplaced,
-    accessExpired]);
+    accessExpired, unreachable]);
 
   return (
     <SessionContext.Provider value={value}>
