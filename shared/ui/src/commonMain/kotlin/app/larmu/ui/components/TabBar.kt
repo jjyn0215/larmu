@@ -61,7 +61,6 @@ import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.Dimens
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
-import app.larmu.ui.theme.LocalLiveColors
 import app.larmu.ui.theme.LocalReduceMotion
 import app.larmu.ui.theme.LocalSky
 import app.larmu.ui.theme.Motion
@@ -158,7 +157,6 @@ private fun BottomFade(modifier: Modifier) {
 @Composable
 private fun TabPill(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit, preview: TabPreview?, modifier: Modifier) {
     val c = LocalAppColors.current
-    val live = LocalLiveColors.current
     val reduce = LocalReduceMotion.current
     val type = LocalAppTypography.current
     val density = LocalDensity.current
@@ -182,6 +180,12 @@ private fun TabPill(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit,
         landed[0] = selected
         if (!reduce) { squash.snapTo(0f); squash.animateTo(1f, tween(440)) }
     }
+    // Its own tokens, not the segmented control's (2026-12-03 실기기: light seg-on is white on the white bar, so the selected
+    // tab did not show): a light accent tint under the selected tab and a weaker ink on the others (check-tokens: AA on the bar).
+    // All four (bar, tab-on, both inks) are the theme's, not the sky's animated ink (review M1): a theme change turns them in
+    // the same frame, so the selected label never sits on the new tab-on in the old ink (DAWN→DAY: light ink on a light pill).
+    val onInk = rememberColor(c.ink)
+    val offInk = rememberColor(c.tabInk)
     val labelSize = with(density) { if (12.sp.toDp() > 17.dp) 17.dp.toSp() else 12.sp } // min(.75rem, 17px)
     Layout(
         content = {
@@ -190,7 +194,7 @@ private fun TabPill(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit,
                     val t = squash.value
                     val k = if (t < 0.35f) t / 0.35f else (1f - t) / 0.65f
                     scaleX = 1f + 0.14f * k; scaleY = 1f - 0.1f * k
-                }.background(c.segOn, PillShape),
+                }.background(c.tabOn, PillShape),
             )
             tabs.forEachIndexed { i, tab ->
                 val on = i == selected
@@ -199,7 +203,7 @@ private fun TabPill(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit,
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                 ) {
-                    val ink = if (on) live.ink else live.ink2
+                    val ink = if (on) onInk else offInk
                     Icon(tab.icon, contentDescription = null, size = 22.dp, tint = ink)
                     AppText(tab.label, style = type.label.copy(fontSize = labelSize, fontWeight = FontWeight(600), lineHeight = 1.15.em), color = ink, textAlign = TextAlign.Center)
                 }

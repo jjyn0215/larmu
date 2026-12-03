@@ -62,6 +62,8 @@
   --bar: rgba(16, 18, 46, .80); --sheet: rgba(20, 22, 54, .90); --scrim: rgba(3, 4, 16, .55); --dialog: rgba(24, 26, 62, .96);
   --line: rgba(255, 255, 255, .16); --line-strong: rgba(255, 255, 255, .52);
   --chip: rgba(255, 255, 255, .10); --seg-on: rgba(255, 255, 255, .20);
+  /* 탭바: 선택 표시와 비선택 잉크(다크는 seg-on·ink-2와 같은 값) */
+  --tab-on: rgba(255, 255, 255, .20); --tab-ink: rgba(246, 244, 255, .86);
   --accent: #FFD3B0; --on-accent: #1A1C3B; --accent-ink: #FFCDA6;
   --dismiss: #FFF1E3; --on-dismiss: #1A1C3B; --on-dismiss-2: #41456F;
   --group: #DCD0FF; --warn: #FFCF7A; --danger: #FFCBC4; --danger-solid: #FFB4AA; --on-danger: #3A0A06; --ok: #A6E8C6;
@@ -79,6 +81,8 @@
   --bar: rgba(255, 255, 255, .84); --sheet: rgba(252, 250, 255, .94); --scrim: rgba(28, 32, 70, .30); --dialog: rgba(252, 250, 255, .98);
   --line: rgba(255, 255, 255, .80); --line-strong: rgba(21, 26, 56, .58);
   --chip: rgba(21, 26, 56, .07); --seg-on: rgba(255, 255, 255, .95);
+  /* 흰 바 위 흰 seg-on은 선택 탭이 안 보였다(2026-12-03 실기기): 강조색 옅은 틴트, 비선택 잉크는 한 단계 약하게(바 위 AA 유지) */
+  --tab-on: rgba(35, 40, 90, .14); --tab-ink: #535A7E;
   --accent: #23285A; --on-accent: #FFFFFF; --accent-ink: #7A3710;
   --dismiss: #23285A; --on-dismiss: #FFFFFF; --on-dismiss-2: #D9DCF2;
   --group: #4A35A6; --warn: #6E4100; --danger: #8F1D16; --danger-solid: #8F1D16; --on-danger: #FFFFFF; --ok: #17583B;

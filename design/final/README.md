@@ -213,6 +213,7 @@ Linear의 “지금 보고 있음” 아바타, Notion의 댓글 스레드·보�
 | `--glass` · `--glass-hi` · `--glass-strong` | rgba(14,16,44,.34) · 흰 .10 · rgba(12,14,38,.56) | 흰 .56 · 흰 .9 · 흰 .78 | 유리 카드·위 하이라이트·스누즈 버튼·스낵바 |
 | `--glass-solid` · `--glass-strong-solid` · `--bar-solid` · `--sheet-solid` | rgba(16,18,48,.72) · rgba(14,16,42,.80) · .94 · rgba(20,22,54,.98) | 흰 .84 · .90 · .95 · .99 | **블러 없음 대체**(Android 10~11·저사양). `html[data-noblur]`에서 `--glass`·`--glass-strong`·`--bar`·`--sheet`를 이 값으로 바꾸고 `backdrop-filter`를 모두 끈다(선택 상태의 강조 배경은 그대로) |
 | `--bar` · `--sheet` · `--dialog` · `--scrim` | .80 · rgba(20,22,54,.90) · .96 · rgba(3,4,16,.55) | 흰 .84 · .94 · .98 · rgba(28,32,70,.30) | 탭 바·시트·대화상자·딤 |
+| `--tab-on` / `--tab-ink` | 흰 .20 / rgba(246,244,255,.86) | rgba(35,40,90,.14) / #535A7E | 탭 바 선택 탭 배경 / 선택 안 된 탭 글자·아이콘(선택 탭은 `--ink`). 블러 없음에도 같은 값, 막대 위 AA(check-tokens) |
 | `--accent` + `--on-accent` | #FFD3B0 + #1A1C3B | #23285A + #FFFFFF | 주 버튼·선택·스위치·결과 체크 |
 | `--accent-ink` | #FFCDA6 | #7A3710 | 일출색 글자·적용 진행 호·스낵바 동작 |
 | `--dismiss` + `--on-dismiss` (`-2`) | #FFF1E3 + #1A1C3B (#41456F) | #23285A + #FFF (#D9DCF2) | 울림 해제 버튼 |
