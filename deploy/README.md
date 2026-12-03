@@ -1,11 +1,13 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-12-02 13:36 UTC~):** oracle-test3는 release **`20261202T133315Z`**(master `5173fdb`, today-fixes·ring-fixes 병합. 서버 이미지 `letsalarm-server:20261202T133315Z`)를
+> **현재 상태(2026-12-03 17:38 UTC = 2026-12-04 02:38 KST~):** oracle-test3는 release **`20261203T173424Z`**(master `68b709e`, 0.2.3. 서버 이미지 `letsalarm-server:20261203T173424Z`)를
 > **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V9, V11, V12**다(V10 없음, 아래 운영 기록 (10)의 번호 주의). 웹은 v3 앱과 랜딩 시제품 3(3D 폰 무대),
 > 서드파티 고지(`/third-party-notices.txt`), Larmu 알람음 7개(`/assets/*.ogg`, Safari는 `.wav`)다. 로그인은 **리디렉션**이다(“Google로 계속하기” → `larmu.app/__/auth/handler` → Google, GIS 없음).
 > 인앱 브라우저에는 실제 브라우저로 가라는 안내가 나온다. 응답 헤더는 `Referrer-Policy: no-referrer`이고, CSP에 `accounts.google.com/gsi`가 없다.
+> 약관과 개인정보처리방침 정식본이 2026-12-04 시행으로 게시돼 있고, 공개 페이지 CSP에만 Cloudflare Web Analytics 비컨 경로가 있다(운영 기록 (14)).
 > auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
-> 되돌릴 때(아래 운영 기록 (13)·(12)·(11)·(10)):
+> 되돌릴 때(아래 운영 기록 (14)·(13)·(12)·(11)·(10)):
+> - 0.2.3 이전으로(DB 변경 없음): `.env.bak-20261203T173424Z`를 `.env`로 복사하고 release `20261202T133315Z`의 compose로 `server`를 올린 다음 `caddy backup`을 올리고 `current`를 돌린다(약관·방침 정식본과 비컨 CSP도 빠진다).
 > - 0.2.2 서버·웹 이전으로(DB 변경 없음): `.env.bak-20261202T133315Z`를 `.env`로 복사하고 release `20261202T063056Z`의 compose로 `server`를 올린 다음 `caddy backup`을 올리고 `current`를 돌린다.
 > - sound 이전으로: `.env.bak-20261202T063056Z`를 `.env`로 복사하고 release `20261202T043514Z`의 compose로 `server`를 올린 다음 `caddy backup`을 올리고 `current`를 돌린다.
 >   V12 열(`participations.sound`)은 남겨 둔다. 옛 이미지에는 V12 파일이 없지만 Flyway 기본값(`*:future` 무시)이라 기동 검증을 통과하고, 열은 `NOT NULL DEFAULT`라 옛 코드의 INSERT도 된다.
@@ -23,8 +25,48 @@
 > - 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절) → 22:38 `20261018T223644Z`(12절).
 > - 2026-10-25 03:32 `20261025T032454Z` → 04:59 `20261025T045345Z` → 2026-10-28 11:37 `20261028T112947Z` → 2026-10-29 07:35 HTTPS 켬 → 2026-11-02 13:16 `20261102T131002Z`.
 > - 2026-11-30 14:47 `20261130T143459Z` → 2026-12-01 11:56 `20261201T114618Z`(웹만) → 13:29 `20261201T131853Z`(웹·Caddyfile).
-> - 2026-12-02 00:20 `20261202T000752Z-proxy`(`/__/auth` 프록시만) → 00:33 `20261202T000752Z`(웹 GIS·auth 도메인) → 04:29 `20261202T042607Z`(서버 V9·V11·스누즈 범위, 새 랜딩) → 04:35 `20261202T043514Z`(웹 리디렉션 로그인·Caddyfile) → 06:32 `20261202T063056Z`(서버·웹 sound, Flyway V12) → **13:34 `20261202T133315Z`**(서버·웹 today-fixes·ring-fixes, DB 변경 없음, 아래 운영 기록 (13)).
+> - 2026-12-02 00:20 `20261202T000752Z-proxy`(`/__/auth` 프록시만) → 00:33 `20261202T000752Z`(웹 GIS·auth 도메인) → 04:29 `20261202T042607Z`(서버 V9·V11·스누즈 범위, 새 랜딩) → 04:35 `20261202T043514Z`(웹 리디렉션 로그인·Caddyfile) → 06:32 `20261202T063056Z`(서버·웹 sound, Flyway V12) → 13:34 `20261202T133315Z`(서버·웹 today-fixes·ring-fixes, DB 변경 없음, 운영 기록 (13)).
+> - 2026-12-03 17:36 UTC(2026-12-04 02:36 KST) **`20261203T173424Z`**(0.2.3: 서버·웹·Caddyfile, 약관·방침 시행 2026-12-04, DB 변경 없음, 아래 운영 기록 (14)).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-03 (14) — release `20261203T173424Z` (0.2.3: 서버·웹·Caddyfile, 약관·방침 시행 2026-12-04, DB 변경 없음, 사용자 승인 2026-12-04)
+
+대상은 master `68b709e`(0.2.3 준비 커밋: 약관·방침 시행일 `docs/legal/effective.json` = 2026-12-04, 새 계정의 정책 버전 `2026-12-04`, Android 0.2.3/7)이다. 배포 시각은 UTC 2026-12-03 17:36~17:39, KST 2026-12-04 02:36~02:39다(시행일은 KST 날짜). (13)(`5173fdb`)과 비교하면:
+- **서버**: 보유 기간 정리(Housekeeping: 전달 확인·가져오기·끝난 내보내기 30일, 끝난 삭제 작업과 철회 원장 파일 90일, 끝난 웹 기기 30일), 권리·계정·행동·동기화 변경, 새 계정의 정책 버전 상수. **마이그레이션 없음**: 새 jar의 `db/migration` 11개 파일 이름·해시가 (13)과 같고 `lib` 파일 목록도 같다(Firebase SDK 변경 없음). 새 env 변수 없음.
+- **웹**: 약관·방침 정식본(`/privacy/`, `/terms/`, `/en/…`, 시행 2026년 12월 4일 / December 4, 2026), 새 계정의 정책 버전 `2026-12-04`, followup-023까지의 웹 수정(울림 화면 백업 알람 안내, 재로그인 안내, 초대 페이지의 Android “앱에서 열기”).
+- **deploy**: `Caddyfile`만 바뀌었다(공개 페이지 `site_headers` CSP에 `https://static.cloudflareinsights.com/beacon.min.js/` 하나). compose·`server-runtime.Dockerfile`·`backup/`은 (13)과 같다(`cmp`, `diff -rq`).
+
+로컬 검증(배포 전, 같은 커밋): Gradle `:shared:jvmTest`(52) `:shared:testAndroidHostTest`(46) `:shared:client:jvmTest`(35) `:shared:storage:jvmTest`(174) `:shared:ui:desktopTest`(444, 건너뜀 47) `:desktopApp:test`(93) `:server:test`(274) `:androidApp:testDebugUnitTest`(269) `:androidApp:assembleDebug` 실패 0 → 바로 `test:contract`(60). 웹 `test`(773), `test:gen`, `strings.mjs --check --release`·`check-tokens`, `build:release`(셸 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app`, `web/.env.local`(600)), `compose config`(compose.yaml·compose.oracle.yaml, `.env.example`), `docker build -f deploy/server.Dockerfile` 통과. e2e `caddy`·`plain-http`·`landing` 27개 통과(Caddy 2.10.0, 앞뒤 dist 같음).
+빌드는 깨끗한 master 작업 트리(`git status` 비어 있음)에서 했다. tarball sha256 `798a0eac…`이 VM에서 일치했다. VM 기록은 `~/letsalarm/records/20261203T173424Z-*`, 스크립트는 `records/20261203T173424Z-{compare,backup,image}.sh`와 `snap-20261202c.sh`다. 비밀값은 출력하지 않았다.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | Mem 가용 10.0Gi, 디스크 39%, load 0.50. DB: Flyway `1~9, 11, 12`, 사용자 1, 감사 303, 알람 56, 그룹 2, 기기 35(살아 있는 3), 세션 58, 참여 50, 평문 영수증 0 |
+| 2 백업·복원 | `alarm-20261203T173614-13287.dump`(172,617 B, 600), checksum OK. 임시 DB 복원 → Flyway·사용자·감사·알람·그룹·기기·참여·세션 수가 운영과 같음 → 임시 DB 삭제(남은 것 0) |
+| 3 이미지 | 런타임 이미지 arm64 `sha256:7dff81ee…`. `.env.bak-20261203T173424Z`(600) 뒤 **`SERVER_IMAGE` 한 줄만** 바꿨다(키 목록 같음) |
+| 4 dry-run | 설정 해시: postgres·cloudflared 같음, server·caddy·backup 바뀜. 서비스 지정 dry-run은 각각 server / caddy·backup만 재생성. **postgres·cloudflared는 없다** |
+| 5 서버 | `--no-deps server` → 13초에 healthy. `Successfully validated 11 migrations`, `Schema "public" is up to date`(Flyway `1~9, 11, 12` 그대로). `auth=FIREBASE, push=FCM`, Firebase 초기화, `/api/health` 200·`/ready` ready. 첫 Housekeeping(기동 60초 뒤) 지운 것 없음(`{}`). 90초 뒤 ERROR·WARN 0, RestartCount 0 |
+| 6 나머지 | `--no-deps caddy backup` → 17초에 healthy. `current` → 새 release. caddy WARN 6줄은 전과 같은 설정 안내(error 0). backup 시작 백업 완료(`alarm-20261203T173844-6.dump`) |
+
+7 스모크(`https://larmu.app`, Tailscale `:80` health도 200):
+- `/`·`/ja/`·`/en/`·`/privacy/`·`/terms/`·`/en/privacy/`·`/en/terms/`·`/support/`·`/schedules`·`/login`·`/invite`·`/.well-known/assetlinks.json`·`/__/auth/handler`·`/third-party-notices.txt`·`/api/health`·`/ready` 200, 없는 `/assets/…` 404, `/assets/*` 1년 immutable.
+- 약관·방침 네 페이지에 시행일(2026년 12월 4일, December 4, 2026)이 있고 `{EFFECTIVE_DATE}`가 없다. 첫 청크 `app-BImXJg14.js`(정책 버전 `2026-12-04` 포함)와 `app.html`이 로컬 빌드와 바이트가 같다.
+- CSP: 비컨 경로가 공개 페이지 8곳(`/`, `/ja/`, `/en/`, `/privacy/`, `/terms/`, `/en/privacy/`, `/en/terms/`, `/support/`)에만 있고, 앱 주소(`/schedules`, `/login`, `/invite`, `/pair`, `/settings`)와 정적 파일에는 없다(Tailscale `:80`도 같다). 엣지가 넣는 비컨 주소는 `…/beacon.min.js/v<버전>`(끝 `/` 접두와 맞음).
+- 실제 Chrome(헤드리스): 공개 페이지에서는 비컨 요청이 CSP에 막히지 않는다(이 LXC의 DNS가 `static.cloudflareinsights.com`을 `::`로 막아 연결 거부로 끝남, 네트워크 탓). 앱 `/schedules`·`/login`에서는 같은 요청이 `csp`로 막힌다(의도). 방문 집계가 대시보드에 잡히는지는 사용자 확인(위 “Cloudflare Web Analytics” 운영 확인 5).
+- 인증 경계: 인증 없는 `GET /api/v1/ring-plan`·`POST /api/v1/sync/acks` 401, 가짜 토큰 `POST /api/v1/sessions/web`은 401 `INVALID_ID_TOKEN`(Firebase 모드).
+
+8 사후 비교:
+- 그대로: esphome·arcane·sikr-postgres·sikr-server·postgres·cloudflared의 ID·StartedAt·RestartCount, TCP 22/111/3552/6052/6055·`:80`, Docker 네트워크·서브넷·경로.
+- 바뀐 것: server·caddy·backup 컨테이너, 지운 veth의 mDNS(5353) UDP 소켓 이름(`veth…`→`if<번호>`, 주소 같음), `.env` 해시(`SERVER_IMAGE`), sikr-backup-1 재시작 수(16859→16863, 배포 전부터 반복, 우리와 무관).
+- 로그(배포 뒤): server·backup·postgres·cloudflared ERROR·WARN 0(cloudflared는 이번에 `lookup caddy` 끊김도 없음), 비밀 패턴 0(5개 컨테이너).
+- DB: 사전 기록과 모든 수가 같다(Flyway `1~9, 11, 12`).
+- 자원: server 132MiB, caddy 14MiB, backup 1MiB, postgres 109MiB, cloudflared 20MiB. Mem 가용 10.1Gi, 디스크 39%.
+
+롤백 지점: `.env.bak-20261203T173424Z`를 `.env`로 복사하고 release `20261202T133315Z`의 compose로 `--no-deps server`, 이어서 `--no-deps caddy backup`, `current`를 `20261202T133315Z`로(DB 변경 없음, 위 “현재 상태”). 이 배포 뒤 만든 계정의 정책 버전 `2026-12-04`는 옛 서버도 그대로 받는다(형식 검사만). 사전 dump `alarm-20261203T173614-13287.dump`는 지우지 않는다.
+
+앱 산출물(같은 커밋 `68b709e`, 실기기 설치는 사용자):
+- Android `~/larmu-apks/larmu-0.2.3-7-68b709e.apk`(sha256 `87171d67…`, `.sha256` 함께): `app.larmu` versionCode 7 / 0.2.3, 서명 SHA-256이 assetlinks의 `app.larmu` 지문(`31:29:69:DD:…:9C:01`)과 같다, API `https://larmu.app/api/v1`, ABI 4종, 공용 문구는 기본(en)·ko·ja(배포 언어), `checkReleaseApkBoundary` 통과, debuggable 아님. 릴리스 `google-services.json`이 있어 Google 로그인·FCM 포함.
+- Linux `~/larmu-apks/larmu-0.1.0-1-amd64-68b709e.deb`(sha256 `7fc65212…`, 빌드의 `SHA256SUMS`와 같음): 첫 배포라 패키지 버전 0.1.0 그대로(README 결정). `dpkg-deb -I` Package `larmu` 0.1.0-1 amd64, `Recommends: fonts-noto-cjk`, 파일 284개, 풀어서 `opt/larmu/bin/larmu --self-check` 통과(ledger v15, engine, timer, 알람음, runtime 17.0.19). **`desktopApp/local.properties`가 없어 Google 로그인 없이 빌드됐다**(데스크톱 OAuth 클라이언트 ID·Firebase 키가 비어 있음): PC 로그인은 QR(휴대폰 승인)뿐이다. API는 기본값 `https://larmu.app/api/v1`.
 
 ## 운영 기록 2026-12-02 (13) — release `20261202T133315Z` (서버·웹, today-fixes·ring-fixes, DB 변경 없음, 사용자 승인 2026-12-02)
 
@@ -705,7 +747,7 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 5. PITR(pgBackRest) 이미지는 아직 oracle 구성에 넣지 않았다. VM은 런타임 전용(빌드 금지)이므로 CI buildx의 arm64
    `deploy/postgres-pitr.Dockerfile` 이미지를 digest로 가져오는 경로와 OCI Object Storage 자격증명이 준비된 뒤 별도 승인으로 전환한다.
 
-## Cloudflare Web Analytics — 공개 페이지만 (2026-12-03, 브랜치 `legal-analytics`, 배포 전)
+## Cloudflare Web Analytics — 공개 페이지만 (2026-12-03, 브랜치 `legal-analytics`, 2026-12-03 17:38 UTC 운영 배포 — 운영 기록 (14))
 
 사용자 결정(2026-12-03): Cloudflare Web Analytics를 켠다. 쿠키 없는 방문 통계이고 개인정보처리방침 2, 6, 7, 9절에 적었다.
 
