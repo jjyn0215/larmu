@@ -145,14 +145,15 @@ sealed interface AuthResult {
 
 /**
  * Opens an address outside the app: a page on the web (`https:`, the system's browser) or a new mail (`mailto:`, the mail app).
- * False when nothing could open it (no browser or mail app, a headless desktop).
+ * False when nothing could open it (no browser or mail app, a headless desktop). Suspends until that is known (the desktop
+ * waits for `xdg-open` and then AWT off the UI thread), so a failure that comes late still reaches the caller.
  */
 interface LinkPort {
-    fun open(url: String): Boolean
+    suspend fun open(url: String): Boolean
 
     companion object {
         val None: LinkPort = object : LinkPort {
-            override fun open(url: String) = false
+            override suspend fun open(url: String) = false
         }
     }
 }

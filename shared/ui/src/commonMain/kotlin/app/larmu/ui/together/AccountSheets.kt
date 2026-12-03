@@ -180,14 +180,14 @@ fun SignInPolicyLinks(modifier: Modifier = Modifier) {
     }
 }
 
-/** Opens an address through [app.larmu.ui.platform.LinkPort]; when nothing could open it, says so. */
+/** Opens an address through [app.larmu.ui.platform.LinkPort]; when nothing could open it, says so (also when that is known late). */
 @Composable
 fun rememberLinkOpener(): (String) -> Unit {
     val links = LocalPlatformPorts.current.links
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val failed = stringResource(Res.string.app_entry_unknown)
-    return remember(links, snackbar, scope, failed) { { url -> if (!links.open(url)) scope.launch { snackbar.show(failed) } } }
+    return remember(links, snackbar, scope, failed) { { url -> scope.launch { if (!links.open(url)) snackbar.show(failed) } } }
 }
 
 /** The language shown ([LocalAppLanguage]; the system's outside it), for the policies' pages. */

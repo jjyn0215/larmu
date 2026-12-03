@@ -105,6 +105,8 @@ class SettingsUiTest {
         var alarms = PreviewAlarms(emptyList())
         val opened = mutableListOf<String>()
         var linksOpen = true
+        /** Set, the port answers only when the test completes it (the desktop's answer comes after `xdg-open` and AWT). */
+        var linksAnswer: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
     }
 
     private fun app(rig: Rig, nav: Navigator, block: SkikoComposeUiTest.() -> Unit) =
@@ -120,7 +122,8 @@ class SettingsUiTest {
                         },
                         connectivity = object : ConnectivityPort { override val online = rig.online },
                         links = object : LinkPort {
-                            override fun open(url: String): Boolean = rig.linksOpen.also { if (it) rig.opened += url }
+                            override suspend fun open(url: String): Boolean =
+                                (rig.linksAnswer?.await() ?: rig.linksOpen).also { if (it) rig.opened += url }
                         },
                     )
                 }
@@ -193,6 +196,21 @@ class SettingsUiTest {
             rig.linksOpen = false
             tap("이용약관")
             assertTrue(has("링크를 열 수 없어요."))
+        }
+    }
+
+    /** Review (legal-followup): a failure known only later (xdg-open, then AWT, both failing) still says so. */
+    @Test fun aLateFailureStillSaysTheLinkDidNotOpen() = withLocale("ko") {
+        val rig = Rig(signedIn = true)
+        val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        rig.linksAnswer = answer
+        app(rig, settings()) {
+            tap("개인정보 처리방침")
+            assertFalse(has("링크를 열 수 없어요."), "not before the answer")
+            answer.complete(false)
+            waitForIdle()
+            assertTrue(has("링크를 열 수 없어요."))
+            assertEquals(emptyList(), rig.opened)
         }
     }
 

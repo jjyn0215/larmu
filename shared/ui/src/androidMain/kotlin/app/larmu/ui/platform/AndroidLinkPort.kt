@@ -12,7 +12,7 @@ import android.net.Uri
  * (AGENTS.md shared/ui rule, checkUiBoundary).
  */
 class AndroidLinkPort(private val context: Context) : LinkPort {
-    override fun open(url: String): Boolean {
+    override suspend fun open(url: String): Boolean {
         if (!LarmuLinks.openable(url)) return false
         val uri = Uri.parse(url)
         val intent = if (uri.scheme.equals("mailto", ignoreCase = true)) Intent(Intent.ACTION_SENDTO, uri)

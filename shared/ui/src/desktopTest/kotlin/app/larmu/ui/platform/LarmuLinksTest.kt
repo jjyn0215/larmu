@@ -32,7 +32,22 @@ class LarmuLinksTest {
         }
     }
 
-    @Test fun aHeadlessDesktopOpensNothing() {
+    /** Review (legal-followup) L: the common check takes only what java.net.URI parses, so Android and the desktop agree. */
+    @Test fun whatIsOpenableIsAUriOnEveryPlatform() {
+        val good = listOf("https://larmu.app/a%20b", "https://larmu.app/%E2%9C%93?q=%2F#top", "https://sub.larmu.app:8443/a/b;c?d=e&f=g#h/i?",
+            "https://larmu.app?x=1", "https://larmu.app#x", "mailto:a.b+c@larmu.app", "mailto:a@larmu.app?subject=Hi%20there")
+        val bad = listOf("https://larmu.app/%", "https://larmu.app/%4", "https://larmu.app/%zz", "https://larmu.app/a%g0", "https://larmu.app/a#b#c",
+            "https://larmu.app/<x>", "https://larmu.app/a|b", "https://larmu.app/a\"b", "https://larmu.app/{x}", "https://larmu.app/a^b", "https://larmu.app/a`b",
+            "https://larmu.app/a\\b", "https://larmu.app/[x]", "https://larmu.app/\u00e9", "https://-larmu.app/", "https://larmu-.app/", "https://larmu..app/",
+            "https://.larmu.app/", "https://larmu.app:/", "https://user@larmu.app/", "mailto:a%@larmu.app", "mailto:a@b@c", "mailto:a b@c", "mailto:a@larmu.app#x")
+        for (url in good) {
+            assertEquals(true, LarmuLinks.openable(url), url)
+            java.net.URI(url) // parses, as the desktop port does
+        }
+        for (url in bad) assertEquals(false, LarmuLinks.openable(url), url) // stricter than java.net.URI in places (brackets, userinfo), never looser
+    }
+
+    @Test fun aHeadlessDesktopOpensNothing() = kotlinx.coroutines.runBlocking {
         // The desktop tests run headless (build.gradle.kts): without xdg-open, AWT has nothing to open a page or a mail with.
         assertEquals(false, DesktopLinkPort(launch = { null }).open("https://larmu.app/privacy/"))
         assertEquals(false, DesktopLinkPort(launch = { null }).open(LarmuLinks.CONTACT))

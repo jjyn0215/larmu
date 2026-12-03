@@ -3,6 +3,9 @@ package app.larmu.ui.platform
 import java.awt.Desktop
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Opening a page or a mail on the desktop: `xdg-open` on Linux, else AWT (`Desktop.browse`/`mail`, which needs GNOME's
@@ -43,20 +46,22 @@ object DesktopOpen {
 }
 
 /**
- * The policies and the contact mail (`https:` and `mailto:` only, as [AndroidLinkPort]). Called on the UI thread, so it does
- * not wait for `xdg-open`: started, it counts as opened and [watch] tries AWT if it fails within [DesktopOpen.SETTLE_SECONDS];
- * not started (no `xdg-open`), AWT answers at once.
+ * The policies and the contact mail (`https:` and `mailto:` only, as [AndroidLinkPort]). Waits off the UI thread ([io]): `xdg-open`
+ * that fails within [settleSeconds] (or is not there) is followed by AWT, and the answer is the last one's, so a link that nothing
+ * opens reports false to the caller (its snackbar). `xdg-open` still running after [settleSeconds] counts as opened (some keep
+ * running while the browser starts), so a late success does not open AWT's browser too.
  */
 class DesktopLinkPort(
     private val launch: (String) -> Process? = DesktopOpen::startXdgOpen,
     private val awt: (URI) -> Boolean = DesktopOpen::awt,
-    private val watch: (Runnable) -> Unit = { Thread(it, "larmu-xdg-open").apply { isDaemon = true }.start() },
+    private val settleSeconds: Long = DesktopOpen.SETTLE_SECONDS,
+    private val io: CoroutineContext = Dispatchers.IO,
 ) : LinkPort {
-    override fun open(url: String): Boolean {
+    override suspend fun open(url: String): Boolean {
         val uri = allowed(url) ?: return false
-        val process = launch(uri.toString()) ?: return awt(uri)
-        watch { if (!DesktopOpen.settled(process)) awt(uri) }
-        return true
+        return withContext(io) {
+            launch(uri.toString())?.let { DesktopOpen.settled(it, settleSeconds) } == true || runCatching { awt(uri) }.getOrDefault(false)
+        }
     }
 
     companion object {
