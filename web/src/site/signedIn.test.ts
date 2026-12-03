@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PROFILE, signedIn, startLanding } from './signedIn';
+import '../test/dom';
 
 /*
  * Step 2 review 1: only a real profile answer moves a visitor from the landing to their schedules. Cloudflare Access sends a
@@ -54,6 +55,22 @@ describe('startLanding', () => {
     go.mockClear();
     await startLanding(document, vi.fn().mockResolvedValue(answer('<html>', { contentType: 'text/html' })), go);
     expect(go).not.toHaveBeenCalled();
+  });
+
+  it('[web-check bug 10] a browser known to be signed out is not asked again (that answer was a 401 every visit)', async () => {
+    localStorage.clear();
+    document.documentElement.dataset.site = 'landing';
+    const go = vi.fn();
+    const out = vi.fn().mockResolvedValue(new Response('{"code":"UNAUTHENTICATED"}', { status: 401, headers: { 'content-type': 'application/json' } }));
+    await startLanding(document, out, go);
+    expect(out).toHaveBeenCalledTimes(1);
+    await startLanding(document, out, go);
+    expect(out, 'learned once: signed out').toHaveBeenCalledTimes(1);
+    localStorage.setItem('larmu.session', 'in'); // signed in since (the app wrote it)
+    const yes = vi.fn().mockResolvedValue(answer('{"userId":"u-1"}'));
+    await startLanding(document, yes, go);
+    expect(go).toHaveBeenCalledWith('/schedules');
+    localStorage.clear();
   });
 
   it('a policy page never asks', async () => {

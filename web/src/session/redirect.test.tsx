@@ -109,6 +109,7 @@ describe('sign-in by leaving for Google', () => {
     await screen.findByText('로그인하는 중…');
     await waitFor(() => expect(source.read).toBe(1));
     b.state.signedIn = true; // the other tab's session: this browser's cookie now
+    localStorage.setItem('larmu.session', 'in'); // and its hint (sessionHint.ts), written as it signed in
     await act(async () => { answer(ACCOUNT); });
     await screen.findByRole('navigation', { name: '관리 메뉴' });
     expect(sessions(b)).toEqual([]);
@@ -189,6 +190,7 @@ describe('sign-in by leaving for Google', () => {
     const { b, source } = load('/login');
     await screen.findByRole('button', { name: 'Google로 계속하기' });
     b.state.signedIn = true;
+    localStorage.setItem('larmu.session', 'in'); // the other tab's hint (sessionHint.ts)
     await press();
     await screen.findByRole('navigation', { name: '관리 메뉴' });
     expect(source.left).toBe(0);

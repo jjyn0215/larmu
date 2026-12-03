@@ -46,7 +46,7 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
     expect(b.seen.filter((r) => r.path === '/sessions/web').map((r) => r.body)).toEqual([{ idToken: 'id-token' }, { idToken: 'id-token' }]);
     expect(source.calls).toBe(1);
     expect(await screen.findByText('계정을 만들었어요')).toBeTruthy();
-    expect(localStorage.length).toBe(0); // the token was kept in memory only, for this step
+    expect(Object.keys(localStorage), 'the token was kept in memory only, for this step (the signed-in hint only)').toEqual(['larmu.session']);
   });
 
   it('no usable Google name: the field asks for one; the server rule is checked first', async () => {

@@ -572,52 +572,60 @@ private suspend fun RoutingContext.streamEvents(api: Api) {
         val shard = app.db.tx(readOnly = true) { with(api.sync) { userShard(p.userId) } }
         call.response.header(HttpHeaders.CacheControl, "no-store")
         call.response.header("X-Accel-Buffering", "no")
-        call.respondTextWriter(ContentType.Text.EventStream) {
-            var cursor = start
-            val wake = Channel<String>(Channel.UNLIMITED)
-            coroutineScope {
-                val userListener = launch { app.hub.userShard(shard).collect { wake.trySend("user") } }
-                val deviceListener = launch { app.hub.userHintShard(shard).collect { wake.trySend("devices") } }
-                val groupListeners = mutableMapOf<Int, kotlinx.coroutines.Job>()
-                fun follow(groups: List<UUID>): Set<Int> {
-                    val shards = groups.map { SyncHub.groupShardOf(it) }.toSet()
-                    (groupListeners.keys - shards).forEach { groupListeners.remove(it)?.cancel() }
-                    (shards - groupListeners.keys).forEach { s -> groupListeners[s] = launch { app.hub.groupShard(s).collect { wake.trySend("group:$s") } } }
-                    return shards
-                }
-                try {
-                    write("retry: 15000\n\n"); flush()
-                    var reasons = listOf("user")
-                    while (true) {
-                        val (valid, groups) = app.db.tx(readOnly = true) { with(api.sync) { sessionStillValid(p) to groupsOf(p.userId) } }
-                        if (!valid) {
-                            val reason = app.db.tx(readOnly = true) { with(api.sync) { revokedReason(p) } }
-                            write("event: ${SseEvents.SESSION_REVOKED}\ndata: ${reason?.let { "{\"reason\":\"$it\"}" } ?: "{}"}\n\n"); flush(); break
-                        }
-                        val shards = follow(groups)
-                        while (true) {
-                            val page = app.db.tx(readOnly = true) { with(api.sync) { page(p, cursor, Limits.PAGE_MAX) } }
-                            for (event in page.events) {
-                                val seq = event["eventSeq"].toString().trim('"')
-                                write("id: $seq\nevent: envelope\ndata: $event\n\n")
-                            }
-                            cursor = page.nextCursor
-                            if (!page.hasMore) break
-                        }
-                        val hinted = reasons.mapNotNull { r -> r.removePrefix("group:").takeIf { r.startsWith("group:") }?.toIntOrNull() }
-                        if (hinted.any { it in shards }) write("event: ${SseEvents.GROUP}\ndata: {\"kind\":\"${SseEvents.KIND_GROUP_STATUS}\"}\n\n")
-                        if ("devices" in reasons) write("event: ${SseEvents.USER}\ndata: {\"kind\":\"${SseEvents.KIND_DEVICES}\"}\n\n")
-                        if (reasons.isEmpty()) write(": heartbeat\n\n")
-                        flush()
-                        val first = withTimeoutOrNull(15.seconds) { wake.receive() }
-                        reasons = if (first == null) emptyList() else buildList { add(first); while (true) add(wake.tryReceive().getOrNull() ?: break) }
+        try {
+            call.respondTextWriter(ContentType.Text.EventStream) {
+                var cursor = start
+                val wake = Channel<String>(Channel.UNLIMITED)
+                coroutineScope {
+                    val userListener = launch { app.hub.userShard(shard).collect { wake.trySend("user") } }
+                    val deviceListener = launch { app.hub.userHintShard(shard).collect { wake.trySend("devices") } }
+                    val groupListeners = mutableMapOf<Int, kotlinx.coroutines.Job>()
+                    fun follow(groups: List<UUID>): Set<Int> {
+                        val shards = groups.map { SyncHub.groupShardOf(it) }.toSet()
+                        (groupListeners.keys - shards).forEach { groupListeners.remove(it)?.cancel() }
+                        (shards - groupListeners.keys).forEach { s -> groupListeners[s] = launch { app.hub.groupShard(s).collect { wake.trySend("group:$s") } } }
+                        return shards
                     }
-                } finally {
-                    userListener.cancel(); deviceListener.cancel(); groupListeners.values.forEach { it.cancel() }
+                    try {
+                        write("retry: 15000\n\n"); flush()
+                        var reasons = listOf("user")
+                        while (true) {
+                            val (valid, groups) = app.db.tx(readOnly = true) { with(api.sync) { sessionStillValid(p) to groupsOf(p.userId) } }
+                            if (!valid) {
+                                val reason = app.db.tx(readOnly = true) { with(api.sync) { revokedReason(p) } }
+                                write("event: ${SseEvents.SESSION_REVOKED}\ndata: ${reason?.let { "{\"reason\":\"$it\"}" } ?: "{}"}\n\n"); flush(); break
+                            }
+                            val shards = follow(groups)
+                            while (true) {
+                                val page = app.db.tx(readOnly = true) { with(api.sync) { page(p, cursor, Limits.PAGE_MAX) } }
+                                for (event in page.events) {
+                                    val seq = event["eventSeq"].toString().trim('"')
+                                    write("id: $seq\nevent: envelope\ndata: $event\n\n")
+                                }
+                                cursor = page.nextCursor
+                                if (!page.hasMore) break
+                            }
+                            val hinted = reasons.mapNotNull { r -> r.removePrefix("group:").takeIf { r.startsWith("group:") }?.toIntOrNull() }
+                            if (hinted.any { it in shards }) write("event: ${SseEvents.GROUP}\ndata: {\"kind\":\"${SseEvents.KIND_GROUP_STATUS}\"}\n\n")
+                            if ("devices" in reasons) write("event: ${SseEvents.USER}\ndata: {\"kind\":\"${SseEvents.KIND_DEVICES}\"}\n\n")
+                            if (reasons.isEmpty()) write(": heartbeat\n\n")
+                            flush()
+                            val first = withTimeoutOrNull(15.seconds) { wake.receive() }
+                            reasons = if (first == null) emptyList() else buildList { add(first); while (true) add(wake.tryReceive().getOrNull() ?: break) }
+                        }
+                    } finally {
+                        userListener.cancel(); deviceListener.cancel(); groupListeners.values.forEach { it.cancel() }
+                    }
                 }
             }
+        } catch (e: java.io.IOException) {
+            // The client went away (tab closed, network gone, the proxy's idle cut): the ordinary end of a stream, not a server
+            // fault — debug, never the ERROR “unhandled” of StatusPages (web-check 2026-12-03). Nothing can be answered on it.
+            sseLog.debug("events stream closed by the client requestId={} type={}", call.requestId, e::class.qualifiedName)
         }
     } finally {
         app.hub.connections.decrementAndGet(); perUser.decrementAndGet()
     }
 }
+
+private val sseLog = org.slf4j.LoggerFactory.getLogger("app.larmu.server.sse")

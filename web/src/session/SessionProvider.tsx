@@ -17,6 +17,7 @@ import { firebaseIdTokenSource, SignInError, type GoogleAccount, type IdTokenSou
 import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
 import { navigate } from '../router/router';
 import { forgetSignInReturn, rememberSignInReturn, takeSignInReturn } from './signInReturn';
+import { sessionHint, setSessionHint } from './sessionHint';
 import { regionTag, siteBase, type Lang } from '../i18n/languages';
 
 /**
@@ -308,6 +309,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     const current = stateRef.current;
     const userId = current.status === 'signedIn' ? current.profile.userId : null;
     api.clearSession();
+    setSessionHint('out');
     setReplaced(null);
     setAccountKey('none');
     setNotice(null);
@@ -349,9 +351,12 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   useEffect(() => {
     let live = true;
     (async () => {
+      // Known to be signed out (web-check bug 10): no probe whose answer is a 401. Coming back from Google this page makes the
+      // session itself; another tab's sign-in writes `in` first and tells this one (W13).
+      if (sessionHint() === 'out') { setState({ status: 'signedOut' }); return; }
       const hasSession = await api.refreshCsrf();
       if (!live) return;
-      if (!hasSession) { setState({ status: 'signedOut' }); return; }
+      if (!hasSession) { setSessionHint('out'); setState({ status: 'signedOut' }); return; }
       const profile = await loadProfile();
       if (!live) return;
       if (profile.ok) {
@@ -395,7 +400,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       // one would sign the other out (free plan: one web sign-in). Not for “sign in again”, which means to make one.
       const current = stateRef.current;
       if (current.status === 'signedIn') return { profile: current.profile, adopted: true };
-      if (await api.refreshCsrf()) {
+      if (sessionHint() === 'in' && await api.refreshCsrf()) {
         const profile = await loadOwnProfile();
         if (profile.ok) return { profile: profile.value, adopted: true };
       }
@@ -461,8 +466,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       setBusy(false);
       setNotice(why);
     };
-    // Signed in meanwhile (another tab or window of this browser): nowhere to go.
-    if (await api.refreshCsrf()) {
+    // Signed in meanwhile (another tab or window of this browser, which says so in the hint): nowhere to go.
+    if (sessionHint() === 'in' && await api.refreshCsrf()) {
       const profile = await loadOwnProfile();
       if (profile.ok) {
         stay(null);
@@ -521,6 +526,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   // An idle tab learns that its session ended elsewhere when it is looked at again, and within a minute while shown (web-check
   // bug 9): the profile's 401 says why (above). A success changes nothing here.
   const signedIn = state.status === 'signedIn';
+  useEffect(() => { if (signedIn) setSessionHint('in'); }, [signedIn, accountKey]);
   useEffect(() => {
     if (!signedIn) return;
     let last = Date.now();
@@ -701,6 +707,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     // then the landing (web-simple). [after] was the sign-in page's note; the person has just read the status or the dialog.
     void after;
     api.clearSession();
+    setSessionHint('out');
     setReplaced(null);
     setAccountKey('none');
     setNotice(null);

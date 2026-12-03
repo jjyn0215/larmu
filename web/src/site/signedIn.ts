@@ -1,3 +1,5 @@
+import { sessionHint, setSessionHint } from '../session/sessionHint';
+
 /** The profile of the signed-in account (cookie session); 401 when signed out. */
 export const PROFILE = '/api/v1/account/profile';
 
@@ -24,8 +26,14 @@ export async function signedIn(fetcher: typeof fetch, timeoutMs = 5_000): Promis
   }
 }
 
-/** The landing (and only the landing) sends someone signed in on to their schedules; it stays otherwise. */
+/**
+ * The landing (and only the landing) sends someone signed in on to their schedules; it stays otherwise. A browser known to be
+ * signed out (`sessionHint`, web-check bug 10) is not asked about: that answer was a 401 on every visit. The answer is kept.
+ */
 export async function startLanding(doc: Document, fetcher: typeof fetch, go: (path: string) => void): Promise<void> {
   if (doc.documentElement.dataset.site !== 'landing') return;
-  if (await signedIn(fetcher)) go('/schedules');
+  if (sessionHint() === 'out') return;
+  const yes = await signedIn(fetcher);
+  setSessionHint(yes ? 'in' : 'out');
+  if (yes) go('/schedules');
 }

@@ -35,10 +35,36 @@ describe('W1 sign-in', () => {
     // The page and its query survive signing in; focus goes to the page heading.
     expect(window.location.pathname + window.location.search).toBe('/schedules?view=calendar');
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: '일정' })));
-    // The web keeps no token: nothing in web storage, no readable cookie set by the web.
-    expect(localStorage.length).toBe(0);
+    // The web keeps no token: nothing in web storage but the one-word hint that this browser is signed in (web-check bug 10),
+    // no readable cookie set by the web.
+    expect(Object.keys(localStorage)).toEqual(['larmu.session']);
+    expect(localStorage.getItem('larmu.session')).toBe('in');
     expect(sessionStorage.length).toBe(0);
     expect(document.cookie).toBe('');
+  });
+
+  it('[web-check bug 10] a browser known to be signed out asks nothing at start, and signing in sends no CSRF probe (no 401s)', async () => {
+    localStorage.setItem('larmu.session', 'out');
+    window.history.replaceState(null, '', '/schedules');
+    const { fetcher, seen } = backend({ signedIn: false });
+    renderApp({ fetcher, tokenSource: tokens() });
+    await signInPage();
+    await act(async () => { fireEvent.click(signInButton()); });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    expect(seen.filter((r) => r.path === '/sessions/csrf')).toEqual([]);
+    expect(localStorage.getItem('larmu.session')).toBe('in');
+    // Signed out here: known again.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await waitFor(() => expect(localStorage.getItem('larmu.session')).toBe('out'));
+  });
+
+  it('without the hint (an older version, storage cleared) the cookie session is asked about as before', async () => {
+    window.history.replaceState(null, '', '/schedules');
+    const { fetcher, seen } = backend();
+    renderApp({ fetcher, tokenSource: tokens() });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    expect(seen.filter((r) => r.path === '/sessions/csrf')).toHaveLength(1);
+    expect(localStorage.getItem('larmu.session')).toBe('in');
   });
 
   it('names this browser’s device row at sign-in (S1-d3 deviceName, made from the user agent each time)', async () => {
@@ -53,7 +79,7 @@ describe('W1 sign-in', () => {
       await act(async () => { fireEvent.click(signInButton()); });
       await screen.findByRole('navigation', { name: '관리 메뉴' });
       expect(seen.find((r) => r.path === '/sessions/web')!.body).toEqual({ idToken: 'id-token', deviceName: 'Chrome (Windows)' });
-      expect(localStorage.length).toBe(0); // not stored
+      expect(Object.keys(localStorage), 'not stored (only the signed-in hint)').toEqual(['larmu.session']);
     } finally {
       delete (navigator as { userAgent?: string }).userAgent;
       Object.defineProperty(Object.getPrototypeOf(navigator), 'userAgent', real);
