@@ -36,27 +36,25 @@ export async function signedIn(fetcher: typeof fetch, timeoutMs = 5_000): Promis
 
 /**
  * The landing (and only the landing) sends someone signed in on to their schedules; it stays otherwise. A browser known to be
- * signed out (`sessionHint`, web-check bug 10; trusted for a day) is not asked about: that answer was a 401 on every visit. What
+ * signed out (`sessionHint`, web-check bug 10; trusted for a day) is not asked about: that answer was a 401 on every visit — the
+ * only place the hint is read (Codex H2: a stale one just keeps the landing where it is; the app asks the cookie itself). What
  * the answer says is kept — but a late “no session” does not undo a sign-in made meanwhile, and an answer that says nothing
- * (no network, a proxy) changes nothing (Codex H2). Another tab signing in while the landing is open (its `in` reaches this one
- * as a storage event) is asked about too. Returns what stops listening.
+ * (no network, a proxy) changes nothing. Another tab signing in while the landing is open (its `in` reaches this one as a storage
+ * event) is asked about at once, also while an earlier question is out: only the latest question's answer counts. Returns what
+ * stops listening.
  */
 export async function startLanding(doc: Document, fetcher: typeof fetch, go: (path: string) => void,
   win: Pick<Window, 'addEventListener' | 'removeEventListener'> = window): Promise<() => void> {
   if (doc.documentElement.dataset.site !== 'landing') return () => {};
-  let asking = false;
+  let latest = 0;
   let gone = false;
   const ask = async () => {
-    if (asking || gone) return;
-    asking = true;
-    try {
-      const askedAt = Date.now();
-      const answer = await probeSession(fetcher);
-      if (answer === 'unknown' || gone) return;
-      if (learnSessionHint(answer, askedAt) === 'in' && answer === 'in') { gone = true; go('/schedules'); }
-    } finally {
-      asking = false;
-    }
+    if (gone) return;
+    const mine = ++latest;
+    const askedAt = Date.now();
+    const answer = await probeSession(fetcher);
+    if (gone || mine !== latest || answer === 'unknown') return;
+    if (learnSessionHint(answer, askedAt) === 'in' && answer === 'in') { gone = true; go('/schedules'); }
   };
   const onStorage = (e: StorageEvent) => {
     if (e.key === SESSION_HINT_KEY && parseSessionHint(e.newValue)?.hint === 'in') void ask();

@@ -135,6 +135,30 @@ describe('startLanding', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it.each([['the older 401 first'], ['the newer answer first']])(
+    '[Codex H2] another tab signs in while the landing is still asking: asked again at once, only the latest answer counts (%s)', async (order) => {
+      localStorage.clear();
+      document.documentElement.dataset.site = 'landing';
+      const go = vi.fn();
+      const replies: ((r: Response) => void)[] = [];
+      const fetcher = vi.fn(() => new Promise<Response>((resolve) => { replies.push(resolve); }));
+      const landing = land(document, fetcher as unknown as typeof fetch, go);
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+      setSessionHint('in'); // another tab signed in; its `in` reaches this one as a storage event
+      window.dispatchEvent(new StorageEvent('storage', { key: SESSION_HINT_KEY, newValue: localStorage.getItem(SESSION_HINT_KEY) }));
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+      const late401 = () => replies[0](new Response('{"code":"UNAUTHENTICATED","messageKey":"x","requestId":"r"}',
+        { status: 401, headers: { 'content-type': 'application/json' } }));
+      if (order === 'the older 401 first') late401();
+      replies[1](answer('{"userId":"u-1"}'));
+      await vi.waitFor(() => expect(go).toHaveBeenCalledWith('/schedules'));
+      late401();
+      await landing;
+      await new Promise((r) => setTimeout(r, 0));
+      expect(go).toHaveBeenCalledTimes(1);
+      expect(sessionHint()).toBe('in');
+    });
+
   it('[Codex H2] a “signed out” older than a day is asked about once more', async () => {
     localStorage.clear();
     setSessionHint('out', Date.now() - OUT_TRUSTED_MS - 1);

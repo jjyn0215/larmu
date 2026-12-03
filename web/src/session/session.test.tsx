@@ -6,7 +6,8 @@ import { backend, errorBody, leftTo, OTHER_USER, renderApp, tokens, USER_ID } fr
 import '../test/dom';
 import { SignInError } from './googleSignIn';
 import { useSession } from './SessionProvider';
-import { OUT_TRUSTED_MS, sessionHint, setSessionHint } from './sessionHint';
+import type { ChannelLike } from '../ringing/leader';
+import { knownSignedOut, sessionHint, setSessionHint } from './sessionHint';
 
 const signInButton = () => screen.getByRole('button', { name: 'Google로 계속하기' });
 
@@ -44,19 +45,67 @@ describe('W1 sign-in', () => {
     expect(document.cookie).toBe('');
   });
 
-  it('[web-check bug 10] a browser known to be signed out asks nothing at start, and signing in sends no CSRF probe (no 401s)', async () => {
-    setSessionHint('out');
+  it('[Codex H2] the app asks the cookie at start and before making a session, whatever the hint says (it is the landing\'s)', async () => {
+    setSessionHint('out'); // fresh: the landing would not ask
     window.history.replaceState(null, '', '/schedules');
     const { fetcher, seen } = backend({ signedIn: false });
     renderApp({ fetcher, tokenSource: tokens() });
     await signInPage();
+    expect(seen.filter((r) => r.path === '/sessions/csrf'), 'asked at start').toHaveLength(1);
     await act(async () => { fireEvent.click(signInButton()); });
     await screen.findByRole('navigation', { name: '관리 메뉴' });
-    expect(seen.filter((r) => r.path === '/sessions/csrf')).toEqual([]);
+    expect(seen.filter((r) => r.path === '/sessions/csrf').length, 'and right before making a session').toBeGreaterThanOrEqual(2);
     expect(sessionHint()).toBe('in');
     // Signed out here: known again.
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
     await waitFor(() => expect(sessionHint()).toBe('out'));
+  });
+
+  it('[Codex H2] a sign-in whose profile read got no answer still leaves `in` (the cookie is set): the landing asks, the app finds it', async () => {
+    setSessionHint('out');
+    window.history.replaceState(null, '', '/schedules');
+    let profileDown = true;
+    const b = backend({ signedIn: false, handle: (s) => (s.path === '/account/profile' && profileDown ? 'offline' : undefined) });
+    renderApp({ fetcher: b.fetcher, tokenSource: tokens() });
+    await signInPage();
+    await act(async () => { fireEvent.click(signInButton()); });
+    expect(await screen.findByText('로그인하지 못했어요. 잠시 뒤 다시 시도하세요.')).toBeTruthy();
+    expect(b.seen.filter((r) => r.path === '/sessions/web')).toHaveLength(1);
+    expect(sessionHint(), 'the session answer set the cookie').toBe('in');
+    expect(knownSignedOut(), 'so the landing asks').toBe(false);
+    // The next page load at /schedules (from the landing, or typed in): the cookie is asked — even under a stale `out` — and found.
+    cleanup();
+    profileDown = false;
+    setSessionHint('out');
+    renderApp({ fetcher: b.fetcher, tokenSource: tokens() });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    expect(sessionHint()).toBe('in');
+  });
+
+  it('[Codex H2] the first check\'s late 401 does not undo another tab\'s sign-in this tab followed meanwhile', async () => {
+    window.history.replaceState(null, '', '/schedules');
+    const b = backend({ signedIn: false });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let held = false;
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const answer = b.fetcher(input, init); // answered as the server is when asked: no session yet
+      if (!held && String(input).endsWith('/sessions/csrf')) { held = true; await gate; }
+      return answer;
+    }) as typeof fetch;
+    let channel: ChannelLike | null = null;
+    renderApp({ fetcher, tokenSource: tokens(), sessionChannel: () => (channel = { onmessage: null, postMessage: () => {}, close() {} }) });
+    await waitFor(() => expect(held && channel?.onmessage).toBeTruthy());
+    b.state.signedIn = true; // another tab signed in, and tells this one (W13)
+    await act(async () => {
+      channel!.onmessage?.({ data: { type: 'signedIn', userId: USER_ID } } as MessageEvent);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    await act(async () => { release(); await gate; await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Larmu 로그인' })).toBeNull();
+    expect(sessionHint()).toBe('in');
   });
 
   it.each([
@@ -98,16 +147,6 @@ describe('W1 sign-in', () => {
     await signInPage();
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     expect(sessionHint(), 'the late 401 was asked before that sign-in').toBe('in');
-  });
-
-  it('[Codex H2] a “signed out” learned more than a day ago is asked about once more', async () => {
-    setSessionHint('out', Date.now() - OUT_TRUSTED_MS - 1);
-    window.history.replaceState(null, '', '/schedules');
-    const { fetcher, seen } = backend({ signedIn: true });
-    renderApp({ fetcher, tokenSource: tokens() });
-    await screen.findByRole('navigation', { name: '관리 메뉴' });
-    expect(seen.filter((r) => r.path === '/sessions/csrf')).toHaveLength(1);
-    expect(sessionHint()).toBe('in');
   });
 
   it('without the hint (an older version, storage cleared) the cookie session is asked about as before', async () => {

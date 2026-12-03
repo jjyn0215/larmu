@@ -17,7 +17,7 @@ import { firebaseIdTokenSource, SignInError, type GoogleAccount, type IdTokenSou
 import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
 import { navigate } from '../router/router';
 import { forgetSignInReturn, rememberSignInReturn, takeSignInReturn } from './signInReturn';
-import { knownSignedOut, learnSessionHint, sessionHint, setSessionHint } from './sessionHint';
+import { learnSessionHint, setSessionHint } from './sessionHint';
 import { regionTag, siteBase, type Lang } from '../i18n/languages';
 
 /**
@@ -228,7 +228,22 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   /** What this browser keeps of the account being cleaned up (the landing waits for it, at most 3 s). */
   const cleaned = useRef<Promise<unknown>>(Promise.resolve());
   const toast = useToast();
-  const [state, setState] = useState<SessionState>({ status: 'checking' });
+  const [state, setSessionState] = useState<SessionState>({ status: 'checking' });
+  /**
+   * The session's changes in the order they were asked for (Codex H2): a read's answer is applied only when nothing asked after
+   * it has decided first — the first check's late “no session” after another tab's sign-in was followed here, a profile read for
+   * the account before a switch. What this tab does itself (a sign-in, a sign-out, an ending) decides at once, as the newest.
+   */
+  const asked = useRef(0);
+  const decided = useRef(0);
+  const setState = useRef((next: SessionState, at = ++asked.current) => {
+    decided.current = Math.max(decided.current, at);
+    setSessionState(next);
+  }).current;
+  /** A read of the session starts: its place in that order. */
+  const ask = useRef(() => ++asked.current).current;
+  /** Whether something asked after [at] has decided meanwhile (that read's answer is old news). */
+  const stale = useRef((at: number) => at < decided.current).current;
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<StringKey | null>(null);
   const [accountKey, setAccountKey] = useState('none');
@@ -347,40 +362,45 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   /** The profile right after a session answer: a 401 there is the answer (R1), not a reason to sign in again. */
   const loadOwnProfile = useCallback(async (): Promise<ApiResult<Profile>> => api.profile({ relogin: false }), [api]);
 
-  // Start: is there a cookie session?
+  // Start: is there a cookie session? Always asked on the app's pages — the hint (sessionHint.ts) only spares the public
+  // landing a known 401, never decides here that this browser is signed out (Codex H2).
   useEffect(() => {
     let live = true;
+    const at = ask();
+    // Back from Google, but this browser is signed in already (another tab meanwhile): nothing is sent; Firebase's result is
+    // read only to be dropped.
+    const signedInAlready = () => {
+      if (!returned) return;
+      void source.redirectResult?.().catch(() => null);
+      setArriving(false);
+    };
     (async () => {
-      // Known to be signed out (web-check bug 10): no probe whose answer is a 401 — for a day, then asked once more. Coming back
-      // from Google this page makes the session itself; another tab's sign-in writes `in` first and tells this one (W13).
-      if (knownSignedOut()) { setState({ status: 'signedOut' }); return; }
       const askedAt = Date.now();
       const session = await api.csrfSession();
       if (!live) return;
+      // Another tab's sign-in was followed here meanwhile (W13, the only change while checking): this older answer is not put
+      // over it.
+      if (stale(at)) { signedInAlready(); return; }
       if (session !== 'in') {
         // Only the API's own 401 says “no session” (Codex H2): no answer, a proxy or Access leaves the hint as it was, and a
         // sign-in in another tab after this probe went out is not undone by its late answer.
         if (session === 'out') learnSessionHint('out', askedAt);
-        setState({ status: 'signedOut' });
+        setState({ status: 'signedOut' }, at);
         return;
       }
       const profile = await loadProfile();
       if (!live) return;
+      if (stale(at)) { signedInAlready(); return; }
       if (profile.ok) {
         setAccountKey(profile.value.userId);
-        setState({ status: 'signedIn', profile: profile.value });
-        if (returned) {
-          // Back from Google, but this browser is signed in already (another tab meanwhile): nothing is sent; Firebase's
-          // result is read only to be dropped.
-          void source.redirectResult?.().catch(() => null);
-          setArriving(false);
-        }
+        setState({ status: 'signedIn', profile: profile.value }, at);
+        signedInAlready();
       } else {
-        setState({ status: 'signedOut' });
+        setState({ status: 'signedOut' }, at);
       }
     })();
     return () => { live = false; };
-  }, [api, loadProfile, returned, source]);
+  }, [api, ask, loadProfile, returned, setState, source, stale]);
 
   /** After the session answer: the profile must be the same account. */
   const finishSignIn = useCallback(async (session: WebSession): Promise<Exchanged> => {
@@ -407,7 +427,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       // one would sign the other out (free plan: one web sign-in). Not for “sign in again”, which means to make one.
       const current = stateRef.current;
       if (current.status === 'signedIn') return { profile: current.profile, adopted: true };
-      if (sessionHint() === 'in' && await api.refreshCsrf()) {
+      if (await api.refreshCsrf()) {
         const profile = await loadOwnProfile();
         if (profile.ok) return { profile: profile.value, adopted: true };
       }
@@ -418,6 +438,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       if (code === 'ENROLLMENT_REQUIRED') return { signup: { idToken, suggestedName: suggestedDisplayName(googleName) } };
       return { notice: SIGN_IN_CODES[code] ?? (code === NO_ANSWER && !isOnline() ? 'offline.login' : 'web.signInFailed') };
     }
+    // The cookie is set: this browser is signed in, whatever the profile read after it brings (Codex H2: one that timed out left
+    // `out` behind, and the landing went on skipping its check).
+    setSessionHint('in');
     return finishSignIn(session.value);
   }, [api, finishSignIn, loadOwnProfile, source]);
 
@@ -473,8 +496,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       setBusy(false);
       setNotice(why);
     };
-    // Signed in meanwhile (another tab or window of this browser, which says so in the hint): nowhere to go.
-    if (sessionHint() === 'in' && await api.refreshCsrf()) {
+    // Signed in meanwhile (another tab or window of this browser): nowhere to go. The cookie is asked, never the hint (Codex H2).
+    if (await api.refreshCsrf()) {
       const profile = await loadOwnProfile();
       if (profile.ok) {
         stay(null);
@@ -576,6 +599,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
         return false;
       }
       const session = await api.signIn(idToken, sentBrowserName());
+      if (session.ok) setSessionHint('in'); // the cookie is set (Codex H2), as in exchangeOnce
       const result: Exchanged = session.ok ? await finishSignIn(session.value) : { notice: SIGN_IN_CODES[session.code] ?? 'web.signInFailed' };
       cancelSignup();
       if (!('profile' in result)) { setNotice('notice' in result ? result.notice : 'web.signInFailed'); return false; }
@@ -637,15 +661,16 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
    * (another tab signed in as someone else, W13) switches this tab to it.
    */
   const reloadProfile = useCallback(async () => {
+    const at = ask();
     const profile = await loadProfile();
     const current = stateRef.current;
-    if (!profile.ok || current.status !== 'signedIn') return;
+    if (!profile.ok || current.status !== 'signedIn' || stale(at)) return;
     if (profile.value.userId !== current.profile.userId) {
       welcome.current(profile.value.userId, current.profile.userId, false);
       setAccountKey(profile.value.userId);
     }
-    setState({ status: 'signedIn', profile: profile.value });
-  }, [loadProfile]);
+    setState({ status: 'signedIn', profile: profile.value }, at);
+  }, [ask, loadProfile, setState, stale]);
 
   /** Another tab of this browser signed in or out (W13): this one follows. */
   const fromOtherTab = useCallback(async (message: SessionMessage) => {
@@ -657,6 +682,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       endHere.current(message.notice, 'followed'); // the tab that ended it cleaned up what the browser keeps
       return;
     }
+    const at = ask();
     if (!(await api.refreshCsrf())) return; // the cookie is the new session's: so is the CSRF token now
     const now = stateRef.current;
     if (now.status === 'signedIn' && now.profile.userId === message.userId) {
@@ -664,7 +690,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       return;
     }
     const profile = await loadOwnProfile();
-    if (!profile.ok || profile.value.userId !== message.userId) return;
+    // Signed out or in here meanwhile (asked after this message): that stands.
+    if (!profile.ok || profile.value.userId !== message.userId || stale(at)) return;
     reauthRef.current?.resolve(false);
     pendingSignup.current = null;
     setSignup(null);
@@ -674,8 +701,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     setEnded(null); // a tab on its way out (leaving) is back: its “session ended” dialog goes, and so does the landing
     welcome.current(message.userId, now.status === 'signedIn' ? now.profile.userId : null, false);
     setAccountKey(message.userId);
-    setState({ status: 'signedIn', profile: profile.value });
-  }, [api, loadOwnProfile]);
+    setState({ status: 'signedIn', profile: profile.value }, at);
+  }, [api, ask, loadOwnProfile, setState, stale]);
   useEffect(() => {
     if (!channel) return;
     channel.onmessage = (event) => { void fromOtherTab(event.data as SessionMessage); };

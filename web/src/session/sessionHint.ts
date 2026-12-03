@@ -1,21 +1,19 @@
 import { readPref, writePref } from '../platform/prefs';
 
 /**
- * What this browser last learned about its cookie session (web-check bug 10): `in` after a sign-in or a probe that found one,
- * `out` once the server said there is none (a 401 from the API itself — never a timeout, no network, a proxy's or Access's page:
- * Codex H2) or the session ended here; null when it never learned (storage cleared) — then the pages ask the server as before.
- * The cookie is HttpOnly, so only this hint lets the landing and the sign-in page skip a probe whose answer is a known 401 (one
- * per visit in the console before). Nothing about the account is kept: one word and when it was learned, shared by the tabs
- * (another tab's sign-in writes `in` before anything here reads it).
+ * What this browser last learned about its cookie session (web-check bug 10): `in` as soon as a sign-in's session answer sets the
+ * cookie or a page finds one, `out` once the server said there is none (a 401 from the API itself — never a timeout, no network,
+ * a proxy's or Access's page) or the session ended here; null when it never learned (storage cleared).
+ * Read by the public landing only (Codex H2), to skip its “signed in → to the app” check when the answer is a known 401 — a stale
+ * hint there only means the landing stays where it is. The app's pages always ask the cookie and never read this. The cookie is
+ * HttpOnly, so this is all a page can know without asking. Nothing about the account is kept: one word and when it was learned,
+ * shared by the tabs.
  */
 export type SessionHint = 'in' | 'out';
 const NAME = 'session';
 /** The localStorage key (prefs.ts adds `larmu.`): the landing listens for another tab's sign-in on it. */
 export const SESSION_HINT_KEY = 'larmu.' + NAME;
-/**
- * A known `out` is trusted this long: after it the landing and the app ask once more (one 401 a day at most when signed out),
- * so a hint gone stale some other way never keeps a signed-in browser out for long.
- */
+/** A known `out` is trusted this long: after it the landing asks once more (one 401 a day at most there when signed out). */
 export const OUT_TRUSTED_MS = 24 * 60 * 60_000;
 
 /** `in:<ms>` / `out:<ms>`, when it was learned (a bare word: time 0). */
@@ -24,6 +22,7 @@ export function parseSessionHint(raw: string | null): { hint: SessionHint; at: n
   return m ? { hint: m[1] as SessionHint, at: m[2] ? Number(m[2]) : 0 } : null;
 }
 
+/** The hint now (tests and the landing's checks read it; the app's pages do not). */
 export function sessionHint(): SessionHint | null {
   return parseSessionHint(readPref(NAME))?.hint ?? null;
 }
