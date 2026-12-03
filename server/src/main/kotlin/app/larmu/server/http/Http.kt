@@ -86,12 +86,15 @@ fun Application.installErrors(onDenied: suspend (ApplicationCall, ApiException) 
         exception<SerializationException> { call, _ -> call.respondText(errorBody(call, "INVALID_REQUEST"), ContentType.Application.Json, HttpStatusCode.BadRequest) }
         exception<BadRequestException> { call, _ -> call.respondText(errorBody(call, "INVALID_REQUEST"), ContentType.Application.Json, HttpStatusCode.BadRequest) }
         exception<IllegalArgumentException> { call, _ -> call.respondText(errorBody(call, "INVALID_REQUEST"), ContentType.Application.Json, HttpStatusCode.BadRequest) }
-        // The client went away while its answer was being written (a tab closed on the event stream, the network gone, the
-        // proxy's idle cut): the ordinary end of a connection, not a server fault — debug, and nothing can be answered on it
-        // (web-check 2026-12-03: every SSE disconnect was an ERROR “unhandled” ChannelWriteException).
-        exception<io.ktor.util.cio.ChannelIOException> { call, e -> log.debug("client gone requestId={} type={}", call.requestId, e::class.qualifiedName) }
-        exception<io.ktor.utils.io.ClosedByteChannelException> { call, e -> log.debug("client gone requestId={} type={}", call.requestId, e::class.qualifiedName) }
         exception<Throwable> { call, e ->
+            // The client went away while its answer was being written (a tab closed on the event stream, the network gone, the
+            // proxy's idle cut): the ordinary end of a connection, not a server fault — debug, and nothing can be answered on it
+            // (web-check 2026-12-03: every SSE disconnect was an ERROR “unhandled” ChannelWriteException). Only when the
+            // connection itself is the cause (Codex M5): the same channel exceptions with a cause on the server's side stay ERROR.
+            if (clientGone(e)) {
+                log.debug("client gone requestId={} type={} cause={}", call.requestId, e::class.qualifiedName, rootCause(e)::class.qualifiedName)
+                return@exception
+            }
             log.error("unhandled requestId={} type={}", call.requestId, e::class.qualifiedName, e)
             call.respondText(errorBody(call, "INTERNAL"), ContentType.Application.Json, HttpStatusCode.InternalServerError)
         }
@@ -99,6 +102,30 @@ fun Application.installErrors(onDenied: suspend (ApplicationCall, ApiException) 
         status(HttpStatusCode.MethodNotAllowed) { call, status -> call.respondText(errorBody(call, "METHOD_NOT_ALLOWED"), ContentType.Application.Json, status) }
     }
 }
+
+/** What the socket says when the other end has gone (Linux, macOS, Windows wording; Netty's native transport adds a prefix). */
+private val GONE_WORDS = listOf("broken pipe", "connection reset", "connection abort", "connection was aborted", "forcibly closed")
+
+/**
+ * Whether [e] is the client gone while its call's channel was written or read: a Ktor channel exception
+ * ([io.ktor.util.cio.ChannelIOException], [io.ktor.utils.io.ClosedByteChannelException]) whose causes reach the connection
+ * itself — a closed socket channel ([java.nio.channels.ClosedChannelException], Netty's included) or the socket's own
+ * “Broken pipe” / “Connection reset”. The same exception types closed by anything else (a failure on the server's side, a write
+ * after the server closed the channel itself) are not (Codex M5). Ktor's wrappers carry their cause's message, so only the
+ * socket's own exception is read for those words.
+ */
+fun clientGone(e: Throwable): Boolean {
+    if (e !is io.ktor.util.cio.ChannelIOException && e !is io.ktor.utils.io.ClosedByteChannelException) return false
+    return causes(e).any { c ->
+        c is java.nio.channels.ClosedChannelException ||
+            (c is java.io.IOException && c !is io.ktor.util.cio.ChannelIOException && c !is io.ktor.utils.io.ClosedByteChannelException &&
+                c.message.orEmpty().lowercase().let { m -> GONE_WORDS.any { it in m } })
+    }
+}
+
+private fun causes(e: Throwable): Sequence<Throwable> = generateSequence(e) { it.cause?.takeIf { c -> c !== it } }.take(16)
+
+private fun rootCause(e: Throwable): Throwable = causes(e).last()
 
 const val MAX_BODY_CHARS = 128 * 1024
 
