@@ -8,7 +8,6 @@ import { RoleMenu, type GroupRole } from '../components/RadioMenu';
 import { Table } from '../components/Table';
 import { useT } from '../i18n/I18nProvider';
 import { useToast } from '../layout/Toaster';
-import { useProfile } from '../session/SessionProvider';
 import { joined } from '../participation/participation';
 import { isOnline } from '../platform/online';
 import { useLoad } from '../schedules/data';
@@ -109,7 +108,6 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
   const [fresh, setFresh] = useState<string | null>(null);
   /** The link just made, so its row says so (rows made in the same minute looked alike, web polish 2026-12-03). */
   const [freshId, setFreshId] = useState<string | null>(null);
-  const me = useProfile().displayName;
   const [busy, setBusy] = useState(false);
   const seats = Math.max(0, MEMBERS_PER_GROUP - memberCount);
   const [uses, setUses] = useState(INVITE_DEFAULT_USES);
@@ -187,12 +185,13 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
               const created = when(inv.createdAt);
               return (
                 <li key={inv.inviteId} className="inv-row">
-                  {/* When it was made (the one just made says so), then its end and who made it when not me; the state on its own
-                      (copy-diet §2: a plain status column, no badge). */}
+                  {/* When it was made (the one just made says so), then its end and who made it; the state on its own (copy-diet §2:
+                      a plain status column, no badge). Mine only by the id just made here: a name is not who (two members may share
+                      one, Codex L4), so other links say the name the server gave, mine included. */}
                   <span className="grow small inv-info">
                     <span className={inv.inviteId === freshId ? 'inv-fresh' : undefined}>{inv.inviteId === freshId ? t('web.inv.fresh') : t('web.inv.made', { created })}</span>
                     <span className="muted">{t('web.inv.expires', { expires: when(inv.expiresAt) })}</span>
-                    {inv.creatorDisplayName && inv.creatorDisplayName !== me ? <span className="muted">{t('web.inv.by', { name: inv.creatorDisplayName })}</span> : null}
+                    {inv.creatorDisplayName && inv.inviteId !== freshId ? <span className="muted">{t('web.inv.by', { name: inv.creatorDisplayName })}</span> : null}
                   </span>
                   <span className="small inv-state">
                     {inv.revoked ? t('web.inv.revokedTag') : expired ? t('web.inv.expiredTag') : t('web.inv.usedOf', { used: inv.usedCount, max: inv.maxUses })}

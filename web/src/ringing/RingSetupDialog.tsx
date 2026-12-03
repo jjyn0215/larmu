@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import type { Device } from '../api';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
+import { Icon } from '../components/Icon';
 import { deviceName } from '../devices/deviceName';
 import { useI18n } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
@@ -102,10 +103,14 @@ export function RingSetupDialog({ env, registration, start, refused, checkStorag
   let title: string;
   let body: ReactNode;
   let actions: ReactNode;
+  let more: ReactNode = null;
   if (step === 'limits') {
     label = '1/3';
     title = t('wrs.limitsT');
-    body = <p>{t('web.setup.limits')}</p>;
+    // PRD 11 (revision 7, 웹 보조 울림 과신): the first turn-on says when it does not ring, tab sleeping included, in one line;
+    // how to keep the tab awake folded below (out of the dialog's description).
+    body = <p>{t('wrs.limit2')}</p>;
+    more = <details className="peek-more"><summary><span>{t('web.help.more')}</span><Icon name="chevDown" size={20} /></summary><p className="small">{t('wrs.sleepTip')}</p></details>;
     actions = <>{cancel}<Button variant="primary" onClick={() => go('perm')}>{t('cs.next')}</Button></>;
   } else if (step === 'perm') {
     label = '2/3';
@@ -148,6 +153,7 @@ export function RingSetupDialog({ env, registration, start, refused, checkStorag
   return (
     <Dialog open role="alertdialog" onClose={busy ? undefined : onClose} title={title}
       description={<>{label ? <span className="sheet-step">{label}</span> : null}{body}</>} actions={actions}>
+      {more}
       {notice ? <p className="notice-line" role="status">{t(notice)}</p> : null}
     </Dialog>
   );

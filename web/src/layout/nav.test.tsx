@@ -287,6 +287,34 @@ describe('review 1: names shown beside the folded icons', () => {
     expect(tipOf('지민 계정 메뉴')).toBe('지민');
   });
 
+  it('WCAG 1.4.13: Esc with focus outside the nav hides them; onto the name keeps it hidden, another item brings it back', async () => {
+    media.set(NAV_WIDE, true);
+    localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify({ nav: 'rail' }));
+    await renderShell();
+    const nav = sideNav();
+    const groups = within(nav).getByRole('link', { name: '그룹' });
+    fireEvent.pointerOver(groups); // hovered, focus in the page
+    const h1 = screen.getByRole('heading', { level: 1 });
+    act(() => h1.focus());
+    expect(nav.contains(document.activeElement)).toBe(false);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(nav.dataset.tips).toBe('hidden');
+    fireEvent.pointerOver(groups.parentElement!.querySelector('.nav-tip')!); // onto the name: the same item
+    expect(nav.dataset.tips).toBe('hidden');
+    fireEvent.pointerOver(within(nav).getByRole('link', { name: '기기' }));
+    expect(nav.dataset.tips).toBeUndefined();
+    // Stopped by another handler (a menu closing on Esc) on the way: still hidden, the listener is in the capture phase.
+    const stop = (e: KeyboardEvent) => e.stopPropagation();
+    h1.addEventListener('keydown', stop);
+    fireEvent.keyDown(h1, { key: 'Escape' });
+    h1.removeEventListener('keydown', stop);
+    expect(nav.dataset.tips).toBe('hidden');
+    // Out of the nav and back onto the same item: shown again.
+    fireEvent.pointerLeave(nav);
+    fireEvent.pointerOver(within(nav).getByRole('link', { name: '기기' }));
+    expect(nav.dataset.tips).toBeUndefined();
+  });
+
   it('sign-out is one step further, in the account menu: Esc closes it back to its button (web polish 2026-12-03)', async () => {
     media.set(NAV_WIDE, true);
     await renderShell();

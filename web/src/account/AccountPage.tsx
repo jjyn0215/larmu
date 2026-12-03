@@ -1,8 +1,10 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import type { RouteDef } from '../app/routes';
 import { Icon, type IconName } from '../components/Icon';
 import { Segmented } from '../components/Segmented';
 import { useI18n } from '../i18n/I18nProvider';
+import { makeFormats } from '../schedules/format';
+import { useZonePlaces } from '../schedules/zoneNames';
 import { useProfile, useSession } from '../session/SessionProvider';
 import { useScheme, type Scheme } from '../theme/scheme';
 import operator from '../operator.json';
@@ -21,6 +23,10 @@ export default function AccountPage({ route }: { route: RouteDef }) {
   const { t, lang: shown } = useI18n();
   const { api, deletion } = useSession();
   const profile = useProfile();
+  // The zone as everywhere else: the place in the UI language with today's offset (`서울 (UTC+9)`), not the IANA id.
+  const f = useMemo(() => makeFormats(t, shown, profile), [t, shown, profile]);
+  useZonePlaces(f.lang); // re-rendered when the language's city table arrives
+  const zone = f.zoneLabel(profile.displayZoneId);
   const recent = useRecentSignIn();
   const [scheme, setScheme] = useScheme();
   // The account's UI language by name (`lang.<id>`, every languages.json language has one); an unknown tag reads as en.
@@ -47,7 +53,7 @@ export default function AccountPage({ route }: { route: RouteDef }) {
           <div className="sec-head"><h2 id="acc-format">{t('web.acc.format')}</h2></div>
           <Prop icon="globe" label={t('set.lang')}>{t(lang)}</Prop>
           <Prop icon="clock" label={t('set.timeFmt')}>{t(profile.hourCycle === 'H12' ? 'set.h12' : 'set.h24')}</Prop>
-          <Prop icon="tz" label={t('set.tz')}>{profile.displayZoneId}</Prop>
+          <Prop icon="tz" label={t('set.tz')}>{zone}</Prop>
           {/* Light or dark for this browser (user decision 2026-12-01): the system's by default; kept here, not on the server. */}
           <Prop icon="moon" label={t('web.acc.scheme')}>
             <Segmented<Scheme> label={t('web.acc.scheme')} value={scheme} onChange={setScheme}

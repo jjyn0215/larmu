@@ -230,7 +230,7 @@ describe('account', () => {
 describe('sign-in', () => {
   it('the web sign-in limit in one sentence right above the button (FR-031); the public header leads home and switches language (web v3)', async () => {
     open('/login', { signedIn: false });
-    const note = await screen.findByText('웹 로그인은 1곳까지라 이전 브라우저는 로그아웃돼요');
+    const note = await screen.findByText('무료 플랜은 웹 로그인이 1곳까지라 넘으면 먼저 로그인한 브라우저가 로그아웃돼요');
     expect(note.closest('section')!.querySelector('details')).toBeNull();
     expect(note.nextElementSibling?.textContent).toBe('Google로 계속하기');
     const header = screen.getByRole('banner');

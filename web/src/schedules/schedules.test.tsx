@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { alarm, backend, errorBody, group, GROUP_ID, planItem, renderApp, type BackendOptions } from '../test/backend';
+import { alarm, backend, errorBody, group, GROUP_ID, planItem, profile, renderApp, type BackendOptions } from '../test/backend';
 import '../test/dom';
 
 const A1 = 'a1111111-1111-4111-8111-111111111111';
@@ -177,6 +177,26 @@ describe('W2 side peek (?peek=id)', () => {
     expect((seen.find((r) => r.method === 'PATCH')!.body as { schedule: { localTime: string } }).schedule.localTime).toBe('07:07');
   });
 
+  it('12-hour account: 오전 12시 (midnight) saves 00:xx, 오후 12시 (noon) 12:xx', async () => {
+    const { seen } = setup((s) => {
+      if (s.path === '/account/profile') return { body: { ...profile(), hourCycle: 'H12' } };
+      return s.method === 'PATCH' ? { body: alarm(A1, { time: '00:00', rev: '13' }) } : undefined;
+    });
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    const period = within(peek).getByRole('combobox', { name: '오전/오후' }) as HTMLSelectElement;
+    const hour = within(peek).getByRole('combobox', { name: '시' }) as HTMLSelectElement;
+    expect(period.selectedOptions[0].textContent).toBe('오전');
+    expect(hour.selectedOptions[0].textContent).toBe('7');
+    fireEvent.change(hour, { target: { value: '0' } }); // the first entry, “12”
+    expect(hour.selectedOptions[0].textContent).toBe('12');
+    expect(period.selectedOptions[0].textContent).toBe('오전');
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+    const patches = () => seen.filter((r) => r.method === 'PATCH').map((r) => (r.body as { schedule: { localTime: string } }).schedule.localTime);
+    expect(patches()).toEqual(['00:00']);
+  });
+
   it('read-only for members of a group alarm', async () => {
     const b = backend({ alarms: [alarm(A2, { title: '가족 아침 식사', groupId: GROUP_ID, canEdit: false })], groups: [group('MEMBER')], plan: () => [] });
     window.history.replaceState(null, '', `/schedules?peek=${A2}`);
@@ -325,6 +345,7 @@ describe('W2 week calendar', () => {
       plan: (s) => (s.query.from ? [
         planItem(A1, later, today, { title: '출근 준비' }),
         planItem(A2, later, today, { title: '가족 아침 식사', scope: 'GROUP', optedIn: false }),
+        planItem(A4, later, today, { title: 'LA 팀 회의' }),
       ] : []),
     });
     window.history.replaceState(null, '', '/schedules?view=calendar');
@@ -332,6 +353,10 @@ describe('W2 week calendar', () => {
     const week = await screen.findByRole('list', { name: '이번 주 일정' });
     const day = within(week).getAllByRole('listitem').find((li) => li.getAttribute('aria-current') === 'date')!;
     await waitFor(() => expect(within(day).getByRole('button', { name: /출근 준비/ })).toBeTruthy());
+    // Another zone's alarm: the place with the offset, as in the table and the peek (not the bare place or the IANA id).
+    const la = within(day).getByRole('button', { name: /LA 팀 회의/ }).querySelector('.ev-z')!.textContent!;
+    expect(la).toMatch(/^로스앤젤레스 \(UTC−[78]\) 08:00$/);
+    expect(within(day).getByRole('button', { name: /출근 준비/ }).querySelector('.ev-z')).toBeNull();
     expect(within(day).queryByRole('button', { name: /가족 아침 식사/ })).toBeNull();
     fireEvent.click(screen.getByRole('checkbox', { name: '꺼진 일정도 보기' }));
     expect(within(day).getByRole('button', { name: /가족 아침 식사.*참여 안 함/ })).toBeTruthy();

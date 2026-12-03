@@ -116,6 +116,32 @@ test('review 1 · 1440px folded: Esc hides the name beside a focused icon; sign-
   await expect(me).toBeFocused();
 });
 
+test('Codex M3 · 1440px folded: the pointer can move onto a name (hoverable); Esc with focus in the page hides it (dismissible)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/schedules?mock=1');
+  const nav = page.getByRole('navigation', { name: '관리 메뉴' });
+  await nav.getByRole('button', { name: '사이드바 접기' }).click();
+  const link = nav.getByRole('link', { name: '그룹' });
+  const tip = nav.locator('li', { has: page.getByRole('link', { name: '그룹' }) }).locator('.nav-tip');
+  await page.getByRole('heading', { level: 1 }).focus(); // focus outside the nav
+  await link.hover();
+  await expect(tip).toHaveCSS('opacity', '1');
+  // Across the gap and onto the name, in small steps: it stays.
+  const from = (await link.boundingBox())!;
+  const to = (await tip.boundingBox())!;
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  expect(to.x).toBeGreaterThan(from.x + from.width);
+  await expect(tip).toHaveCSS('opacity', '1');
+  expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.nav-tip'), [to.x + to.width / 2, to.y + to.height / 2])).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(tip).toHaveCSS('opacity', '0');
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  await page.mouse.move(to.x + to.width / 2 + 2, to.y + to.height / 2); // a little, still on its place: stays hidden
+  await expect(tip).toHaveCSS('opacity', '0');
+  await nav.getByRole('link', { name: '기기' }).hover(); // another item: its name shows
+  await expect(nav.locator('li', { has: page.getByRole('link', { name: '기기' }) }).locator('.nav-tip')).toHaveCSS('opacity', '1');
+});
+
 test('review 1 · 900px: the current page link closes the drawer onto the heading; Ctrl+click opens a tab and keeps the drawer', async ({ page, context }) => {
   await page.setViewportSize({ width: 900, height: 900 });
   await page.goto('/schedules?mock=1');

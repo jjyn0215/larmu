@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { IconButton } from '../components/Button';
 import { Icon, type IconName } from '../components/Icon';
 import { Logo } from '../components/Logo';
@@ -34,7 +34,8 @@ export interface SideNavProps {
  * Side navigation (design/web-v2 관리 레이아웃), from the top of the window to its bottom (web polish 2026-12-03): the brand and
  * the fold button, the four pages, then the help and the account menu at the bottom. Folded to icons, the brand is the button
  * that unfolds it (the fold icon shows on hover and focus), every link and button keeps its name (read by screen readers,
- * shown beside it on hover and keyboard focus — Esc hides those until focus or the pointer moves on, WCAG 1.4.13), the
+ * shown beside it on hover and keyboard focus — the pointer can move onto the name, and Esc anywhere in the page hides it
+ * until focus or the pointer moves on to another one, WCAG 1.4.13), the
  * current page stays marked, and the tab order is the same. In the drawer the first button closes it.
  */
 export function SideNav({ id, items, current, mode, footer, onToggle, onClose, onNavigate, helpReturn }: SideNavProps) {
@@ -50,11 +51,28 @@ export function SideNav({ id, items, current, mode, footer, onToggle, onClose, o
     if (toggled.current) toggleButton.current?.focus();
     toggled.current = false;
   }, [mode]);
+  // WCAG 1.4.13 dismissible: Esc hides the names wherever focus is (a name shows on hover while focus is in the page), in the
+  // capture phase so a handler that stops it (a menu closing) still lets it through. Nothing else is done with the key.
+  useEffect(() => {
+    if (!rail) return undefined;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setTipsHidden(true); };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [rail]);
+  // The item under the pointer: after Esc a name comes back only when the pointer moves on to another item (moving onto the
+  // name itself, which is inside the item, does not bring it back), or leaves the nav and comes back.
+  const hovered = useRef<Element | null>(null);
   const tip = (text: string) => (rail ? <span className="nav-tip" aria-hidden="true">{text}</span> : null);
   return (
     <nav id={id} className="web-nav" data-mode={mode} data-tips={tipsHidden ? 'hidden' : undefined} aria-label={t('web.menu')}
-      onKeyDown={(e) => { if (e.key === 'Escape' && rail) setTipsHidden(true); }} onFocus={() => setTipsHidden(false)}
-      onPointerOver={(e) => { if (tipsHidden && !(e.target as Element).closest('.tip-host')?.contains(document.activeElement)) setTipsHidden(false); }}>
+      onFocus={() => setTipsHidden(false)}
+      onPointerOver={(e) => {
+        const host = (e.target as Element).closest('.tip-host');
+        if (host === hovered.current) return;
+        hovered.current = host;
+        if (tipsHidden && host && !host.contains(document.activeElement)) setTipsHidden(false);
+      }}
+      onPointerLeave={() => { hovered.current = null; }}>
       <div className="nav-top">
         {rail ? (
           <span className="tip-host">

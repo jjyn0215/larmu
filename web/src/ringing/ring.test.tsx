@@ -37,6 +37,12 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     fireEvent.click(within(p).getByRole('switch'));
     expect(dialog().textContent).toContain('1/3');
     expect(screen.getByRole('alertdialog', { name: '보조 알람이에요' })).toBeTruthy();
+    // PRD 11 (웹 보조 울림 과신): tab, browser (tab sleeping) and PC in the one line; how to keep the tab awake folded.
+    expect(dialog().querySelector('.wdialog-desc')!.textContent).toContain('브라우저가 탭을 잠재우거나');
+    const more = dialog().querySelector('details')!;
+    expect(more.open).toBe(false);
+    expect(more.querySelector('summary')!.textContent).toBe('자세히 보기');
+    expect(more.textContent).toContain('larmu.app');
     fireEvent.click(within(dialog()).getByRole('button', { name: '다음' }));
     expect(screen.getByRole('alertdialog', { name: '알림 허용' }).textContent).toContain('2/3');
     fireEvent.click(within(dialog()).getByRole('button', { name: '알림 허용하기' }));

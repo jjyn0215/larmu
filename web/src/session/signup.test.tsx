@@ -121,6 +121,11 @@ describe('session ended in another browser (S1-d connection point, code name con
 describe('FR-031 the signing-in side (PRD revision 8: sign-in limit note, `replaced[]` band)', () => {
   // Matched by key (the wording may change): the free plan's one web sign-in before signing in.
   const NOTE = translate('ko', 'web.login.limit', { n: 1 });
+  it('the note names the free plan and what happens past it (FR-031)', () => {
+    expect(NOTE).toContain('무료 플랜');
+    expect(NOTE).toContain('넘으면');
+    expect(translate('en', 'web.login.limit', { n: 1 })).toMatch(/free plan.*1 web sign-in;/);
+  });
   const NAMED = translate('ko', 'wso.replaced', { name: '회사 PC' });
   function signInWith(replaced: unknown) {
     const b = backend({ signedIn: false, webSession: { replaced } });
