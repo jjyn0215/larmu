@@ -118,6 +118,24 @@ describe('startLanding', () => {
     expect(sessionHint()).toBe('in');
   });
 
+  it('the landing stays (signed out, known so, or no answer): its Google button may show — once; signed in: never', async () => {
+    document.documentElement.dataset.site = 'landing';
+    for (const [name, reply, hint, stays] of [
+      ['signed out', answer('{"code":"UNAUTHENTICATED"}', { status: 401 }), null, true],
+      ['no answer that tells', answer('<html>', { contentType: 'text/html' }), null, true],
+      ['known signed out (not asked)', answer('{"userId":"u-1"}'), 'out', true],
+      ['signed in', answer('{"userId":"u-1"}'), null, false],
+    ] as const) {
+      localStorage.clear();
+      if (hint) setSessionHint(hint);
+      const onStay = vi.fn();
+      const go = vi.fn();
+      await land(document, vi.fn().mockResolvedValue(reply), go, window, onStay);
+      expect(onStay, name).toHaveBeenCalledTimes(stays ? 1 : 0);
+      expect(go, name).toHaveBeenCalledTimes(stays ? 0 : 1);
+    }
+  });
+
   it('[Codex H2] known signed out, the landing still hears another tab sign in (storage event) and goes on', async () => {
     localStorage.clear();
     setSessionHint('out');

@@ -158,6 +158,39 @@ describe('public site pages', () => {
   });
 });
 
+/*
+ * Google's sign-in button on the landing (user decision 2026-12-09): hidden until the script shows it, the free plan's limit
+ * right before it (FR-031), the words it may need and the sign-up dialog built with the page; the landing alone hands Google
+ * its origin (strict-origin), every other page sends no referrer.
+ */
+describe('the landing’s Google button', () => {
+  it.each(pages.filter((p) => p.page === 'landing').map((p) => [p.path, p] as const))('%s: in the hero after the actions, hidden, limit first', (_path, p) => {
+    const html: string = renderSitePage(p.page, p.lang);
+    const hero = html.slice(html.indexOf('class="lp-section lp-hero"'), html.indexOf('</section>', html.indexOf('class="lp-section lp-hero"')));
+    expect(hero).toMatch(/<div class="lp-gsi" hidden><p class="lp-gsi-limit">[^<]+<\/p><div class="lp-gsi-slot"><\/div><p class="lp-gsi-note" aria-live="polite"><\/p>/);
+    expect(hero.indexOf('class="lp-actions"')).toBeLessThan(hero.indexOf('class="lp-gsi"'));
+    expect(hero).toContain('<template class="lp-gsi-words"><p data-key="web.signingIn">');
+    expect(hero).toMatch(/<template class="lp-gsi-signup"><dialog class="lp-signup" aria-labelledby="lp-signup-title">/);
+    // The policies open in a new tab (the sign-up keeps its token and name); ko and en only, other languages read en's.
+    const policy = p.lang === 'ko' ? '' : '/en';
+    expect(hero).toContain(`<a href="${policy}/terms/" target="_blank" rel="noopener noreferrer">`);
+    expect(meta(html, 'name', 'referrer')).toBe('strict-origin');
+  });
+
+  it('ko: the sign-in page’s limit line and the app’s sign-up words', () => {
+    const html: string = renderSitePage('landing', 'ko');
+    expect(html).toContain(`<p class="lp-gsi-limit">무료 플랜은 웹 로그인이 ${FREE_WEB_SESSIONS}곳까지라 넘으면 먼저 로그인한 브라우저가 로그아웃돼요</p>`);
+    expect(html).toContain('<h2 id="lp-signup-title" tabindex="-1">계정 만들기</h2>');
+    expect(html).toContain('<p data-key="web.signup.nameRule">1~40자로, 줄바꿈 같은 제어 문자 없이 입력해 주세요.</p>');
+  });
+
+  it.each(pages.filter((p) => p.page !== 'landing').map((p) => [p.path, p] as const))('%s: no referrer, no Google button', (_path, p) => {
+    const html: string = renderSitePage(p.page, p.lang);
+    expect(meta(html, 'name', 'referrer')).toBe('no-referrer');
+    expect(html).not.toContain('lp-gsi');
+  });
+});
+
 describe('public site languages (docs/i18n-plan.md 2.1, ui-contract/i18n/languages.json)', () => {
   it('every shipped language has its landing and support page, the policies stay ko and en, each entry file holds its marker', () => {
     expect(SITE_LANGS).toEqual([...LANGS]);

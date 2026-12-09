@@ -1,4 +1,5 @@
 import { saveScheme, shownScheme } from '../../theme/schemeCore';
+import type { Lang } from '../../i18n/languages';
 import { startSite } from '../common';
 
 /*
@@ -32,7 +33,36 @@ root.classList.add(moving ? 'motion' : 'still', threeD ? 'has3d' : 'static');
    another tab's choice comes through the public pages' own listener (site/common.ts). */
 const moon = document.querySelector<HTMLButtonElement>('.lp-moon');
 const syncMoon = () => moon?.setAttribute('aria-pressed', String(shownScheme() === 'dark'));
-startSite({ onSchemeChange: () => { syncMoon(); bar(); } });
+startSite({ onSchemeChange: () => { syncMoon(); bar(); }, onLandingStays: googleButton });
+
+/*
+ * Google's sign-in button under the hero's title (user decision 2026-12-09), once this browser is known not to be signed in (a
+ * signed-in visitor goes to the app, as before). Only with the build's client ID, in a secure context (Google refuses others) and
+ * outside an app's web view (Google refuses its sign-in there; the sign-in page explains). Its code and Google's script load
+ * only then; the button shows only when Google drew it.
+ */
+function googleButton(): void {
+  const root = document.querySelector<HTMLElement>('.lp-gsi');
+  const mock = import.meta.env.DEV ? new URLSearchParams(location.search).get('mock') : null;
+  if (!root || (!mock && (!import.meta.env.VITE_GOOGLE_CLIENT_ID || !window.isSecureContext))) return;
+  const lang = document.documentElement.lang as Lang;
+  void (async () => {
+    const [{ startGoogleButton }, { inAppBrowser }] = await Promise.all([import('./signIn'), import('../../platform/inAppBrowser')]);
+    if (inAppBrowser()) return;
+    if (import.meta.env.DEV && mock !== null) {
+      await startGoogleButton(root, lang, (await import('../../dev/mockLanding')).mockLanding(mock));
+      return;
+    }
+    const [{ googleIdentityServices }, { probeSession }] = await Promise.all([import('../../session/gis'), import('../signedIn')]);
+    await startGoogleButton(root, lang, {
+      gis: googleIdentityServices(),
+      // Firebase (its own chunks) only once Google handed over a credential.
+      fromGoogle: async (token) => (await import('../../session/googleSignIn')).firebaseIdTokenSource(undefined, null).fromGoogle!(token),
+      probe: () => probeSession(fetch.bind(window)),
+      go: (path) => location.replace(path),
+    });
+  })().catch(() => { root.hidden = true; });
+}
 if (moon) {
   moon.hidden = false;
   moon.addEventListener('click', () => { saveScheme(shownScheme() === 'dark' ? 'light' : 'dark'); syncMoon(); bar(); });

@@ -255,6 +255,84 @@ test('signed in, the landing goes to the schedules (history replaced); signed ou
   await expect(page.getByRole('heading', { level: 1, name: '그룹 알람 시간을 함께 정하세요' })).toBeVisible();
 });
 
+/*
+ * Google's sign-in button on the landing (user decision 2026-12-09), with the dev mock's stand-in for Google's button
+ * (dev/mockLanding.ts: no call to Google): under the title in the left column on wide screens, after the actions on narrow ones,
+ * the free plan's limit right before it; its sign-in opens the app signed in, a new Google account signs up in a dialog here.
+ */
+const googleButton = (page: Page) => page.locator('.lp-gsi').getByRole('button', { name: '지민(으)로 계속' });
+test('Google’s button: under the title on the left (wide), after the actions (narrow); the limit right before it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?mock=out');
+  await expect(googleButton(page)).toBeVisible();
+  const title = (await page.getByRole('heading', { level: 1 }).boundingBox())!;
+  const gsi = (await page.locator('.lp-gsi').boundingBox())!;
+  const side = (await page.locator('.lp-hero-side').boundingBox())!;
+  expect(Math.abs(gsi.x - title.x)).toBeLessThanOrEqual(1); // the left column
+  expect(gsi.y).toBeGreaterThanOrEqual(title.y + title.height - 1); // under the title
+  expect(gsi.x + gsi.width).toBeLessThan(side.x);
+  expect(gsi.y + gsi.height).toBeLessThanOrEqual(900);
+  const limit = (await page.locator('.lp-gsi-limit').boundingBox())!;
+  expect(limit.y).toBeLessThan((await googleButton(page).boundingBox())!.y);
+  await expect(page.locator('.lp-gsi-limit')).toHaveText(/1곳까지/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const actions = (await page.locator('.lp-actions').boundingBox())!;
+  const narrow = (await page.locator('.lp-gsi').boundingBox())!;
+  expect(narrow.y).toBeGreaterThan(actions.y + actions.height - 1);
+  expect(narrow.x + narrow.width).toBeLessThanOrEqual(390);
+});
+
+test('Google’s button signs in: the app opens signed in and says which browser this sign-in signed out', async ({ page }) => {
+  await page.goto('/?mock=out&replaced=1');
+  await googleButton(page).click();
+  await expect(page).toHaveURL(/\/schedules\?mock$/);
+  await expect(page.getByRole('navigation', { name: '관리 메뉴' })).toBeVisible();
+  await expect(page.getByText(/Chrome \(Windows\)/).first()).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('larmu:landingSignIn'))).toBeNull();
+});
+
+test('a Google account without Larmu signs up in a dialog on the landing, then the app opens', async ({ page, context }) => {
+  await page.goto('/?mock=new');
+  await googleButton(page).click();
+  const dialog = page.getByRole('dialog', { name: '계정 만들기' });
+  await expect(dialog).toBeVisible();
+  const name = dialog.getByRole('textbox', { name: '표시 이름' });
+  await expect(name).toHaveValue('지민');
+  const [terms] = await Promise.all([context.waitForEvent('page'), dialog.getByRole('link', { name: '이용약관' }).click()]);
+  await terms.waitForLoadState();
+  expect(new URL(terms.url()).pathname).toBe('/terms/');
+  await terms.close();
+  await name.fill('');
+  await dialog.getByRole('button', { name: '계정 만들기' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('표시 이름을 입력해 주세요');
+  await name.fill('새 이름');
+  await dialog.getByRole('button', { name: '계정 만들기' }).click();
+  await expect(page).toHaveURL(/\/schedules\?mock$/);
+  await expect(page.getByText('계정을 만들었어요')).toBeVisible();
+});
+
+test('sign-up dialog: Escape or 취소 closes it with nothing made; the button stays', async ({ page }) => {
+  await page.goto('/?mock=new');
+  await googleButton(page).click();
+  const dialog = page.getByRole('dialog', { name: '계정 만들기' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await googleButton(page).click();
+  await page.getByRole('dialog', { name: '계정 만들기' }).getByRole('button', { name: '취소' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(googleButton(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/\?mock=new$/);
+});
+
+test('Google not drawing its button: none shows, the page’s sign-in links stay', async ({ page }) => {
+  await page.goto('/?mock=out&gis=off');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page.locator('.lp-gsi')).toBeHidden();
+  await expect(page.locator('.lp-hero').getByRole('link', { name: '웹에서 일정 관리' })).toBeVisible();
+});
+
 test('the landing loads its own script only: no app entry, React, Firebase or ring worker', async ({ page }) => {
   const seen: string[] = [];
   page.on('request', (r) => seen.push(new URL(r.url()).pathname));

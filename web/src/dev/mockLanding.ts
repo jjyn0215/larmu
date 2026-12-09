@@ -1,0 +1,45 @@
+import type { GisPort } from '../session/gis';
+import type { LandingSignInDeps } from '../site/landing/signIn';
+import { mockApi } from './mockApi';
+
+/**
+ * Development and browser tests: the landing's Google button without Google (dev server, `/?mock=out` or `/?mock=new`). The
+ * “button” is ours, shaped like Google's personalised one (“지민(으)로 계속”), and hands over a mock credential; the session goes to
+ * this page's own mock API (dev/mockApi.ts), and the app opens signed in (`?mock`). `?gis=off` acts as Google not drawing it.
+ * Clicks are counted on `window.__larmuGis`.
+ */
+export function mockLanding(mode: string): LandingSignInDeps {
+  const query = new URLSearchParams(window.location.search);
+  const { fetch } = mockApi(mode);
+  const seen = { clicks: 0, rendered: [] as { theme: string; lang: string; width: number }[] };
+  (window as unknown as { __larmuGis?: typeof seen }).__larmuGis = seen;
+  let callback: ((credential: string) => void) | null = null;
+  const gis: GisPort = {
+    async start(onCredential) {
+      callback = onCredential;
+      await new Promise((r) => setTimeout(r, 50));
+      return query.get('gis') !== 'off';
+    },
+    renderButton(el, options) {
+      seen.rendered.push({ theme: options.theme, lang: options.lang, width: options.width });
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'gis-mock';
+      button.textContent = options.lang === 'ko' ? '지민(으)로 계속' : 'Continue as Jimin';
+      // Shaped like Google's white pill (set through the CSSOM: no inline style attribute, as the CSP wants).
+      Object.assign(button.style, { width: `${options.width}px`, maxWidth: '100%', minHeight: '44px', borderRadius: '999px', border: '1px solid #DADCE0',
+        background: '#FFFFFF', color: '#3C4043', font: 'inherit', fontWeight: '550', cursor: 'pointer' });
+      button.addEventListener('click', () => { seen.clicks += 1; callback?.('mock-google-credential'); });
+      el.replaceChildren(button);
+      return Promise.resolve(true);
+    },
+    takeNonce: () => true,
+  };
+  return {
+    gis,
+    fromGoogle: async () => { await new Promise((r) => setTimeout(r, 150)); return { idToken: 'mock-id-token', displayName: '지민' }; },
+    probe: async () => 'out',
+    go: (path) => window.location.replace(`${path}?mock`),
+    fetch,
+  };
+}

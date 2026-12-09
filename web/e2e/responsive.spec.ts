@@ -33,6 +33,10 @@ const PAGES: {
 }[] = [
   { name: 'landing', url: '/', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'landing en', url: '/en/', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
+  // Google's button under the title (user decision 2026-12-09; the dev mock draws a stand-in of Google's 400 px pill).
+  { name: 'landing, Google button', url: '/?mock=out', ready: (p) => p.locator('.lp-gsi .gis-mock').waitFor() },
+  { name: 'landing, sign-up', url: '/?mock=new', ready: (p) => p.locator('.lp-gsi .gis-mock').waitFor(),
+    open: async (p) => { await p.locator('.lp-gsi .gis-mock').click(); await p.getByRole('dialog', { name: '계정 만들기' }).waitFor(); } },
   { name: 'policy page', url: '/privacy', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'sign-in', url: '/schedules?mock=out', ready: (p) => p.getByRole('button', { name: /Google/ }).first().waitFor() },
   { name: 'schedules', url: '/schedules?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
