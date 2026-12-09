@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../ds/testMatchers';
 import { backend, errorBody, profile, renderApp, USER_ID } from '../test/backend';
 import '../test/dom';
@@ -10,7 +10,7 @@ import '../test/dom';
  * pages still shown in it as they were ([data-v3]), and the account screen — the account's language and time format changed
  * here (U7, PRD 개정 16), every device following.
  */
-afterEach(() => { document.documentElement.classList.remove('v4'); });
+afterEach(() => { document.documentElement.classList.remove('v4'); vi.restoreAllMocks(); });
 
 function setup(path: string, o: Parameters<typeof backend>[0] = {}) {
   const b = backend(o);
@@ -69,6 +69,42 @@ describe('v4 account (U7)', () => {
     expect(screen.getByText('Applies on all your devices')).toBeInTheDocument();
   });
 
+  it('a new browser: the account’s language is the page’s once signed in (PRD 개정 16), not the browser’s, and is kept here', async () => {
+    vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['ko-KR', 'ko']);
+    const b = backend({ handle: (s) => (s.path === '/account/profile' ? { body: { ...profile(), uiLanguage: 'en' } } : undefined) });
+    window.history.replaceState(null, '', '/account');
+    renderApp({ fetcher: b.fetcher, v4: true, lang: null }); // not fixed: the page's own, as in the app
+    expect(await screen.findByRole('heading', { level: 1, name: 'Account' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Language English' })).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe('en');
+    expect(localStorage.getItem('larmu.lang')).toBe('en'); // the sign-in page next time too
+  });
+
+  it('the language: a change that worked stays one state (picker and page) when the profile cannot be read again; the next change sends the answer’s revision', async () => {
+    let patched = 0;
+    const b = setup('/account', {
+      handle: (s) => {
+        if (s.path === '/account/preferences' && s.method === 'PATCH') {
+          patched++;
+          return { body: { ...profile(), uiLanguage: 'en', hourCycle: (s.body as { hourCycle?: string }).hourCycle ?? 'H23', profileRevision: String(1 + patched) } };
+        }
+        if (patched && s.path === '/account/profile') return { status: 503, body: errorBody('UNAVAILABLE') };
+        return undefined;
+      },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: '언어 한국어' }));
+    fireEvent.click(screen.getByRole('option', { name: /English/ }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Account' })).toBeInTheDocument();
+    await waitFor(() => expect(b.seen.filter((x) => x.path === '/account/profile').length).toBeGreaterThan(1)); // read again: refused
+    expect(screen.getByRole('button', { name: 'Language English' })).toBeInTheDocument();
+    const group = screen.getByRole('radiogroup', { name: 'Time format' });
+    await act(async () => { fireEvent.click(within(group).getByRole('radio', { name: '12-hour' })); });
+    await waitFor(() => expect(b.seen.filter((x) => x.path === '/account/preferences').map((x) => x.body)).toEqual([
+      { uiLanguage: 'en', baseRevision: '1' }, { hourCycle: 'H12', baseRevision: '2' }]));
+    await waitFor(() => expect(within(group).getByRole('radio', { name: '12-hour' })).toHaveAttribute('aria-checked', 'true'));
+    expect(screen.getByRole('heading', { level: 1, name: 'Account' })).toBeInTheDocument();
+  });
+
   it('the time format: 24 or 12 hours for the account; a refused change says so and the value stays', async () => {
     let refuse = false;
     let cycle = 'H23';
@@ -92,5 +128,28 @@ describe('v4 account (U7)', () => {
     expect(await screen.findByText('바꾸지 못했어요. 다시 시도해 주세요.')).toBeInTheDocument();
     expect(within(group).getByRole('radio', { name: '12시간' })).toHaveAttribute('aria-checked', 'true');
     expect(USER_ID).toBeTruthy();
+  });
+});
+
+describe('v4 account deletion', () => {
+  it('the second step: the Google check in a B2 dialog, refused and tried again, then the request; the steps follow', async () => {
+    let refuse = true;
+    const b = setup('/account', {
+      handle: (s) => {
+        if (s.path === '/sessions/reauth' && refuse) { refuse = false; return { status: 403, body: errorBody('REAUTH_SUBJECT_MISMATCH') }; }
+        return undefined;
+      },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Google로 다시 확인하고 삭제' }));
+    const dialog = await screen.findByRole('alertdialog', { name: '본인 확인' });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: /이 계정으로 확인/ })); });
+    expect(await within(dialog).findByText('로그인한 계정과 다른 Google 계정이에요. 같은 계정으로 확인해 주세요.')).toBeInTheDocument();
+    expect(b.seen.some((r) => r.path === '/account/deletion')).toBe(false); // nothing asked before the check passes
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: /이 계정으로 확인/ })); });
+    await waitFor(() => expect(b.seen.find((r) => r.path === '/account/deletion')?.body).toEqual({ confirm: true, successors: [] }));
+    expect(b.seen.filter((r) => r.path === '/sessions/reauth')).toHaveLength(2);
+    expect(await screen.findByRole('heading', { name: '계정 삭제 진행 상태' })).toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });

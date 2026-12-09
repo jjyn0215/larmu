@@ -6,6 +6,7 @@
  * answers the lists 503 (the server's trouble) and `?mock=gone` an invite preview 410 (expired, revoked or used up). The occurrence
  * planning below is a crude stand-in for the server's (whole days, offset at noon) — the product web never plans.
  */
+import { initialLang } from '../i18n/I18nProvider';
 import { serverRingerRegistration } from '../ringing/registration';
 import { onRingEvents } from '../ringing/ringBus';
 import { webAudio } from '../ringing/sound';
@@ -136,7 +137,10 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
   let pairingMadeAt = 0;
   // `&h12=1`: the account shows 12-hour times (captures of the 12-hour pickers).
   const h12 = new URLSearchParams(window.location.search).get('h12') === '1';
-  const profile = { userId: USER, displayName: '지민', email: 'jimin@example.com', uiLanguage: 'ko', formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul', hourCycle: h12 ? 'H12' : 'H23',
+  // The account's language (the page follows it once signed in, PRD 개정 16): the one this page opened in, as if the account was
+  // made here — `&accountLang=<id>` gives another (a new browser whose account has another language).
+  const accountLang = new URLSearchParams(window.location.search).get('accountLang') ?? initialLang();
+  const profile = { userId: USER, displayName: '지민', email: 'jimin@example.com', uiLanguage: accountLang, formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul', hourCycle: h12 ? 'H12' : 'H23',
     termsVersion: '1', privacyVersion: '1', profileRevision: '1' };
   const json = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const error = (status: number, code: string, extra: Json = {}) => json(status, { code, messageKey: `error.${code}`, requestId: 'mock', ...extra });
@@ -151,7 +155,7 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     if (mode === 'down' && method === 'GET' && /^\/(alarms|plan|groups|devices)(\/|$|\?)/.test(path)) return error(503, 'UNAVAILABLE');
     if (mode === 'gone' && path === '/invites/preview') return error(410, 'INVITE_GONE');
     // `?mock=new`: this Google account has no Larmu account until the web sign-up (POST /account/enroll).
-    if (path === '/account/enroll' && method === 'POST') { enrolled = true; Object.assign(profile, { displayName: String(body.displayName) }); return json(200, profile); }
+    if (path === '/account/enroll' && method === 'POST') { enrolled = true; Object.assign(profile, { displayName: String(body.displayName), uiLanguage: String(body.uiLanguage ?? profile.uiLanguage) }); return json(200, profile); }
     if (path === '/sessions/web' && method === 'POST') {
       const w = window as unknown as { __larmuSignIns?: number };
       w.__larmuSignIns = (w.__larmuSignIns ?? 0) + 1; // browser tests: one sign-in, one session request

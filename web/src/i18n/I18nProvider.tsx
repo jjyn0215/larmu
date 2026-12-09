@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { readPref, writePref } from '../platform/prefs';
-import { DEFAULT_LANG, isLang } from './languages';
+import { DEFAULT_LANG, isLang, OPENABLE, resolveLang } from './languages';
 import { isLoaded, loadLang, pickLang, translate, type Lang, type Params, type StringKey } from './strings';
 
 export type Translate = (key: StringKey, params?: Params) => string;
@@ -8,6 +8,11 @@ export type Translate = (key: StringKey, params?: Params) => string;
 interface I18nValue {
   lang: Lang;
   setLang(lang: Lang): void;
+  /**
+   * The signed-in account's language (its `uiLanguage`, PRD 개정 16: an account setting, on every device) becomes this page's
+   * and the saved choice — unless the language is fixed (tests, the catalogue) or this page cannot show it.
+   */
+  follow(accountLanguage: string): void;
   t: Translate;
 }
 
@@ -19,7 +24,8 @@ const RETRY_MAX_MS = 60_000;
 
 /**
  * The language the public site sent to the sign-in page (`/login?lang=`, web v2 step 2) for this visit, then the saved choice
- * (account settings, W5), then the browser's language list. Language never changes times or IDs (PRD 4).
+ * (account settings, W5), then the browser's language list. Signed in, the account's language follows ([I18nValue.follow],
+ * App.tsx). Language never changes times or IDs (PRD 4).
  */
 export function initialLang(): Lang {
   const asked = typeof location !== 'undefined' && location.pathname.replace(/\/+$/, '') === '/login' ? new URLSearchParams(location.search).get('lang') : null;
@@ -67,8 +73,12 @@ export function I18nProvider({ lang: fixed, children }: { lang?: Lang; children:
     writePref(LANG_PREF, next);
     setLangState(next);
   }, []);
+  const follow = useCallback((accountLanguage: string) => {
+    const next = fixed ? null : resolveLang(accountLanguage, OPENABLE);
+    if (next) setLang(next);
+  }, [fixed, setLang]);
   const t = useCallback<Translate>((key, params) => translate(current ?? lang, key, params), [current, lang]);
-  const value = useMemo(() => ({ lang: current ?? lang, setLang, t }), [current, lang, setLang, t]);
+  const value = useMemo(() => ({ lang: current ?? lang, setLang, follow, t }), [current, lang, setLang, follow, t]);
   if (!current) return null;
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

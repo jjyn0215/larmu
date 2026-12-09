@@ -52,6 +52,7 @@ function Frame({ nav, current, legacyPage, ringSettingsPath, children }: { nav: 
   const ring = bannerState(status, mobile);
   const main = useRef<HTMLElement>(null);
   const bar = useRef<HTMLElement>(null);
+  const tabs = useRef<HTMLElement>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   // The phone bar stays on top and turns solid once the page has scrolled under it (U4).
   useEffect(() => {
@@ -59,6 +60,22 @@ function Frame({ nav, current, legacyPage, ringSettingsPath, children }: { nav: 
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+  // Under 600 px the toasts stand above the tab bar, never on it (v4.css): how far its top is from the window's bottom, as
+  // drawn — its height with the safe area it pads, and the gap under it — whenever its size changes (text size, rotation).
+  useEffect(() => {
+    const el = tabs.current;
+    const root = document.documentElement;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const height = el.offsetHeight;
+      if (height) root.style.setProperty('--v4-tabbar-top', `${height + (parseFloat(getComputedStyle(el).bottom) || 0)}px`);
+      else root.style.removeProperty('--v4-tabbar-top'); // not shown (600 px and wider)
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(el, { box: 'border-box' });
+    measure();
+    return () => { observer.disconnect(); root.style.removeProperty('--v4-tabbar-top'); };
   }, []);
   const link = (item: V4NavItem, short?: boolean) => (
     <Link key={item.path} to={item.path} aria-current={item.path === current ? 'page' : undefined}>
@@ -102,7 +119,7 @@ function Frame({ nav, current, legacyPage, ringSettingsPath, children }: { nav: 
           ) : children}
         </main>
       </div>
-      <nav className="tabbar" aria-label={t('web.menu')}>{nav.map((item) => link(item, true))}</nav>
+      <nav ref={tabs} className="tabbar" aria-label={t('web.menu')}>{nav.map((item) => link(item, true))}</nav>
     </>
   );
 }

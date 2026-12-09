@@ -290,7 +290,7 @@ export function tokens(result: () => string | SignInError = () => 'id-token', di
 export const leftTo: string[] = [];
 
 export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell, ringingEnv, children, sessionChannel = null, strict = false, v4 = false }: {
-  fetcher: typeof fetch; tokenSource?: IdTokenSource; lang?: Lang; shell?: Partial<ShellStatus>; ringingEnv?: RingingEnv; children?: ReactNode;
+  fetcher: typeof fetch; tokenSource?: IdTokenSource; lang?: Lang | null; shell?: Partial<ShellStatus>; ringingEnv?: RingingEnv; children?: ReactNode;
   /** The other tabs (W13); none unless a test gives one. */
   sessionChannel?: (() => ChannelLike | null) | null;
   /** In <StrictMode>, as main.tsx renders: development mounts, unmounts and mounts every effect once more. */

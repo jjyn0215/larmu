@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { newIdempotencyKey } from '../api';
-import type { PreferencesUpdate } from '../api/schemas';
+import type { PreferencesUpdate, Profile } from '../api/schemas';
 import type { RouteDef } from '../app/routes';
 import { autoSuccessor, roleKey, useAccountDeletion, useDeletionSteps } from '../account/DeletePanel';
 import { exportStateText, useExport } from '../account/ExportPanel';
@@ -30,7 +30,13 @@ const TONE: Record<ApplyKind, StatusTone> = { saved: 'info', delivered: 'info', 
 export default function AccountScreen({ route }: { route: RouteDef }) {
   const { t, lang: shown, setLang } = useI18n();
   const { api, deletion, reloadProfile, signOut } = useSession();
-  const profile = useProfile();
+  const session = useProfile();
+  /**
+   * The account's preferences as the last change answered them (its PATCH returns the profile), until the session's profile
+   * is as new: a profile read that fails after a change that worked does not show the old values (or send the old revision).
+   */
+  const [answered, setAnswered] = useState<Profile | null>(null);
+  const profile = answered && Number(answered.profileRevision) > Number(session.profileRevision) ? answered : session;
   const toast = useToast();
   const f = useMemo(() => makeFormats(t, shown, profile), [t, shown, profile]);
   useZonePlaces(f.lang);
@@ -38,23 +44,29 @@ export default function AccountScreen({ route }: { route: RouteDef }) {
   const exp = useExport(api, recent);
   const [scheme, setScheme] = useScheme();
   const [saving, setSaving] = useState(false);
-  const accountLang = resolveLang(profile.uiLanguage, LANGS) ?? shown;
+  // One state for the language: the page's, which is the account's (App.tsx follows it) and is set from a change's answer —
+  // the picker shows what the page shows, whether or not the profile could be read again.
+  const pickedLang = LANGS.includes(shown) ? shown : resolveLang(profile.uiLanguage, LANGS) ?? shown;
   const site = (page: string) => (page === 'support' ? siteBase(shown) : policyBase(shown));
 
-  /** A preference of the account (every device): sent with the revision it was read at, then the profile read again. */
-  const save = async (change: Omit<PreferencesUpdate, 'baseRevision'>): Promise<boolean> => {
-    if (!isOnline()) { toast.show(t('web.offlineWrite')); return false; }
+  /** A preference of the account (every device): sent with the revision it was read at; its answer is the new profile. */
+  const save = async (change: Omit<PreferencesUpdate, 'baseRevision'>): Promise<Profile | null> => {
+    if (!isOnline()) { toast.show(t('web.offlineWrite')); return null; }
     setSaving(true);
     try {
       const r = await api.updatePreferences({ ...change, baseRevision: profile.profileRevision }, newIdempotencyKey());
-      if (!r.ok) { toast.show(t('web.acc.saveFailed')); void reloadProfile(); return false; }
-      await reloadProfile();
-      return true;
+      if (!r.ok) { toast.show(t('web.acc.saveFailed')); void reloadProfile(); return null; }
+      setAnswered(r.value);
+      void reloadProfile(); // the session's copy (other pages, the language App.tsx follows); not waited for
+      return r.value;
     } finally {
       setSaving(false);
     }
   };
-  const changeLang = async (next: Lang) => { if (await save({ uiLanguage: next })) setLang(next); };
+  const changeLang = async (next: Lang) => {
+    const saved = await save({ uiLanguage: next });
+    if (saved) setLang(resolveLang(saved.uiLanguage, LANGS) ?? next);
+  };
 
   const job = exp.job ? exportStateText(exp.job) : null;
   return (
@@ -74,7 +86,7 @@ export default function AccountScreen({ route }: { route: RouteDef }) {
           <div className="srow">
             <span className="s-l" id="acc-lang-l">{t('set.lang')}</span>
             <div className="s-c">
-              <Select<Lang> label={t('set.lang')} labelledBy="acc-lang-l" id="acc-lang" value={accountLang} disabled={saving}
+              <Select<Lang> label={t('set.lang')} labelledBy="acc-lang-l" id="acc-lang" value={pickedLang} disabled={saving}
                 options={LANGS.map((id) => ({ value: id, label: language(id).native }))} onChange={(v) => { void changeLang(v); }} />
               <span className="s-note">{t('web.acc.allDevices')}</span>
             </div>

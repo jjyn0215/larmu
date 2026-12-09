@@ -1,8 +1,9 @@
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { focusElement } from '../a11y/focus';
-import { I18nProvider, useT } from '../i18n/I18nProvider';
+import { I18nProvider, useI18n } from '../i18n/I18nProvider';
 import type { Lang } from '../i18n/strings';
 import { AppShell } from '../layout/AppShell';
+import { BandsProvider } from '../layout/Bands';
 import { PublicShell } from '../layout/PublicShell';
 import { ShellStatusContext } from '../layout/shellStatus';
 import type { NavItem } from '../layout/SideNav';
@@ -72,7 +73,7 @@ const focusHeading = () => focusElement(document.querySelector<HTMLElement>('#ma
  * query changes (?peek) do not move it.
  */
 export function AppRoutes() {
-  const t = useT();
+  const { t, follow } = useI18n();
   const v4 = useContext(UiV4Context);
   const session = useSession();
   const outer = useContext(ShellStatusContext);
@@ -86,6 +87,10 @@ export function AppRoutes() {
   const status = useMemo(() => ({ ...(outer ?? { ringEnabled, notificationPermission }), signedIn }),
     [outer, ringEnabled, notificationPermission, signedIn]);
   const { reloadProfile } = session;
+  // The account's language is the page's (PRD 개정 16: an account setting, every device): on signing in, and when the profile
+  // read again has another (changed on another device, or on the account screen).
+  const accountLanguage = session.state.status === 'signedIn' ? session.state.profile.uiLanguage : null;
+  useEffect(() => { if (accountLanguage) follow(accountLanguage); }, [accountLanguage, follow]);
   const accountMismatch = useCallback(() => { void reloadProfile(); }, [reloadProfile]); // W13 completes this (all tabs, caches)
 
   useEffect(() => {
@@ -154,13 +159,11 @@ export function AppRoutes() {
       </ShellStatusContext.Provider>
     );
   }
-  if (!route) return null;
-  const Page = v4 && route.v4 ? route.v4 : route.Page;
-  const content = (
-    <>
-        {userId && ringEnabled ? (
-          <Suspense fallback={null}><RingRuntime key={userId} api={session.api} userId={userId} onAccountMismatch={accountMismatch} /></Suspense>
-        ) : null}
+  let frame: ReactNode = null; // none for an unknown address on its way home
+  if (route) {
+    const Page = v4 && route.v4 ? route.v4 : route.Page;
+    const content = (
+      <>
         <ConnectionBand />
         <ReplacedBand />
         <Suspense fallback={null}>
@@ -172,22 +175,32 @@ export function AppRoutes() {
             </Arrived>
           </div>
         </Suspense>
-    </>
-  );
-  if (v4) {
-    return (
-      <ShellStatusContext.Provider value={status}>
-        <Suspense fallback={null}>
-          <V4Shell nav={V4_NAV} current={route.path} legacyPage={!route.v4}>{content}</V4Shell>
-        </Suspense>
-      </ShellStatusContext.Provider>
+      </>
+    );
+    frame = v4 ? (
+      <Suspense fallback={null}>
+        <V4Shell nav={V4_NAV} current={route.path} legacyPage={!route.v4}>{content}</V4Shell>
+      </Suspense>
+    ) : (
+      <AppShell nav={NAV} current={route.path} navFooter={<AccountMenu />}>
+        {content}
+      </AppShell>
     );
   }
   return (
     <ShellStatusContext.Provider value={status}>
-      <AppShell nav={NAV} current={route.path} navFooter={<AccountMenu />}>
-        {content}
-      </AppShell>
+      {/* The frames' bands, shared with this browser's ringing (layout/Bands). */}
+      <BandsProvider>
+        {/*
+          This browser's ringing (W8–W11) above the routes and the frame, whatever the flag: a page change, from an old page to
+          a v4 one or back, never unmounts it (which would stop the scheduler and the sound, and end a press with noLeader).
+          It draws nothing in place: its bands go to the stack, its screen and dialogs to the dialog host.
+        */}
+        {userId && ringEnabled ? (
+          <Suspense fallback={null}><RingRuntime key={userId} api={session.api} userId={userId} onAccountMismatch={accountMismatch} /></Suspense>
+        ) : null}
+        {frame}
+      </BandsProvider>
     </ShellStatusContext.Provider>
   );
 }
