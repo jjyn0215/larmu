@@ -132,15 +132,6 @@ test('N opens a new one, Ctrl+Enter saves it, and its editor stays open on it; d
   await expect(page.getByRole('list', { name: '일정' }).getByRole('button', { name: '물 마시기' })).toBeVisible();
 });
 
-test('the week is still the old one inside the v4 frame (V4 moves it), fits, and opens the v4 editor', async ({ page }) => {
-  await open(page, 1440, 900, '&view=calendar');
-  const week = page.getByRole('list', { name: '이번 주 일정' });
-  await expect(week.locator('.ev').first()).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
-  await week.locator('.ev').first().click();
-  await expect(editor(page)).toBeVisible();
-});
-
 // V3 review: pickers in the editor over the page, the discard question while the window narrows, N and Alt+N in a field.
 test('[P1-1] the editor over the page (900): its time zone and sound pickers take presses, also after a picker was used in a wide window', async ({ page }) => {
   await open(page, 1440);

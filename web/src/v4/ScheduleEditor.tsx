@@ -58,12 +58,13 @@ export function ScheduleEditor({ s, heading, titleId, onClose }: { s: SchedulesS
           : <p className="ed-time"><Clock text={f.wallTime(d.localTime)} f={f} /></p>}
         <TextField label={t('edit.name')} value={d.title} placeholder={t('edit.namePh')} maxLength={80} autoComplete="off" size="lg" readOnly={!canEdit}
           onChange={(ev) => set({ title: ev.target.value })} />
-        <fieldset className="fl">
-          <legend className="field-l">{t('edit.repeatDays')}</legend>
+        <div className="fl">
+          {/* seen here; the days' own group carries the name */}
+          <span className="field-l" aria-hidden="true">{t('edit.repeatDays')}</span>
           <DayPicker label={t('edit.repeatDays')} value={f.week.filter((day) => hasDay(d.weekdays, day))} order={f.week} lang={f.locale} disabled={!canEdit}
             onChange={(days) => { const weekdays = bitsOf(days); set({ weekdays, endDate: weekdays === 0 ? null : d.endDate }); }} />
           <p className="rep">{f.days(d.weekdays)}</p>
-        </fieldset>
+        </div>
         {!canEdit ? <p className="ed-note"><Icon name="lock" size={16} />{t('web.onlyAdmin')}</p> : null}
 
         <div className="frs">

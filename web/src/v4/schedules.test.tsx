@@ -374,3 +374,23 @@ describe('V3 review', () => {
     expect(screen.getByRole('region', { name: '오늘' }).querySelectorAll('.star')).toHaveLength(1);
   });
 });
+
+describe('V3 follow-up', () => {
+  it('a ring that went by today stays on the orbit and in today’s list as gone by, whatever its alarm is now (a one-time alarm that rang)', async () => {
+    const zone = 'Asia/Seoul';
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.now());
+    const early = new Date(wallInstant(today, '00:01', zone)).toISOString(); // gone by (unless this runs in the day's first minute)
+    media.set(INSPECTOR_ALWAYS, true);
+    setup({
+      alarms: [alarm(A1, { title: '약 먹기', time: '00:01', days: 0, startDate: today })], // spent: shown off
+      plan: () => [planItem(A1, early, today, { title: '약 먹기' })],
+    });
+    await list();
+    expect(screen.getByRole('switch', { name: '약 먹기 켜기' })).toHaveAttribute('aria-checked', 'false');
+    const inspector = await screen.findByRole('complementary', { name: /^오늘/ });
+    await waitFor(() => expect(within(inspector).getByRole('button', { name: /약 먹기/ }).closest('li')).toHaveClass('past'));
+    const stars = screen.getByRole('region', { name: '오늘' }).querySelectorAll('.star');
+    expect(stars).toHaveLength(1);
+    expect(stars[0]).toHaveClass('done');
+  });
+});

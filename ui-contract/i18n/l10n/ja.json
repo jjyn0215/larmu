@@ -1525,6 +1525,8 @@
   "web.viewList": { "t": "リスト", "src": "6f202f54" },
   "web.viewTable": { "t": "表", "src": "16d1c905" },
   "web.viewWeek": { "t": "週", "src": "e78041ab" },
+  "web.week.next": { "t": "次の週", "src": "21fbde19" },
+  "web.week.prev": { "t": "前の週", "src": "c0f8bbcd" },
   "web.weekOf": { "t": "{from} – {to}", "src": "603aaeff" },
   "web.wn.missedBody": { "t": "このブラウザで{time}のアラームを見逃しました", "src": "ac6d97de" },
   "web.wn.ringBody": { "t": "{time}のアラームです。クリックするとこのタブに戻ります。", "src": "b77edea8" },

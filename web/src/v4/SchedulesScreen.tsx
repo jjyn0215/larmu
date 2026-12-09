@@ -5,17 +5,19 @@ import { useModal, useModalCount } from '../a11y/useModal';
 import type { Alarm } from '../api';
 import type { RouteDef } from '../app/routes';
 import { loadProblemKey } from '../components/LoadProblem';
-import { AlertDialog, Button, Icon, Kbd, Orb, Segmented, Skeleton, StateBlock, Switch, groupColor } from '../ds';
+import { AlertDialog, Button, Icon, IconButton, Kbd, Orb, Segmented, Skeleton, StateBlock, Switch, groupColor } from '../ds';
 import { leave } from '../ds/motion';
 import { useI18n } from '../i18n/I18nProvider';
 import { participationOf } from '../participation/participation';
 import { useMediaQuery } from '../platform/media';
+import { dayBit } from '../schedules/content';
+import { isoDayOf } from '../schedules/format';
 import { shownOn } from '../schedules/once';
 import { useSchedules, type SchedulesState } from '../schedules/useSchedules';
-import { WeekCalendar } from '../schedules/WeekCalendar';
 import { ScheduleEditor } from './ScheduleEditor';
 import { Clock, isArmed, isPersonal, minuteOfDay } from './scheduleParts';
 import { useNewAlarm, useV4Frame } from './shellContext';
+import { hhmm, WeekView } from './WeekView';
 import './schedules.css';
 
 /** Loaded the first time a save conflicts (rare). */
@@ -36,15 +38,17 @@ const hourOf = (a: Alarm) => Number(a.definition.schedule.localTime.slice(0, 2))
  * the alarms in rows divided by the part of the day, each with its switch (on, or taking part). Opening one puts the editor in
  * the inspector (from 1024 px), a panel over the page (600–1023) or the whole screen (under 600); from 1280 px the inspector
  * shows today's alarms and the keys when nothing is open. The logic is the old page's (schedules/useSchedules): the server's
- * projection only, CAS writes online only, the 409 comparison, delete with undo. The week is still the old one (V4).
+ * projection only, CAS writes online only, the 409 comparison, delete with undo. The week: v4/WeekView (V4).
  */
 export default function SchedulesScreen({ route }: { route: RouteDef }) {
   const { t } = useI18n();
   const s = useSchedules(route.path, { fromToday: true });
   const wide = useMediaQuery(INSPECTOR_ALWAYS);
   const phone = useMediaQuery('(max-width: 599px)');
-  const openNew = useCallback(() => s.openPeek('new'), [s.openPeek]);
+  const openNew = useCallback(() => s.openNew(), [s.openNew]);
   useNewAlarm(openNew);
+  /** An empty place of the week pressed: a new alarm on that weekday at that time (saved as it opens). */
+  const newAt = (date: string, minute: number) => s.openNew({ weekdays: dayBit(isoDayOf(date)), localTime: hhmm(minute) });
 
   /** Where focus goes when the editor closes and what opened it is gone: that alarm's row, else “새 일정”, else the heading. */
   const editorReturn = () => {
@@ -58,17 +62,7 @@ export default function SchedulesScreen({ route }: { route: RouteDef }) {
   let body: ReactNode;
   if (failed) body = <StateBlock kind="error" title={t(loadProblemKey(s.data.alarms.status === 'error' ? s.data.alarms.failure : undefined))} onRetry={s.data.alarms.reload} />;
   else if (s.loading) body = <Loading />;
-  else if (s.mode === 'calendar') {
-    // The week moves to v4 in V4: until then the old one, under the old stylesheets (as a screen not moved yet, V2).
-    body = (
-      <div className="v3-page" data-v3="">
-        <section className="panel glass sched-panel" aria-labelledby="sched-title">
-          <WeekCalendar week={s.week} today={s.today} plan={s.weekPlan} alarms={s.alarmsById} groups={s.groups} f={s.f} showOff={s.showOff} onShowOff={s.setShowOff}
-            onOpen={s.openPeek} onRetry={s.weekPlan.reload} now={s.now} />
-        </section>
-      </div>
-    );
-  } else if (s.empty) {
+  else if (s.mode === 'calendar') body = <WeekView s={s} onNew={newAt} />; else if (s.empty) {
     body = (
       <>
         <TodayBand s={s} />
@@ -81,6 +75,14 @@ export default function SchedulesScreen({ route }: { route: RouteDef }) {
     <>
       <header className="mh">
         <h1 id="sched-title" tabIndex={-1}>{t(route.title)}</h1>
+        {s.mode === 'calendar' ? (
+          <div className="wnav">
+            <IconButton icon="back" label={t('web.week.prev')} onClick={() => s.moveWeek(-1)} />
+            <h2 aria-live="polite">{t('web.weekOf', { from: s.f.dayLabel(s.week[0]), to: s.f.dayLabel(s.week[6]) })}</h2>
+            <IconButton icon="chev" label={t('web.week.next')} onClick={() => s.moveWeek(1)} />
+            <Button size="sm" className="wnav-today" disabled={s.weekShift === 0} onClick={() => s.moveWeek(0)}>{t('today.title')}</Button>
+          </div>
+        ) : null}
         <div className="mh-end">
           <Segmented<'table' | 'calendar'> label={t('web.viewLabel')} value={s.mode} onChange={s.setMode} hideLabels={phone}
             options={[{ value: 'table', label: t('web.viewList'), icon: 'list' }, { value: 'calendar', label: t('web.viewWeek'), icon: 'week' }]} />
@@ -128,6 +130,18 @@ const LABEL_GAP = 56;
 const onOrbit = (minute: number): [number, number] => { const a = Math.PI * (1 - minute / 1440); return [OCX + ORX * Math.cos(a), OCY - ORY * Math.sin(a)]; };
 
 /**
+ * Today's rings on the orbit and in the inspector: those still to come of alarms that ring for me, and every one that already
+ * went by today whatever its alarm is now (off, a one-time alarm that rang, not taken part in): it is shown as gone by.
+ */
+function todayItems(s: SchedulesState) {
+  if (s.data.plan.status !== 'ok') return [];
+  return s.data.plan.value.items.filter((o) => {
+    const a = s.alarmsById.get(o.alarmId);
+    return o.displayLocalDate === s.today && !!a && (Date.parse(o.plannedAt) <= s.now || isArmed(a, s.now));
+  });
+}
+
+/**
  * The today band: the next ring of an alarm that rings for me (the server's plan), when and how long until it; the orbit marks
  * today's rings as stars (past ones dimmed) and the sun at now, in the account's display zone — drawn from the server's
  * instants, never planned here.
@@ -135,14 +149,13 @@ const onOrbit = (minute: number): [number, number] => { const a = Math.PI * (1 -
 function TodayBand({ s }: { s: SchedulesState }) {
   const { t } = useI18n();
   const { f, now, today } = s;
-  const armed = (id: string) => { const a = s.alarmsById.get(id); return !!a && isArmed(a, now); };
   let nx: { at: string; date: string; alarm: Alarm } | null = null;
   for (const a of s.alarms ?? []) {
     const item = s.next.get(a.definition.alarmId);
     if (!item || !isArmed(a, now)) continue;
     if (!nx || Date.parse(item.plannedAt) < Date.parse(nx.at)) nx = { at: item.plannedAt, date: item.displayLocalDate, alarm: a };
   }
-  const items = s.data.plan.status === 'ok' ? s.data.plan.value.items.filter((o) => o.displayLocalDate === today && armed(o.alarmId)) : [];
+  const items = todayItems(s);
   const [sx, sy] = onOrbit(minuteOfDay(f.zone, now));
   const colorOf = (a: Alarm | undefined) => (a && !isPersonal(a) && a.definition.groupId ? groupColor(s.groups.get(a.definition.groupId)?.color, a.definition.groupId) : 'me');
   const group = nx && !isPersonal(nx.alarm) && nx.alarm.definition.groupId ? s.groups.get(nx.alarm.definition.groupId) : undefined;
@@ -281,10 +294,7 @@ function Overview({ s }: { s: SchedulesState }) {
   const keysId = useId();
   const { f, now, today } = s;
   if (!inspector) return null;
-  const items = s.data.plan.status === 'ok' ? s.data.plan.value.items.filter((o) => {
-    const a = s.alarmsById.get(o.alarmId);
-    return o.displayLocalDate === today && !!a && isArmed(a, now);
-  }) : [];
+  const items = todayItems(s);
   const nextIndex = items.findIndex((o) => Date.parse(o.plannedAt) > now);
   return createPortal(
     <aside className="panel insp" aria-labelledby={titleId}>
