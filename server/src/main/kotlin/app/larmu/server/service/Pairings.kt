@@ -24,6 +24,8 @@ import app.larmu.shared.protocol.PairingState
 import app.larmu.shared.protocol.PairingStatus
 import app.larmu.shared.protocol.Platform
 import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.shared.protocol.WebPairingCreate
+import app.larmu.shared.protocol.WebSessionResponse
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -122,6 +124,10 @@ class PairingWaits(private val max: Int, private val perPairing: Int = PairingPo
  * Approvers: Android native sessions only today (U16); the functions take any [Principal], so the web or a PC can be allowed
  * later by widening [requireApprover] only (a web approval then also needs its session's CSRF/Origin, which the route already
  * checks for web sessions).
+ *
+ * A browser signs in the same way (web-qr, user decision 2026-12-09): [createWeb] makes a WEB pairing, the phone sees the
+ * browser's name, and the completion is a web session ([Accounts.loginWeb], the cookie of `POST /sessions/web` with its
+ * FR-031 replacement) instead of a device token. A browser never receives alarms: its approval does not read the switch.
  */
 class Pairings(private val app: App, private val accounts: Accounts) {
     private val clock get() = app.clock
@@ -131,13 +137,36 @@ class Pairings(private val app: App, private val accounts: Accounts) {
      * are the network's ([PairingPolicy.CREATE_PER_NETWORK], [PairingPolicy.OPEN_PER_NETWORK]).
      */
     suspend fun create(req: PairingCreate, ipRef: String, netRef: String, requestId: String): PairingCreated {
-        if (!app.limiter.tryHit("pairing-create:$netRef", PairingPolicy.CREATE_PER_NETWORK, 10.minutes)) tooMany()
+        limitCreate(netRef)
         if (req.platform != Platform.DESKTOP) badRequest("PAIRING_PLATFORM_UNSUPPORTED")
         // The same checks as a device sign-in now, so a PC learns of a bad request before anyone scans; a bad name is dropped (G3).
         val login = DeviceLogin.of(req.installationId, req.platform, req.capabilities, req.engineVersion, req.planAlgorithmVersion, req.tzdbVersion,
             req.schemaVersion, req.appVersion, req.osVersion, req.displayName, strictName = false, alarmEnabled = null, pushToken = null, pushEnvironment = null)
         val stored = req.copy(displayName = login.displayName, engineVersion = login.engineVersion, tzdbVersion = login.tzdbVersion,
             appVersion = login.appVersion, osVersion = login.osVersion)
+        return open(Platform.DESKTOP, login.installationId, login.displayName, login.osVersion, login.appVersion,
+            ProtocolJson.strict.encodeToString(PairingCreate.serializer(), stored), ipRef, netRef, requestId)
+    }
+
+    /**
+     * POST /pairings/web (web-qr): a browser's pairing, under the same network limits as a PC's (they share them). The browser's
+     * name follows the G3 rule of `POST /sessions/web` (dropped when it breaks it); the web device row's installation ID is made
+     * now and used by the completion.
+     */
+    suspend fun createWeb(req: WebPairingCreate, ipRef: String, netRef: String, requestId: String): PairingCreated {
+        limitCreate(netRef)
+        val name = req.deviceName?.let { deviceNameOrNull(it) }
+        return open(Platform.WEB, newWebInstallationId(), name, null, null,
+            ProtocolJson.strict.encodeToString(WebPairingCreate.serializer(), WebPairingCreate(name)), ipRef, netRef, requestId)
+    }
+
+    private fun limitCreate(netRef: String) {
+        if (!app.limiter.tryHit("pairing-create:$netRef", PairingPolicy.CREATE_PER_NETWORK, 10.minutes)) tooMany()
+    }
+
+    /** A new PENDING pairing of [platform]: two minutes, tokens kept as hashes only, at most [PairingPolicy.OPEN_PER_NETWORK] open. */
+    private suspend fun open(platform: Platform, installationId: String, displayName: String?, osVersion: String?, appVersion: String?,
+                             registration: String, ipRef: String, netRef: String, requestId: String): PairingCreated {
         val id = UUID.randomUUID()
         val qrToken = Crypto.token(32)
         val pollSecret = Crypto.token(32)
@@ -155,9 +184,9 @@ class Pairings(private val app: App, private val accounts: Accounts) {
             DevicePairings.insert {
                 it[DevicePairings.id] = id; it[qrTokenHash] = tokenHash(qrToken); it[pollSecretHash] = Crypto.sha256Hex(pollSecret)
                 it[DevicePairings.code] = code; it[codeChoices] = choices.joinToString(","); it[status] = PairingState.PENDING.name
-                it[platform] = Platform.DESKTOP.name; it[installationId] = login.installationId; it[displayName] = login.displayName
-                it[osVersion] = login.osVersion; it[appVersion] = login.appVersion
-                it[registration] = ProtocolJson.strict.encodeToString(PairingCreate.serializer(), stored)
+                it[DevicePairings.platform] = platform.name; it[DevicePairings.installationId] = installationId
+                it[DevicePairings.displayName] = displayName; it[DevicePairings.osVersion] = osVersion; it[DevicePairings.appVersion] = appVersion
+                it[DevicePairings.registration] = registration
                 it[requesterIpRef] = ipRef; it[requesterNetRef] = netRef; it[createdAt] = now; it[expiresAt] = expires
             }
             // The address appears only as its keyed reference (the same one the pairing row and the rate limits use).
@@ -221,7 +250,9 @@ class Pairings(private val app: App, private val accounts: Accounts) {
     /**
      * POST /pairings/approve (U12): after a preview by the same account. A wrong code ends the pairing (REJECTED, committed: the
      * caller answers 422 PAIRING_CODE_MISMATCH). Receiving on is checked against the plan now, under the user row lock (422
-     * DEVICE_LIMIT_EXCEEDED changes nothing). Approving again answers the approval as it is.
+     * DEVICE_LIMIT_EXCEEDED changes nothing). Approving again answers the approval as it is. A browser's pairing (WEB) is
+     * approved without receiving whatever the switch said (FR-029; the 0.2.3 app shows the switch for every request): no plan
+     * check, no installation to compare — its web sessions are kept by the completion (FR-031).
      */
     fun Transaction.approve(p: Principal, req: PairingApprove, requestId: String): Approval {
         requireApprover(p)
@@ -244,37 +275,51 @@ class Pairings(private val app: App, private val accounts: Accounts) {
             audit(app, requestId, "PAIRING_REJECT", p.userId, "pairing", id.toString(), "CODE_MISMATCH")
             return Approval(id, null, codeMismatch = true)
         }
-        // Receiving on is counted under the user row lock (as every device login); the installation is checked either way, so an
-        // approval never stands that the completion would refuse (Q1 review 6).
-        if (req.alarmEnabled) with(accounts) { activeUserById(p.userId) } ?: forbidden("ACCOUNT_DELETION_PENDING")
-        val existing = Devices.selectAll().where { (Devices.userId eq p.userId) and (Devices.installationId eq row[DevicePairings.installationId]) }.singleOrNull()
-        if (existing != null && existing[Devices.platform] != row[DevicePairings.platform]) conflict("PLATFORM_MISMATCH")
-        if (req.alarmEnabled) {
-            val wasAlarm = existing != null && existing[Devices.alarmEnabled] && existing[Devices.revokedAt] == null
-            if (!wasAlarm && !with(accounts) { alarmSlotFree(p.userId, existing?.get(Devices.id)) }) policy("DEVICE_LIMIT_EXCEEDED")
+        val web = row[DevicePairings.platform] == Platform.WEB.name
+        val alarm = req.alarmEnabled && !web
+        if (!web) {
+            // Receiving on is counted under the user row lock (as every device login); the installation is checked either way, so
+            // an approval never stands that the completion would refuse (Q1 review 6).
+            if (alarm) with(accounts) { activeUserById(p.userId) } ?: forbidden("ACCOUNT_DELETION_PENDING")
+            val existing = Devices.selectAll().where { (Devices.userId eq p.userId) and (Devices.installationId eq row[DevicePairings.installationId]) }.singleOrNull()
+            if (existing != null && existing[Devices.platform] != row[DevicePairings.platform]) conflict("PLATFORM_MISMATCH")
+            if (alarm) {
+                val wasAlarm = existing != null && existing[Devices.alarmEnabled] && existing[Devices.revokedAt] == null
+                if (!wasAlarm && !with(accounts) { alarmSlotFree(p.userId, existing?.get(Devices.id)) }) policy("DEVICE_LIMIT_EXCEEDED")
+            }
         }
         val changed = DevicePairings.update({ (DevicePairings.id eq id) and (DevicePairings.status eq PairingState.SCANNED.name) }) {
             it[status] = PairingState.APPROVED.name; it[approverDeviceId] = p.deviceId; it[approverSessionId] = p.sessionId
-            it[alarmEnabled] = req.alarmEnabled; it[approvedAt] = now
+            it[alarmEnabled] = alarm; it[approvedAt] = now
         }
         check(changed == 1) { "pairing changed under its lock" }
-        audit(app, requestId, "PAIRING_APPROVE", p.userId, "pairing", id.toString(), if (req.alarmEnabled) "ALARM_ON" else "ALARM_OFF")
+        audit(app, requestId, "PAIRING_APPROVE", p.userId, "pairing", id.toString(), when { web -> "WEB"; alarm -> "ALARM_ON"; else -> "ALARM_OFF" })
         return Approval(id, PairingStatus(PairingState.APPROVED, row[DevicePairings.expiresAt]), codeMismatch = false)
     }
 
-    /**
-     * POST /pairings/{id}/complete (PC, poll secret): once, after an approval whose phone session is still valid. Signs the PC in
-     * to the approving account through [Accounts.loginDevice] (device row made or reused, new epoch, its previous session
-     * revoked). If the plan filled up since the approval, it signs in without receiving rather than failing. The session token is
-     * only in this answer; the pairing is CONSUMED.
-     */
-    suspend fun complete(id: UUID, secret: String?, netRef: String, requestId: String): DeviceLoginResponse {
-        limitRequester(netRef)
-        return app.db.tx { completeLocked(id, secret, requestId) }
+    /** What [complete] signed in: a PC's device session, or a browser's web session (the cookie's [token] apart from the answer). */
+    sealed interface Completion {
+        class Device(val login: DeviceLoginResponse) : Completion
+        class Web(val session: WebSessionResponse, val token: String) : Completion
     }
 
-    private fun Transaction.completeLocked(id: UUID, secret: String?, requestId: String): DeviceLoginResponse {
+    /**
+     * POST /pairings/{id}/complete (PC or browser, poll secret): once, after an approval whose phone session is still valid. A PC
+     * signs in to the approving account through [Accounts.loginDevice] (device row made or reused, new epoch, its previous session
+     * revoked); if the plan filled up since the approval, it signs in without receiving rather than failing. A browser (WEB) gets
+     * a web session through [Accounts.loginWeb] — but only from an allowed Origin ([requireWebOrigin], checked before anything
+     * changes: the answer sets the session cookie, like `POST /sessions/web`). The session token is only in this answer (or its
+     * cookie); the pairing is CONSUMED.
+     */
+    suspend fun complete(id: UUID, secret: String?, netRef: String, requestId: String, requireWebOrigin: () -> Unit): Completion {
+        limitRequester(netRef)
+        return app.db.tx { completeLocked(id, secret, requestId, requireWebOrigin) }
+    }
+
+    private fun Transaction.completeLocked(id: UUID, secret: String?, requestId: String, requireWebOrigin: () -> Unit): Completion {
         val row = requester(id, secret, forUpdate = true)
+        val web = row[DevicePairings.platform] == Platform.WEB.name
+        if (web) requireWebOrigin()
         val now = clock.now()
         when (row.state(now)) {
             PairingState.APPROVED -> Unit
@@ -293,17 +338,28 @@ class Pairings(private val app: App, private val accounts: Accounts) {
             row[DevicePairings.approverSessionId], userId, now,
         ) { true }.isNotEmpty()
         if (!approverLive) gone("PAIRING_EXPIRED")
-        val reg = ProtocolJson.strict.decodeFromString(PairingCreate.serializer(), row[DevicePairings.registration])
-        val login = DeviceLogin.of(reg.installationId, reg.platform, reg.capabilities, reg.engineVersion, reg.planAlgorithmVersion, reg.tzdbVersion,
-            reg.schemaVersion, reg.appVersion, reg.osVersion, reg.displayName, strictName = false, alarmEnabled = row[DevicePairings.alarmEnabled]!!,
-            pushToken = null, pushEnvironment = null)
-        val response = with(accounts) { loginDevice(user, login, requestId, overLimitSignsInOff = true) }
+        val completion: Completion
+        val deviceId: String
+        val result: String
+        if (web) {
+            val reg = ProtocolJson.strict.decodeFromString(WebPairingCreate.serializer(), row[DevicePairings.registration])
+            val (session, token) = with(accounts) { loginWeb(user, reg.deviceName, requestId, row[DevicePairings.installationId], via = "QR") }
+            completion = Completion.Web(session, token); deviceId = session.deviceId; result = "WEB"
+        } else {
+            val reg = ProtocolJson.strict.decodeFromString(PairingCreate.serializer(), row[DevicePairings.registration])
+            val login = DeviceLogin.of(reg.installationId, reg.platform, reg.capabilities, reg.engineVersion, reg.planAlgorithmVersion, reg.tzdbVersion,
+                reg.schemaVersion, reg.appVersion, reg.osVersion, reg.displayName, strictName = false, alarmEnabled = row[DevicePairings.alarmEnabled]!!,
+                pushToken = null, pushEnvironment = null)
+            val response = with(accounts) { loginDevice(user, login, requestId, overLimitSignsInOff = true) }
+            completion = Completion.Device(response); deviceId = response.device.deviceId
+            result = if (response.device.alarmEnabled) "ALARM_ON" else "ALARM_OFF"
+        }
         val changed = DevicePairings.update({ (DevicePairings.id eq id) and (DevicePairings.status eq PairingState.APPROVED.name) }) {
-            it[status] = PairingState.CONSUMED.name; it[deviceId] = UUID.fromString(response.device.deviceId); it[closedAt] = now
+            it[status] = PairingState.CONSUMED.name; it[DevicePairings.deviceId] = UUID.fromString(deviceId); it[closedAt] = now
         }
         check(changed == 1) { "pairing changed under its lock" }
-        audit(app, requestId, "PAIRING_COMPLETE", userId, "pairing", id.toString(), if (response.device.alarmEnabled) "ALARM_ON" else "ALARM_OFF")
-        return response
+        audit(app, requestId, "PAIRING_COMPLETE", userId, "pairing", id.toString(), result)
+        return completion
     }
 
     /** POST /pairings/{id}/cancel by the PC (poll secret): ends an open pairing; a used one is 410, an ended one stays as it is. */
