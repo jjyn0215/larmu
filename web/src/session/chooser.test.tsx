@@ -10,9 +10,9 @@ import { handOverSignIn, resetLandingSignIn } from './webSignIn';
 
 /*
  * “Google로 계속하기” asks the browser's own Google account chooser first (FedCM, user decision 2026-12-09), inside the press:
- * the account picked signs in on this page (no leaving); nothing to sign in with (none shown, closed or broken: the browser does
- * not tell them apart) → Google's page at once; aborted → one line, and the next press goes to Google's page. The button keeps
- * its look.
+ * the account picked signs in on this page (no leaving); closed (or not shown, aborted) → one line, no Google page, and the next
+ * press in this tab goes to Google's page (sessionStorage: a new tab asks the chooser again; operations 2026-12-09, Chrome 158);
+ * certainly broken (fedcm.ts) → Google's page at once. The button keeps its look.
  */
 const ACCOUNT: GoogleAccount = { idToken: 'chooser-firebase-token', displayName: '김지민' };
 
@@ -29,8 +29,10 @@ function google(chooser: () => Promise<GoogleAccount>, o: { can?: boolean } = {}
   return source;
 }
 
-function load(path: string, source: ReturnType<typeof google>, o: Partial<BackendOptions> = {}) {
+/** A page load; `sameTab` keeps this tab's sessionStorage (a reload), else it is a new tab's. */
+function load(path: string, source: ReturnType<typeof google>, o: Partial<BackendOptions> & { sameTab?: boolean } = {}) {
   cleanup();
+  if (!o.sameTab) sessionStorage.removeItem('larmu:fedcmSkip');
   resetSignInReturn();
   resetLandingSignIn();
   window.history.replaceState(null, '', path);
@@ -64,18 +66,35 @@ describe('the browser’s account chooser behind our button', () => {
     expect(source.calls).toBe(0); // no popup
   });
 
-  it('aborted: one line, no request; the next press goes to Google’s page (the chooser is not asked again)', async () => {
+  it('closed (or aborted): one line, no Google page, no week; the next press in this tab goes to Google’s page', async () => {
     const source = google(async () => { throw new SignInError('cancelled'); });
     const b = load('/login', source);
     await press();
     expect(await screen.findByText('로그인을 마치지 않았어요.')).toBeTruthy();
+    expect(source.left).toBe(0);
     expect(sessions(b)).toHaveLength(0);
+    expect(localStorage.getItem('larmu.fedcm')).toBeNull();
     await press();
     expect(source.asked).toBe(1);
     expect(source.left).toBe(1);
   });
 
-  it('nothing to sign in with (none shown, closed, broken): Google’s page in the same press, without a word', async () => {
+  it('closed: this tab only — reloaded, the next press goes to Google’s page; a new tab asks the chooser again', async () => {
+    const source = google(async () => { throw new SignInError('cancelled'); });
+    load('/login', source);
+    await press();
+    await screen.findByText('로그인을 마치지 않았어요.');
+    load('/login', source, { sameTab: true });
+    await press();
+    expect(source.asked).toBe(1);
+    expect(source.left).toBe(1);
+    load('/login', source);
+    await press();
+    expect(source.asked).toBe(2);
+    expect(source.left).toBe(1);
+  });
+
+  it('certainly broken: Google’s page in the same press, without a word', async () => {
     const source = google(async () => { throw new SignInError('noChooser'); });
     load('/login', source);
     await press();

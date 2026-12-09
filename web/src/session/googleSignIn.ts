@@ -5,7 +5,7 @@
  *
  * Signing in asks the browser's own Google account chooser first where it has one (FedCM, user decision 2026-12-09, fedcm.ts):
  * Google's ID token from it becomes a Firebase ID token (`signInWithCredential`), the page never leaves. Elsewhere, or once the
- * chooser was closed, the page leaves for Google's own sign-in and comes back (`signInWithRedirect`, user decision 2026-12-02):
+ * chooser was closed in this tab, the page leaves for Google's own sign-in and comes back (`signInWithRedirect`, user decision 2026-12-02):
  * the auth domain is this site (`larmu.app/__/auth`, proxied to Firebase Hosting), so the way back reads nothing from another
  * site's storage (Safari ITP, Chrome without third-party cookies). Firebase keeps only its “a redirect is under way” mark in
  * this tab's sessionStorage until the result is read. Where the auth domain is another host, the popup instead. The landing's
@@ -15,8 +15,9 @@ import type { FirebaseOptions } from 'firebase/app';
 import { fedCmBroken, FedCmError, googleFedCm, type FedCmFailure, type FedCmPort } from './fedcm';
 
 /**
- * `noChooser`: the browser's account chooser (FedCM) gave nothing to sign in with — none shown, closed, refused, or an answer
- * that does not work, which the browser does not tell apart (fedcm.ts): Google's page instead, at once and without a word.
+ * `noChooser`: the browser's account chooser (FedCM) is certainly broken here (fedcm.ts) — an answer that does not work, Firebase
+ * refusing its token, or not shown twice in a row: Google's page instead, at once and without a word. A chooser closed is
+ * `cancelled` (said, Google's page on the next press in this tab).
  */
 export type SignInFailure = 'cancelled' | 'popupBlocked' | 'network' | 'unavailable' | 'failed' | 'noChooser';
 
@@ -51,7 +52,8 @@ export interface IdTokenSource {
   canFedCm?(): boolean;
   /**
    * The browser's account chooser (FedCM), opened inside the press — nothing is awaited before it: the account picked, made a
-   * Firebase sign-in. Throws [SignInError]: `noChooser` (Google's page now), `cancelled` (aborted), `network`, or another reason.
+   * Firebase sign-in. Throws [SignInError]: `noChooser` (certainly broken: Google's page now), `cancelled` (closed or not shown),
+   * `network`, or another reason.
    */
   fedCm?(): Promise<GoogleAccount>;
   /** A Google ID token from Google's own button (GIS, the landing) made a Firebase sign-in, or throws [SignInError]. */
@@ -83,7 +85,7 @@ const FAILURES: Record<string, SignInFailure> = {
 
 /** Firebase refusing the token the chooser gave: Google's answer is not what this page expects (fedcm.ts gives up on it). */
 const REFUSED_TOKEN = new Set(['auth/invalid-credential', 'auth/invalid-idp-response', 'auth/missing-or-invalid-nonce']);
-const FEDCM_FAILURE: Record<FedCmFailure, SignInFailure> = { broken: 'noChooser', cancelled: 'cancelled', network: 'network' };
+const FEDCM_FAILURE: Record<FedCmFailure, SignInFailure> = { broken: 'noChooser', closed: 'cancelled', failed: 'failed', network: 'network' };
 
 export function signInFailureOf(error: unknown): SignInFailure {
   const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code: unknown }).code) : '';

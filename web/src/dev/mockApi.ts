@@ -338,9 +338,9 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
  * this same path, the answer waiting in sessionStorage — so the way back runs as after Google: a new page, memory gone. The
  * load keeps the query the page was opened with (the invite page drops it from the address), so this mock comes back too.
  * `?google=cancel`: back without an account. `?redirect=off`: the page cannot leave (the popup instead, at once).
- * The browser's account chooser (FedCM, user decision 2026-12-09) only with `?fedcm=`: `on` (an account is picked), `none`
- * (nothing to sign in with — none shown, closed or broken, which the browser does not tell apart: Google's page at once),
- * `abort` (aborted: one line, Google's page next), `fail` (another failure). Asked on `window.__larmuFedCm`.
+ * The browser's account chooser (FedCM, user decision 2026-12-09) only with `?fedcm=`: `on` (an account is picked), `close`
+ * or `abort` (closed, not shown or aborted: one line, Google's page on this tab's next press), `none` (certainly broken: Google's
+ * page at once), `fail` (another failure). Asked on `window.__larmuFedCm`.
  */
 function mockGoogle(): IdTokenSource {
   const opened = window.location.search;
@@ -358,7 +358,7 @@ function mockGoogle(): IdTokenSource {
       chooser.asked += 1;
       if (fedcm === 'none') throw new SignInError('noChooser');
       await later();
-      if (fedcm === 'abort') throw new SignInError('cancelled');
+      if (fedcm === 'abort' || fedcm === 'close') throw new SignInError('cancelled');
       if (fedcm === 'fail') throw new SignInError('failed');
       return account;
     },

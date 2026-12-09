@@ -2,44 +2,56 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import '../test/dom';
 import { writePref } from '../platform/prefs';
-import { BROKEN_FOR_MS, chromiumMajor, FEDCM_ACTIVE_CONFIG, fedCmBroken, fedCmFailureOf, fedCmOffUntil, googleFedCm, idTokenOf } from './fedcm';
+import { readPref } from '../platform/prefs';
+import { BROKEN_FOR_MS, chooserSkippedHere, chromiumMajor, FEDCM_ACTIVE_CONFIG, fedCmBroken, fedCmFailureOf, fedCmMissedRecently, fedCmOffUntil,
+  googleFedCm, idTokenOf, MISS_WINDOW_MS, QUICK_MS, skipChooserHere } from './fedcm';
 
 /*
  * The browser's own Google account chooser behind our button (user decision 2026-12-09): asked the way GIS's own FedCM button
- * flow asks (gsi/client, 2026-12-09), inside the press. Whatever does not sign in — no chooser, closed, refused, an answer this
- * page cannot read: the browser does not tell these apart — sends the caller to Google's page and stops the asking for a week;
- * only an abort and being offline do not.
+ * flow asks (gsi/client, 2026-12-09), inside the press. Closed (or not shown: `NetworkError`, `NotAllowedError`, the browser does
+ * not tell them apart) is a sign-in not finished — no week (operations 2026-12-09, Chrome 158). The week (and Google's page at
+ * once) only when certainly broken: an answer this page cannot read, a request the browser no longer takes, or not shown twice in
+ * a row in this browser (refused sooner than [QUICK_MS] without the page losing focus, within [MISS_WINDOW_MS]).
  */
 const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
 const jwt = (claims: Record<string, unknown>) => `${b64({ alg: 'RS256' })}.${b64(claims)}.sig`;
 
 type Asked = { identity: { context: string; mode: string; providers: Record<string, unknown>[] }; mediation: string };
 
+/** A clock the browser's answer moves on: `after` ms between asking and the answer, a blur while asking with `blur`. */
+const clock = { t: Date.now() };
 function browser(o: { answer?: (asked: Asked) => unknown; reject?: unknown; chromium?: string | null; secure?: boolean;
-  identity?: boolean; ua?: string; offline?: boolean } = {}) {
+  identity?: boolean; ua?: string; offline?: boolean; after?: number; blur?: boolean } = {}) {
   const asked: Asked[] = [];
+  const blurs = new Set<() => void>();
   const nav = {
     userAgent: o.ua ?? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
     userAgentData: o.chromium === null ? undefined : { brands: [{ brand: 'Not)A;Brand', version: '99' }, { brand: 'Chromium', version: o.chromium ?? '140' }] },
     onLine: !o.offline,
     credentials: {
-      get: (options: unknown) => {
+      get: async (options: unknown) => {
         asked.push(options as Asked);
-        if (o.reject !== undefined) return Promise.reject(o.reject);
-        return Promise.resolve(o.answer ? o.answer(options as Asked) : null);
+        await Promise.resolve(); // the page listens before the answer
+        clock.t += o.after ?? 0;
+        if (o.blur) blurs.forEach((f) => f());
+        if (o.reject !== undefined) throw o.reject;
+        return o.answer ? o.answer(options as Asked) : null;
       },
     },
   };
-  const win = { isSecureContext: o.secure ?? true, IdentityCredential: o.identity === false ? undefined : function IdentityCredential() {}, location: { origin: 'https://larmu.app' } };
-  const port = googleFedCm('client-1.apps.googleusercontent.com', { win, nav })!;
-  return { port, asked };
+  const win = { isSecureContext: o.secure ?? true, IdentityCredential: o.identity === false ? undefined : function IdentityCredential() {},
+    location: { origin: 'https://larmu.app' },
+    addEventListener: (_type: 'blur', f: () => void) => { blurs.add(f); }, removeEventListener: (_type: 'blur', f: () => void) => { blurs.delete(f); } };
+  const port = googleFedCm('client-1.apps.googleusercontent.com', { win, nav, now: () => clock.t })!;
+  return { port, asked, blurs };
 }
 /** Google's answer as GIS reads it: `{"id_token": …}` with the request's nonce (or another). */
 const googleAnswer = (nonce?: string) => (asked: Asked) =>
   ({ token: JSON.stringify({ id_token: jwt({ aud: 'client-1', nonce: nonce ?? (asked.identity.providers[0].params as { nonce: string }).nonce }) }) });
 
-beforeEach(() => localStorage.clear());
-afterEach(() => localStorage.clear());
+beforeEach(() => { localStorage.clear(); sessionStorage.clear(); clock.t = Date.now(); });
+afterEach(() => { localStorage.clear(); sessionStorage.clear(); });
+const closedError = () => new DOMException('Error retrieving a token.', 'NetworkError');
 
 describe('FedCM with Google, as GIS asks', () => {
   it('asks once, at once (no await before the browser), in active mode with GIS’s config, params, fields and a fresh nonce', async () => {
@@ -84,32 +96,92 @@ describe('FedCM with Google, as GIS asks', () => {
     expect(port.available()).toBe(false);
   });
 
+  it('closed (Chrome 158: NetworkError “Error retrieving a token.” after a person closes it): closed, no week, no note', async () => {
+    const { port, blurs } = browser({ reject: closedError(), after: 4_000 });
+    await expect(port.request()).rejects.toMatchObject({ reason: 'closed', cause: { name: 'NetworkError' } });
+    expect(fedCmOffUntil()).toBe(0);
+    expect(fedCmMissedRecently(clock.t)).toBe(false);
+    expect(port.available()).toBe(true);
+    expect(blurs.size).toBe(0); // the focus listener goes with the request
+  });
+
   it.each([
-    // Chrome rejects a closed chooser and one it could not show (settings, embargo, Google's config or accounts failing) alike.
-    ['NetworkError (closed, or no chooser)', new DOMException('Error retrieving a token.', 'NetworkError')],
-    ['IdentityCredentialError (Google’s own error in the chooser)', Object.assign(new Error('access_denied'), { name: 'IdentityCredentialError' })],
-    ['NotAllowedError (a policy or no activation)', new DOMException('not allowed', 'NotAllowedError')],
-    ['TypeError (the request no longer fits the browser)', new TypeError('bad dictionary')],
-  ])('refused, %s: broken, a week without the chooser — whenever it comes', async (_name, error) => {
-    const { port } = browser({ reject: error });
-    await expect(port.request()).rejects.toMatchObject({ reason: 'broken', cause: error });
+    ['NetworkError', closedError],
+    ['NotAllowedError', () => new DOMException('not allowed', 'NotAllowedError')],
+  ])('%s not shown twice in a row (each sooner than QUICK_MS, no blur): the first a note, the second broken — a week', async (_name, error) => {
+    const first = browser({ reject: error(), after: QUICK_MS - 1 });
+    await expect(first.port.request()).rejects.toMatchObject({ reason: 'closed' });
+    expect(fedCmOffUntil()).toBe(0);
+    expect(readPref('fedcm')).toBe(`miss2:${clock.t}`);
+    clock.t += 60 * 60_000; // another tab an hour later
+    const second = browser({ reject: error(), after: 10 });
+    await expect(second.port.request()).rejects.toMatchObject({ reason: 'broken' });
+    expect(fedCmOffUntil()).toBeGreaterThan(Date.now() + BROKEN_FOR_MS - 60_000);
+    expect(second.port.available()).toBe(false);
+  });
+
+  it('the chain breaks: a refusal seen (blur, or late) or a sign-in between clears the note; a day apart is not in a row', async () => {
+    const quick = () => browser({ reject: closedError(), after: 10 });
+    await expect(quick().port.request()).rejects.toMatchObject({ reason: 'closed' });
+    // The page lost focus while asking (the chooser was shown), then closed quickly: seen.
+    await expect(browser({ reject: closedError(), after: 10, blur: true }).port.request()).rejects.toMatchObject({ reason: 'closed' });
+    expect(readPref('fedcm')).toBeNull();
+    await expect(quick().port.request()).rejects.toMatchObject({ reason: 'closed' });
+    // Late (a person closing it): seen.
+    await expect(browser({ reject: closedError(), after: QUICK_MS }).port.request()).rejects.toMatchObject({ reason: 'closed' });
+    expect(readPref('fedcm')).toBeNull();
+    await expect(quick().port.request()).rejects.toMatchObject({ reason: 'closed' });
+    // A sign-in through the chooser.
+    await browser({ answer: googleAnswer() }).port.request();
+    expect(readPref('fedcm')).toBeNull();
+    await expect(quick().port.request()).rejects.toMatchObject({ reason: 'closed' });
+    clock.t += MISS_WINDOW_MS + 1;
+    await expect(quick().port.request()).rejects.toMatchObject({ reason: 'closed' });
+    expect(fedCmOffUntil()).toBe(0);
+    // An abort or being offline neither adds nor breaks the chain.
+    await expect(browser({ reject: new DOMException('aborted', 'AbortError'), after: 10 }).port.request()).rejects.toMatchObject({ reason: 'closed' });
+    await expect(browser({ reject: closedError(), after: 10, offline: true }).port.request()).rejects.toMatchObject({ reason: 'network' });
+    expect(readPref('fedcm')).toBe(`miss2:${clock.t - 20}`);
+    expect(fedCmOffUntil()).toBe(0);
+  });
+
+  it('a request the browser no longer takes (TypeError): broken, a week', async () => {
+    const { port } = browser({ reject: new TypeError('bad dictionary') });
+    await expect(port.request()).rejects.toMatchObject({ reason: 'broken' });
     expect(fedCmOffUntil()).toBeGreaterThan(Date.now() + BROKEN_FOR_MS - 60_000);
   });
 
-  it('aborted: cancelled; offline when refused: network — neither stops the asking', async () => {
-    await expect(browser({ reject: new DOMException('aborted', 'AbortError') }).port.request()).rejects.toMatchObject({ reason: 'cancelled' });
-    await expect(browser({ reject: new DOMException('Error retrieving a token.', 'NetworkError'), offline: true }).port.request())
-      .rejects.toMatchObject({ reason: 'network' });
+  it('Google’s own error in the chooser (IdentityCredentialError) or anything else: failed, no week', async () => {
+    const google = Object.assign(new Error('access_denied'), { name: 'IdentityCredentialError' });
+    await expect(browser({ reject: google, after: 10 }).port.request()).rejects.toMatchObject({ reason: 'failed', cause: google });
+    await expect(browser({ reject: null, after: 10 }).port.request()).rejects.toMatchObject({ reason: 'failed' });
+    expect(readPref('fedcm')).toBeNull();
+  });
+
+  it('aborted: closed; offline when refused: network — neither stops the asking', async () => {
+    await expect(browser({ reject: new DOMException('aborted', 'AbortError') }).port.request()).rejects.toMatchObject({ reason: 'closed' });
+    await expect(browser({ reject: closedError(), offline: true }).port.request()).rejects.toMatchObject({ reason: 'network' });
     expect(fedCmOffUntil()).toBe(0);
     expect(browser().port.available()).toBe(true);
   });
 
-  it('what a refusal means, by its kind alone (no timing)', () => {
-    expect(fedCmFailureOf(new DOMException('x', 'NetworkError'), true)).toBe('broken');
-    expect(fedCmFailureOf(new DOMException('x', 'AbortError'), true)).toBe('cancelled');
-    expect(fedCmFailureOf(new DOMException('x', 'AbortError'), false)).toBe('cancelled');
+  it('what a refusal means, by its kind alone (the two-in-a-row rule is the request’s)', () => {
+    expect(fedCmFailureOf(new DOMException('x', 'NetworkError'), true)).toBe('closed');
+    expect(fedCmFailureOf(new DOMException('x', 'NotAllowedError'), true)).toBe('closed');
+    expect(fedCmFailureOf(new DOMException('x', 'AbortError'), true)).toBe('closed');
+    expect(fedCmFailureOf(new DOMException('x', 'AbortError'), false)).toBe('closed');
     expect(fedCmFailureOf(new DOMException('x', 'NetworkError'), false)).toBe('network');
-    expect(fedCmFailureOf(null, true)).toBe('broken');
+    expect(fedCmFailureOf(new TypeError('x'), true)).toBe('broken');
+    expect(fedCmFailureOf(Object.assign(new Error('x'), { name: 'IdentityCredentialError' }), true)).toBe('failed');
+    expect(fedCmFailureOf(null, true)).toBe('failed');
+  });
+
+  it('this tab only: the skip is sessionStorage', () => {
+    expect(chooserSkippedHere()).toBe(false);
+    skipChooserHere();
+    expect(chooserSkippedHere()).toBe(true);
+    expect(sessionStorage.getItem('larmu:fedcmSkip')).toBe('1');
+    expect(localStorage.length).toBe(0);
   });
 });
 
@@ -127,15 +199,25 @@ describe('where the chooser is asked for', () => {
 
   it('a week at most from now: a mark further out (a clock set back, an edited value) or not a mark is not believed', () => {
     const now = Date.now();
-    writePref('fedcm', `off:${now + BROKEN_FOR_MS}`);
+    writePref('fedcm', `off2:${now + BROKEN_FOR_MS}`);
     expect(fedCmOffUntil(now)).toBe(now + BROKEN_FOR_MS);
-    writePref('fedcm', `off:${now + BROKEN_FOR_MS + 1}`);
+    writePref('fedcm', `off2:${now + BROKEN_FOR_MS + 1}`);
     expect(fedCmOffUntil(now)).toBe(0);
     expect(browser().port.available()).toBe(true);
-    writePref('fedcm', `off:${now + 400 * 24 * 60 * 60_000}`);
+    writePref('fedcm', `off2:${now + 400 * 24 * 60 * 60_000}`);
     expect(fedCmOffUntil(now)).toBe(0);
-    writePref('fedcm', 'off:soon');
+    writePref('fedcm', 'off2:soon');
     expect(fedCmOffUntil(now)).toBe(0);
+    // A note from the future (a clock set back) is not believed either.
+    writePref('fedcm', `miss2:${now + 1}`);
+    expect(fedCmMissedRecently(now)).toBe(false);
+  });
+
+  it('the first release’s mark (`off:<ms>`, written for a closed chooser too) is not read: the chooser is asked again', () => {
+    const now = Date.now();
+    writePref('fedcm', `off:${now + BROKEN_FOR_MS - 60_000}`);
+    expect(fedCmOffUntil(now)).toBe(0);
+    expect(browser().port.available()).toBe(true);
   });
 
   it('the Chromium version from client hints, else the user agent; none for Firefox and Safari', () => {
