@@ -1,15 +1,14 @@
-import { useId, useState } from 'react';
-import { newIdempotencyKey, type Alarm, type ApiClient, type Group } from '../api';
+import { useId } from 'react';
+import type { Alarm, ApiClient, Group } from '../api';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Switch } from '../components/Switch';
 import { useT } from '../i18n/I18nProvider';
-import { useToast } from '../layout/Toaster';
 import { participationOf, type ParticipationActions } from '../participation/participation';
-import { isOnline } from '../platform/online';
 import { applySummary, useAlarmDevices } from '../schedules/data';
 import type { Formats } from '../schedules/format';
 import { StatusLine } from '../schedules/StatusLine';
+import { useSharing } from './useGroup';
 
 /**
  * Group alarms and my part in them (design web.js alarmsTab): join/leave each alarm (W4; leaving ends my remote consents),
@@ -22,29 +21,9 @@ export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup, onR
   onReload(): void;
 }) {
   const t = useT();
-  const toast = useToast();
   const devices = useAlarmDevices(api, alarms.map((a) => a.definition.alarmId));
-  const [asking, setAsking] = useState(false);
-  const [sharing, setSharing] = useState(false);
+  const { sharing, asking, setAsking, toggle, confirm } = useSharing(api, group, onGroup, onReload);
   const shareId = useId();
-
-  const setShare = async (on: boolean) => {
-    if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
-    setSharing(true);
-    try {
-      const r = await api.setSharing(group.groupId, { shareResponse: on, baseShareRevision: group.shareRevision }, newIdempotencyKey());
-      if (r.ok) {
-        onGroup({ ...group, shareResponse: r.value.shareResponse, shareRevision: r.value.shareRevision });
-        toast.show(t(on ? 'share.onToast' : 'web.share.offToast'));
-      } else if (r.status === 409) {
-        // Changed on another device first: take the server's sharing and revision instead of failing again on every press.
-        toast.show(t('web.shareConflict'));
-        onReload();
-      } else if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
-    } finally {
-      setSharing(false);
-    }
-  };
 
   return (
     <div>
@@ -80,14 +59,14 @@ export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup, onR
           <div className="t1" id={shareId}>{t('web.share.toggle')}</div>
         </div>
         <Switch checked={group.shareResponse} labelledBy={shareId} disabled={sharing}
-          onChange={(v) => { if (v) setAsking(true); else void setShare(false); }} />
+          onChange={toggle} />
       </div>
 
       <Dialog open={asking} role="alertdialog" onClose={() => setAsking(false)} title={t('share.title', { name: group.name })}
         description={t('web.share.risk')}
         actions={<>
           <Button onClick={() => setAsking(false)}>{t('share.no')}</Button>
-          <Button variant="primary" onClick={() => { setAsking(false); void setShare(true); }}>{t('share.yes')}</Button>
+          <Button variant="primary" onClick={confirm}>{t('share.yes')}</Button>
         </>} />
     </div>
   );

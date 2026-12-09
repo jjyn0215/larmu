@@ -1,28 +1,23 @@
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
-import type { z } from 'zod';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
 import { focusElement } from '../a11y/focus';
-import type { Alarm, Group, schemas } from '../api';
+import type { Group } from '../api';
 import type { RouteDef } from '../app/routes';
 import { Button } from '../components/Button';
 import { LoadProblem } from '../components/LoadProblem';
 import { Icon } from '../components/Icon';
 import { useI18n } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
-import { useParticipationActions } from '../participation/participation';
 import { useMediaQuery } from '../platform/media';
-import { readPref, writePref } from '../platform/prefs';
 import { useWidthAtLeast } from '../platform/useWidth';
-import { useSearchParam } from '../router/router';
-import { loadAlarms, useLoad } from '../schedules/data';
 import { makeFormats } from '../schedules/format';
 import { useProfile, useSession } from '../session/SessionProvider';
 import { GroupAlarms } from './GroupAlarms';
 import { GroupMembers } from './GroupMembers';
 import { GroupStatus } from './GroupStatus';
 import { Orb } from './Orb';
+import { useGroups, useOwnerNotice } from './useGroup';
 import { apiLanguage } from '../i18n/languages';
 
-type Detail = z.infer<typeof schemas.GroupDetail>;
 const TABS = ['status', 'members', 'alarms'] as const;
 type Tab = (typeof TABS)[number];
 
@@ -44,55 +39,8 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
   const f = useMemo(() => makeFormats(t, lang, profile), [t, lang, profile]);
   const view = useMemo(() => ({ displayZoneId: profile.displayZoneId, formatLocale: profile.formatLocale, hourCycle: profile.hourCycle, uiLanguage: apiLanguage(lang) }),
     [profile.displayZoneId, profile.formatLocale, profile.hourCycle, lang]);
-  const part = useParticipationActions(api);
-
-  const groups = useLoad(async () => {
-    const r = await api.groups();
-    return r.ok ? { ...r, value: r.value.groups } : r;
-  }, [api]);
-  const [localGroups, setLocalGroups] = useState<Map<string, Group>>(new Map());
-  const list = useMemo(() => (groups.status === 'ok' ? groups.value.map((g) => localGroups.get(g.groupId) ?? g) : []), [groups, localGroups]);
-  const [gParam, setG] = useSearchParam('g');
-  const [tabParam, setTab] = useSearchParam('tab');
-  const tab: Tab = (TABS as readonly string[]).includes(tabParam ?? '') ? (tabParam as Tab) : 'status';
-  const group = list.find((g) => g.groupId === gParam) ?? list[0];
-  const gid = group?.groupId ?? '';
-
-  const detail = useLoad(async () => (gid ? api.group(gid) : { ok: false as const, status: null, kind: 'BACKOFF' as const, code: 'NO_GROUP' }), [api, gid]);
-  const [localDetail, setLocalDetail] = useState<Detail | null>(null);
-  const shownDetail = localDetail && localDetail.group.groupId === gid ? localDetail : detail.status === 'ok' ? detail.value : null;
-  const occ = useLoad(async () => (gid && tab === 'status' ? api.groupOccurrences(gid, view)
-    : { ok: false as const, status: null, kind: 'BACKOFF' as const, code: 'NOT_SHOWN' }), [api, gid, tab, view]);
-  const alarmsLoad = useLoad(() => loadAlarms(api), [api]);
-  const [localAlarms, setLocalAlarms] = useState<Map<string, Alarm>>(new Map());
-  const groupAlarms = useMemo(() => (alarmsLoad.status === 'ok' ? alarmsLoad.value : [])
-    .filter((a) => a.definition.groupId === gid).map((a) => localAlarms.get(a.definition.alarmId) ?? a)
-    .sort((a, b) => a.definition.schedule.localTime.localeCompare(b.definition.schedule.localTime)), [alarmsLoad, gid, localAlarms]);
-
-  const onDetail = useCallback((d: Detail) => {
-    setLocalDetail(d);
-    // A role change or transfer also changes my role and the member list on the group card.
-    setLocalGroups((m) => new Map(m).set(d.group.groupId, d.group));
-  }, []);
-  const onGroup = useCallback((g: Group) => setLocalGroups((m) => new Map(m).set(g.groupId, g)), []);
-  /** The server said no (gone, not allowed, archived, changed elsewhere): show what it has now. */
-  const reloadGroup = useCallback(() => {
-    setLocalDetail(null);
-    setLocalGroups(new Map());
-    detail.reload();
-    groups.reload();
-  }, [detail, groups]);
-  const onAlarm = useCallback((a: Alarm) => setLocalAlarms((m) => new Map(m).set(a.definition.alarmId, a)), []);
-  /**
-   * Left or deleted: the list without it (the first group shows, read for itself when it comes). Only the list is read again —
-   * the group itself is no longer there to read (review L5: no 404 for it).
-   */
-  const onGone = useCallback(() => {
-    setG(null, { replace: true });
-    setLocalDetail(null);
-    setLocalGroups(new Map());
-    groups.reload();
-  }, [setG, groups]);
+  const { part, groups, list, group, gid, tab, setTab, detail, shownDetail, occ, groupAlarms, onDetail, onGroup, reloadGroup, onAlarm, onGone, pick: show } =
+    useGroups(api, view, TABS, { pickFirst: true });
   // The list of groups beside the group where both fit (880px), else a “switch group” button by its name (design/web-v2 그룹).
   const [box, setBox] = useState<HTMLElement | null>(null);
   const besideFits = useWidthAtLeast(box, GROUPS_BESIDE_MIN);
@@ -106,8 +54,7 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
   const pickerId = useId();
   const switchButton = useRef<HTMLButtonElement>(null);
   const pick = (groupId: string) => {
-    setG(groupId, { replace: true });
-    setLocalDetail(null);
+    show(groupId);
     if (!beside) { setPicking(false); switchButton.current?.focus(); }
   };
   /** Esc in the open list (or on its button) closes it; focus goes back to “switch group”. */
@@ -254,10 +201,8 @@ function Tabs({ tab, onTab }: { tab: Tab; onTab(t: Tab): void }) {
  */
 function OwnerNotice({ group, userId, onHandOn }: { group: Group; userId: string; onHandOn(): void }) {
   const { t } = useI18n();
-  const change = group.ownerChange;
-  const pref = `ownerSeen.${userId}.${group.groupId}`;
-  const [seen, setSeen] = useState(() => readPref(pref));
-  if (!change || group.role !== 'OWNER' || seen === change.at) return null;
+  const notice = useOwnerNotice(group, userId);
+  if (!notice.shown) return null;
   // web-simple: the notice is its title and its two buttons (why it came is in the group's history in the app).
   return (
     <div className="note callout owner-note" role="status">
@@ -266,7 +211,7 @@ function OwnerNotice({ group, userId, onHandOn }: { group: Group; userId: string
         <b>{t('own.newB')}</b>
         <div className="note-acts">
           <Button size="sm" onClick={onHandOn}>{t('own.handOn')}</Button>
-          <Button size="sm" variant="text" onClick={() => { writePref(pref, change.at); setSeen(change.at); }}>{t('common.ok')}</Button>
+          <Button size="sm" variant="text" onClick={notice.dismiss}>{t('common.ok')}</Button>
         </div>
       </div>
     </div>
