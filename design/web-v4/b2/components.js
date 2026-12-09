@@ -1,6 +1,9 @@
 /* B2 components: custom listbox select, searchable combobox, sound list with preview, menu, date picker, time spinbuttons,
    slider, tabs, tooltip, dialog. One popover manager: anchored popover from 600px up, bottom sheet under 600px
-   (the same compact boundary as the layout). Values go through UI.binds[name] = { get(), set(v) } or a function. */
+   (the same compact boundary as the layout). Values go through UI.binds[name] = { get(), set(v) } or a function.
+   The bottom sheet is a modal dialog (web v4 plan U4, the landing's review 2026-12-09): the page behind it is inert and
+   aria-hidden, Tab and Shift+Tab stay inside it, Escape, the scrim and its close button close it and focus goes back to the
+   button that opened it. The popover is not modal: Tab closes it and goes on. */
 (function () {
   const { icon, esc, t } = Proto;
   const UI = { binds: {} };
@@ -71,10 +74,14 @@
     pop = { trigger, content, src, kind };
     const r = root();
     if (compact()) {
-      r.innerHTML = `<div class="sheet-layer"><div class="scrim" data-ui-close></div><div class="bsheet" role="presentation"><div class="bs-grip" aria-hidden="true"></div>
+      r.innerHTML = `<div class="sheet-layer"><div class="scrim" data-ui-close></div><div class="bsheet" role="dialog" aria-modal="true" aria-labelledby="bs-title"><div class="bs-grip" aria-hidden="true"></div>
         <div class="bs-h"><h2 id="bs-title">${esc(trigger.dataset.title || '')}</h2><button type="button" class="icon-btn" data-ui-close aria-label="${t('close')}">${icon('x', 20)}</button></div><div class="bs-b"></div></div></div>`;
       $('.bs-b', r).appendChild(content);
       const foot = src.querySelector('.pop-foot'); if (foot) $('.bsheet', r).appendChild(foot);
+      // the page behind: out of reach while the sheet is open (given back as it was; a part already inert or hidden stays)
+      pop.inert = [...document.body.children].filter((el) => el !== r && !el.hasAttribute('inert') && !el.hasAttribute('aria-hidden'));
+      pop.inert.forEach((el) => { el.inert = true; el.setAttribute('aria-hidden', 'true'); });
+      pop.sheet = true;
     } else {
       r.innerHTML = '<div class="pop"></div>';
       const p = $('.pop', r); p.appendChild(content);
@@ -104,6 +111,7 @@
   function close(focus = true) {
     if (!pop) return;
     const { trigger, content, src, kind } = pop;
+    (pop.inert || []).forEach((el) => { el.inert = false; el.removeAttribute('aria-hidden'); });
     stopPreview();
     const r = root(); const shell = r.firstElementChild; const ghost = shell && window.Morph && !Morph.reduced() ? shell.cloneNode(true) : null;
     src.insertBefore(content, src.firstChild);
@@ -273,6 +281,17 @@
     const pct = ((s.value - s.min) / (s.max - s.min)) * 100; s.style.setProperty('--val', pct + '%');
     const fmt = UI.binds[s.dataset.bind + ':fmt'] || ((v) => v); const out = document.getElementById(s.id + '-o'); out.textContent = fmt(Number(s.value)); s.setAttribute('aria-valuetext', fmt(Number(s.value)));
   });
+  /* Tab in the sheet: round its stops (close, the list or the focused menu item, search, radios, buttons, the foot) */
+  function trapSheet(e) {
+    const s = $('.bsheet'); if (!s) return;
+    const f = $$('button:not([disabled]):not([tabindex="-1"]), input:not([type="radio"]):not([disabled]), input[type="radio"]:checked, [tabindex="0"]', s);
+    const own = pop.kind === 'select' ? lbOf(pop.content) : pop.kind === 'menu' ? (s.contains(document.activeElement) && document.activeElement.matches('.mi') ? document.activeElement : $('.mi', s)) : null;
+    if (own && !f.includes(own)) { const i = f.findIndex((x) => own.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING); f.splice(i < 0 ? f.length : i, 0, own); }
+    if (!f.length) return;
+    e.preventDefault();
+    const i = f.indexOf(document.activeElement);
+    f[e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i < 0 || i === f.length - 1 ? 0 : i + 1)].focus();
+  }
   document.addEventListener('keydown', (e) => {
     const k = e.key; const tgt = e.target;
     if (dlg) {
@@ -284,6 +303,7 @@
     if (pop) {
       const kind = pop.kind;
       if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); return; }
+      if (k === 'Tab' && pop.sheet) { trapSheet(e); e.stopPropagation(); return; }
       if (kind === 'select' || kind === 'combo') {
         if (k === 'ArrowDown') { e.preventDefault(); moveActive(1); } else if (k === 'ArrowUp') { e.preventDefault(); moveActive(-1); }
         else if (k === 'Home' && kind === 'select') { e.preventDefault(); moveActive('home'); } else if (k === 'End' && kind === 'select') { e.preventDefault(); moveActive('end'); }
@@ -340,7 +360,7 @@
   addEventListener('hashchange', () => { if (pop) close(false); if (dlg) closeDlg(); hideTip(); });
 
   /* the static specimens on system.html call this to show an open popover in place */
-  UI.afterRender = () => { if (pop && !pop.trigger.isConnected) { root().innerHTML = ''; pop = null; } if (tipFor && !tipFor.isConnected) hideTip(); if (window.Morph) Morph.indicators(); };
+  UI.afterRender = () => { if (pop && !pop.trigger.isConnected) { (pop.inert || []).forEach((el) => { el.inert = false; el.removeAttribute('aria-hidden'); }); root().innerHTML = ''; pop = null; } if (tipFor && !tipFor.isConnected) hideTip(); if (window.Morph) Morph.indicators(); };
   UI.staticOpen = (container) => { container.querySelectorAll('.ui-src[data-static]').forEach((s) => { s.hidden = false; }); };
   window.UI = UI;
 })();

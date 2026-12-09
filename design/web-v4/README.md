@@ -121,6 +121,8 @@ python3 -m http.server 8765 --bind 127.0.0.1
 
 ## B2 디자인 시스템 (2026-12-09 3차)
 
+> **2026-12-10 원본 수정(웹 v4 계획 U4, U5, U8).** 랜딩이 B2와 다르게 정했던 것을 이 원본에 반영했다. 라이트 포커스 링은 링크 색 `#A8411A`(밝은 하늘과 흰 면에서 3:1), 컨트롤 높이 44, 작은 컨트롤(작은 버튼, 세그먼트, 탭, 시각 ± 단추)은 보이는 높이 36에 누르는 영역 44(투명한 가상 요소), 바텀시트는 모달 대화상자(`role="dialog"` `aria-modal`, 뒤 페이지 `inert`, Tab은 시트 안에서만 돌고 Esc와 바깥과 닫기 단추로 닫으면 연 단추로 초점), 휴대폰 위 막대는 화면 위에 붙어 있고 내용이 아래로 지나가면 불투명 면(`--surface-solid` + `--border-glass` + `--shadow-overlay`), 스크롤 막대 평소 색은 랜딩 값(라이트 .28, 다크 .24), 글꼴은 일본어와 중국어에서 시스템 글꼴, 기본 초기화와 포커스 링과 스크롤바는 앱 루트 `.v4`(여기서는 `<html>`) 안에서만. 토스트 안 포커스 링은 `--text-inverse-link`, 울림 화면은 `--ring-ink`(둘 다 그 바탕에서 3:1 이상). 그룹 색은 서버 번호 0~5의 여섯(코랄, 바이올렛, 틸, 앰버, 로즈, 블루)으로 늘렸고 새 셋은 시스템 페이지 `아바타, 그룹 색 점`에서 확인을 기다린다. 코랄과 개인 색은 하늘 아래쪽과 눌린 행에서도 3:1이 되게 한 단계 진하게 했다(코랄 `#E2643F` → `#D85A35`, 개인 `#8C88A8` → `#837F9A`). 제품의 원본 사본은 `ui-contract/b2-tokens.json`이다.
+
 사용자 피드백: B2의 드롭다운이 브라우저 기본 `<select>`라서 펼친 목록이 OS 모양이었다. “디자인 시스템에 모든 요소가 통일성이 있어야 한다.” 그래서 B2를 기준으로 시스템을 완성했다.
 
 - **보는 곳**: `b2/system.html`(시안 도구의 `B2 시스템` 링크). 모든 요소를 상태별(기본, 호버, 포커스, 눌림, 비활성, 오류, 로딩)로, 라이트와 다크를 나란히 보인다. `동작함` 칸은 실제로 조작된다.
@@ -149,6 +151,7 @@ python3 -m http.server 8765 --bind 127.0.0.1
 | 메뉴 | ↑↓, Home/End, 글자 이동, Enter, Esc |
 | 탭 | ←→, Home/End(옮기면 바로 그 그룹) |
 | 대화상자 | 초점 가두기, Esc, 바깥 누르기, 닫으면 초점을 되돌림 |
+| 바텀시트(600 미만의 모든 선택) | 모달: 뒤 페이지 `inert`, Tab과 Shift+Tab은 시트 안에서만, Esc와 바깥과 닫기 단추로 닫고 연 단추로 초점(팝오버는 Tab으로 닫고 다음) |
 | 슬라이더 | 브라우저 기본 range 키 |
 
 ### 토큰
@@ -185,13 +188,13 @@ python3 -m http.server 8765 --bind 127.0.0.1
 | `--accent-a` | `#FFBE98` | `#FFC4A0` | 주 버튼 그라데이션 시작 |
 | `--accent-b` | `#FF946E` | `#FF9C78` | 주 버튼 그라데이션 끝, 체크, 슬라이더, 탭 밑줄 |
 | `--on-accent` | `#2B1406` | `#2B1406` | 강조 위 글자 |
-| `--focus` | `#FF946E` | `#FF9C78` | 포커스 링 |
+| `--focus` | `#A8411A` | `#FF9C78` | 포커스 링(라이트는 링크 색, U4. 토스트 안은 `--text-inverse-link`, 울림 화면은 `--ring-ink`) |
 | `--danger` | `#B3261E` | `#FF9A90` | 위험 |
 | `--ok` | `#1C7148` | `#7EDCA8` | 성공 상태 |
 | `--warn` | `#8A5A00` | `#F5C46B` | 대기 상태 |
 | `--info` | `#4F46A8` | `#B4A2FF` | 정보 |
 | `--scrim` | `rgba(27, 23, 51, .32)` | `rgba(0, 0, 0, .55)` | 모달 뒤 어둡게 |
-| `--scroll-thumb` | `rgba(40, 32, 80, .24)` | `rgba(255, 255, 255, .20)` | 스크롤 막대 평소 |
+| `--scroll-thumb` | `rgba(40, 32, 80, .28)` | `rgba(255, 255, 255, .24)` | 스크롤 막대 평소(랜딩 값, U4) |
 | `--scroll-thumb-hover` | `rgba(40, 32, 80, .40)` | `rgba(255, 255, 255, .36)` | 막대에 올림 |
 | `--scroll-thumb-active` | `rgba(40, 32, 80, .56)` | `rgba(255, 255, 255, .52)` | 막대를 끄는 중 |
 | `--surface-glass-moving` | `rgba(255, 252, 250, .94)` | `rgba(26, 31, 66, .96)` | 유리 판이 움직이는 동안(흐림 없음) |
@@ -199,13 +202,19 @@ python3 -m http.server 8765 --bind 127.0.0.1
 | `--dawn-2` | `#F7A98F` | `#8A5070` | 울림: 밝아지는 하늘 |
 | `--dawn-3` | `#B98AC0` | `#3A3270` | 울림: 밝아지는 하늘(예비) |
 | `--dawn-max` | `.35` | `.35` | 밝아짐의 끝 불투명도 |
-| `--group-coral` | `#E2643F` | `#FF9A7A` | 그룹 색 |
+| `--group-coral` | `#D85A35` | `#FF9A7A` | 그룹 색 0 |
 | `--group-coral-hi` | `#FFD9C9` | `#FFD9C9` | 구슬 하이라이트 |
-| `--group-teal` | `#128C7E` | `#5FD6C4` | 그룹 색 |
+| `--group-teal` | `#128C7E` | `#5FD6C4` | 그룹 색 2 |
 | `--group-teal-hi` | `#C8F5EC` | `#C8F5EC` | 구슬 하이라이트 |
-| `--group-violet` | `#7458E0` | `#B4A2FF` | 그룹 색 |
+| `--group-violet` | `#7458E0` | `#B4A2FF` | 그룹 색 1 |
 | `--group-violet-hi` | `#E3DBFF` | `#E3DBFF` | 구슬 하이라이트 |
-| `--group-me` | `#8C88A8` | `#8E8AAE` | 개인(빈 고리) |
+| `--group-amber` | `#B8720F` | `#F2A950` | 그룹 색 3(U8, 확인 대기) |
+| `--group-amber-hi` | `#FFE9C2` | `#FFE9C2` | 구슬 하이라이트 |
+| `--group-rose` | `#C8458F` | `#F39CCB` | 그룹 색 4(U8, 확인 대기) |
+| `--group-rose-hi` | `#FFD8EC` | `#FFD8EC` | 구슬 하이라이트 |
+| `--group-blue` | `#2F78C4` | `#8CBDF5` | 그룹 색 5(U8, 확인 대기) |
+| `--group-blue-hi` | `#D3E6FF` | `#D3E6FF` | 구슬 하이라이트 |
+| `--group-me` | `#837F9A` | `#8E8AAE` | 개인(빈 고리) |
 | `--sun-1` | `#FFE3C8` | `#FFE3C8` | 해 빛 |
 | `--sun-2` | `#FFB48A` | `#FFB48A` | 해, 로고 해 |
 | `--sun-0` | `rgba(255, 180, 138, 0)` | `rgba(255, 180, 138, 0)` | 해 빛 끝 |
@@ -246,7 +255,7 @@ python3 -m http.server 8765 --bind 127.0.0.1
 
 | 토큰 | 값 | 쓰임 |
 | --- | --- | --- |
-| `--font-sans` | `'PretendardV', 'Pretendard Variable', 'Noto Sans JP', system-ui, sans-serif` |  |
+| `--font-sans` | `'PretendardV', 'Pretendard Variable', 'Pretendard', system-ui, …` | 일본어와 중국어는 시스템 글꼴(`:root:lang(ja)` 등, `web/src/theme/lang.css`와 같은 목록). Noto Sans JP는 내려받지 않는다 |
 | `--font-mono` | `ui-monospace, 'SFMono-Regular', Menlo, monospace` | 초대 토큰 |
 | `--fs-xs` | `.75rem` | 캡션, 열 머리, 키 |
 | `--fs-sm` | `.8125rem` | 보조 줄 |
@@ -321,7 +330,7 @@ python3 -m http.server 8765 --bind 127.0.0.1
 | `--scroll-gap-hover` | `3px` | 영역에 올림(6px) |
 | `--scroll-gap-active` | `2px` | 막대에 올림, 끄는 중(8px) |
 
-크기(검사 대상은 아님, 기록용): `--hair` 1px, `--focus-w` 3px, `--focus-off` 2px, `--control-h` 40px, `--control-h-sm` 32px, `--control-h-lg` 48px, `--tap` 48px, `--icon` 20px, `--side` 240px, `--rail` 72px, `--insp` 360px, `--overlay` 420px, `--content` 720px, `--pop-max-h` 320px, `--sheet-max-h` 80vh.
+크기(검사 대상은 아님, 기록용): `--hair` 1px, `--focus-w` 3px, `--focus-off` 2px, `--control-h` 44px, `--control-h-sm` 36px(누르는 영역은 `--tap-min` 44px까지 넓힘), `--control-h-lg` 48px, `--tap` 48px, `--tap-min` 44px, `--icon` 20px, `--side` 240px, `--rail` 72px, `--insp` 360px, `--overlay` 420px, `--content` 720px, `--pop-max-h` 320px, `--sheet-max-h` 80vh.
 
 ### 일관성 검사 (`node design/web-v4/tools/lint-tokens.mjs`)
 

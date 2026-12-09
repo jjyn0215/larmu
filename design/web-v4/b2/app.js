@@ -463,12 +463,16 @@
   const busy = () => { if (capture) return; const root = document.documentElement; if (root.classList.contains('idle')) root.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => root.classList.add('idle'), 1200); };
   if (capture) document.documentElement.classList.add('idle');
   ['pointermove', 'pointerdown', 'keydown', 'wheel', 'scroll'].forEach((ev) => addEventListener(ev, busy, { passive: true, capture: true }));
+  /* the phone's top bar stays on top and turns solid once the page has scrolled under it (U4) */
+  const barState = () => { const m = document.querySelector('.mtop'); if (m) m.toggleAttribute('data-scrolled', scrollY > 0); };
+  addEventListener('scroll', barState, { passive: true });
   function mount(html, r) {
     busy();
     const ws = document.getElementById('wks'); const keep = ws ? ws.scrollTop : null;
     Morph.morph(document.getElementById('app'), html);
     const ws2 = document.getElementById('wks'); if (ws2 && keep !== null) ws2.scrollTop = keep;
     document.querySelectorAll('.panel.enter-from, .panel.leaving').forEach((p) => { p.classList.add('is-moving'); setTimeout(() => p.classList.remove('is-moving'), Morph.durOf(p, '--dur-slow') + 60); });
+    barState();
   }
 
   /* ---------------- toasts ---------------- */

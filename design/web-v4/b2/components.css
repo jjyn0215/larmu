@@ -1,35 +1,43 @@
 /* B2 components. Variables from tokens.css only. State classes .is-hover, .is-focus, .is-active, .is-loading exist so
    system.html can show every state side by side; the app gets the same look from the real pseudo-classes. */
 
-/* ---------- base ---------- */
-[hidden] { display: none !important; }
-* { box-sizing: border-box; }
-html, body { height: 100%; }
-body { margin: var(--sp-0); font-family: var(--font-sans); font-size: var(--fs-base); line-height: var(--lh-base); color: var(--text); background: var(--sky-1); -webkit-font-smoothing: antialiased; }
-[data-theme] { color: var(--text); }
-h1, h2, h3, p, ul, ol, dl, dd, figure { margin: var(--sp-0); }
-ul, ol { padding: var(--sp-0); list-style: none; }
-button, select, input, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
-button { padding: var(--sp-0); background: none; border: 0; }
-small { font-size: var(--fs-sm); }
-b, strong { font-weight: var(--fw-bold); }
-code { font-family: var(--font-mono); font-size: var(--fs-md); }
-a { color: inherit; }
+/* ---------- base ----------
+   The resets, focus ring and scrollbars hold inside the app's root (.v4, here <html>) only: the web app shares its document
+   with pages that keep their own lists and type (policy pages, the screens not on B2 yet; web v4 plan U4). :where() keeps
+   each rule as weak as the bare element selector it was, so a component class still wins. */
+:where(.v4) [hidden] { display: none !important; }
+:where(.v4), :where(.v4) *, :where(.v4) *::before, :where(.v4) *::after { box-sizing: border-box; }
+:where(.v4), :where(.v4) body { height: 100%; }
+:where(.v4) body { margin: var(--sp-0); font-family: var(--font-sans); font-size: var(--fs-base); line-height: var(--lh-base); color: var(--text); background: var(--sky-1); -webkit-font-smoothing: antialiased; }
+:where(.v4) [data-theme] { color: var(--text); }
+:where(.v4) :is(h1, h2, h3, p, ul, ol, dl, dd, figure) { margin: var(--sp-0); }
+:where(.v4) :is(ul, ol) { padding: var(--sp-0); list-style: none; }
+:where(.v4) :is(button, select, input, textarea) { font: inherit; color: inherit; letter-spacing: inherit; }
+:where(.v4) button { padding: var(--sp-0); background: none; border: 0; }
+:where(.v4) small { font-size: var(--fs-sm); }
+:where(.v4) :is(b, strong) { font-weight: var(--fw-bold); }
+:where(.v4) code { font-family: var(--font-mono); font-size: var(--fs-md); }
+:where(.v4) a { color: inherit; }
 .num { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum'; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-:focus-visible, .is-focus { outline: var(--focus-w) solid var(--focus); outline-offset: var(--focus-off); }
-main { outline: none; }
+:where(.v4) :focus-visible, .is-focus { outline: var(--focus-w) solid var(--focus); outline-offset: var(--focus-off); }
+:where(.v4) main { outline: none; }
 .capture *, .capture *::before, .capture *::after { transition: none !important; animation: none !important; }
 
 /* scrollbars: thin at rest, thicker over the scroll area, thickest while dragged. WebKit/Blink use the pseudo-elements
    (they ignore them once scrollbar-color is set), Firefox gets scrollbar-width/color. */
-@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; } }
-::-webkit-scrollbar { width: var(--scroll-size); height: var(--scroll-size); }
-::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
-::-webkit-scrollbar-thumb { min-height: 40px; min-width: 40px; background-color: var(--scroll-thumb); background-clip: padding-box; border: var(--scroll-gap-rest) solid transparent; border-radius: var(--r-track); }
-:hover::-webkit-scrollbar-thumb, .sb-hover::-webkit-scrollbar-thumb { border-width: var(--scroll-gap-hover); }
-::-webkit-scrollbar-thumb:hover, .sb-thumb-hover::-webkit-scrollbar-thumb { background-color: var(--scroll-thumb-hover); border-width: var(--scroll-gap-active); }
-::-webkit-scrollbar-thumb:active, .sb-active::-webkit-scrollbar-thumb { background-color: var(--scroll-thumb-active); border-width: var(--scroll-gap-active); }
+@supports not selector(::-webkit-scrollbar) { :where(.v4), :where(.v4) * { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; } }
+:where(.v4)::-webkit-scrollbar, :where(.v4) ::-webkit-scrollbar { width: var(--scroll-size); height: var(--scroll-size); }
+:where(.v4)::-webkit-scrollbar-track, :where(.v4) ::-webkit-scrollbar-track, :where(.v4)::-webkit-scrollbar-corner, :where(.v4) ::-webkit-scrollbar-corner { background: transparent; }
+:where(.v4)::-webkit-scrollbar-thumb, :where(.v4) ::-webkit-scrollbar-thumb { min-height: 40px; min-width: 40px; background-color: var(--scroll-thumb); background-clip: padding-box; border: var(--scroll-gap-rest) solid transparent; border-radius: var(--r-track); }
+:where(.v4) :hover::-webkit-scrollbar-thumb, :where(.v4):hover::-webkit-scrollbar-thumb, .sb-hover::-webkit-scrollbar-thumb { border-width: var(--scroll-gap-hover); }
+:where(.v4) ::-webkit-scrollbar-thumb:hover, :where(.v4)::-webkit-scrollbar-thumb:hover, .sb-thumb-hover::-webkit-scrollbar-thumb { background-color: var(--scroll-thumb-hover); border-width: var(--scroll-gap-active); }
+:where(.v4) ::-webkit-scrollbar-thumb:active, :where(.v4)::-webkit-scrollbar-thumb:active, .sb-active::-webkit-scrollbar-thumb { background-color: var(--scroll-thumb-active); border-width: var(--scroll-gap-active); }
+
+/* small controls (36 px: btn.sm, segments, tabs, the time steps) keep a 44 px press area (--tap-min, U5): an invisible hit
+   area reaches past their edges where they are smaller, so the page stays dense and a finger still finds them */
+:is(.btn.sm, .seg > a, .seg > button, .tab, .tc .step) { position: relative; }
+:is(.btn.sm, .seg > a, .seg > button, .tab, .tc .step)::after { content: ''; position: absolute; inset: min(0px, (100% - var(--tap-min)) / 2); }
 
 /* link */
 .link { color: var(--text-link); font-weight: var(--fw-semibold); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; cursor: pointer; }
@@ -251,6 +259,7 @@ kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; 
 .toast-act { min-height: var(--control-h); padding: var(--sp-0) var(--sp-1h); border-radius: var(--r-sm); color: var(--text-inverse-link); font-weight: var(--fw-bold); cursor: pointer; }
 .toast-x { display: grid; place-items: center; width: var(--control-h); height: var(--control-h); border-radius: var(--r-sm); color: inherit; cursor: pointer; }
 .toast-act:hover, .toast-x:hover { background: var(--surface-sunken); }
+.toast { --focus: var(--text-inverse-link); } /* rings drawn on the inverse surface: the inverse link colour is 3:1 and more there */
 #dlg-root:empty { display: none; }
 .dlg-layer { position: fixed; inset: var(--sp-0); z-index: 90; display: grid; place-items: center; padding: var(--sp-2); }
 .dlg { position: relative; width: min(440px, 100%); padding: var(--sp-3); border-radius: var(--r-panel); background: var(--surface-solid); box-shadow: var(--shadow-overlay); animation: popIn var(--dur) var(--ease-out); }
@@ -274,11 +283,15 @@ kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; 
 .o-coral { background: radial-gradient(circle at 35% 30%, var(--group-coral-hi), var(--group-coral) 60%); }
 .o-teal { background: radial-gradient(circle at 35% 30%, var(--group-teal-hi), var(--group-teal) 60%); }
 .o-violet { background: radial-gradient(circle at 35% 30%, var(--group-violet-hi), var(--group-violet) 60%); }
+.o-amber { background: radial-gradient(circle at 35% 30%, var(--group-amber-hi), var(--group-amber) 60%); }
+.o-rose { background: radial-gradient(circle at 35% 30%, var(--group-rose-hi), var(--group-rose) 60%); }
+.o-blue { background: radial-gradient(circle at 35% 30%, var(--group-blue-hi), var(--group-blue) 60%); }
 .o-me { background: transparent; box-shadow: inset 0 0 0 2px var(--group-me); }
 .orb.sm { width: 8px; height: 8px; }
 .orb.big { width: 48px; height: 48px; }
 .av { display: grid; place-items: center; width: var(--control-h); height: var(--control-h); flex: none; border-radius: var(--r-round); background: var(--surface-solid); color: var(--text); font-size: var(--fs-md); font-weight: var(--fw-bold); }
 .av.g-coral { box-shadow: inset 0 0 0 3px var(--group-coral); } .av.g-teal { box-shadow: inset 0 0 0 3px var(--group-teal); } .av.g-violet { box-shadow: inset 0 0 0 3px var(--group-violet); }
+.av.g-amber { box-shadow: inset 0 0 0 3px var(--group-amber); } .av.g-rose { box-shadow: inset 0 0 0 3px var(--group-rose); } .av.g-blue { box-shadow: inset 0 0 0 3px var(--group-blue); }
 .av.me { background: linear-gradient(135deg, var(--accent-a), var(--accent-b)); color: var(--on-accent); }
 .av.sm { width: var(--control-h-sm); height: var(--control-h-sm); font-size: var(--fs-sm); }
 .av.lg { width: 56px; height: 56px; font-size: var(--fs-xl); }

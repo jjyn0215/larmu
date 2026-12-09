@@ -68,6 +68,7 @@
 .star text { fill: var(--text); font-size: var(--fs-xs); font-weight: var(--fw-bold); font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
 .star.done circle { opacity: .45; } .star.off circle { fill: none; stroke: var(--text-3); stroke-dasharray: 2 2; }
 .s-coral { fill: var(--group-coral); } .s-teal { fill: var(--group-teal); } .s-violet { fill: var(--group-violet); } .s-me { fill: var(--text); }
+.s-amber { fill: var(--group-amber); } .s-rose { fill: var(--group-rose); } .s-blue { fill: var(--group-blue); }
 .sun-g0 { stop-color: var(--sun-1); } .sun-g1 { stop-color: var(--sun-2); } .sun-g2 { stop-color: var(--sun-0); }
 .sun-core { fill: var(--sun-core); }
 
@@ -213,7 +214,7 @@ legend { padding: var(--sp-0); }
 .sec.danger .sh { color: var(--danger); }
 
 /* ringing */
-.ring { position: relative; min-height: 100vh; display: grid; place-items: center; overflow: hidden; color: var(--ring-ink); }
+.ring { position: relative; min-height: 100vh; display: grid; place-items: center; overflow: hidden; color: var(--ring-ink); --focus: var(--ring-ink); } /* its own dark sky in both themes: the ring is its ink */
 .ring-sky { position: absolute; inset: var(--sp-0); background: linear-gradient(180deg, var(--ring-sky-1) 0%, var(--ring-sky-2) 45%, var(--ring-sky-3) 78%, var(--ring-sky-4) 100%); }
 .ring-sun { position: absolute; left: 50%; bottom: -400px; width: 640px; height: 640px; transform: translateX(-50%); border-radius: var(--r-round); background: radial-gradient(circle, var(--sun-3) 0%, var(--sun-4) 30%, var(--sun-0) 68%); }
 .ring-in { position: relative; display: grid; justify-items: center; gap: var(--sp-4); padding: var(--sp-6) var(--sp-3); text-align: center; width: min(480px, 100%); }
@@ -315,7 +316,10 @@ body:has(.app.has-insp) #toast { left: calc((var(--side) + var(--sp-2) + 100vw -
 @media (max-width: 599px) {
   .app, .app.has-insp, .app.editing { display: block; height: auto; padding: var(--sp-0) var(--sp-1) var(--sp-12); }
   .side { display: none; }
-  .mtop { display: flex; align-items: center; gap: var(--sp-half); padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-1h); }
+  .mtop { display: flex; align-items: center; gap: var(--sp-half); padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-1h); position: sticky; top: 0; z-index: 25;
+    border-bottom: var(--hair) solid transparent; transition: background-color var(--dur) var(--ease-std), box-shadow var(--dur) var(--ease-std), border-color var(--dur) var(--ease-std); }
+  /* over the scrolled page the bar is solid like the tab bar (U4): text on the dark glass would sit on whatever passes under it */
+  .mtop[data-scrolled] { background: var(--surface-solid); border-bottom-color: var(--border-glass); box-shadow: var(--shadow-overlay); }
   .mtop .brand { margin-right: auto; padding: var(--sp-0); } .mtop .bell { color: var(--text-link); }
   .main { overflow: visible; padding: var(--sp-0) var(--sp-2) var(--sp-2); min-height: calc(100vh - 160px); }
   .main:has(.wk) { overflow: visible; }

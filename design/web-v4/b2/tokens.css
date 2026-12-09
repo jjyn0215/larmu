@@ -1,10 +1,14 @@
 /* Larmu web v4 B2 design tokens. The only file in b2/ that may hold raw colours, sizes of type, spacing, radii, shadows
    and motion values; every other stylesheet and script uses these variables (checked by tools/lint-tokens.mjs).
-   Themes: :root and [data-theme="light"] are light, [data-theme="dark"] is dark; a [data-theme] wrapper re-themes its subtree. */
+   Themes: :root and [data-theme="light"] are light, [data-theme="dark"] is dark; a [data-theme] wrapper re-themes its subtree.
+   The product's copy of these values is ui-contract/b2-tokens.json (the web generates --b2-* from it): the two must stay equal
+   (ui-contract/scripts/check-b2-tokens.mjs). Changes from the landing's review (web v4 plan U4, 2026-12-10): the light focus
+   ring, 44 px controls, small controls 36 px to see and 44 to press (U5), the scrollbar's rest colour, the font by language;
+   six group colours (U8). */
 
 :root {
   /* type */
-  --font-sans: 'PretendardV', 'Pretendard Variable', 'Noto Sans JP', system-ui, sans-serif;
+  --font-sans: 'PretendardV', 'Pretendard Variable', 'Pretendard', system-ui, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif;
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, monospace;
   --fs-xs: .75rem;      /* 12 captions, column heads, keys */
   --fs-sm: .8125rem;    /* 13 secondary lines */
@@ -30,7 +34,7 @@
 
   /* sizes (not linted, listed for the record) */
   --hair: 1px; --focus-w: 3px; --focus-off: 2px;
-  --control-h: 40px; --control-h-sm: 32px; --control-h-lg: 48px; --tap: 48px; --icon: 20px;
+  --control-h: 44px; --control-h-sm: 36px; --control-h-lg: 48px; --tap: 48px; --tap-min: 44px; --icon: 20px; /* tap-min: the least press area at every width; a smaller control widens its hit area to it */
   --side: 240px; --rail: 72px; --insp: 360px; --overlay: 420px; --content: 720px; --pop-max-h: 320px; --sheet-max-h: 80vh;
 
   /* motion */
@@ -46,6 +50,11 @@
   --move: 8px;
   --scroll-size: 12px; --scroll-gap-rest: 4px; --scroll-gap-hover: 3px; --scroll-gap-active: 2px; /* thumb = size - 2 x gap */
 }
+/* Japanese and Chinese set text in the system's fonts (docs/i18n-plan.md, web/src/theme/lang.css): Pretendard has kana but no
+   Han, so a sentence would mix two fonts. No web font is added for them. */
+:root:lang(ja) { --font-sans: system-ui, -apple-system, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Noto Sans CJK JP', 'Yu Gothic UI', 'Meiryo', sans-serif; }
+:root:lang(zh-Hans) { --font-sans: system-ui, -apple-system, 'PingFang SC', 'Noto Sans SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif; }
+:root:lang(zh-Hant) { --font-sans: system-ui, -apple-system, 'PingFang TC', 'Noto Sans TC', 'Noto Sans CJK TC', 'Microsoft JhengHei', sans-serif; }
 /* reduced motion: transforms and decorative loops stop, short fades stay; .reduce-motion lets the prototype simulate it */
 @media (prefers-reduced-motion: reduce) {
   :root { --dur-fast: 1ms; --dur: 1ms; --dur-slow: 1ms; --dur-fade: 120ms; --dur-shimmer: 0ms; --dur-tick: 1ms; --dur-breathe: 0ms; --dur-sunrise: 1ms; --dur-dawn: 1ms; --move: 0px; }
@@ -69,17 +78,20 @@
   /* text */
   --text: #1B1733; --text-2: #47425F; --text-3: #5C5779; --text-inverse: #FDF4EC; --text-link: #A8411A; --text-disabled: #8A86A3; --text-inverse-link: #FFB48A;
   /* accent: dawn peach */
-  --accent-a: #FFBE98; --accent-b: #FF946E; --on-accent: #2B1406; --focus: #FF946E;
+  --accent-a: #FFBE98; --accent-b: #FF946E; --on-accent: #2B1406;
+  --focus: #A8411A; /* the link colour: 3:1 and more on every light sky and surface (the peach was 2.2:1, WCAG 1.4.11) */
   /* status */
   --danger: #B3261E; --ok: #1C7148; --warn: #8A5A00; --info: #4F46A8;
   --scrim: rgba(27, 23, 51, .32);
-  --scroll-thumb: rgba(40, 32, 80, .24); --scroll-thumb-hover: rgba(40, 32, 80, .40); --scroll-thumb-active: rgba(40, 32, 80, .56);
+  --scroll-thumb: rgba(40, 32, 80, .28); --scroll-thumb-hover: rgba(40, 32, 80, .40); --scroll-thumb-active: rgba(40, 32, 80, .56);
   --surface-glass-moving: rgba(255, 252, 250, .94);   /* glass while it moves: no blur, nearly opaque */
   --dawn-1: #FFD7B8; --dawn-2: #F7A98F; --dawn-3: #B98AC0;   /* ringing: the brighter sky that fades in (lower half only, behind plated controls) */
   --dawn-max: .35;
-  /* groups (data colours) */
-  --group-coral: #E2643F; --group-coral-hi: #FFD9C9; --group-teal: #128C7E; --group-teal-hi: #C8F5EC;
-  --group-violet: #7458E0; --group-violet-hi: #E3DBFF; --group-me: #8C88A8;
+  /* groups (data colours): the server stores 0..5 (PRD 4, ui-contract/tokens.json orb.palette) — 0 coral, 1 violet, 2 teal,
+     3 amber, 4 rose, 5 blue; me is the personal ring. Each 3:1 and more on the sky and on every surface it sits on. */
+  --group-coral: #D85A35; --group-coral-hi: #FFD9C9; --group-teal: #128C7E; --group-teal-hi: #C8F5EC;
+  --group-violet: #7458E0; --group-violet-hi: #E3DBFF; --group-amber: #B8720F; --group-amber-hi: #FFE9C2;
+  --group-rose: #C8458F; --group-rose-hi: #FFD8EC; --group-blue: #2F78C4; --group-blue-hi: #D3E6FF; --group-me: #837F9A;
   /* sun and ringing */
   --sun-1: #FFE3C8; --sun-2: #FFB48A; --sun-0: rgba(255, 180, 138, 0); --sun-core: #FFC9A6; --sun-3: #FFF0DC; --sun-4: #FFC59E;
   --ring-sky-1: #2E3A78; --ring-sky-2: #5E5A9E; --ring-sky-3: #82578A; --ring-sky-4: #9C5C6C;
@@ -115,11 +127,12 @@
   --accent-a: #FFC4A0; --accent-b: #FF9C78; --on-accent: #2B1406; --focus: #FF9C78;
   --danger: #FF9A90; --ok: #7EDCA8; --warn: #F5C46B; --info: #B4A2FF;
   --scrim: rgba(0, 0, 0, .55);
-  --scroll-thumb: rgba(255, 255, 255, .20); --scroll-thumb-hover: rgba(255, 255, 255, .36); --scroll-thumb-active: rgba(255, 255, 255, .52);
+  --scroll-thumb: rgba(255, 255, 255, .24); --scroll-thumb-hover: rgba(255, 255, 255, .36); --scroll-thumb-active: rgba(255, 255, 255, .52);
   --surface-glass-moving: rgba(26, 31, 66, .96);
   --dawn-1: #4A3A78; --dawn-2: #8A5070; --dawn-3: #3A3270;
   --group-coral: #FF9A7A; --group-coral-hi: #FFD9C9; --group-teal: #5FD6C4; --group-teal-hi: #C8F5EC;
-  --group-violet: #B4A2FF; --group-violet-hi: #E3DBFF; --group-me: #8E8AAE;
+  --group-violet: #B4A2FF; --group-violet-hi: #E3DBFF; --group-amber: #F2A950; --group-amber-hi: #FFE9C2;
+  --group-rose: #F39CCB; --group-rose-hi: #FFD8EC; --group-blue: #8CBDF5; --group-blue-hi: #D3E6FF; --group-me: #8E8AAE;
   --ring-sky-1: #0A0F2A; --ring-sky-2: #2A2456; --ring-sky-3: #6E4568; --ring-sky-4: #8E5566;
   --shadow-panel: inset 0 1px 0 var(--glass-hi), 0 24px 48px -32px rgba(0, 0, 0, .6);
   --shadow-pop: 0 16px 40px -12px rgba(0, 0, 0, .6);

@@ -79,3 +79,7 @@
 .mo-track { position: relative; width: 100%; height: 4px; border-radius: var(--r-track); background: var(--border); }
 .mo-dot { position: absolute; top: -6px; left: 0; width: 16px; height: 16px; border-radius: var(--r-round); background: radial-gradient(circle, var(--sun-3), var(--sun-2) 60%); transition: transform var(--dur-tick) var(--ease-linear); }
 .mo-track.on .mo-dot { transform: translateX(160px); }
+/* the six group colours (U8): orb, avatar ring and orbit star of each, with the server's number */
+.gcol { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: var(--sp-2); width: 100%; }
+.gcol > div { display: grid; justify-items: start; gap: var(--sp-1); font-size: var(--fs-sm); color: var(--text-2); }
+.gcol code { font-size: var(--fs-xs); color: var(--text-3); }
