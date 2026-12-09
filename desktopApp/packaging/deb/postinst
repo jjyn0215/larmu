@@ -1,0 +1,48 @@
+#!/bin/sh
+# Larmu postinst (docs/m10-linux-plan.md 6.1): adds the Larmu apt repository once, so updates come with the system's.
+# The keyring it names (/usr/share/keyrings/larmu.gpg) is a file of this package.
+set -e
+
+SOURCES=/etc/apt/sources.list.d/larmu.sources
+MARK=/var/lib/larmu/repo-added
+
+write_sources() {
+    umask 022
+    cat > "$SOURCES.tmp" <<'EOF' && mv -f "$SOURCES.tmp" "$SOURCES"
+# Added by the larmu package: Larmu updates through apt. Removed with the package. Delete this file to stop them; an upgrade
+# does not add it again.
+Types: deb
+URIs: https://larmu.app/apt
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /usr/share/keyrings/larmu.gpg
+EOF
+}
+
+# Once per installation (Chrome's way): the mark says it was done, so a source the person deleted or disabled stays so on
+# upgrades. One already there under another name (set up by hand) is left alone.
+add_repo() {
+    [ -e "$MARK" ] && return 0
+    if ! grep -qs 'larmu[.]app/apt' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; then
+        write_sources || return 1
+    fi
+    mkdir -p "${MARK%/*}" && : > "$MARK"
+}
+
+case "$1" in
+    configure)
+        # The app is installed either way; a failure here only means no updates through apt, said once.
+        add_repo || echo "larmu: could not add the apt repository ($SOURCES)" >&2
+    ;;
+
+    abort-upgrade|abort-remove|abort-deconfigure)
+    ;;
+
+    *)
+        echo "postinst called with unknown argument \`$1'" >&2
+        exit 1
+    ;;
+esac
+
+exit 0

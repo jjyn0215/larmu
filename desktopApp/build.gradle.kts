@@ -17,7 +17,8 @@ plugins {
 
 kotlin { jvmToolchain(17) }
 
-val appVersion = "0.1.0"
+// The package version; -PlarmuDesktopVersion builds another one (the repository's upgrade check in docs/m10-linux-verification.md).
+val appVersion: String = providers.gradleProperty("larmuDesktopVersion").getOrElse("0.1.0")
 
 // Build-time configuration, like Android's BuildConfig: where the API is and the desktop OAuth client (W1) and Firebase web
 // API key (W2) for Google sign-in. Values come from Gradle properties or the gitignored desktopApp/local.properties; none is
@@ -182,6 +183,10 @@ val packagedLibraries = provider {
 }
 val pretendardLicense = rootProject.file("shared/ui/src/commonMain/composeResources/files/licenses/Pretendard-OFL.txt")
 val desktopEntry = file("packaging/app.larmu.desktop")
+/** The Linux repositories (plan §6.1): the signing key's public half and the maintainer scripts that add the repository once. */
+val repoKey = file("packaging/linux/larmu.gpg")
+val repoKeyArmored = file("packaging/linux/larmu.asc")
+val debScripts = file("packaging/deb")
 
 fun debCopyright(libraries: List<Triple<String, String, String>>, ofl: String): String {
     val unlicensed = libraries.filter { (g, _, _) -> libraryLicenses.none { (prefix, _) -> g == prefix || g.startsWith("$prefix.") } }
@@ -282,6 +287,8 @@ val fixDebDepends by tasks.registering {
     val svg = rootProject.file("design/icon/v3-gemini/dawn-bell/favicon.svg")
     inputs.file(desktopEntry)
     inputs.file(pretendardLicense)
+    inputs.file(repoKey)
+    inputs.dir(debScripts)
     inputs.property("libraries", packagedLibraries.map { it.toString() })
     mustRunAfter("packageDeb")
     doLast {
@@ -308,10 +315,15 @@ val fixDebDepends by tasks.registering {
             png.copyTo(root.resolve("usr/share/icons/hicolor/${size}x$size/apps/app.larmu.png"), overwrite = true)
         }
         svg.copyTo(root.resolve("usr/share/icons/hicolor/scalable/apps/app.larmu.svg"), overwrite = true)
-        for (script in listOf("postinst", "prerm")) {
-            val f = root.resolve("DEBIAN/$script")
-            if (f.exists()) f.writeText(f.readLines().filterNot { "xdg-desktop-menu" in it }.joinToString("\n") + "\n")
+        val prerm = root.resolve("DEBIAN/prerm")
+        if (prerm.exists()) prerm.writeText(prerm.readLines().filterNot { "xdg-desktop-menu" in it }.joinToString("\n") + "\n")
+        // Plan §6.1: the apt repository, added once by postinst and gone with the package (postrm), and its keyring as a file
+        // of the package (Signed-By), so an upgrade can bring the next key.
+        for (script in listOf("postinst", "postrm")) {
+            val f = debScripts.resolve(script).copyTo(root.resolve("DEBIAN/$script"), overwrite = true)
+            f.setReadable(true, false); f.setExecutable(true, false)
         }
+        repoKey.copyTo(root.resolve("usr/share/keyrings/larmu.gpg"), overwrite = true)
         val copyright = debCopyright(packagedLibraries.get(), pretendardLicense.readText())
         root.resolve("usr/share/doc/larmu").mkdirs()
         root.resolve("usr/share/doc/larmu/copyright").writeText(copyright)
@@ -320,18 +332,81 @@ val fixDebDepends by tasks.registering {
         root.walkTopDown().filter { it.isFile && !it.path.contains("/DEBIAN/") }.forEach { it.setReadable(true, false) }
         run("dpkg-deb", "--root-owner-group", "--build", root.absolutePath, deb.absolutePath)
         logger.lifecycle("fixDebDepends ${deb.name}: " + lines.first { it.startsWith("Depends:") } + "; " + lines.first { it.startsWith("Recommends:") } +
-            "; app.larmu.desktop, hicolor icons, copyright (${packagedLibraries.get().size} libraries)")
+            "; app.larmu.desktop, hicolor icons, copyright (${packagedLibraries.get().size} libraries), apt repository and keyring")
     }
 }
 tasks.matching { it.name == "packageDeb" }.configureEach { finalizedBy(fixDebDepends) }
 
-// SHA256SUMS beside the packages (plan §6 서명, U5: the beta's checksum; a GPG signature before release).
+/**
+ * The .rpm (plan §6.1): rpmbuild over the finished .deb's tree (fixDebDepends), so both carry the same files, without DEBIAN and
+ * the apt keyring and with the dnf key (/etc/pki/rpm-gpg/RPM-GPG-KEY-larmu). Its system dependencies are the ELF files' own
+ * sonames (rpm's generator), never the bundled runtime's libraries; packaging/rpm/larmu.spec has the rest. Needs rpmbuild
+ * (`apt install rpm`, or -Prpmbuild=<path>). Unsigned here: the repository script signs it (deploy/linux-repo).
+ */
+val packageRpm by tasks.registering {
+    group = "compose desktop"
+    dependsOn("packageDeb", fixDebDepends)
+    val debRoot = layout.buildDirectory.dir("tmp/debDepends/root")
+    val work = layout.buildDirectory.dir("tmp/rpm")
+    val out = layout.buildDirectory.dir("compose/binaries/main/rpm")
+    val spec = file("packaging/rpm/larmu.spec")
+    val version = appVersion
+    val rpmbuild = providers.gradleProperty("rpmbuild").getOrElse("rpmbuild")
+    inputs.file(spec)
+    inputs.file(repoKeyArmored)
+    inputs.property("version", version)
+    // The finished .deb stands for its tree: any change of the app or the packaging makes a new one.
+    inputs.files(layout.buildDirectory.dir("compose/binaries/main/deb")).withPropertyName("deb")
+    outputs.dir(out)
+    doLast {
+        fun run(vararg cmd: String): String {
+            val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            val text = p.inputStream.bufferedReader().readText()
+            check(p.waitFor() == 0) { "${cmd.first()} failed: $text" }
+            return text
+        }
+        val from = debRoot.get().asFile
+        check(from.resolve("opt/larmu/bin/larmu").isFile) { "no finished .deb tree in $from (fixDebDepends)" }
+        val base = work.get().asFile.apply { deleteRecursively(); mkdirs() }
+        val stage = base.resolve("root")
+        run("cp", "-a", from.absolutePath, stage.absolutePath) // keeps the modes the .deb has
+        stage.resolve("DEBIAN").deleteRecursively()
+        stage.resolve("usr/share/keyrings").deleteRecursively()
+        repoKeyArmored.copyTo(stage.resolve("etc/pki/rpm-gpg/RPM-GPG-KEY-larmu"), overwrite = true)
+        // The bundled libraries by file name, as rpm's dependency strings start (libjvm.so()(64bit)); no regex escapes reach rpm.
+        val bundled = stage.resolve("opt/larmu").walkTopDown().filter { it.isFile && Regex(".+\\.so(\\..+)?").matches(it.name) }
+            .map { it.name }.distinct().sorted().toList()
+        check(bundled.any { it == "libjvm.so" }) { "the bundled runtime's libraries were not found under $stage/opt/larmu" }
+        val pattern = bundled.joinToString("|") { name -> name.map { c -> if (c.isLetterOrDigit() || c == '_' || c == '-') "$c" else "[$c]" }.joinToString("") }
+        val rpms = out.get().asFile.apply { deleteRecursively(); mkdirs() }
+        run(rpmbuild, "-bb", "--quiet",
+            "--define", "_topdir ${base.resolve("top")}", "--define", "_tmppath ${base.resolve("tmp").apply { mkdirs() }}",
+            "--define", "_rpmdir $rpms", "--define", "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm",
+            "--define", "_buildhost larmu", "--define", "larmu_version $version", "--define", "larmu_release 1",
+            "--define", "larmu_root $stage", "--define", "larmu_private_libs $pattern", spec.absolutePath)
+        val rpm = rpms.listFiles { f -> f.extension == "rpm" }?.singleOrNull() ?: error("no single .rpm in $rpms")
+        val rpmTool = File(rpmbuild).resolveSibling("rpm").takeIf { it.isFile }?.path ?: "rpm"
+        val requires = run(rpmTool, "-qp", "--requires", rpm.absolutePath).lines().map { it.trim() }.filter { it.isNotEmpty() }
+        check(requires.none { r -> bundled.any { r.startsWith("$it(") } }) { "the .rpm asks the system for a bundled library: $requires" }
+        val sonames = requires.filter { "()(64bit)" in it }.map { it.substringBefore("()") }
+        logger.lifecycle("packageRpm ${rpm.name}: ${rpm.length() / 1_000_000} MB, Requires xdg-utils and ${sonames.size} libraries (${sonames.joinToString(" ")}), " +
+            "${bundled.size} bundled libraries left out, dnf key")
+    }
+}
+
+// SHA256SUMS beside the packages (plan §6 서명, U5: the beta's checksum; the repositories sign theirs, plan §6.1). The .rpm is
+// counted when packageRpm runs in the same build (a stale one from another build never is).
 val packageChecksums by tasks.registering {
     val dir = layout.buildDirectory.dir("compose/binaries/main")
     dependsOn("packageDeb", fixDebDepends)
+    mustRunAfter(packageRpm)
+    val graph = gradle.taskGraph
+    val rpmTask = "${project.path}:packageRpm"
     doLast {
         val root = dir.get().asFile
-        val files = root.walkTopDown().filter { it.isFile && (it.extension == "deb" || it.name.endsWith(".AppImage")) }.sortedBy { it.name }.toList()
+        val withRpm = graph.hasTask(rpmTask)
+        val files = root.walkTopDown().filter { it.isFile && (it.extension == "deb" || it.name.endsWith(".AppImage") || (withRpm && it.extension == "rpm")) }
+            .sortedBy { it.name }.toList()
         check(files.isNotEmpty()) { "no package under $root" }
         val sums = files.joinToString("") { f ->
             val digest = MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
