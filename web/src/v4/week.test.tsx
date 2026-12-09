@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import '../ds/testMatchers';
 import { alarm, backend, group, GROUP_ID, planItem, renderApp } from '../test/backend';
 import { media } from '../test/dom';
-import { HOUR, place, WEEK_STRIP } from './WeekView';
+import { halfWidth, HALF_COLUMN_MIN, HOUR, place, TWO_LANES_MIN, WEEK_STRIP } from './WeekView';
 
 /*
  * Web v4 V4 (docs/web-v4-plan.md 3.2): the week as the old WeekCalendar has it (schedules.test.tsx “W2 week calendar”,
@@ -123,5 +123,49 @@ describe('v4 week: placing the flags', () => {
     const apart = place([at('07:00'), at('09:00')], ZONE, 2);
     expect(apart.map((p) => p.half)).toEqual([false, false]);
     expect(place([at('00:00')], ZONE, 1)[0].top).toBeGreaterThanOrEqual(4); // never above the first hour line
+  });
+});
+
+describe('V4 review', () => {
+  it('[P2-1] two lanes only where a half flag is 44 wide to press: at the threshold it is, a pixel under it there is one lane', () => {
+    expect((TWO_LANES_MIN - 48) / 7).toBe(HALF_COLUMN_MIN);
+    expect(halfWidth(HALF_COLUMN_MIN)).toBeGreaterThanOrEqual(44 + 1 / 16);
+    expect(halfWidth(HALF_COLUMN_MIN - 1)).toBeGreaterThanOrEqual(44); // the spare pixel
+    expect(halfWidth(96)).toBeLessThan(44); // the old threshold's column: 43.5
+  });
+
+  it('[P2-2] the day summer time ends: laid out by where they sit — 01:15 of the second hour above 01:45 of the first, press areas apart', () => {
+    const z = 'America/New_York'; // 2026-11-01 02:00 EDT → 01:00 EST
+    const first = planItem(A1, '2026-11-01T05:45:00Z', '2026-11-01'); // 01:45 EDT
+    const second = planItem(A2, '2026-11-01T06:15:00Z', '2026-11-01'); // 01:15 EST, an hour of instants later
+    const out = place([first, second], z, 1);
+    expect(out.map((p) => p.item.alarmId)).toEqual([A2, A1]);
+    expect(out[0].top).toBeCloseTo(1.25 * HOUR - 18);
+    expect(out[1].top - out[0].top).toBeGreaterThanOrEqual(44);
+    const twice = place([planItem(A1, '2026-11-01T05:30:00Z', '2026-11-01'), planItem(A2, '2026-11-01T06:30:00Z', '2026-11-01')], z, 2); // 01:30 both
+    expect(twice.map((p) => [p.lane, p.half])).toEqual([[0, true], [1, true]]);
+  });
+
+  it('[P2-3] the strip: ← → Home End move the day, ↑ ↓ do not; an empty day’s panel can be reached by Tab', async () => {
+    media.set(WEEK_STRIP, true);
+    setup();
+    const tabs = await screen.findByRole('tablist');
+    const all = within(tabs).getAllByRole('tab');
+    const chosen = () => all.findIndex((t) => t.getAttribute('aria-selected') === 'true');
+    const start = chosen();
+    fireEvent.keyDown(all[start], { key: 'ArrowDown' });
+    fireEvent.keyDown(all[start], { key: 'ArrowUp' });
+    expect(chosen()).toBe(start);
+    fireEvent.keyDown(all[start], { key: 'End' });
+    expect(chosen()).toBe(6);
+    fireEvent.keyDown(all[6], { key: 'Home' });
+    expect(chosen()).toBe(0);
+    fireEvent.keyDown(all[0], { key: 'ArrowLeft' });
+    expect(chosen()).toBe(6);
+    // A day with nothing (a week ahead has nothing in this backend's plan).
+    fireEvent.click(screen.getByRole('button', { name: '다음 주' }));
+    const panel = await screen.findByRole('tabpanel');
+    await waitFor(() => expect(within(panel).getByText('일정 없음')).toBeInTheDocument());
+    expect(panel.getAttribute('tabindex')).toBe('0');
   });
 });

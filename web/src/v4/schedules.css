@@ -59,9 +59,11 @@
 .row.is-off .c-time .num, .row.is-off .stretch { color: var(--b2-text-3); }
 
 /* ---------- week (V4): seven day columns over the hours, or a strip of days and one day's list ---------- */
-.main:has(.wk) { overflow: hidden; padding-bottom: var(--b2-sp-0); }
-@media (min-width: 600px) { .main:has(.wk) > .page-in { flex: 1 1 0; min-height: 0; } }
-.wnav { display: flex; align-items: center; gap: var(--b2-sp-half); min-width: 0; }
+/* the grid fills the main panel and scrolls inside it; the strip of days (a narrow main column, whatever the window) scrolls
+   with the panel as any page does — both decided by the main column's width (WeekView), not the window's */
+.main:has(.wk-grid) { overflow: hidden; padding-bottom: var(--b2-sp-0); }
+.main:has(.wk-grid) > .page-in { flex: 1 1 0; min-height: 0; }
+.wnav { display: flex; align-items: center; flex-wrap: wrap; gap: var(--b2-sp-half); min-width: 0; }
 .wnav h2 { margin: var(--b2-sp-0) var(--b2-sp-half); font-size: var(--b2-fs-lg); font-weight: var(--b2-fw-bold); white-space: nowrap; }
 .wnav .wnav-today { margin-left: var(--b2-sp-1); }
 .wk { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -112,7 +114,8 @@
 .tl .num { font-weight: var(--b2-fw-bold); color: var(--b2-text-2); font-size: var(--b2-fs-md); }
 .tl button { appearance: none; display: flex; align-items: center; gap: var(--b2-sp-1); min-height: var(--b2-control-h-lg); min-width: 0; margin: 0; padding: 0; border: 0; background: none;
   color: inherit; font: inherit; font-weight: var(--b2-fw-semibold); text-align: start; cursor: pointer; }
-.tl button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl button { padding-block: var(--b2-sp-1); }
+.tl button > span { min-width: 0; overflow-wrap: anywhere; } /* a long name wraps: all of it seen, focused or not */
 .tl .past { opacity: .6; }
 .tl .is-off button { color: var(--b2-text-3); }
 .tl-none { padding: var(--b2-sp-2) var(--b2-sp-0); color: var(--b2-text-3); }
@@ -216,9 +219,6 @@
   .sk-row { grid-template-columns: 80px 1fr 48px; }
   .sk-row > :nth-child(3) { display: none; }
 }
-@container main (max-width: 560px) {
-  .wnav .wnav-today { display: none; }
-}
 
 @media (max-width: 1023px) {
   .side .new { width: var(--b2-control-h-lg); height: var(--b2-control-h-lg); padding: var(--b2-sp-0); justify-content: center; }
@@ -226,6 +226,5 @@
 }
 @media (max-width: 599px) {
   .new-inline { display: inline-flex; }
-  .main:has(.wk) { overflow: visible; }
   .insp-host.over > .insp { inset: var(--b2-sp-0); width: 100%; border-radius: var(--b2-sp-0); border: 0; }
 }

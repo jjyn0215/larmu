@@ -2,7 +2,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import type { Alarm } from '../api';
 import { loadProblemKey } from '../components/LoadProblem';
 import { Button, Checkbox, Orb, Tooltip } from '../ds';
-import { roved } from '../ds/Segmented';
 import { useI18n } from '../i18n/I18nProvider';
 import { useMediaQuery } from '../platform/media';
 import { useWidthAtLeast } from '../platform/useWidth';
@@ -20,8 +19,15 @@ const REACH = 4;
 export const WEEK_COLUMNS_MIN = 560;
 /** Where the column cannot be measured: the strip up to this window width. */
 export const WEEK_STRIP = '(max-width: 719px)';
-/** The grid's width from which two alarms close in time sit side by side, each still 44 to press (hours 48 + 7 × 96). */
-const TWO_LANES_MIN = 48 + 7 * 96;
+/**
+ * A half flag's width in a day column [column] px wide: the column's 1 px border, then half of the rest less the 4 px it keeps
+ * from the column's edge (schedules.css `.flag`, `.flag.half`). Its press area (::after) is as wide.
+ */
+export const halfWidth = (column: number) => (column - 1) / 2 - 4;
+/** The narrowest day column whose half flags are 44 to press, with a pixel to spare for sub-pixel layout. */
+export const HALF_COLUMN_MIN = 2 * (44 + 4) + 1 + 1;
+/** The grid body's width (hours 48 + seven columns) from which two alarms close in time sit side by side. */
+export const TWO_LANES_MIN = 48 + 7 * HALF_COLUMN_MIN;
 
 export const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 
@@ -82,13 +88,17 @@ interface Placed { item: PlanItem; top: number; lane: number; half: boolean }
 /**
  * Where the flags of one day go: each centred on its time; one whose press area would meet the one before shares the row
  * side by side when [lanes] is 2, else moves down below it — press areas never overlap, so every flag can be pressed whole.
+ * Laid out in the order of where they sit (the local time), not of when they ring: on the day summer time ends an hour comes
+ * twice, and 01:15 of the second one rings after 01:45 of the first.
  */
 export function place(list: readonly PlanItem[], zone: string, lanes: 1 | 2): Placed[] {
   const out: Placed[] = [];
   const end = [-Infinity, -Infinity]; // where each lane's last press area ends
   const lowest = 24 * HOUR - FLAG - REACH;
-  for (const item of list) {
-    let top = Math.min(lowest, Math.max(REACH, (minuteOfDay(zone, Date.parse(item.plannedAt)) / 60) * HOUR - FLAG / 2));
+  const at = list.map((item) => ({ item, ms: Date.parse(item.plannedAt), minute: minuteOfDay(zone, Date.parse(item.plannedAt)) }))
+    .sort((a, b) => a.minute - b.minute || a.ms - b.ms);
+  for (const { item, minute } of at) {
+    let top = Math.min(lowest, Math.max(REACH, (minute / 60) * HOUR - FLAG / 2));
     let lane = [...Array(lanes).keys()].find((l) => end[l] <= top - REACH) ?? -1;
     if (lane < 0) {
       lane = lanes === 2 && end[1] < end[0] ? 1 : 0;
@@ -187,9 +197,12 @@ function Strip({ s, days }: { s: SchedulesState; days: Map<string, PlanItem[]> }
   const [day, setDay] = useState(first);
   useEffect(() => setDay(first), [first]);
   const tabs = useRef<HTMLDivElement>(null);
+  // A row of tabs: ← → (wrapping), Home, End — ↑ ↓ stay the page's (APG tabs, horizontal).
   const onKey = (e: KeyboardEvent) => {
-    const to = roved(e.key, s.week.indexOf(day), s.week.length);
-    if (to === null) return;
+    const at = s.week.indexOf(day);
+    const n = s.week.length;
+    const to = { ArrowRight: (at + 1) % n, ArrowLeft: (at - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
+    if (to === undefined) return;
     e.preventDefault();
     setDay(s.week[to]);
     tabs.current?.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus();
@@ -205,7 +218,8 @@ function Strip({ s, days }: { s: SchedulesState; days: Map<string, PlanItem[]> }
           </button>
         ))}
       </div>
-      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${day}`}>
+      {/* An empty day's panel takes focus itself, so Tab reaches what it says (APG tabs). */}
+      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${day}`} tabIndex={list.length ? undefined : 0}>
         {list.length ? (
           <ol className="tl">
             {list.map((item) => {

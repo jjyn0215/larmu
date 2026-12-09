@@ -90,3 +90,55 @@ test('390: the strip — arrows move the day, the day’s alarms open the editor
     await expect(page.getByRole('dialog', { name: '알람 편집' })).toBeVisible();
   }
 });
+
+// V4 review.
+test('[P1] a narrow main column in a window from 600 (the strip): the page scrolls to its last alarm; “오늘” is there at every width', async ({ page }) => {
+  await open(page, 700, 360);
+  await expect(page.locator('.wk-day')).toBeVisible();
+  const main = page.locator('#main');
+  expect(await main.evaluate((m) => getComputedStyle(m).overflowY)).not.toBe('hidden');
+  const last = page.getByRole('tabpanel').getByRole('button').last();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  expect(await main.evaluate((m) => m.scrollTop + window.scrollY)).toBeGreaterThan(0);
+  for (const width of [390, 700, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.getByRole('button', { name: '다음 주' }).click();
+    const today = page.getByRole('button', { name: '오늘' });
+    await expect(today).toBeVisible();
+    await today.click();
+    await expect(page.locator('.wc[aria-current="date"], .strip .today').first()).toBeVisible();
+  }
+  // The editor beside a narrow main column (1024): the strip, “오늘” still there.
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.getByRole('button', { name: '다음 주' }).click();
+  await page.getByRole('button', { name: '이전 주' }).click();
+  await page.locator('.flag, .tl button').first().click();
+  await expect(page.getByRole('complementary', { name: '알람 편집' })).toBeVisible();
+  await expect(page.locator('.wk-day')).toBeVisible();
+  await expect(page.getByRole('button', { name: '오늘' })).toBeVisible();
+});
+
+test('[P2-1] across widths (rail, sidebar, with the editor) every flag, half or whole, is 44 wide to press', async ({ page }) => {
+  await open(page, 1440);
+  const narrow: string[] = [];
+  const lanes = new Set<string>(); // whether the sweep met both: halves side by side, and close ones one below the other
+  const sizes = [...Array.from({ length: 41 }, (_, i) => 700 + i * 8), ...Array.from({ length: 12 }, (_, i) => 1024 + i * 22)];
+  for (const width of sizes) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForTimeout(60);
+    if (await page.locator('.wk-grid').count()) lanes.add((await page.locator('.flag.half').count()) ? 'two' : 'one');
+    narrow.push(...await page.evaluate((w) => [...document.querySelectorAll<HTMLElement>('.flag')].filter((f) => f.offsetParent)
+      .map((f) => ({ w, cls: f.className, width: f.getBoundingClientRect().width, after: parseFloat(getComputedStyle(f, '::after').width) }))
+      .filter((f) => f.width < 44 - 1 / 16 || f.after < 44 - 1 / 16).map((f) => `${f.w}: ${f.cls} ${f.width.toFixed(2)} / ${f.after}`), width));
+  }
+  expect(narrow).toEqual([]);
+  expect([...lanes].sort()).toEqual(['one', 'two']);
+});
+
+test('[P2-3] 390: a long name in the day list wraps, all of it seen', async ({ page }) => {
+  await open(page, 390, 844);
+  const name = page.getByRole('tabpanel').locator('button > span').first();
+  await name.evaluate((el) => { el.textContent = '아주 긴 이름의 아침 알람 일정이 화면 폭보다 길어도 끝까지 보여요'; });
+  expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().height > parseFloat(getComputedStyle(el).lineHeight) * 1.5)).toBe(true);
+});
