@@ -15,7 +15,12 @@ after(() => rmSync(tmp, { recursive: true, force: true }));
 const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
 const luminance = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 const over = (fg, bg) => fg.slice(0, 3).map((v, i) => v * fg[3] + bg[i] * (1 - fg[3])).concat(1);
-const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+/** WCAG contrast of an ink as it shows on an opaque ground: a translucent ink is laid over the ground first (a clear ink is 1:1). */
+const contrast = (fg, bg) => {
+  assert.equal(bg[3] ?? 1, 1, 'the ground must be opaque');
+  const [x, y] = [luminance(over(fg, bg)), luminance(bg)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+};
 const parsed = (stage) => Object.fromEntries(['s1', 's2', 's3', 's4', 'glow'].map((k) => [k, parse(stage[k])]));
 
 /**
@@ -32,6 +37,13 @@ function skyAt(stage, y) {
   return over(glow, sky);
 }
 const check = (what, fg, bg, min = 4.5) => { const c = contrast(fg, bg); assert.ok(c >= min, `${what}: ${c.toFixed(2)}`); };
+
+test('contrast measures an ink as it shows: a clear ink on a ground is 1:1, a half-clear one less than the opaque one', () => {
+  const ground = parse('#FFFBFA');
+  assert.equal(contrast(parse('rgba(27, 23, 51, 0)'), ground), 1);
+  assert.ok(contrast(parse('rgba(27, 23, 51, .5)'), ground) < contrast(parse('#1B1733'), ground));
+  assert.throws(() => contrast(parse('#1B1733'), parse('rgba(255, 255, 255, .5)')), /opaque/);
+});
 
 test('light: each stage is the morning sky (no stars), in the order the page shows them; dark: the app’s night sky everywhere', () => {
   const out = landingSkyCss(tokens);

@@ -51,10 +51,19 @@ export function rgba(value) {
   return [r, g, b, a];
 }
 const luminance = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-export const ratio = (a, b) => { const [x, y] = [luminance(rgba(a)), luminance(rgba(b))].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 const hex = (c) => '#' + c.slice(0, 3).map((x) => Math.round(x).toString(16).padStart(2, '0')).join('').toUpperCase();
 /** A colour laid over an opaque one, as the eye sees it. */
 export const over = (top, base) => { const [r, g, b, a] = rgba(top); const n = rgba(base); return hex([r * a + n[0] * (1 - a), g * a + n[1] * (1 - a), b * a + n[2] * (1 - a)]); };
+/**
+ * WCAG contrast of an ink as it shows on its ground: a translucent ink is laid over the ground first (a clear ink is 1:1, not
+ * its opaque colour's ratio). The ground must be opaque — a translucent one is laid over what is behind it by the caller.
+ */
+export const ratio = (ink, ground) => {
+  const g = rgba(ground);
+  if (g[3] !== 1) throw new Error(`the ground must be opaque (lay it over what is behind it first): ${ground}`);
+  const [x, y] = [luminance(rgba(over(ink, ground))), luminance(g)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+};
 
 /** Every colour as the theme resolves it (dark holds only what differs from light). */
 export const theme = (name) => ({ ...B2.color.light, ...B2.effect, ...(name === 'dark' ? B2.color.dark : {}) });
@@ -111,6 +120,20 @@ const below = (pairs, min) => pairs.map(([l, f, b]) => [l, ratio(f, b)]).filter(
 
 /* ---------- tests ---------- */
 const source = parseBlocks(read('design/web-v4/b2/tokens.css'));
+
+test('contrast measures an ink as it shows: a translucent ink over its ground, a translucent ground refused', () => {
+  assert.equal(ratio('rgba(27, 23, 51, 0)', '#FFFBFA'), 1); // a clear ink is no ink
+  assert.equal(ratio('rgba(27, 23, 51, .5)', '#FFFFFF'), ratio(over('rgba(27, 23, 51, .5)', '#FFFFFF'), '#FFFFFF'));
+  assert.ok(ratio('rgba(27, 23, 51, .5)', '#FFFFFF') < ratio('#1B1733', '#FFFFFF'));
+  assert.equal(ratio('#1B1733', '#FFFFFF'), ratio('rgba(27, 23, 51, 1)', '#FFFFFF'));
+  assert.throws(() => ratio('#1B1733', 'rgba(255, 255, 255, .74)'), /opaque/);
+  // the rules catch it: a clear text, focus ring or group colour fails where the opaque one passes
+  const light = theme('light');
+  assert.deepEqual(below(textPairs(light), 4.5), []);
+  assert.equal(below(textPairs({ ...light, text: 'rgba(27, 23, 51, 0)' }), 4.5).length, textPairs(light).filter(([l]) => l.startsWith('text/')).length);
+  assert.ok(below(focusPairs({ ...light, focus: 'rgba(168, 65, 26, .2)' }), 3).length > 0);
+  assert.ok(below(groupPairs({ ...light, 'group-teal': 'rgba(18, 140, 126, .3)' }), 3).length > 0);
+});
 
 test('the JSON is the design source: every custom property of every block, nothing on one side only', () => {
   const omitted = Object.keys(B2.omitted);
