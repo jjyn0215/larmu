@@ -144,7 +144,21 @@ test('the language picker: a popover under its button on a wide screen, a bottom
   await expect(sheet.getByRole('heading', { name: '언어' })).toBeVisible();
   // Once its 260 ms rise has ended: on the bottom edge of the window.
   await expect.poll(async () => { const r = (await sheet.boundingBox())!; return Math.round(r.y + r.height); }).toBe(844);
+  // A modal sheet (review 2026-12-09): the page behind it is inert, Tab and Shift+Tab stay between the list and its close button.
+  for (const behind of ['main', '.lp-bar', '.lp-foot']) await expect(page.locator(behind)).toHaveAttribute('inert', '');
+  await expect(page.getByRole('main')).toHaveCount(0); // out of the accessibility tree (aria-hidden with inert)
+  // Nothing behind it takes focus.
+  expect(await page.evaluate(() => { const a = document.querySelector<HTMLElement>('.lp-login')!; a.focus(); return document.activeElement === a; })).toBe(false);
+  await expect(page.getByRole('dialog', { name: '언어' })).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(sheet.getByRole('button', { name: '닫기' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(sheet.getByRole('listbox')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(sheet.getByRole('button', { name: '닫기' })).toBeFocused();
+  await expect(sheet).toBeVisible();
   await sheet.getByRole('button', { name: '닫기' }).click();
+  await expect(page.locator('main')).not.toHaveAttribute('inert', '');
   await expect(sheet).toHaveCount(0);
   await expect(picker).toBeFocused();
 });
@@ -242,6 +256,101 @@ test('with 3D, the phones show the app in the page’s light or dark: only that 
   await page.waitForTimeout(300);
   expect(errors).toEqual([]);
   await context.close();
+});
+
+/*
+ * A switch of light or dark never shows the other scheme's pictures (review 2026-12-09): the new ones are held back (here by a
+ * slow or failing server) and meanwhile the stills are hidden and the phones' screens are off; a failure leaves an empty
+ * place, or the stills instead of the 3D phones.
+ */
+const visibility = (loc: import('@playwright/test').Locator) => loc.evaluate((el) => getComputedStyle(el).visibility);
+const darkScreen = (url: URL) => /\/screens\/(ring-group|ring-personal|group|together|members|today)\.webp$/.test(url.pathname) && !url.search.includes('import');
+
+test('switching with the stills: the old picture is hidden at once, the new one shows when loaded; a failed one stays an empty place', async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce', locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  await page.goto('/?mock=out');
+  const still = page.locator('#features .lp-still');
+  await still.scrollIntoViewIfNeeded();
+  await expect.poll(() => still.evaluate((img: HTMLImageElement) => img.complete && /ch1-light/.test(img.currentSrc))).toBe(true);
+  expect(await visibility(still)).toBe('visible');
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route((url) => url.pathname.endsWith('/posters/ch1.webp'), async (route) => { await held; await route.continue(); });
+  await page.getByRole('button', { name: '어두운 화면' }).click();
+  // At once and for as long as the dark picture is on its way: hidden, never the light one.
+  await expect(page.locator('#features .lp-pic')).toHaveAttribute('data-wait', '');
+  for (let i = 0; i < 5; i++) { expect(await visibility(still)).toBe('hidden'); await page.waitForTimeout(150); }
+  release();
+  await expect.poll(() => visibility(still)).toBe('visible');
+  expect(await still.evaluate((img: HTMLImageElement) => new URL(img.currentSrc).pathname)).toMatch(/\/ch1\.webp$/);
+  await context.close();
+  // The dark one failing (a page that never had it): an empty place, not the light one.
+  const failing = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce', locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+  const second = await failing.newPage();
+  await second.route((url) => url.pathname.endsWith('/posters/ch1.webp'), (route) => route.abort());
+  await second.goto('/?mock=out');
+  const again = second.locator('#features .lp-still');
+  await again.scrollIntoViewIfNeeded();
+  await expect.poll(() => again.evaluate((img: HTMLImageElement) => img.complete && /ch1-light/.test(img.currentSrc))).toBe(true);
+  await second.getByRole('button', { name: '어두운 화면' }).click();
+  await expect(second.locator('html')).toHaveAttribute('data-scheme', 'dark');
+  await second.waitForTimeout(800);
+  expect(await visibility(again)).toBe('hidden');
+  await expect(second.locator('#features .lp-pic')).toHaveAttribute('data-wait', '');
+  await failing.close();
+});
+
+test('switching with 3D: the screens go off at once, light up with the new captures when all have loaded; a failure gives the stills', async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: 'light', locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/?mock=out');
+  await page.mouse.wheel(0, 600);
+  await expect(page.locator('html')).toHaveClass(/\bgl-ready\b/, { timeout: 20_000 });
+  const gl = page.locator('.lp-gl');
+  await expect(gl).toHaveAttribute('data-screens', 'light');
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route(darkScreen, async (route) => { await held; await route.continue(); });
+  await page.getByRole('button', { name: '어두운 화면' }).click();
+  await expect(gl).toHaveAttribute('data-screens', 'none'); // off at once: no light screens under the night sky
+  await page.waitForTimeout(700);
+  await expect(gl).toHaveAttribute('data-screens', 'none');
+  release();
+  await expect(gl).toHaveAttribute('data-screens', 'dark');
+  expect(errors).toEqual([]);
+  await context.close();
+  // Starting dark, the light set failing on its first fetch: the stage gives way to the stills, the light ones.
+  const failing = await browser.newContext({ colorScheme: 'dark', locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+  const second = await failing.newPage();
+  second.on('pageerror', (e) => errors.push(e.message));
+  await second.goto('/?mock=out');
+  await second.mouse.wheel(0, 600);
+  await expect(second.locator('html')).toHaveClass(/\bgl-ready\b/, { timeout: 20_000 });
+  await expect(second.locator('.lp-gl')).toHaveAttribute('data-screens', 'dark');
+  await second.route((url) => url.pathname.endsWith('/screens/today-light.webp') && !url.search.includes('import'), (route) => route.abort());
+  await second.getByRole('button', { name: '어두운 화면' }).click();
+  await expect(second.locator('html')).toHaveClass(/\bstatic\b/);
+  await expect(second.locator('.lp-stage')).toBeHidden();
+  const hero = second.locator('.lp-hero-still img');
+  await second.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(() => visibility(hero)).toBe('visible');
+  expect(await hero.evaluate((img: HTMLImageElement) => new URL(img.currentSrc).pathname)).toMatch(/\/hero-wide-light\.webp$/);
+  expect(errors).toEqual([]);
+  await failing.close();
+});
+
+test('the narrowest phones: without the wordmark the home link is still a 44 × 44 target with its name', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/');
+  const home = page.getByRole('banner').getByRole('link', { name: 'Larmu' });
+  const box = (await home.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  const bar = (await page.locator('.lp-bar-in').boundingBox())!;
+  expect(bar.x + bar.width).toBeLessThanOrEqual(320);
 });
 
 test('the moon button has B2’s tooltip on hover and on keyboard focus', async ({ page }) => {

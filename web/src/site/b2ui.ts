@@ -4,12 +4,15 @@
  * pointer) — and the tooltip of an icon button. No React, no dependency; the markup is site-pages.mjs's (langSwitch).
  *
  * Keys as in B2: on the closed button ↑ ↓ (and Enter or Space, a click) open it; open, ↑ ↓ Home End PageUp PageDown move,
- * Enter or Space choose, Escape closes (focus back on the button), Tab closes and goes on, a letter jumps to the language it
- * starts. Choosing another language goes to that page and makes it the app's language too (the `lang` preference, as the
- * site's language links do); choosing the current one closes the list.
+ * Enter or Space choose, Escape closes (focus back on the button), a letter jumps to the language it starts. In the popover
+ * Tab closes it and goes on. The bottom sheet is a modal dialog (review 2026-12-09): the page behind it is inert and
+ * aria-hidden (out of the screen reader's reach and of the keyboard) and Tab and Shift+Tab go between the list and its close
+ * button. Choosing another
+ * language goes to that page and makes it the app's language too (the `lang` preference, as the site's language links do);
+ * choosing the current one closes the list.
  */
 type Picker = { root: HTMLElement; trigger: HTMLButtonElement; list: HTMLElement };
-type Open = Picker & { active: HTMLElement | null };
+type Open = Picker & { active: HTMLElement | null; closer: HTMLButtonElement | null; inert: Element[] };
 
 export type PickerDeps = { go?: (href: string) => void; win?: Window };
 
@@ -58,28 +61,44 @@ export function startLanguagePickers(doc: Document = document, deps: PickerDeps 
     close(false);
     const r = popRoot();
     const title = p.trigger.dataset.title ?? '';
+    let closer: HTMLButtonElement | null = null;
+    const inert: Element[] = [];
     if (win.innerWidth < COMPACT) {
-      r.innerHTML = '<div class="sheet-layer"><div class="scrim" data-pick-close></div><div class="bsheet" role="presentation"><div class="bs-grip" aria-hidden="true"></div>' +
-        '<div class="bs-h"><h2></h2><button type="button" class="icon-btn" data-pick-close><svg class="ic" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div class="bs-b"></div></div></div>';
+      r.innerHTML = '<div class="sheet-layer"><div class="scrim" data-pick-close></div><div class="bsheet" role="dialog" aria-modal="true" aria-labelledby="bs-title"><div class="bs-grip" aria-hidden="true"></div>' +
+        '<div class="bs-h"><h2 id="bs-title"></h2><button type="button" class="icon-btn" data-pick-close><svg class="ic" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div class="bs-b"></div></div></div>';
       r.querySelector('h2')!.textContent = title;
-      r.querySelector('.bs-h button')!.setAttribute('aria-label', p.trigger.dataset.close ?? '');
+      closer = r.querySelector<HTMLButtonElement>('.bs-h button')!;
+      closer.setAttribute('aria-label', p.trigger.dataset.close ?? '');
+      closer.addEventListener('keydown', (e) => {
+        if (e.key === 'Tab') { e.preventDefault(); p.list.focus(); } // the sheet keeps focus: list ⇄ close
+        else if (e.key === 'Escape') { e.preventDefault(); close(true); }
+      });
       r.querySelector('.bs-b')!.appendChild(p.list);
+      // The page behind the sheet: out of reach while it is open — inert, and aria-hidden for assistive technology that does
+      // not know inert yet (given back as it was on close; a part already inert or hidden is left alone).
+      for (const el of Array.from(doc.body.children)) {
+        if (el === r || el.hasAttribute('inert') || el.hasAttribute('aria-hidden')) continue;
+        el.setAttribute('inert', '');
+        el.setAttribute('aria-hidden', 'true');
+        inert.push(el);
+      }
     } else {
       r.innerHTML = '<div class="pop"></div>';
       r.querySelector('.pop')!.appendChild(p.list);
     }
     p.list.hidden = false;
-    if (!(win.innerWidth < COMPACT)) place(r.querySelector<HTMLElement>('.pop')!, p.trigger);
+    if (!closer) place(r.querySelector<HTMLElement>('.pop')!, p.trigger);
     p.trigger.setAttribute('aria-expanded', 'true');
-    open = { ...p, active: null };
+    open = { ...p, active: null, closer, inert };
     setActive(options(p).find((o) => o.getAttribute('aria-selected') === 'true') ?? options(p)[0] ?? null);
     p.list.focus();
   }
 
   function close(focus: boolean) {
     if (!open) return;
-    const { root, trigger, list } = open;
+    const { root, trigger, list, inert } = open;
     open = null;
+    for (const el of inert) { el.removeAttribute('inert'); el.removeAttribute('aria-hidden'); }
     list.hidden = true;
     list.removeAttribute('aria-activedescendant');
     root.appendChild(list);
@@ -138,7 +157,8 @@ export function startLanguagePickers(doc: Document = document, deps: PickerDeps 
       else if (k === 'PageUp') move(-8);
       else if (k === 'Enter' || k === ' ') choose(open.active);
       else if (k === 'Escape') close(true);
-      else if (k === 'Tab') { close(true); return; } // focus is on the button again; Tab goes on from there
+      else if (k === 'Tab' && open.closer) open.closer.focus(); // the sheet keeps focus: list ⇄ close
+      else if (k === 'Tab') { close(true); return; } // the popover: focus is on the button again; Tab goes on from there
       else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) typeahead(k);
       else return;
       e.preventDefault();

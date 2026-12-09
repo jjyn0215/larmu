@@ -34,8 +34,7 @@ root.classList.add(moving ? 'motion' : 'still', threeD ? 'has3d' : 'static');
 /*
  * The stills (the hero's and, without 3D, the chapters'): a <picture> whose dark source answers the system's dark. A choice
  * pinned in this browser (data-scheme, public/scheme.js) is not something a media query sees, so the dark sources' media are
- * rewritten to it: pinned dark, always (in the screen's shape); pinned light, never; nothing pinned, the system's again. Until
- * the hero's still is the pinned one, CSS keeps a still that would show the other one hidden (landing.css, `.lp-pics`).
+ * rewritten to it: pinned dark, always (in the screen's shape); pinned light, never; nothing pinned, the system's again.
  */
 const ORIGINAL_MEDIA = new WeakMap<HTMLSourceElement, string>();
 function syncPictures(): void {
@@ -47,25 +46,38 @@ function syncPictures(): void {
     if (source.media !== media) source.media = media;
   }
 }
-/** The address the hero's <picture> picks now: its first source whose media matches, else the image's own. */
+/** The address an image's <picture> picks now: its first source whose media matches, else the image's own. */
 function pickedSrc(img: HTMLImageElement): string {
   const source = Array.from(img.parentElement?.querySelectorAll('source') ?? []).find((s) => matchMedia(s.media || 'all').matches);
   return new URL(source?.srcset ?? img.getAttribute('src') ?? '', document.baseURI).href;
 }
-function revealStills(): void {
-  const done = () => root.classList.add('lp-pics');
-  const img = document.querySelector<HTMLImageElement>('.lp-hero-still img');
-  if (!img || root.classList.contains('lp-pics')) return done();
-  const want = pickedSrc(img);
-  if (img.complete && img.currentSrc === want) return done();
-  // Only the pinned one's own load or failure: the system's one, cut off by the change of source, may report an error too.
-  const settled = () => { if (img.currentSrc === want) { img.removeEventListener('load', settled); img.removeEventListener('error', settled); done(); } };
-  img.addEventListener('load', settled);
-  img.addEventListener('error', settled);
-  setTimeout(done, 4000); // never hidden for good
+/*
+ * A still that has (or is getting) the other scheme's picture is hidden (`data-wait`, landing.css) until its own has loaded:
+ * on a switch, and at the start when a pinned choice differs from the system's. One that fails to load stays an empty
+ * place, never the other scheme's picture. A still that has drawn nothing yet (one that waits for its turn) fetches the right
+ * one by itself. `.lp-pics` ends the start's CSS guard (a pinned choice against the system's, before this script ran).
+ */
+const HOLDS = new WeakMap<HTMLImageElement, AbortController>();
+function holdStills(): void {
+  for (const pic of document.querySelectorAll<HTMLElement>('.lp-hero-still, .lp-pic')) {
+    const img = pic.querySelector('img');
+    if (!img) continue;
+    HOLDS.get(img)?.abort();
+    const want = pickedSrc(img);
+    if (img.currentSrc === want || (!img.currentSrc && !img.complete)) { pic.removeAttribute('data-wait'); continue; }
+    pic.setAttribute('data-wait', '');
+    const hold = new AbortController();
+    HOLDS.set(img, hold);
+    img.addEventListener('load', () => {
+      if (img.currentSrc !== pickedSrc(img) || !img.naturalWidth) return;
+      pic.removeAttribute('data-wait');
+      hold.abort();
+    }, { signal: hold.signal });
+  }
+  root.classList.add('lp-pics');
 }
 syncPictures();
-revealStills();
+holdStills();
 
 /* A change of light or dark: every colour at once (no control's own fade), the stills and the phones' screens with it. */
 type Stage = { setScheme: (scheme: 'light' | 'dark') => void; prefetch: (scheme: 'light' | 'dark') => void };
@@ -75,6 +87,7 @@ function schemeChanged(): void {
   requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('lp-switching')));
   syncMoon();
   syncPictures();
+  holdStills();
   stage?.setScheme(shownScheme());
 }
 

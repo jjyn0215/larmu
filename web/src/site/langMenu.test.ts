@@ -86,17 +86,55 @@ describe('language picker', () => {
     expect(saved.get('larmu.lang')).toBe('ja');
   });
 
-  it('under 600 px: a bottom sheet with its title and a close button', () => {
+  it('under 600 px: a modal bottom sheet — its title and close button, the page behind inert, Tab kept inside it', () => {
     width(390);
     trigger().click();
     const sheet = document.querySelector('#pop-root .bsheet')!;
-    expect(sheet.querySelector('h2')!.textContent).toBe('언어');
+    expect(sheet.getAttribute('role')).toBe('dialog');
+    expect(sheet.getAttribute('aria-modal')).toBe('true');
+    expect(document.getElementById(sheet.getAttribute('aria-labelledby')!)!.textContent).toBe('언어');
     expect(sheet.querySelector('.bs-b')!.contains(list())).toBe(true);
     const close = sheet.querySelector<HTMLButtonElement>('.bs-h button')!;
     expect(close.getAttribute('aria-label')).toBe('닫기');
-    close.click();
+    // Everything behind it is out of reach; the sheet's own root is not.
+    expect(document.querySelector('header')!.hasAttribute('inert')).toBe(true);
+    expect(document.querySelector('main')!.hasAttribute('inert')).toBe(true);
+    expect(document.querySelector('main')!.getAttribute('aria-hidden')).toBe('true');
+    expect(document.getElementById('pop-root')!.hasAttribute('inert')).toBe(false);
+    // Tab and Shift+Tab go between the list and the close button; the sheet stays open.
+    key(list(), 'Tab');
+    expect(document.activeElement).toBe(close);
+    expect(trigger().getAttribute('aria-expanded')).toBe('true');
+    close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(list());
+    key(list(), 'Tab');
+    key(close, 'Escape');
+    expect(trigger().getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger());
+    expect(document.querySelector('main')!.hasAttribute('inert')).toBe(false);
+    expect(document.querySelector('main')!.hasAttribute('aria-hidden')).toBe(false);
+    expect(document.querySelector('header')!.hasAttribute('inert')).toBe(false);
+    trigger().click();
+    document.querySelector<HTMLButtonElement>('#pop-root .bs-h button')!.click();
     expect(trigger().getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(trigger());
     expect(document.getElementById('pop-root')!.innerHTML).toBe('');
+  });
+
+  it('a page part already inert stays inert after the sheet closes', () => {
+    width(390);
+    document.querySelector('main')!.setAttribute('inert', '');
+    trigger().click();
+    key(list(), 'Escape');
+    expect(document.querySelector('main')!.hasAttribute('inert')).toBe(true);
+    expect(document.querySelector('header')!.hasAttribute('inert')).toBe(false);
+  });
+
+  it('wide: Tab closes the popover (B2) — the page is never inert for it', () => {
+    trigger().click();
+    expect(document.querySelector('main')!.hasAttribute('inert')).toBe(false);
+    key(list(), 'Tab');
+    expect(trigger().getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger());
   });
 });
