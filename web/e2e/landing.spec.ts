@@ -394,6 +394,27 @@ test('the Google button on: Google’s script and button only, sent the origin a
   expect(away).toEqual([]);
 });
 
+/*
+ * A browser already known to be signed out (the session hint `out`, site/signedIn.ts): the landing does not ask the API and
+ * calls its Google button check at once, inside startSite — before anything declared after that call exists (the TDZ the
+ * plain-http e2e met, legal-b). The script must run to its end: the moon button shows, no page error.
+ */
+test('a browser known to be signed out: the landing stays without asking, its script runs to the end with no error', async ({ page }) => {
+  const errors: string[] = [];
+  const asked: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('request', (r) => { if (new URL(r.url()).pathname.startsWith('/api/')) asked.push(new URL(r.url()).pathname); });
+  await page.addInitScript(() => localStorage.setItem('larmu.session', `out:${Date.now()}`));
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByRole('button', { name: '어두운 화면' })).toBeVisible(); // shown after startSite returned
+  if (LANDING_GIS) await expect(page.locator('.lp-gsi')).toBeVisible(); // the check ran, with its flag
+  await page.waitForLoadState('networkidle');
+  expect(errors).toEqual([]);
+  expect(asked).toEqual([]); // known signed out: not asked
+  await expect(page).toHaveURL(/\/$/);
+});
+
 test('the landing loads its own script only: no app entry, React, Firebase or ring worker', async ({ page }) => {
   const seen: string[] = [];
   page.on('request', (r) => seen.push(new URL(r.url()).pathname));
