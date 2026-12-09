@@ -366,6 +366,8 @@ export class ApiClient {
   group(groupId: string) { return this.request('GET', `/groups/${seg(groupId)}`, { schema: S.GroupDetail }); }
   createGroup(body: S.GroupCreate, key: string) { return this.request('POST', '/groups', { body, idempotencyKey: key, schema: S.GroupDto }); }
   updateGroup(groupId: string, body: S.GroupUpdate, key: string) { return this.request('PATCH', `/groups/${seg(groupId)}`, { body, idempotencyKey: key, schema: S.GroupDto }); }
+  /** The Owner alone deletes the group (PRD rev 13): 204; 422 GROUP_NOT_EMPTY while anyone else is in it. */
+  deleteGroup(groupId: string, key: string) { return this.request('DELETE', `/groups/${seg(groupId)}`, { idempotencyKey: key, schema: null }); }
   createInvite(groupId: string, body: S.InviteCreate, key: string) {
     return this.request('POST', `/groups/${seg(groupId)}/invites`, { body, idempotencyKey: key, schema: S.InviteCreated });
   }
@@ -378,6 +380,7 @@ export class ApiClient {
   updateMemberRole(groupId: string, userId: string, role: 'OWNER' | 'ADMIN' | 'MEMBER', key: string) {
     return this.request('PATCH', `/groups/${seg(groupId)}/members/${seg(userId)}`, { body: { role }, idempotencyKey: key, schema: S.GroupDetail });
   }
+  /** An Owner names the successor shown, or closes it (`archive`, 422 ARCHIVE_NOT_ALLOWED while the preview names someone). */
   leaveGroup(groupId: string, key: string, choice: { successorUserId?: string; archive?: boolean } = {}) {
     return this.request('DELETE', `/groups/${seg(groupId)}/members/me`, {
       idempotencyKey: key, schema: null, query: { successorUserId: choice.successorUserId, archive: choice.archive ? 'true' : undefined },

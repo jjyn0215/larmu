@@ -212,6 +212,18 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     if (sp) return json(200, { groupId: sp[1], outcome: 'TRANSFER', successorUserId: 'm1' });
     if (gm && g) {
       const list = members[g.groupId] ?? [{ userId: USER, displayName: '지민', role: g.role, joinedAt: '2026-09-01T00:00:00Z' }];
+      // PRD rev 13: the owner alone deletes; the preview here always names m1, so an owner never closes a group with others.
+      if (!gm[2] && method === 'DELETE') {
+        if (g.role !== 'OWNER') return error(403, 'OWNER_REQUIRED');
+        if (list.some((m) => m.userId !== USER)) return error(422, 'GROUP_NOT_EMPTY');
+        groups.splice(groups.indexOf(g), 1);
+        return json(204);
+      }
+      if (gm[3] === 'me' && method === 'DELETE') {
+        if (g.role === 'OWNER' && url.searchParams.get('archive') === 'true' && list.some((m) => m.userId !== USER)) return error(422, 'ARCHIVE_NOT_ALLOWED');
+        groups.splice(groups.indexOf(g), 1);
+        return json(204);
+      }
       if (!gm[2]) return json(200, { group: groupDto(g), members: list });
       if (gm[2] === '/occurrences') {
         const now = Date.now();

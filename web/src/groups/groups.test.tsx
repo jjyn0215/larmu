@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { alarm, backend, group, GROUP_ID, member, renderApp, USER_ID, type BackendOptions } from '../test/backend';
+import { alarm, backend, errorBody, group, GROUP_ID, member, renderApp, USER_ID, type BackendOptions } from '../test/backend';
 import '../test/dom';
 import { orbIndex } from './Orb';
 
@@ -218,7 +218,7 @@ describe('review alt2 (W3·W4 조건부) — reproduced first', () => {
   it.each([
     [403, 'OWNER_REQUIRED', '소유자만 역할을 바꿀 수 있어요. 지금 역할을 다시 불러왔어요.'],
     [404, 'NOT_FOUND', '그 멤버는 이미 그룹에 없어요. 멤버 목록을 다시 불러왔어요.'],
-    [422, 'GROUP_ARCHIVED', '보관된 그룹이라 역할을 바꿀 수 없어요.'],
+    [422, 'GROUP_ARCHIVED', '닫힌 그룹이라 역할을 바꿀 수 없어요.'],
   ] as const)('[M1] role change answered %i %s → says why and reloads the group and the list', async (status, code, text) => {
     const { seen } = setup({ handle: (s) => (s.method === 'PATCH' ? { status, body: { code, messageKey: `error.${code}`, requestId: 'r' } } : undefined) }, '/groups?tab=members');
     await screen.findByRole('table');
@@ -284,5 +284,93 @@ describe('review alt2 (W3·W4 조건부) — reproduced first', () => {
     setup({ members: full }, '/groups?tab=members');
     expect(await screen.findByText('그룹이 가득 찼어요(최대 20명). 초대 링크를 만들 자리가 없어요.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '초대 링크 만들기' })).toBeNull();
+  });
+});
+
+describe('PRD rev 13: leaving, closing only when no one can take over, deleting when alone', () => {
+  const deletes = (seen: { method: string; path: string }[]) => seen.filter((r) => r.method === 'DELETE');
+
+  it('a member leaves after one question; the group is gone from the list', async () => {
+    const { seen } = setup({ groups: [group('MEMBER')], members: [member(USER_ID, '지민', 'MEMBER'), member(MINA, '민아', 'OWNER')] }, '/groups?tab=members');
+    await screen.findByRole('table');
+    expect(screen.queryByRole('button', { name: '그룹 삭제' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '그룹 나가기' }));
+    const dialog = await screen.findByRole('alertdialog', { name: '우리 가족에서 나갈까요?' });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '나가기' })); });
+    expect(deletes(seen)).toMatchObject([{ path: `/groups/${GROUP_ID}/members/me`, query: {} }]);
+    expect(await screen.findByText('우리 가족에서 나왔어요. 이 기기의 그룹 알람을 취소했어요.')).toBeTruthy();
+    expect(await screen.findByText('가입한 그룹이 없어요')).toBeTruthy();
+  });
+
+  it('an owner hands it on to the one the preview names (no closing offered while someone can take over)', async () => {
+    const { seen } = setup({}, '/groups?tab=members');
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '그룹 나가기' }));
+    const dialog = await screen.findByRole('alertdialog', { name: '소유자로 나가기' });
+    expect(await within(dialog).findByText('나가면 소유권이 민아님에게 바로 넘어가요.')).toBeTruthy();
+    const select = within(dialog).getByRole('combobox', { name: '새 소유자' }) as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['민아 (자동 승계 대상)', '태오']);
+    expect(within(dialog).queryByRole('button', { name: '그룹 닫고 나가기' })).toBeNull();
+    fireEvent.change(select, { target: { value: TAEO } });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '태오님에게 넘기고 나가기' })); });
+    expect(deletes(seen)).toMatchObject([{ path: `/groups/${GROUP_ID}/members/me`, query: { successorUserId: TAEO } }]);
+    expect(await screen.findByText('우리 가족에서 나왔어요. 새 소유자는 태오님이에요.')).toBeTruthy();
+  });
+
+  it('no one can take over: the group closes; someone who can after all is offered instead (422 ARCHIVE_NOT_ALLOWED)', async () => {
+    let outcome: 'ARCHIVE' | 'TRANSFER' = 'ARCHIVE';
+    let refuse = true;
+    const { seen } = setup({
+      preview: (g) => (outcome === 'ARCHIVE' ? { groupId: g, outcome } : { groupId: g, outcome, successorUserId: MINA }),
+      handle: (s) => {
+        if (s.method !== 'DELETE' || s.query.archive !== 'true' || !refuse) return undefined;
+        refuse = false; outcome = 'TRANSFER';
+        return { status: 422, body: errorBody('ARCHIVE_NOT_ALLOWED') };
+      },
+    }, '/groups?tab=members');
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '그룹 나가기' }));
+    const dialog = await screen.findByRole('alertdialog', { name: '소유자로 나가기' });
+    expect(await within(dialog).findByText('넘겨받을 수 있는 멤버가 없어 나가면 그룹이 닫혀요.')).toBeTruthy();
+    expect((within(dialog).getByRole('combobox', { name: '새 소유자' }) as HTMLSelectElement).value).toBe('');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '그룹 닫고 나가기' })); });
+    expect(deletes(seen).at(-1)).toMatchObject({ query: { archive: 'true' } });
+    expect(await screen.findByText('넘겨받을 수 있는 멤버가 있어 닫지 않았어요')).toBeTruthy();
+    expect(await within(dialog).findByText('나가면 소유권이 민아님에게 바로 넘어가요.')).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: '그룹 닫고 나가기' })).toBeNull();
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '민아님에게 넘기고 나가기' })); });
+    expect(deletes(seen).at(-1)).toMatchObject({ query: { successorUserId: MINA } });
+    expect(await screen.findByText('우리 가족에서 나왔어요. 새 소유자는 민아님이에요.')).toBeTruthy();
+  });
+
+  it('closing goes through when no one can take over', async () => {
+    const { seen } = setup({ preview: (g) => ({ groupId: g, outcome: 'ARCHIVE' }) }, '/groups?tab=members');
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '그룹 나가기' }));
+    const dialog = await screen.findByRole('alertdialog', { name: '소유자로 나가기' });
+    await act(async () => { fireEvent.click(await within(dialog).findByRole('button', { name: '그룹 닫고 나가기' })); });
+    expect(deletes(seen)).toMatchObject([{ path: `/groups/${GROUP_ID}/members/me`, query: { archive: 'true' } }]);
+    expect(await screen.findByText('우리 가족 그룹을 닫고 나왔어요')).toBeTruthy();
+  });
+
+  it('an owner alone deletes the group after one question; someone who joined meanwhile keeps it', async () => {
+    let joined = true;
+    const { seen } = setup({
+      members: [member(USER_ID, '지민', 'OWNER')],
+      handle: (s) => (s.method === 'DELETE' && s.path === `/groups/${GROUP_ID}` && joined ? (joined = false, { status: 422, body: errorBody('GROUP_NOT_EMPTY') }) : undefined),
+    }, '/groups?tab=members');
+    await screen.findByRole('table');
+    expect(screen.queryByRole('button', { name: '그룹 나가기' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '그룹 삭제' }));
+    let dialog = await screen.findByRole('alertdialog', { name: '우리 가족 그룹을 삭제할까요?' });
+    expect(within(dialog).getByText('그룹 알람과 기록이 모두 지워지고 되돌릴 수 없어요.')).toBeTruthy();
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '삭제' })); });
+    expect(await screen.findByText('그사이 멤버가 들어와 삭제하지 않았어요')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '그룹 삭제' }));
+    dialog = await screen.findByRole('alertdialog', { name: '우리 가족 그룹을 삭제할까요?' });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '삭제' })); });
+    expect(deletes(seen).map((r) => r.path)).toEqual([`/groups/${GROUP_ID}`, `/groups/${GROUP_ID}`]);
+    expect(await screen.findByText('우리 가족 그룹을 삭제했어요')).toBeTruthy();
+    expect(await screen.findByText('가입한 그룹이 없어요')).toBeTruthy();
   });
 });
