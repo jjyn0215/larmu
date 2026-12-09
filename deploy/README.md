@@ -1,16 +1,19 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-12-09 04:20 UTC~):** `current`는 release **`20261209T041822Z`**다. 서버·웹 파일은 0.2.3 release `20261203T173424Z`와 같고(복사, `diff -r` 같음),
-> Caddyfile·compose만 master `72da5faf`(Linux 저장소, web-fedcm 병합 전)다. 이 release로는 **caddy만** 다시 만들었다(운영 기록 (15)). `https://larmu.app/apt`·`/rpm`·`/updates/linux.json`이
-> `~/letsalarm/linux-repo`(`.env` `LARMU_LINUX_REPO_DIR`)에서 나가고, 데스크톱 0.1.1이 있다. server·backup 컨테이너는 (14)의 것 그대로다(backup은 같은 내용의 `20261203T173424Z/deploy/backup`을 붙인 채).
+> **현재 상태(2026-12-09 04:38 UTC~):** `current`는 release **`20261209T043745Z`**다(운영 기록 (16)). 웹 번들과 Caddyfile은 master `7ce56482`(web-fedcm 병합 뒤)이고, 서버 파일은 0.2.3 release와 같다(복사, `diff -r` 같음).
+> 이 release로 **caddy·backup만** 다시 만들었다(backup도 이제 이 release의 `deploy/backup`을 붙인다. 내용은 (14)와 같다). 로그인 화면의 “Google로 계속하기”는 **브라우저의 Google 계정 선택 창(FedCM)**을 먼저 열고,
+> 못 쓰면 리디렉션이다(아래 “로그인 방식 2”). 랜딩의 Google 버튼(`VITE_LANDING_GIS`)은 **꺼진 빌드**라 랜딩은 Google에 요청하지 않는다. CSP: 앱은 `connect-src`에 `https://accounts.google.com/gsi/`만 더했고(`style-src 'self'` 그대로),
+> 공개 페이지는 Google 버튼 출처(`gsi/client`·`gsi/style`·`gsi/`)와 `style-src 'unsafe-inline'`이 더해졌다. 개인정보처리방침 9절에 `larmu.fedcm`이 있다(시행일 그대로).
+> `https://larmu.app/apt`·`/rpm`·`/updates/linux.json`은 (15)대로 `~/letsalarm/linux-repo`(`.env` `LARMU_LINUX_REPO_DIR`)에서 나가고, 데스크톱 0.1.1이 있다. server 컨테이너는 (14)의 것 그대로다.
 > 0.2.3 배포(2026-12-03 17:38 UTC = 2026-12-04 02:38 KST~): release **`20261203T173424Z`**(master `68b709e`, 0.2.3. 서버 이미지 `letsalarm-server:20261203T173424Z`)를
 > **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V9, V11, V12**다(V10 없음, 아래 운영 기록 (10)의 번호 주의). 웹은 v3 앱과 랜딩 시제품 3(3D 폰 무대),
-> 서드파티 고지(`/third-party-notices.txt`), Larmu 알람음 7개(`/assets/*.ogg`, Safari는 `.wav`)다. 로그인은 **리디렉션**이다(“Google로 계속하기” → `larmu.app/__/auth/handler` → Google, GIS 없음).
-> 인앱 브라우저에는 실제 브라우저로 가라는 안내가 나온다. 응답 헤더는 `Referrer-Policy: no-referrer`이고, CSP에 `accounts.google.com/gsi`가 없다.
+> 서드파티 고지(`/third-party-notices.txt`), Larmu 알람음 7개(`/assets/*.ogg`, Safari는 `.wav`)다. (16) 전까지 로그인은 리디렉션만이었다(“Google로 계속하기” → `larmu.app/__/auth/handler` → Google, GIS 없음).
+> 인앱 브라우저에는 실제 브라우저로 가라는 안내가 나온다. 응답 헤더는 `Referrer-Policy: no-referrer`다(모든 경로, 랜딩 HTML의 referrer meta도 `no-referrer`).
 > 약관과 개인정보처리방침 정식본이 2026-12-04 시행으로 게시돼 있고, 공개 페이지 CSP에만 Cloudflare Web Analytics 비컨 경로가 있다(운영 기록 (14)).
 > auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
-> 되돌릴 때(아래 운영 기록 (15)·(14)·(13)·(12)·(11)·(10)):
-> - Linux 저장소만 내리기(DB·서버·웹 무관): `.env`에서 `LARMU_LINUX_REPO_DIR` 줄을 지우고(= `.env.bak-20261209T041822Z` 복사) release `20261209T041822Z`의 compose로 `--no-deps caddy`(세 경로 404, 폴더는 남김).
+> 되돌릴 때(아래 운영 기록 (16)·(15)·(14)·(13)·(12)·(11)·(10)):
+> - web-fedcm만 되돌리기(DB·서버·`.env` 무관): release `20261209T041822Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261209T041822Z`로(웹은 리디렉션만인 0.2.3 번들, CSP에 `gsi` 없음, 저장소는 그대로 나감).
+> - Linux 저장소만 내리기(DB·서버·웹 무관): `.env`에서 `LARMU_LINUX_REPO_DIR` 줄을 지우고(= `.env.bak-20261209T041822Z` 복사) **현재 release**의 compose로 `--no-deps caddy`(세 경로 404, 폴더는 남김).
 > - Caddyfile까지 0.2.3으로: release `20261203T173424Z`의 compose로 `--no-deps caddy`, `current`를 `20261203T173424Z`로(그 compose는 이 변수를 읽지 않아 `.env` 줄은 남겨도 된다).
 > - 0.2.3 이전으로(DB 변경 없음): `.env.bak-20261203T173424Z`를 `.env`로 복사하고 release `20261202T133315Z`의 compose로 `server`를 올린 다음 `caddy backup`을 올리고 `current`를 돌린다(약관·방침 정식본과 비컨 CSP도 빠진다).
 > - 0.2.2 서버·웹 이전으로(DB 변경 없음): `.env.bak-20261202T133315Z`를 `.env`로 복사하고 release `20261202T063056Z`의 compose로 `server`를 올린 다음 `caddy backup`을 올리고 `current`를 돌린다.
@@ -32,8 +35,56 @@
 > - 2026-11-30 14:47 `20261130T143459Z` → 2026-12-01 11:56 `20261201T114618Z`(웹만) → 13:29 `20261201T131853Z`(웹·Caddyfile).
 > - 2026-12-02 00:20 `20261202T000752Z-proxy`(`/__/auth` 프록시만) → 00:33 `20261202T000752Z`(웹 GIS·auth 도메인) → 04:29 `20261202T042607Z`(서버 V9·V11·스누즈 범위, 새 랜딩) → 04:35 `20261202T043514Z`(웹 리디렉션 로그인·Caddyfile) → 06:32 `20261202T063056Z`(서버·웹 sound, Flyway V12) → 13:34 `20261202T133315Z`(서버·웹 today-fixes·ring-fixes, DB 변경 없음, 운영 기록 (13)).
 > - 2026-12-03 17:36 UTC(2026-12-04 02:36 KST) **`20261203T173424Z`**(0.2.3: 서버·웹·Caddyfile, 약관·방침 시행 2026-12-04, DB 변경 없음, 아래 운영 기록 (14)).
-> - 2026-12-09 04:20 UTC(13:20 KST) **`20261209T041822Z`**(caddy만: Linux 저장소 apt·rpm, 데스크톱 0.1.1, 아래 운영 기록 (15)).
+> - 2026-12-09 04:20 UTC(13:20 KST) **`20261209T041822Z`**(caddy만: Linux 저장소 apt·rpm, 데스크톱 0.1.1, 아래 운영 기록 (15)) → 04:38 UTC(13:38 KST) **`20261209T043745Z`**(caddy·backup: 웹 web-fedcm·Caddyfile CSP, 아래 운영 기록 (16)).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-09 (16) — release `20261209T043745Z` (caddy·backup: 웹 web-fedcm, Caddyfile CSP, 서버·DB·`.env` 변경 없음, 사용자 승인 2026-12-09)
+
+대상: master `7ce56482`(web-fedcm `11397e1f`·web-check `74da70b0` 병합 뒤, (15) 기록 커밋). 배포 시각 UTC 2026-12-09 04:38(KST 13:38). (15)(`72da5faf`)와 비교하면:
+- **웹**: 로그인 화면 “Google로 계속하기”가 브라우저 계정 선택 창(FedCM)을 먼저 열고, 못 쓰면 리디렉션(아래 “로그인 방식 2”). 개인정보처리방침 9절 표에 `larmu.fedcm`(ko·en, 시행일·정책 버전 그대로). 랜딩의 Google 버튼은 꺼진 빌드다.
+- **deploy**: `Caddyfile`만 바뀌었다(25줄: 앱 `connect-src`에 `https://accounts.google.com/gsi/`, 공개 페이지에 `gsi/client`·`gsi/style`·`gsi/`·`style-src 'unsafe-inline'`). compose·`server-runtime.Dockerfile`·`backup/`·`linux-repo/empty`는 (15)와 같다(`cmp`, `diff -rq`).
+  `deploy/linux-repo/vm-sync.sh`는 저장소를 다시 올릴 일이 없어 이번에 쓰지 않았다(운영 미시험 그대로).
+- **서버 이미지·server 재생성·`.env` 변경 없음.** release의 `server/`는 (15) release에서 `cp -a`(`diff -rq` 같음). `.env.bak-20261209T043745Z`(600)는 내용 변경 없이 남겼다(`cmp` 같음, `LARMU_LINUX_REPO_DIR` 그대로).
+
+웹 빌드: 깨끗한 master 작업 트리에서 `build:release`. 셸에 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app`과 `VITE_GOOGLE_CLIENT_ID`(Firebase Web client, `androidApp/src/release/google-services.json`의 client_type 3 값 하나 — debug 파일과 같은 값, (9)와 같은 출처, 값은 출력하지 않음)를 주고,
+`web/.env.local`(600, 이 키는 없음)을 함께 썼다. `VITE_LANDING_GIS`는 넣지 않았다.
+- 번들 확인: 클라이언트 ID와 FedCM 설정 주소(`gsi/fedcm/config/active.json`, `mode:"active"`, `mediation:"required"`)는 앱 첫 청크 `app-CnY112xy.js` 한 파일에만 있다. `accounts.google.com/gsi`를 가진 파일도 이것뿐이다.
+  랜딩·사이트가 싣는 청크(`landing-*`, `common-*`, `schemeCore-*`, `preload-helper-*`, `site-*`, 랜딩이 동적으로 싣는 `stage-*`·`three-*`·`lenis-*`)에는 Google 참조가 없고, `gis-*` 청크와 `lp-gsi` 마크업이 없다. 모든 HTML의 referrer meta는 `no-referrer`다.
+
+로컬 검증(같은 커밋, larmu-heavy 한 번에): `:server:test`(서버 변경 없어 Gradle UP-TO-DATE) 바로 뒤 `test:contract` 60 통과, `build:release`, 웹 `test` 847(파일 71), `test:gen` 25, `strings.mjs --check --release`(ja 1621/1621)·`check-tokens` 통과,
+e2e `caddy`·`landing`·`login`·`plain-http` 46 통과·건너뜀 2(Caddy 2.10.0 `LARMU_CADDY`; 건너뜀은 위젯을 켠 빌드 전용 두 개), 앞뒤 dist 같음, `compose config`(compose.yaml·compose.oracle.yaml, `.env.example`) 통과.
+tarball(`deploy/`는 `git archive 7ce56482`, `web/dist`는 위 빌드) sha256 `0727759b…`이 VM에서 일치했고, VM의 `web/dist` 파일 목록 해시가 로컬과 같다.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | Mem 가용 10Gi, 디스크 40%, load 0.08 |
+| 2 release | `server/` 복사(같음), `deploy/`·`web/` 풀기. Caddyfile sha256 `357bd756…`(= master) |
+| 3 설정·dry-run | `config --quiet` 통과. 설정 해시: postgres·server·cloudflared 같음, caddy·backup 바뀜. `--no-deps --dry-run caddy backup`은 caddy·backup만 재생성(**postgres·server·cloudflared 없음**) |
+| 4 올리기 | `up -d --no-build --no-deps --wait --wait-timeout 180 caddy backup` → 18초에 healthy. caddy·backup RestartCount 0, caddy 마운트는 새 release의 Caddyfile·`web/dist`·`/linux-repo`(ro)·`caddy_data`, backup은 새 release의 `deploy/backup` → `/scripts`(ro). 메모리·CPU·`unless-stopped`·포트 `100.89.229.73:80` 그대로 |
+| 5 current | `current` → `20261209T043745Z`. `records/…-up.sh`는 caddy inspect 템플릿(`.State.Health`, caddy는 healthcheck 없음)에서 멈춰 inspect와 `current` 교체만 손으로 이어 했다(`up` 자체는 성공, 결과는 `…-up.txt`에 이어 적음) |
+| 6 backup | 시작 백업 `alarm-20261209T043833-7.dump`(171,924 B, 600) 완료, `sha256sum -c` OK |
+
+스모크(로컬 LXC → `https://larmu.app`, 배포 뒤):
+- 200: `/`·`/ja/`·`/en/`·`/privacy/`·`/en/privacy/`·`/terms/`·`/en/terms/`·`/support/`·`/schedules`·`/login`·`/invite`·`/settings`·`/.well-known/assetlinks.json`·`/__/auth/handler`·`/third-party-notices.txt`·`/api/health`·`/api/health/ready`,
+  Linux 저장소 `/apt/dists/stable/InRelease`(본문이 LXC 폴더와 같은 바이트)·`/rpm/repodata/repomd.xml`·`/updates/linux.json`(`{"version":"0.1.1"}`) 200 `no-cache`, `/apt/`·없는 `/assets/…` 404, `/assets/app-CnY112xy.js` 1년 immutable.
+- 본문: `/`·`/ja/`·`/app.html`·`app-CnY112xy.js`가 로컬 빌드와 바이트가 같다. `/privacy/`는 원본(Tailscale `:80`)이 빌드와 같고, 엣지 응답은 Cloudflare 이메일 난독화만 다르다((9)부터 같음). `/privacy/`·`/en/privacy/`에 `larmu.fedcm`이 있다.
+- CSP: 공개 페이지(`/`·`/ja/`·`/privacy/`·`/en/privacy/`·`/terms/`·`/support/`)에 `script-src …/gsi/client`, `style-src 'self' 'unsafe-inline' …/gsi/style`, `frame-src https://larmu.app https://accounts.google.com/gsi/`, `connect-src …/gsi/`, 비컨 경로.
+  앱(`/schedules`·`/login`·`/invite`·`/settings`·`/app.html`)은 `style-src 'self'` 그대로, `connect-src`에 `https://accounts.google.com/gsi/`만 더해졌고 script·frame에 `gsi`·비컨 없음. `Referrer-Policy: no-referrer` 모든 경로. Tailscale `:80`도 같은 CSP, HSTS 없음, `/api/health`·InRelease·`linux.json` 200, `/apt/` 404.
+- 헤드리스 Chrome(설치된 Chrome, `securitypolicyviolation` 이벤트와 콘솔, 로그인 버튼은 누르지 않음):
+  - 랜딩 `/`·`/ja/`·`/en/`과 정책 페이지: CSP 위반 0, **Google 요청 0**(google.com·googleapis·gstatic·googleusercontent), `accounts.google.com` iframe 0, `lp-gsi` 0. 비컨 요청은 LXC DNS가 막아 연결 거부(네트워크 탓, (14)와 같음).
+  - `/login`·`/schedules`(larmu.app): 위반 1건씩, 모두 Cloudflare 엣지가 앱 페이지에 끼워 넣는 비컨 `static.cloudflareinsights.com/beacon.min.js/v…`을 앱 CSP가 막은 것(의도, (14)와 같음). 같은 페이지를 엣지 주입이 없는 원본(`http://100.89.229.73`)으로 열면 위반 0이다.
+    로그인 화면에는 우리 “Google로 계속하기” 버튼이 있고, 열기만 해서는 Google 요청이 없다(FedCM은 누를 때만). 실제 계정 선택 창은 사용자가 VM의 실제 Chrome으로 확인한다.
+
+사후 비교(VM `records/20261209T043745Z-{pre,post}.txt`):
+- 그대로: arcane·esphome·sikr-postgres·sikr-server·sikr-migrate·letsalarm server·postgres·cloudflared의 ID·StartedAt·RestartCount, TCP 22/111/3552/6052/6055·`100.89.229.73:80`, 리슨 소켓 목록, Docker 네트워크.
+- 바뀐 것: letsalarm-caddy-1(`f0953dbe…`), letsalarm-backup-1(`41b85bd4…`), `current`. sikr-backup-1은 배포 전부터 재시작 반복(286→294, 우리와 무관).
+- 로그(배포 뒤): server·backup·postgres·cloudflared ERROR·WARN 0. caddy는 전과 같은 설정 안내 WARN 6줄뿐(error 0). DB는 건드리지 않았다.
+- 자원: Mem 가용 10Gi, 디스크 40%, caddy 약 13MiB, backup 약 2MiB.
+
+VM 기록은 `~/letsalarm/records/20261209T043745Z-*`(`snap.sh`·`prepare.sh`·`up.sh`·`logs.sh`와 각 출력)다. 비밀값은 출력하지 않았다.
+
+롤백 지점: release **`20261209T041822Z`**. 그 release의 compose로 `docker compose -p letsalarm --env-file ~/letsalarm/.env --env-file ~/letsalarm/firebase.env -f ~/letsalarm/releases/20261209T041822Z/deploy/compose.oracle.yaml up -d --no-build --no-deps --wait --wait-timeout 180 caddy backup`,
+`current`를 `20261209T041822Z`로. `.env`는 바꾸지 않았으므로 그대로 둔다(저장소도 그대로 나간다). 웹은 0.2.3 번들(리디렉션만)로, CSP는 `gsi` 없는 것으로 돌아간다. 브라우저에 남은 `larmu.fedcm` 표시는 옛 웹이 읽지 않는다(해 없음).
 
 ## 운영 기록 2026-12-09 (15) — release `20261209T041822Z` (caddy만: Linux 저장소 apt·rpm, 데스크톱 0.1.1, 서버·웹·DB 변경 없음, 사용자 승인 2026-12-09)
 
@@ -900,7 +951,7 @@ LXC의 `~/larmu-linux-repo`를 백업에서 되살려 같은 두 줄로 올린�
 - **웹 빌드**: release worktree에서 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app pnpm -C web build:release`로 빌드한다(배포 빌드, “빌드와 배포”). 셸 환경변수가 `web/.env.local` 값보다 우선한다. 로컬 개발의 `.env.local`은 그대로 둔다.
   - 로컬에서 auth 도메인을 `localhost:<port>`로 시험하려면 `VITE_FIREBASE_AUTH_UPSTREAM`을 함께 준다. 그러면 dev 서버와 preview도 같은 경로를 프록시한다(`web/vite.config.ts`). 그 출처의 `/__/auth/handler`는 승인된 리디렉션 URI에 있어야 한다.
 
-### 로그인 방식 2 — 브라우저의 Google 계정 선택 창(FedCM)과 랜딩의 Google 버튼 (2026-12-09, 브랜치 `web-fedcm`, 배포 전)
+### 로그인 방식 2 — 브라우저의 Google 계정 선택 창(FedCM)과 랜딩의 Google 버튼 (2026-12-09, 브랜치 `web-fedcm`, **2026-12-09 04:38 UTC 운영 배포(랜딩 버튼 꺼짐) — 운영 기록 (16)**)
 
 사용자 결정(2026-12-09, “다 넣어보죠”)으로 세 가지를 더했다. 서버는 바뀌지 않는다. 받은 Google ID 토큰은 Firebase `signInWithCredential(GoogleAuthProvider.credential(token))`로 Firebase ID 토큰이 되고, 이후는 예전과 같은 `POST /sessions/web`이다. Firebase는 메모리 지속성이고 토큰을 읽은 즉시 로그아웃한다. 웹은 토큰을 저장하지 않는다.
 
@@ -953,7 +1004,7 @@ LXC의 `~/larmu-linux-repo`를 백업에서 되살려 같은 두 줄로 올린�
 - **Referrer**: Caddy 헤더는 모든 경로 `no-referrer` 그대로다. 랜딩 버튼을 켠 빌드(`VITE_LANDING_GIS=1`)에서만 랜딩 HTML이 `<meta name="referrer" content="strict-origin">`으로 문서 정책을 바꾼다(꺼진 빌드는 `no-referrer`). GIS가 referrer로 페이지 출처를 확인하기 때문이다. Google 권장값 `strict-origin-when-cross-origin`과 교차 출처 동작이 같고(출처만), 운영 (9)에서 `strict-origin`으로 GIS가 동작했다. 정책 페이지와 앱은 `no-referrer`다. FedCM 요청은 브라우저가 referrer 없이 보낸다(Origin만).
 - **빌드**: `VITE_GOOGLE_CLIENT_ID`에 Firebase가 만든 Web OAuth 클라이언트 ID(공개값)를 release 빌드 셸이나 `web/.env.local`에 넣는다. 없으면 둘 다 꺼진다. 랜딩 버튼은 없고, 로그인 버튼은 리디렉션만 한다(지금 운영과 같다). 랜딩 버튼은 여기에 더해 `VITE_LANDING_GIS=1`이 있어야 켜진다(기본 꺼짐, 방침 개정 뒤에만).
   - CSP(`site_headers`)는 플래그와 무관하게 Google 버튼 출처를 허용한 채로 둔다. 허용일 뿐 꺼진 빌드는 요청하지 않는다. 위젯을 끈 채 오래 갈 거라면 `site_headers`의 Google 출처와 `'unsafe-inline'`을 걷어낼지 정한다.
-- **사용자 확인 항목**(배포 전)
+- **사용자 확인 항목**(배포 전. 2026-12-09 배포 뒤 실제 Chrome의 FedCM 창 확인은 사용자가 한다, 운영 기록 (16))
   - Google Cloud 콘솔 → 사용자 인증 정보 → Firebase가 만든 Web client의 **승인된 JavaScript 원본에 `https://larmu.app`이 남아 있는지** 확인한다. GIS 버튼과 FedCM 둘 다 필요하다. 2026-12-02에 추가한 기록은 있다(아래 (d)).
   - 실제 Chrome에서 FedCM 직접 호출을 확인한다. 로컬에서는 Google 계정이 없어 확인하지 못했다. 응답 형식은 GIS 코드와 맞췄다. 실패하면 한 번 뒤 7일 동안 리디렉션으로 물러난다.
   - **개인정보처리방침**: A(localStorage `larmu.fedcm`, 로그인 화면 FedCM이 기본으로 켜지므로 지금 방침에도 해당)는 9절 표에 사소한 보완으로 반영했다(사용자 결정 2026-12-09, 시행일 그대로, docs/legal/README.md “반영된 보완”). 남은 개정 초안 B는 docs/legal/README.md “대기 중 개정”에 있다. B는 랜딩 버튼을 켤 때의 2절·7절·9절 개정이다(sessionStorage `larmu:landingSignIn` 포함). B 없이 `VITE_LANDING_GIS=1`로 빌드하지 않는다.
@@ -1015,7 +1066,7 @@ LXC의 `~/larmu-linux-repo`를 백업에서 되살려 같은 두 줄로 올린�
   - Identity Toolkit·Secure Token
   - 이렇게 해서 GIS 인라인 스타일 CSP 콘솔 오류 4건도 없어진다(운영 기록 (9)의 남은 것).
 - **빌드·설정**:
-  - `VITE_GOOGLE_CLIENT_ID`는 더 쓰지 않는다. 운영 빌드는 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app` 하나만 필요하다.
+  - `VITE_GOOGLE_CLIENT_ID`는 더 쓰지 않는다. 운영 빌드는 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app` 하나만 필요하다. (2026-12-09 web-fedcm부터 다시 넣는다: 로그인 화면의 FedCM, 위 “로그인 방식 2”, 운영 기록 (16).)
   - `.env`의 `LARMU_FIREBASE_AUTH_DOMAIN=larmu.app`과 `LARMU_FIREBASE_AUTH_UPSTREAM`은 그대로 쓴다. 콘솔 설정도 그대로다. 리디렉션 URI `https://larmu.app/__/auth/handler`와 Firebase 승인 도메인 `larmu.app`은 2026-12-02에 확인했다.
   - 콘솔의 JavaScript 원본 `https://larmu.app`은 GIS용이었으니 남겨도 해가 없다.
 - **개발과 e2e**: `?mock=` 개발 서버의 “Google”은 같은 주소를 다시 여는 것이다(`dev/mockApi.ts` `mockGoogle`). 답은 sessionStorage에 둔다.
