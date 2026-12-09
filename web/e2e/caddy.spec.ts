@@ -27,6 +27,33 @@ const AUTH_DOMAIN = 'example-project.firebaseapp.com';
 const BEACON = 'https://static.cloudflareinsights.com/beacon.min.js/';
 const web = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(web, 'dist');
+/** Google's sources the public site's pages add for Google's sign-in button there (user decision 2026-12-09, Caddyfile site_headers). */
+const GSI = 'https://accounts.google.com/gsi/';
+/** The build has the landing's Google button (made with `VITE_GOOGLE_CLIENT_ID`): the chunk that loads Google's script. */
+const withGoogleButton = () => existsSync(join(dist, 'assets')) && readdirSync(join(dist, 'assets'))
+  .some((f) => f.startsWith('gis-') && readFileSync(join(dist, 'assets', f), 'utf8').includes('accounts.google.com/gsi/client'));
+/**
+ * Google, stood in for (no call to Google from a test): its script draws as GIS does — a <style> element and style attributes in
+ * the page, its frame under /gsi/, a request to /gsi/ — so the policy is tried against what GIS really writes.
+ */
+const GIS_STUB = `(() => {
+  if (!document.getElementById('googleidentityservice_button_styles')) {
+    const st = document.createElement('style'); st.id = 'googleidentityservice_button_styles'; st.textContent = '.nsm7Bb-HzV7m-LgbsSe{display:block}';
+    document.head.appendChild(st);
+  }
+  window.google = { accounts: { id: {
+    initialize(c) { window.__gisConfig = c; },
+    renderButton(el, o) {
+      el.innerHTML = '<div class="nsm7Bb-HzV7m-LgbsSe" style="width:' + o.width + 'px; max-width:400px; min-width:min-content;"><svg viewBox="0 0 48 48"><g style="clip-path: path(\\'M0,0h48v48h-48z\\')"></g></svg></div>';
+      const f = document.createElement('iframe');
+      f.src = 'https://accounts.google.com/gsi/button?client_id=' + encodeURIComponent(window.__gisConfig.client_id);
+      f.title = 'Sign in with Google';
+      f.style.width = o.width + 'px'; f.style.height = '44px'; f.style.border = '0';
+      el.firstChild.appendChild(f);
+      fetch('https://accounts.google.com/gsi/status?client_id=x').catch(() => {});
+    },
+  } } };
+})();`;
 
 /** A GET with the path exactly as given (no URL clean-up on our side), its status, body and headers. */
 function raw(base: string, path: string, headers: Record<string, string> = {}): Promise<{ status: number; body: string }> {
@@ -84,6 +111,20 @@ test.describe('deploy Caddyfile on the built app', () => {
     }
     throw new Error('caddy did not start');
   });
+  /** Every page here: Google's sources answered by the stand-in, the referrer each request carried kept for the checks. */
+  const toGoogle: { url: string; referer: string | null }[] = [];
+  test.beforeEach(async ({ page }) => {
+    toGoogle.length = 0;
+    await page.route('https://accounts.google.com/**', (route) => {
+      const url = new URL(route.request().url());
+      toGoogle.push({ url: url.pathname, referer: route.request().headers().referer ?? null });
+      const cors = { 'access-control-allow-origin': '*' };
+      if (url.pathname === '/gsi/client') return route.fulfill({ contentType: 'application/javascript', headers: cors, body: GIS_STUB });
+      if (url.pathname === '/gsi/style') return route.fulfill({ contentType: 'text/css', headers: cors, body: '#credential_picker_container{border:none}' });
+      if (url.pathname === '/gsi/button') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><button>Sign in with Google</button>' });
+      return route.fulfill({ contentType: 'application/json', headers: cors, body: '{}' });
+    });
+  });
   test.afterAll(() => {
     caddy?.kill(); // this test's own process only
     upstream?.close();
@@ -96,12 +137,14 @@ test.describe('deploy Caddyfile on the built app', () => {
     const page = await request.get(BASE + '/schedules');
     const csp = page.headers()['content-security-policy'];
     expect(csp).toContain("default-src 'self'");
-    // Firebase's sign-in (to Google and back, or its popup): Google's API script, the auth domain's frame, its two endpoints.
+    // Firebase's sign-in (to Google and back, or its popup): Google's API script, the auth domain's frame, its two endpoints; the
+    // browser's own Google account chooser (FedCM, user decision 2026-12-09) reads its config under /gsi/ (connect-src only).
     expect(csp).toContain("script-src 'self' https://apis.google.com;");
     expect(csp).toContain("style-src 'self';");
-    expect(csp).toContain("connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com;");
+    expect(csp).toContain(`connect-src 'self' ${GSI} https://identitytoolkit.googleapis.com https://securetoken.googleapis.com;`);
     expect(csp).toContain(`frame-src https://${AUTH_DOMAIN};`);
-    expect(csp).not.toContain('accounts.google.com'); // Google Identity Services is gone (user decision 2026-12-02)
+    expect(csp).not.toContain('gsi/client'); // Google's script and frames only on the landing (its button)
+    expect(csp).not.toContain('unsafe-inline');
     expect(csp).toContain("worker-src 'self'");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(page.headers()['referrer-policy']).toBe('no-referrer');
@@ -225,7 +268,9 @@ test.describe('deploy Caddyfile on the built app', () => {
     // The landing's own bundle (landing, the start it shares with the policy pages, Lenis; the 3D stage and three.js once idle,
     // all from this origin); the light/dark module it shares with the app (schemeCore: no React, a few hundred bytes); and
     // /scheme.js (this browser's choice before the first paint; not inline, for the CSP).
-    expect(scripts.filter((p) => !/^\/assets\/(landing|common|lenis|stage|three|preload-helper|schemeCore|modulepreload-polyfill)-[\w-]+\.js$|^\/scheme\.js$/.test(p))).toEqual([]);
+    // With Google's button in the build: its small start (signIn, gis, inAppBrowser, the policy versions the sign-up sends), never
+    // the API client or Firebase before a press.
+    expect(scripts.filter((p) => !/^\/assets\/(landing|common|lenis|stage|three|preload-helper|schemeCore|modulepreload-polyfill|signIn|gis|inAppBrowser|policy)-[\w-]+\.js$|^\/scheme\.js$/.test(p))).toEqual([]);
     expect(scripts.some((p) => /^\/assets\/landing-/.test(p))).toBe(true);
     expect(seen.some((p) => p.startsWith('/api/'))).toBe(true); // the signed-in check (the stub answers 502: it stays)
     await expect(page).toHaveURL(BASE + '/');
@@ -237,13 +282,17 @@ test.describe('deploy Caddyfile on the built app', () => {
     expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
   });
 
-  test('Cloudflare Web Analytics: the public site pages add its beacon script and nothing else; the app and its files do not', async ({ request }) => {
+  test('the public site pages add the analytics beacon and Google’s button sources, nothing else; the app and its files do not', async ({ request }) => {
     const app = (await request.get(BASE + '/schedules')).headers()['content-security-policy'];
     expect(app).toContain("script-src 'self' https://apis.google.com;");
     expect(app).not.toContain('cloudflareinsights');
-    // The app's policy with one script source: the beacon's path, not its host; connect-src unchanged (on a site proxied through
-    // Cloudflare the beacon reports to this origin's /cdn-cgi/rum, which 'self' covers).
-    const site = app.replace("script-src 'self' https://apis.google.com;", `script-src 'self' https://apis.google.com ${BEACON};`);
+    // The app's policy with the beacon's path (not its host; connect-src unchanged: on a site proxied through Cloudflare the beacon
+    // reports to this origin's /cdn-cgi/rum, which 'self' covers) and Google's button (user decision 2026-12-09): its script, its
+    // stylesheet and inline styles (GIS writes a <style> and style attributes), its frames.
+    const site = app.replace("script-src 'self' https://apis.google.com;", `script-src 'self' https://apis.google.com ${BEACON} ${GSI}client;`)
+      .replace("style-src 'self';", `style-src 'self' 'unsafe-inline' ${GSI}style;`)
+      .replace(`frame-src https://${AUTH_DOMAIN};`, `frame-src https://${AUTH_DOMAIN} ${GSI};`);
+    expect(site).not.toBe(app);
     for (const base of [BASE, TUNNEL]) {
       for (const path of ['/', '/en/', '/en', '/ja/', '/privacy', '/privacy/', '/terms/', '/en/privacy/', '/en/terms', '/support/', '/en/support', '/ja/support/']) {
         const r = await request.get(base + path);
@@ -334,6 +383,58 @@ test.describe('deploy Caddyfile on the built app', () => {
     expect(await echo(TUNNEL)).toEqual({ xff: '127.0.0.1', cf: null }); // no header: the peer
     expect(await echo(TUNNEL, { 'CF-Connecting-IP': 'not-an-ip' })).toEqual({ xff: '127.0.0.1', cf: null });
     expect(await echo(BASE, spoofed)).toEqual({ xff: '127.0.0.1', cf: null }); // :80 believes neither header
+  });
+
+  test('Google’s button on the landing runs under its CSP: GIS’s style element, style attributes and frame are admitted; Google sees the origin only', async ({ page }) => {
+    test.skip(!withGoogleButton(), 'needs a build with VITE_GOOGLE_CLIENT_ID');
+    await page.addInitScript(() => {
+      const found: string[] = [];
+      (window as unknown as { __csp: string[] }).__csp = found;
+      document.addEventListener('securitypolicyviolation', (e) => found.push(`${e.violatedDirective} ${e.blockedURI}`));
+    });
+    for (const base of [BASE, TUNNEL]) {
+      toGoogle.length = 0;
+      await page.goto(base + '/');
+      await expect(page.locator('.lp-gsi')).toBeVisible(); // drawn: the stand-in's frame has its size
+      await expect(page.locator('.lp-gsi-slot iframe')).toHaveAttribute('src', /^https:\/\/accounts\.google\.com\/gsi\/button/);
+      expect(await page.locator('.lp-gsi-slot .nsm7Bb-HzV7m-LgbsSe').evaluate((el) => getComputedStyle(el).display)).toBe('block'); // its <style> applied
+      await page.waitForLoadState('networkidle');
+      expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp), base).toEqual([]);
+      expect(toGoogle.find((r) => r.url === '/gsi/client')?.referer, base).toBe(`${base}/`); // strict-origin: the origin, never a path
+      const config = await page.evaluate(() => (window as unknown as { __gisConfig: Record<string, unknown> }).__gisConfig);
+      expect(config).toMatchObject({ use_fedcm_for_button: true, button_auto_select: false, auto_select: false });
+    }
+    // The policy pages keep no referrer; the app never loads Google's script, and its policy still refuses an inline style.
+    await page.goto(BASE + '/privacy/');
+    expect(await page.locator('meta[name="referrer"]').getAttribute('content')).toBe('no-referrer');
+    toGoogle.length = 0;
+    await page.goto(BASE + '/login');
+    await expect(page.getByRole('button', { name: /Google/ })).toBeVisible();
+    expect(toGoogle).toEqual([]);
+    await page.evaluate(() => { const st = document.createElement('style'); st.textContent = 'body{}'; document.head.append(st); });
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([expect.stringContaining('style-src')]);
+  });
+
+  // Opt-in (`LARMU_REAL_GIS=1`, network): Google's real script on the landing, under the real policy — what it writes into the page
+  // (its <style>, style attributes, frames) raises no violation. The build's client ID need not exist: Google still draws.
+  test('Google’s real GIS script draws on the landing with no CSP violation (LARMU_REAL_GIS=1)', async ({ page }) => {
+    test.skip(!process.env.LARMU_REAL_GIS || !withGoogleButton(), 'needs LARMU_REAL_GIS=1 and a build with VITE_GOOGLE_CLIENT_ID');
+    await page.unroute('https://accounts.google.com/**');
+    const errors: string[] = [];
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    await page.addInitScript(() => {
+      const found: string[] = [];
+      (window as unknown as { __csp: string[] }).__csp = found;
+      document.addEventListener('securitypolicyviolation', (e) => found.push(`${e.violatedDirective} ${e.blockedURI} ${e.sample}`));
+    });
+    await page.goto(BASE + '/');
+    await expect(page.locator('.lp-gsi-slot iframe')).toHaveCount(1, { timeout: 15_000 });
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(2_000);
+    const violations = await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp);
+    console.log(`real GIS: ${await page.evaluate(() => !!document.getElementById('googleidentityservice_button_styles'))} style element; console errors: ${JSON.stringify(errors)}`);
+    expect(violations).toEqual([]);
+    expect(errors.filter((e) => /Content Security Policy/i.test(e))).toEqual([]);
   });
 
   test('the app runs under the CSP: no violation loading it or starting the ring timer Worker; an inline script is refused', async ({ page }) => {
