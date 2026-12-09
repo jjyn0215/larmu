@@ -234,16 +234,65 @@ POST /pairings/{id}/complete ──▶ 기기 행 생성/재사용, NATIVE 세�
 
 | 항목 | 결정 |
 |---|---|
-| 형식 | Compose `nativeDistributions` **Deb**(이 LXC에서 `dpkg-deb`, `fakeroot`로 빌드 가능). **AppImage**는 Compose `AppImage`(앱 이미지 디렉터리) + `appimagetool` 포장 별도 태스크(도구는 버전/해시 고정해 받아 격리 디렉터리에서 실행). rpm은 `rpmbuild` 없음 → 범위 밖(Fedora는 AppImage) |
+| 형식 | Compose `nativeDistributions` **Deb**(이 LXC에서 `dpkg-deb`, `fakeroot`로 빌드 가능). **rpm**은 6.1(2026-12-09, deb와 같은 파일 트리를 `rpmbuild`로). **AppImage**는 Compose `AppImage`(앱 이미지 디렉터리) + `appimagetool` 포장 별도 태스크(도구는 버전/해시 고정해 받아 격리 디렉터리에서 실행), 저장소를 못 쓰는 배포판용 보조 |
 | 런타임 | jlink 최소 모듈(`java.desktop`, `java.sql`, `java.naming`, `jdk.unsupported`, `jdk.crypto.ec`, `java.net.http` 등 `suggestRuntimeModules`로 확정). 예상 deb 70~100MB(Skiko 포함), L11에서 실측해 README 기록 |
 | 아이콘 | `design/icon/v3-gemini/dawn-bell` SVG → 16~512px PNG. LXC에 SVG 변환 도구가 없으므로 desktopApp 내부 Gradle 태스크에서 Compose/Skia로 렌더(새 외부 도구 없음) |
 | .desktop | `Name=Larmu`, `Categories=Utility;Clock;`, `StartupWMClass` 일치, `Exec=… %U`, 아이콘 hicolor. autostart 파일은 앱이 사용자 디렉터리에 씀(패키지가 전역 autostart 설치 안 함) |
-| 서명 | 베타: `SHA256SUMS` 동봉. 출시 전: 사용자 보관 GPG 키로 분리 서명(비용 0, PRD 6.5 Linux 서명 관리 항목) |
-| 자동 업데이트 | 범위 밖. 앱이 서버 `minAppVersion` 류 안내만 할지는 후속 |
-| 배포 채널 | 베타는 파일 직접 전달. `larmu.app` 다운로드 페이지는 서버(Caddy) 변경이라 출시 전 별도 결정 |
+| 서명 | 베타: `SHA256SUMS` 동봉. 출시: 저장소 GPG 키(6.1)로 apt 색인(InRelease)·rpm 패키지·rpm 색인 서명 |
+| 자동 업데이트 | 6.1: apt·rpm 저장소로 시스템 업데이트에 실림, 앱은 하루 한 번 `updates/linux.json`을 읽어 "새 버전이 있어요"만 알림 |
+| 배포 채널 | 첫 설치는 파일(deb/rpm), 그 뒤는 `https://larmu.app/apt`·`/rpm` 저장소(6.1). 다운로드 페이지는 별도 |
 | 빌드 장소 | 이 LXC(amd64)에서 linux-x64만. jpackage는 교차 빌드 불가 → arm64는 arm64 Linux 빌더 필요(공용 VM `oracle-test3`에서 빌드 금지) → 범위 밖 |
 | 최소 지원(권장) | x86_64, glibc 2.35+: Ubuntu 22.04+, Debian 12+, Fedora 40+(AppImage). GNOME/KDE, Wayland(XWayland 경유)와 X11 |
 | 글꼴(i18n, 2026-12-03 병합) | 시간 숫자만 번들 Pretendard. 일본어·중국어 본문은 **시스템 글꼴**이라 CJK 글꼴이 있어야 한다(없으면 네모). deb는 `Recommends: fonts-noto-cjk`(apt 기본 설치, 끌 수 있음). AppImage는 의존성을 못 적으므로 지원 안내에 "일본어·중국어로 쓰려면 Noto Sans CJK 같은 CJK 글꼴 설치"를 적는다(Fedora `google-noto-sans-cjk-fonts`) |
+
+## 6.1 Linux 저장소(apt·rpm, 사용자 결정 2026-12-09)
+
+AppImage는 시스템에 등록되지 않고 시스템 업데이트에도 안 나온다. 알람 앱에 옛 버전이 남으면 위험하므로 apt·rpm 자체 저장소로 업데이트를 시스템에 맡긴다.
+첫 설치 패키지가 저장소와 키를 등록한다(Chrome 방식). AppImage는 저장소를 못 쓰는 배포판용 보조로 남는다(이번 범위 밖, 아래 "AppImage").
+
+**정적 폴더 하나**(`deploy/linux-repo/publish.sh`가 만듦, VM `~/letsalarm/linux-repo`, Caddy `/linux-repo` 읽기 전용):
+
+```
+apt/  larmu.gpg larmu.asc                      공개 키(수동 설정용, 패키지가 넣는 것과 같음)
+      dists/stable/{InRelease,Release,Release.gpg}
+      dists/stable/main/binary-amd64/{Packages,Packages.gz,by-hash/SHA256/…}
+      pool/main/l/larmu/larmu_<버전>-1_amd64.deb
+rpm/  larmu.asc larmu.repo                     키와 수동 설정용 .repo
+      repodata/{repomd.xml,repomd.xml.asc,<해시>-primary.xml.gz,…}
+      packages/larmu-<버전>-1.x86_64.rpm      (rpmsign 서명)
+updates/linux.json                             {"version":"0.1.1"} 앱 알림용
+```
+
+| 항목 | 결정 |
+|---|---|
+| 서명 키 | **RSA 4096**(서명·인증 겸용 주 키 하나, 부 키 없음, 만료 없음), 지문 `0B68 2A42 52B3 1A46 5651  E9BA DA49 ED1E 10B5 E594`. ed25519 대신 RSA: apt(gpgv·sqv)와 Fedora rpm-sequoia는 둘 다 되지만 RHEL 8 계열 rpm·옛 PackageKit은 EdDSA를 못 읽는다. 부 키 없이 한 키: rpm의 부 키 처리 차이를 피함. 만료 없음: 만료가 지나면 모든 사용자의 업데이트가 멈추는데 새 키도 업데이트로만 전달되므로 기한을 두지 않고 회전으로 대신함 |
+| 비밀 키 | `~/.larmu-signing/`(700, 안의 파일 600)에만: `gnupg/`(키, 폐기 인증서 `openpgp-revocs.d/`), `fingerprint`. git·VM·CI에 두지 않는다. 암호 없음(스크립트 서명), 백업은 사용자가 이 폴더를 암호화해 저장소 밖 두 곳에 |
+| 지문 고정 | 공개 키는 `desktopApp/packaging/linux/larmu.gpg`·`larmu.asc`, 지문은 같은 폴더 `fingerprint`(git). `publish.sh`는 서명 키·공개 키 파일·지문 파일이 한 키가 아니면 아무것도 쓰기 전에 멈추고, 끝에 공개 키만으로(gpgv 빈 홈, rpmkeys 빈 DB) 모든 서명을 검증한 뒤 바꿔 넣는다 |
+| apt 등록 | deb가 `/usr/share/keyrings/larmu.gpg`를 **패키지 파일**로 갖고, postinst가 `/etc/apt/sources.list.d/larmu.sources`(deb822, `Signed-By: /usr/share/keyrings/larmu.gpg`, `Architectures: amd64`)를 쓴다. 전역 trusted.gpg.d에 넣지 않으므로 이 키는 Larmu 저장소에만 유효 |
+| dnf 등록 | rpm이 `/etc/pki/rpm-gpg/RPM-GPG-KEY-larmu`를 패키지 파일로 갖고, `%post`가 `/etc/yum.repos.d/larmu.repo`(`gpgcheck=1`, `repo_gpgcheck=1`, `gpgkey=file:///…`, `metadata_expire=1d`)를 쓴다. 키는 dnf가 첫 업데이트 때 지문을 보이고 가져온다 |
+| 한 번만 등록 | 등록하면 `/var/lib/larmu/repo-added` 표시를 남긴다. 표시가 있으면 업그레이드·재설치 때 다시 쓰지 않는다: 사용자가 지우거나 끈(`Enabled: no`) 저장소는 그대로. 다른 이름으로 이미 `larmu.app/apt`(`/rpm`)를 등록해 두었으면 쓰지 않고 표시만 남긴다. 0.1.0(저장소 없던 deb) 사용자는 다음 deb를 손으로 한 번 설치할 때 등록된다 |
+| 제거 | deb `remove`·`purge`, rpm 삭제(`$1 = 0`)에 저장소 파일과 표시를 지운다(키가 패키지와 함께 사라지므로 남기면 `apt update`가 실패). 업그레이드(`upgrade`, `$1 ≥ 1`)에는 건드리지 않는다. 지웠다가 다시 설치하면 새 설치로 보고 다시 등록 |
+| rpm 의존성 | jpackage rpm 대신 deb의 완성 트리(fixDebDepends)를 `packaging/rpm/larmu.spec`으로 `rpmbuild`: 같은 파일, DEBIAN과 apt 키 빼고 dnf 키 더함. 시스템 라이브러리는 rpm 생성기가 ELF에서 뽑은 soname(`libasound.so.2()(64bit)` 등, Fedora·RHEL·openSUSE 공통)이고, 번들 런타임의 라이브러리는 요구·제공에서 뺀다. `Requires: xdg-utils`, `Recommends: (google-noto-sans-cjk-fonts or google-noto-sans-cjk-vf-fonts)`(약한 의존성), build-id 링크·strip 없음, zstd 19 |
+| 보관 | 형식마다 **최근 3개 버전**. 한 번 낸 버전의 파일은 같은 이름으로 바꾸지 않는다(같은 파일 재게시는 무시, 내용이 다르면 실패 → 버전을 올림). 지난 색인 파일은 apt by-hash 3세대, rpm repodata 2일 남겨 갱신 중인 클라이언트가 404를 받지 않게 |
+| 캐시(Caddy) | 내용·버전이 이름인 파일(`pool/`, `by-hash/`, `packages/`, `repodata/<해시>-…`) `public, max-age=31536000, immutable`. 그것을 가리키는 입구(InRelease·Release·Release.gpg·Packages·repomd.xml(.asc)·키·`linux.json`)는 `no-cache`(매번 ETag 확인, 새 릴리스를 바로 보고 옛 색인과 새 서명이 섞이지 않음). 디렉터리 목록 없음, 없는 파일·디렉터리는 앱 화면이 아니라 404. Content-Type은 Caddyfile에서 고정 |
+| 앱 알림 | 패키지로 설치된 앱(`/opt/larmu`)만 `https://larmu.app/updates/linux.json`(API와 같은 출처)을 하루 한 번 읽는다(실패면 1시간 뒤, 계정·쿠키·식별자 없음). 더 새 버전이면 오늘에 "새 버전이 있어요" 한 줄(누르면 설정), 설정에 같은 줄과 "시스템 업데이트로 설치하세요". 설치는 앱이 하지 않는다 |
+
+**릴리스 절차**(로컬 LXC, 운영 반영은 deploy/README "Linux 저장소"):
+1. `desktopApp/build.gradle.kts` `appVersion`을 올린다(한 번 낸 버전은 다시 못 씀. 첫 저장소 릴리스도 0.1.0에서 올림: 이미 나간 0.1.0 deb와 같은 버전이면 그 사용자에게 아무것도 뜨지 않음).
+2. `larmu-heavy ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:packageChecksums`.
+3. `deploy/linux-repo/publish.sh ~/larmu-linux-repo desktopApp/build/compose/binaries/main/deb/*.deb desktopApp/build/compose/binaries/main/rpm/*.rpm`(서명·검증·최근 3개).
+4. 처음이거나 스크립트가 바뀌었으면 `deploy/linux-repo/test-publish.sh`, 컨테이너 검증 `larmu-heavy deploy/linux-repo/check-clients.sh …`.
+5. VM으로 `rsync -a --delete-delay --delay-updates ~/larmu-linux-repo/ oracle-test3:letsalarm/linux-repo/`(새 파일을 다 받은 뒤 한꺼번에 이름을 바꾸고 마지막에 지움).
+
+**키 회전**(정기 회전은 없음, 의심·알고리즘 교체 때): 새 키를 만들고 ① 두 키를 모두 담은 keyring(`larmu.gpg`, rpm은 `gpgkey=`에 두 파일)으로 패키지를 내되 서명은 옛 키로 → ② 대부분이 받은 뒤(릴리스 2번 이상, 1~2개월) 새 키로 서명 전환 → ③ 그다음 릴리스에서 옛 키를 뺀다. `fingerprint`는 ②에서 바꾼다.
+**분실**(비밀 키를 잃음, 유출 아님): 기존 설치본은 새 서명을 믿지 못한다. 새 키로 저장소를 다시 만들고, 새 키를 담은 패키지를 웹에서 내려받아 손으로 한 번 설치하도록 안내한다(앱 알림 문구를 그 안내로 바꾼 버전을 옛 키 없이는 저장소로 못 보내므로 웹·공지로). 백업이 유일한 예방이다.
+**유출**: 즉시 새 키로 저장소를 다시 서명하고, 옛 키를 뺀 keyring을 담은 패키지를 낸다. 공격자도 옛 키로 서명할 수 있으므로 공지와 함께 손 설치 안내, 폐기 인증서(`openpgp-revocs.d/`)를 공개 키와 함께 게시한다.
+
+**보안 메모**: `Signed-By`로 이 키는 Larmu 저장소에만 쓰인다(다른 저장소 서명에 쓰일 수 없음). 저장소 파일은 HTTPS지만 신뢰는 서명에서 온다(HTTP로 받아도 검증됨, 컨테이너 검증은 HTTP). `linux.json`은 서명하지 않는다: 알림 문구만 바꾸고 설치는 서명된 저장소로만 일어나므로 위조돼도 "새 버전이 있어요"가 잘못 보이는 것뿐이다.
+Fedora의 dnf는 `skip_if_unavailable=1`이 기본이라 repomd.xml 서명이 맞지 않거나 없는 저장소는 읽지 않고 건너뛴다(명령은 0으로 끝나고 그 저장소의 패키지는 보이지 않음, 컨테이너 검증).
+`larmu.repo`에 `skip_if_unavailable=0`을 두지 않는다: larmu.app이 잠시 안 될 때 사용자의 `dnf upgrade` 전체가 멈추지 않게.
+
+**AppImage(계획만)**: 저장소를 못 쓰는 배포판용. 업데이트는 AppImageUpdate의 zsync(`gh-releases-zsync` 대신 `zsync|https://larmu.app/appimage/Larmu-latest-x86_64.AppImage.zsync`) 또는 앱 알림에서 다운로드 페이지를 여는 방식 중 택일, 서명은 같은 키로 분리 서명. 앱 알림의 "시스템 업데이트로" 문구는 AppImage에서는 쓰지 않는다(지금은 `/opt/larmu`가 아니면 확인하지 않음).
 
 ## 7. UI
 
@@ -345,6 +394,9 @@ Gradle은 한 번에 하나, `--max-workers=2`. 각 단계 끝에 표의 검증 
 | W3 | 실기 Linux PC: 최소 Ubuntu 24.04 GNOME(Wayland) 1대, 가능하면 KDE 또는 X11 1대. 절전 복귀 시험 가능해야 함 | L9 이후 |
 | W4 | L3와 Q1 서버 변경의 oracle-test3 배포 승인(`--no-deps`, letsalarm만, **Flyway V9 운영 DB 실행 포함**) | Q3 실기 왕복 전 |
 | W5 | U1~U16 결정 | 완료: 확정(2026-12-01), 전부 권장안 |
+| W6 | LXC에 `sudo apt install rpm createrepo-c`(승인 2026-12-09, 에이전트 sudo는 암호가 필요해 못 함). 그 전까지는 같은 Debian 패키지를 `~/.local/opt/larmu-rpm-tools`에 풀어 씀(6.1) | 다음 릴리스 전 |
+| W7 | 저장소 서명 키 백업: `~/.larmu-signing/` 폴더 전체(키, 폐기 인증서, 지문)를 암호화해 저장소·VM 밖 두 곳에 | 지금 |
+| W8 | Linux 저장소 첫 운영 배포 승인(deploy/README "Linux 저장소": VM 폴더, `.env` `LARMU_LINUX_REPO_DIR`(선택값), caddy만 재생성). **첫 저장소 릴리스는 `appVersion`을 0.1.0에서 반드시 올린 뒤 빌드**: 그대로면 기존 0.1.0 사용자에게 업데이트·알림이 뜨지 않고, 불변 규칙 때문에 0.1.0-1을 다른 내용으로 다시 쓸 수 없다 | 첫 저장소 릴리스 전 |
 
 ## 13. 구현 중 결정(2026-12-01, 구현 에이전트, 문서와 다른 점)
 

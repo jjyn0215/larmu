@@ -118,6 +118,8 @@ import app.larmu.ui.resources.ready_autostart
 import app.larmu.ui.resources.ready_background
 import app.larmu.ui.resources.app_desk_quit
 import app.larmu.ui.resources.app_desk_secretsFile
+import app.larmu.ui.resources.app_desk_update
+import app.larmu.ui.resources.app_desk_updateHow
 import app.larmu.ui.resources.set_volNone
 import app.larmu.ui.resources.set_volSnooze
 import app.larmu.ui.resources.set_week
@@ -465,14 +467,23 @@ private fun issueState(issue: RevocationIssue): String = when {
     else -> LarmuText.rev_retrying(n = issue.attempts.toInt()).resolve()
 }
 
-/** The desktop app's switches (M10 L10): ring with the window closed, start at login, where the sign-in is kept without a keyring, and quit. */
+/**
+ * The desktop app's switches (M10 L10): a newer version and how to get it (plan §6.1, only while there is one), ring with the
+ * window closed, start at login, where the sign-in is kept without a keyring, and quit.
+ */
 @Composable
 private fun DesktopSection(desk: app.larmu.ui.platform.DesktopSettings) {
     val keep = desk.keepRunning.collectAsStateWithLifecycle().value
     val auto = desk.autostart.collectAsStateWithLifecycle().value
+    val newVersion = desk.newVersion.collectAsStateWithLifecycle().value
     val background = stringResource(Res.string.ready_background)
     val autostart = stringResource(Res.string.ready_autostart)
     GlassList(Modifier.padding(top = 12.dp)) {
+        if (newVersion != null) {
+            ListRow(stringResource(Res.string.app_desk_update), sub = stringResource(Res.string.app_desk_updateHow),
+                leading = { Icon(LarmuIcons.download, contentDescription = null, size = 22.dp) })
+            Divider()
+        }
         ListRow(background, leading = { Icon(LarmuIcons.alarm, contentDescription = null, size = 22.dp) },
             trailing = { LarmuSwitch(keep, { desk.setKeepRunning(it) }, contentDescription = background) })
         if (desk.autostartAvailable) {

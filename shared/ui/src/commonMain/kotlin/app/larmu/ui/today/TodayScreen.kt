@@ -78,6 +78,7 @@ import app.larmu.ui.resources.filter_all
 import app.larmu.ui.resources.filter_group
 import app.larmu.ui.resources.filter_personal
 import app.larmu.ui.resources.app_desk_sleepNote
+import app.larmu.ui.resources.app_desk_update
 import app.larmu.ui.resources.app_hero_noScreen
 import app.larmu.ui.resources.hero_next
 import app.larmu.ui.resources.hero_noneSub
@@ -108,6 +109,8 @@ import app.larmu.ui.theme.LocalLiveColors
 import app.larmu.ui.theme.Numeral
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.StringResource
@@ -165,8 +168,11 @@ fun ColumnScope.TodayScreen(
     onReadiness: () -> Unit,
     model: TodayViewModel = rememberTodayModel(),
     notices: Set<ReadinessIssue> = emptySet(),
+    /** The desktop's 새 버전이 있어요 line (M10 plan §6.1): opens settings, which says how to update. */
+    onNewVersion: () -> Unit = {},
 ) {
     val ports = LocalPlatformPorts.current
+    val newVersion = (ports.settings.desktop?.newVersion ?: NoVersion).collectAsStateWithLifecycle().value != null
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val resources = rememberResourceEnvironment()
@@ -208,6 +214,7 @@ fun ColumnScope.TodayScreen(
     TodayContent(
         items, issues, onAdd, onEdit, model::setEnabled, onReadiness, model::setParticipating,
         filter = filter, onFilter = model::setFilter, selection = selection, actions = actions, notices = notices,
+        newVersion = newVersion, onNewVersion = onNewVersion,
     )
     DeleteDialog(model)
 }
@@ -241,12 +248,19 @@ fun ColumnScope.TodayContent(
     actions: CardActions = CardActions.None,
     /** Limits that are not to fix ([ReadinessIssue.notice]): the desktop's SLEEP is said under the next ring. */
     notices: Set<ReadinessIssue> = emptySet(),
+    /** A newer desktop version is out (M10 plan §6.1): one line under the next ring (or 알람 만들기), [onNewVersion] on a tap. */
+    newVersion: Boolean = false,
+    onNewVersion: () -> Unit = {},
 ) {
     when {
         items == null -> Unit
-        items.isEmpty() -> EmptyToday(onAdd)
+        items.isEmpty() -> {
+            EmptyToday(onAdd)
+            if (newVersion) NewVersionLine(onNewVersion)
+        }
         else -> {
             Hero(heroOf(items), noScreen = ReadinessIssue.NOTIFICATIONS in issues, sleeps = ReadinessIssue.SLEEP in notices)
+            if (newVersion) NewVersionLine(onNewVersion)
             // Only while something needs checking (2026-11-29 decision): all ready, the header shield is the way in, its test included.
             if (READY_ORDER.any { it in issues }) ReadyStrip(issues, onReadiness)
             val filterLabel = stringResource(Res.string.today_filter)
@@ -434,6 +448,23 @@ private fun zoneWords(item: AlarmItem, wall: WallClock, format: TimeFormat): Zon
         (if (it.deltaMinutes < 0) LarmuText.badge_dstEnd(date = date) else LarmuText.badge_dstStart(date = date)).resolve()
     }
     return ZoneWords(LarmuText.app_today_tzZone(zone = zoneText(item.zoneId)).resolve(), LarmuText.app_today_tzHere(here = zoneText(wall.zone.id), time = here).resolve(), dst)
+}
+
+/** No desktop settings (Android, previews): never a newer version. */
+private val NoVersion: StateFlow<String?> = MutableStateFlow(null)
+
+/** M10 plan §6.1: one short line, no version number or explanation (settings has how); a tap opens settings. */
+@Composable
+private fun NewVersionLine(onClick: () -> Unit) {
+    val text = stringResource(Res.string.app_desk_update)
+    Row(
+        Modifier.padding(top = 14.dp).fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(LarmuIcons.download, contentDescription = null, size = 16.dp)
+        AppText(text, Modifier.padding(start = 6.dp), style = LocalAppTypography.current.caption.copy(fontWeight = FontWeight(550)))
+    }
 }
 
 /** css `.ready-strip`: how many things to check with their names (alert); not drawn when all is ready (the shield stays). */

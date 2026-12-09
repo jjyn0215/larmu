@@ -1,0 +1,24 @@
+#!/bin/sh
+# Larmu postrm (docs/m10-linux-plan.md 6.1): the repository goes with the package — its keyring is a file of the package, so
+# a source left behind would only make `apt update` fail. An upgrade keeps both.
+set -e
+
+SOURCES=/etc/apt/sources.list.d/larmu.sources
+MARK=/var/lib/larmu/repo-added
+
+case "$1" in
+    remove|purge)
+        rm -f "$SOURCES" "$SOURCES.tmp" "$MARK"
+        rmdir /var/lib/larmu 2>/dev/null || true
+    ;;
+
+    upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+    ;;
+
+    *)
+        echo "postrm called with unknown argument \`$1'" >&2
+        exit 1
+    ;;
+esac
+
+exit 0

@@ -72,6 +72,53 @@
             header_up -Forwarded
         }
     }
+    # The Linux repositories (docs/m10-linux-plan.md 6.1): apt at /apt, dnf at /rpm and the desktop app's /updates/linux.json —
+    # static files of the folder deploy/linux-repo/publish.sh makes (compose: /linux-repo), never the app's page and no listing
+    # (a missing file or a directory is 404, not cached). Files named by their content or version (pool, packages, by-hash, hashed
+    # rpm metadata) are never rewritten under the same name, so they are cached for a year; the entry points that name them
+    # (InRelease, Release, repomd.xml and their signatures, the keys, linux.json) are checked again every time, so a release is
+    # seen at once and an index is never read with another release's signature. Content-Type is set here rather than taken from
+    # the image's MIME table, so every Caddy build answers the same.
+    @linux_repo path /apt /apt/* /rpm /rpm/* /updates /updates/*
+    handle @linux_repo {
+        root * /linux-repo
+        header X-Content-Type-Options "nosniff"
+        # A year only for a file that is there (as /assets/*): a missing one or a directory is a 404 checked again next time, so a
+        # file published later under that name is never hidden behind a cached 404.
+        @repo_immutable {
+            path_regexp ^/(apt/pool/.+|apt/dists/.+/by-hash/.+|rpm/packages/.+|rpm/repodata/[0-9a-f]{64}-.+)$
+            not path */
+            file
+        }
+        @repo_revalidate {
+            not {
+                path_regexp ^/(apt/pool/.+|apt/dists/.+/by-hash/.+|rpm/packages/.+|rpm/repodata/[0-9a-f]{64}-.+)$
+                not path */
+                file
+            }
+        }
+        header @repo_immutable Cache-Control "public, max-age=31536000, immutable"
+        header @repo_revalidate Cache-Control "no-cache"
+        @repo_deb path *.deb
+        header @repo_deb Content-Type "application/vnd.debian.binary-package"
+        @repo_rpm path *.rpm
+        header @repo_rpm Content-Type "application/x-rpm"
+        @repo_gz path *.gz
+        header @repo_gz Content-Type "application/gzip"
+        @repo_xml path *.xml
+        header @repo_xml Content-Type "application/xml"
+        @repo_key path /apt/larmu.gpg /apt/larmu.asc /rpm/larmu.asc
+        header @repo_key Content-Type "application/pgp-keys"
+        @repo_signature path */Release.gpg */repomd.xml.asc
+        header @repo_signature Content-Type "application/pgp-signature"
+        @repo_text path */InRelease */Release */Packages *.repo
+        header @repo_text Content-Type "text/plain; charset=utf-8"
+        @repo_json path *.json
+        header @repo_json Content-Type "application/json"
+        @repo_by_hash path */by-hash/*
+        header @repo_by_hash Content-Type "application/octet-stream"
+        file_server
+    }
     handle /api/* {
         reverse_proxy server:{$SERVER_PORT:8080} {
             flush_interval -1

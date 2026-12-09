@@ -30,7 +30,8 @@ teamproject1 코드 복사 금지.
 `docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet`,
 `docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .`.
 데스크톱(M10): `./gradlew :shared:engine:jvmTest :desktopApp:test :desktopApp:checkDesktopBoundary`(Android SDK 없이 `-PenableAndroid=false -PenableDesktop=true`),
-패키지 `./gradlew :desktopApp:packageDeb :desktopApp:packageChecksums` 후 `dpkg-deb -I/-c`, 풀어서 `opt/larmu/bin/larmu --self-check`. 실기 결과는 `docs/m10-linux-verification.md`에 LXC 결과와 나눠 적는다.
+패키지 `./gradlew :desktopApp:packageDeb :desktopApp:packageChecksums` 후 `dpkg-deb -I/-c`, 풀어서 `opt/larmu/bin/larmu --self-check`.
+rpm `:desktopApp:packageRpm`(rpmbuild 필요, `-Prpmbuild=<경로>`), Linux 저장소 스크립트는 `deploy/linux-repo/test-publish.sh`, 클라이언트 검증 `larmu-heavy deploy/linux-repo/check-clients.sh`(docker). 저장소 서명 키는 `~/.larmu-signing/`에만. 실기 결과는 `docs/m10-linux-verification.md`에 LXC 결과와 나눠 적는다.
 서버만: `-PenableAndroid=false -PenableIos=false`. iOS는 Mac에서 `-PenableIos=true`.
 KMP 모듈은 `com.android.kotlin.multiplatform.library`(P11): Android 단위는 `:shared:testAndroidHostTest`, 계측 APK는 `:shared:assembleAndroidDeviceTest`·`:androidApp:assembleDebugAndroidTest`.
 공유 UI·UI 계약(P4·P10): `./gradlew :shared:ui:desktopTest`(Android SDK 없이: `-PenableAndroid=false -PenableDesktop=true`),

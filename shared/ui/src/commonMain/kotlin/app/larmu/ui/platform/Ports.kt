@@ -6,6 +6,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.RenderEffect
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.Instant
@@ -266,7 +267,14 @@ interface DesktopSettings {
     fun quit()
     /** No keyring (Secret Service) to keep the sign-in in: it is in an owner-only file (review 2-8, said in settings). */
     val secretsInFile: Boolean get() = false
+    /**
+     * A newer version in the Linux repository (M10 plan §6.1, read once a day by a packaged app), or null: 오늘 says so in one
+     * line and settings says how — through the system's updates. Never set where the app was not installed from a package.
+     */
+    val newVersion: StateFlow<String?> get() = NoNewVersion
 }
+
+private val NoNewVersion: StateFlow<String?> = MutableStateFlow(null)
 
 /** Who is signed in, as the header shows it (avatar initial, settings label). Null = local only, before sign-in. */
 interface AccountPort {
