@@ -27,6 +27,7 @@ import app.larmu.desktop.net.DesktopConnectivity
 import app.larmu.desktop.net.DesktopSync
 import app.larmu.desktop.net.DesktopRingReports
 import app.larmu.desktop.net.FileMemberships
+import app.larmu.desktop.net.UpdateCheck
 import app.larmu.desktop.ui.runner
 import app.larmu.engine.EngineCore
 import app.larmu.engine.RingRequest
@@ -141,6 +142,14 @@ class DesktopGraph(
     /** An alarm is set to ring on this PC (on, with a next ring the engine scheduled). */
     fun alarmsAhead(): Boolean = alarms.alarms.value.orEmpty().any { it.enabled && it.next?.failed == false }
 
+    /**
+     * Plan §6.1: 새 버전이 있어요 — a packaged app reads the Linux repository's updates/linux.json once a day (null: a Gradle run,
+     * an AppImage, tests and `--self-check`).
+     */
+    val updates: UpdateCheck? = if (systemWatchers && UpdateCheck.installedFromPackage()) UpdateCheck.urlFor(baseUrl)?.let { url ->
+        UpdateCheck(http, url, DesktopBuildConfig.APP_VERSION, appPrefs, onFound = { v -> host.log.event("UPDATE_AVAILABLE", mapOf("version" to v)) })
+    } else null
+
     private val autostartState = MutableStateFlow(autostart.enabled())
     val desktopSettings: DesktopSettings = object : DesktopSettings {
         override val keepRunning: StateFlow<Boolean> = this@DesktopGraph.keepRunning
@@ -150,6 +159,7 @@ class DesktopGraph(
         override fun setAutostart(on: Boolean): Boolean = this@DesktopGraph.autostart.set(on).also { autostartState.value = this@DesktopGraph.autostart.enabled() }
         override fun quit() = this@DesktopGraph.requestQuit()
         override val secretsInFile: Boolean get() = network.secrets.kind == app.larmu.desktop.auth.SecretStore.Kind.FILE
+        override val newVersion: StateFlow<String?> = updates?.newVersion ?: MutableStateFlow(null)
     }
     val settings = DesktopAppSettings(appPrefs, DesktopBuildConfig.APP_VERSION, desktopSettings)
 
@@ -287,6 +297,7 @@ class DesktopGraph(
             host.submit { alarms.publish(it) }
         }
         if (systemWatchers) sync.start()
+        updates?.start(network.scope)
         // Back online: read the log now rather than at the next backup.
         connectivity?.let { c -> network.scope.launch { var was = c.online.value; c.online.collect { now -> if (now && !was) sync.poke(); was = now } } }
         if (systemWatchers) {

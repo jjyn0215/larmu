@@ -462,7 +462,7 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                     // A change that met a newer one on the server opens its comparison first (I3-5).
                     TodayScreen(issues, onAdd = { navigator.push(Route.Edit()) }, onReadiness = openReadiness, onEdit = { id ->
                         navigator.push(if (items?.firstOrNull { it.id == id }?.sync == AlarmSync.CONFLICT) Route.Conflict(id) else Route.Edit(id))
-                    }, model = today, notices = notices)
+                    }, model = today, notices = notices, onNewVersion = { navigator.push(Route.Settings) })
                 }
             }
         }

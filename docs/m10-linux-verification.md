@@ -34,6 +34,28 @@
 | 메인 창·작은 화면(WIP 62e490d 검증) | `fitWindow`·`mainMinimum` 단위 시험, Xvfb 912×512(1366×768·150% 상당): 메인 창 480×480·울림 창 440×480이 화면 안, 울림 화면 D의 끄기와 다시 알약이 보임(`docs/m10-shots/desktop-today-912x512-xvfb.png`, `desktop-ring-window-912x512-xvfb.png`). 고지의 jbr-api는 `2000-2024 JetBrains s.r.o.`(Apache-2.0, 원 저장소 LICENSE). 연결 감지는 첫 읽기도 백그라운드, 닫을 때 버스 연결 해제(시험) |
 | 0.2.0 뒤 master 병합(2026-12-02) | `:shared:jvmTest` 43, `:shared:storage:jvmTest` 169(v13→v14 sound, v14→v15 `IN_PROCESS`), `:shared:client:jvmTest` 35, `:shared:engine:jvmTest` 130(sound의 엔진 시험을 옮겨 옴), `:shared:ui:desktopTest` 370, `:androidApp:testDebugUnitTest` 218(SoundSource 시험은 Android에 남김), `:desktopApp:test` 77, `:server:test` 250(마이그레이션 목록 1~9·11·12), `pnpm -C web test:contract` 59, `test:gen` 11, 경계(엔진·appcore·UI·데스크톱·APK) 통과, `packageDeb` 성공. 울림 스모크: 알람 소리 WAV(풍경) 재생 시도 → LXC는 장치 없어 `RING_SOUND_FAILED`(정상) |
 | 0.2.2와 ja 뒤 master 병합(2026-12-03, a61383c) | 한 Gradle 호출로 `:shared:jvmTest` 52, `:shared:testAndroidHostTest` 46, `:shared:client:jvmTest` 35, `:shared:storage:jvmTest` 174, `:shared:engine:jvmTest` 144(옮긴 `RingReporterTest` 포함), `:server:test` 265, `:shared:ui:desktopTest` 412(건너뜀 47은 캡처 전용 Shots), `:androidApp:testDebugUnitTest` 266, `:desktopApp:test` 82(보인 울림만 보고, DI-05 꺼짐 표시, 앱 언어 태그), `assembleDebug`, 경계(엔진, appcore, UI, 데스크톱, APK) 전부 통과. 이어서 `pnpm -C web test:contract` 59, `test:gen` 25, `strings --check --release`(ja 1639/1639), `check-tokens` 통과. `packageDeb` 82 MB, 설치 크기 165 MB, `Recommends: fonts-noto-cjk`, 풀어서 `--self-check`(ledger v15, engine, timer, alarm sounds, runtime 17.0.19) 통과. 실기 PC 확인은 2절 29~32 |
+| Linux 저장소(2026-12-09, 브랜치 `linux-repo`, 계획 6.1) | 아래 1.1 |
+
+### 1.1 Linux 저장소(apt·rpm) LXC 결과(2026-12-09)
+
+환경: 이 LXC(Debian 12), rpm 도구는 `sudo` 암호가 필요해 설치하지 못해 같은 Debian 12 패키지(rpm 4.18, createrepo-c 0.17.3)를 `~/.local/opt/larmu-rpm-tools`에 풀어 씀(시스템 변경 없음, 계획 W6). 서명 키는 실제 저장소 키(`0B68…E594`), 컨테이너는 Docker 호스트 네트워크로 127.0.0.1의 로컬 HTTP 서버를 읽음(운영 주소 `https://larmu.app/…`는 설치 뒤 시험 주소로 바꿔 씀).
+
+| 항목 | 결과 |
+|---|---|
+| Gradle(larmu-heavy, `-PenableAndroid=false -PenableDesktop=true`) | `:desktopApp:test` 100 통과(새 `UpdateCheckTest` 7: 첫 실행에서 "한 번도 안 읽음"의 다음 시각이 `Long.MIN_VALUE` 오버플로로 영영 오지 않는 버그를 잡아 고침), `checkDesktopBoundary` 통과, `:shared:ui:desktopTest` 445 통과(건너뜀 47은 캡처 전용, 새 `aNewerDesktopVersionIsSaidOnTodayAndInSettings`) |
+| `packageDeb` | `larmu_0.1.0-1_amd64.deb` 82 MB, 설치 크기 165 MB. 컨트롤에 postinst·postrm(우리 것, 755), 파일 `/usr/share/keyrings/larmu.gpg`(644 root) |
+| `packageRpm` | `larmu-0.1.0-1.x86_64.rpm` 84 MB(zstd 19, 파일 다이제스트 SHA-256), 파일 259개(deb와 같은 트리 + `/etc/pki/rpm-gpg/RPM-GPG-KEY-larmu`). Requires: `xdg-utils`와 soname 20개(`libGL` `libX11` `libXext` `libXi` `libXrender` `libXtst` `libasound` `libc` `libfontconfig` `libfreetype` `libgcc_s` `libgif` `libharfbuzz` `libjpeg.so.62` `liblcms2` `libm` `libpng16` `libstdc++` `libz` `ld-linux`), 번들 런타임 라이브러리 26개는 요구·제공에서 빠짐. Recommends `(google-noto-sans-cjk-fonts or google-noto-sans-cjk-vf-fonts)`. `packageChecksums`의 SHA256SUMS에 rpm 포함. 0.1.1 시험판은 `-PlarmuDesktopVersion=0.1.1` |
+| `deploy/linux-repo/test-publish.sh` | 6항목 통과: 첫 게시, 4번 게시 뒤 최근 3개(pool·Packages·packages·primary.xml), by-hash, MD5/SHA1 없음, `linux.json`, 공개 키만으로 InRelease·repomd.xml.asc·rpm 서명 검증(다른 키로는 실패), 같은 파일 재게시는 패키지 불변, 같은 버전 다른 내용 거부(폴더 그대로, `.new` 안 남음), 고정 지문이 아닌 서명 키 거부 |
+| 설치 스크립트(가짜 루트) | postinst: 처음 등록 → 지운 뒤 `configure 0.1.0`(업그레이드)엔 다시 안 씀 → `remove`에 표시 삭제 → 새 설치에 다시 등록. `dash -n` 통과(deb, rpm `%post`·`%postun`) |
+| debian:12(apt 2.6.2) | (a) 파일로 0.1.0-1 설치 → `larmu.sources`(deb822, `Signed-By: /usr/share/keyrings/larmu.gpg`, 644 root), 키링은 패키지 파일. (c) 다른 키로 서명한 InRelease → `apt update` 실패(NO_PUBKEY, "is not signed"), 0.1.1 안 보임. 같은 InRelease 아래 Packages를 바꾼 사본 → "Hash Sum mismatch"로 실패, 0.1.1 안 보임. (b) 서명된 저장소 → `apt update`에 W/E 없음, `apt upgrade`로 0.1.0-1 → 0.1.1-1, 소스 파일 그대로, `--self-check` 통과. 소스를 지운 뒤 0.1.1 재설치 → 다시 생기지 않음. `remove` → 소스·키링·표시 삭제, 그 뒤 `apt update` 깨끗. 다시 설치 → 등록, `purge` → 없음 |
+| ubuntu:24.04(apt 2.8.4ubuntu0.1) | debian:12와 같은 항목 전부 통과(t64 의존성 대체 그대로) |
+| fedora:41(rpm 4.20.1, dnf5 5.2.17) | (a) 파일로 0.1.0-1 설치 → `larmu.repo`(`gpgcheck=1`, `repo_gpgcheck=1`, `gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-larmu`, 644 root), 키 파일은 패키지 것, Recommends가 `google-noto-sans-cjk-fonts`·`-vf-fonts`로 풀림. (c) 다른 키로 서명한 repomd.xml → "repomd.xml GPG signature verification error", Fedora 기본 `skip_if_unavailable=1`이라 저장소를 빼고(명령은 0으로 끝남) 아무것도 올리지 않음, `skip_if_unavailable=0`이면 "Failed to download metadata"로 실패. 메타데이터는 맞고 0.1.1 rpm만 다른 키 서명 → 0.1.1이 제시된 뒤 "OpenPGP check for package … has failed"로 거래 실패, 0.1.0 유지. (b) 서명된 저장소 → `dnf upgrade`가 키 지문을 보이고 패키지의 키 파일에서 가져와 0.1.0-1 → 0.1.1-1, `--self-check` 통과. 저장소 파일을 지운 뒤 재설치 → 다시 안 생김. 삭제 → 저장소·키 파일·표시 삭제, 다시 설치 → 등록 |
+| 검증 중 고친 시험 | 첫 실행의 실패 둘은 제품이 아니라 시험 쪽: apt는 가장 강한 해시(SHA512)의 by-hash로 받는데 변조 사본이 SHA256 사본만 바꿔 원본을 받음 → 모든 by-hash 사본을 바꾸도록. dnf5는 서명이 틀려도 makecache가 0으로 끝남(저장소를 건너뜀) → 판정을 "아무것도 올리지 않음 + 엄격 모드 실패"로 |
+| Caddy | 로컬 caddy 2.10.0(compose와 같은 판)으로 `pnpm -C web build` 뒤 `e2e/caddy.spec.ts` 11 통과. 새 시험: 두 리스너에서 `/apt`·`/rpm`·`/updates` 파일 16종의 Content-Type·캐시(이름이 내용·버전인 것 1년 immutable, 입구는 no-cache)·nosniff·CSP 없음·본문 동일, 디렉터리·루트·없는 파일 11곳 404(앱 화면 아님), 범위 요청 206, 터널만 HSTS, `/apt-guide`는 여전히 앱 |
+| Gemini 리뷰 반영(2026-12-09) | M1 Caddy: 1년 immutable은 실제 파일에만(`file` 매처, 디렉터리 제외), 없는 파일·디렉터리 404는 `no-cache` → `caddy.spec.ts` 11 통과(404 14곳에 캐시 검사 추가). M2 `LARMU_LINUX_REPO_DIR` 선택값(없으면 release의 빈 `deploy/linux-repo/empty`) → `compose.yaml`·`compose.oracle.yaml` 각각 변수 있음·없음 `config --quiet` 통과. L3 `publish.sh`: 지문 40자리 검사(빈 파일 둘이 같다고 보지 않음), SHA-256 헤더 다이제스트 빈 값·`(none)` 거부, `rpmkeys --checksig`는 `LC_ALL=C` → `test-publish.sh` 7항목 통과. `UpdateCheck` 취소 재전파 → `:desktopApp:test` 101 통과(`aCancelledReadEndsWithTheCancellation`) |
+| 그 밖 | `strings --check --release`(ja 1621/1621), `check-tokens`, `docker compose … compose.yaml config --quiet`·`compose.oracle.yaml config --quiet`(.env.example) 통과. 컨테이너 이미지 3개는 끝나고 지움(원래 없던 것), 전역 prune 없음 |
+
+LXC에서 확인하지 못한 것(저장소): 운영 `https://larmu.app/apt`·`/rpm`(미배포), Cloudflare를 거친 캐시, Ubuntu 22.04·openSUSE·RHEL 계열, GNOME 소프트웨어·KDE Discover(PackageKit)의 업데이트 표시와 키 승인, 무인 업그레이드, 실제 PC에서 "새 버전이 있어요". 2절 33~36.
 
 LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 신호, 실제 Secret Service, 트레이, Wayland, Google 로그인(W1/W2 설정 없음), 서버 왕복. 모두 2절 실기 항목.
 
@@ -74,4 +96,8 @@ LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 �
 | 30 | 보류 생략(reach) | 다른 참여자가 없는 그룹 알람이 PC에서 울릴 때 끄기 → 5초 보류 없이 바로 꺼짐 | |
 | 31 | 언어 전환 | 설정에서 언어를 바꾸면 열린 화면과 스크롤이 그대로, 일본어는 `fonts-noto-cjk`가 있으면 네모 없이 보임(없는 시스템에서는 네모) | |
 | 32 | 시간대 즉시 반영 | 앱을 띄운 채 시간대 변경 → 1분 안 기다리지 않고 오늘 시각이 바뀜, 창을 앞으로 가져와도 다시 읽음 | |
+| 33 | 저장소 첫 등록(운영 배포 뒤) | Ubuntu 24.04에서 새 deb를 파일로 설치 → `/etc/apt/sources.list.d/larmu.sources`, `sudo apt update`에 경고 없음. Fedora는 `larmu.repo`, `sudo dnf upgrade`에서 키 지문 `0B68 2A42 52B3 1A46 5651 E9BA DA49 ED1E 10B5 E594` 확인 | |
+| 34 | 시스템 업데이트로 받기 | 다음 버전 게시 뒤 GNOME 소프트웨어(또는 Discover)·`apt upgrade`·`dnf upgrade`에 Larmu가 보이고 설치됨, 앱 다시 시작 뒤 설정의 버전 | |
+| 35 | 새 버전이 있어요 | 게시 뒤 하루 안에(또는 앱 재시작) 오늘에 한 줄, 누르면 설정의 "시스템 업데이트로 설치하세요". 업데이트 뒤 사라짐 | |
+| 36 | 지운 저장소 | 저장소 파일을 지우고 다음 deb/rpm을 손으로 설치 → 다시 생기지 않음, 패키지 제거 → 저장소 파일 없음 | |
 | 26 | 상주 측정 | 실제 GPU 세션에서 `--background`와 창 표시 RSS·CPU(LXC 소프트웨어 렌더 값과 비교) | |

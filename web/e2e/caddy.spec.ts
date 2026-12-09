@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 
@@ -14,7 +14,8 @@ import { expect, test } from '@playwright/test';
  * 127.0.0.1:5197 (the Tailscale `:80` site) and 127.0.0.1:5198 (the Cloudflare Tunnel `:8081` site, I4) with the Caddyfile's
  * site addresses and root swapped for it. The API upstream is this test's own stub on a free 127.0.0.1 port: `/api/__echo` reflects the
  * client-address headers it received (I4), every other API path is 502 as if the server were down (the app then shows its
- * sign-in page).
+ * sign-in page). The Linux repositories (/apt, /rpm, /updates) are a small stand-in folder laid out as
+ * deploy/linux-repo/publish.sh makes it.
  */
 const CADDY = process.env.LARMU_CADDY;
 const PORT = 5197;
@@ -52,6 +53,23 @@ test.describe('deploy Caddyfile on the built app', () => {
   let firebaseHost = '';
   const firebaseSeen: { url: string; headers: Record<string, string | string[] | undefined> }[] = [];
   let dir = '';
+  /** The Linux repository folder (compose /linux-repo): the files publish.sh writes, with stand-in contents. */
+  let repo = '';
+  const HASH = 'a'.repeat(64);
+  const REPO_FILES: Record<string, string> = {
+    'apt/pool/main/l/larmu/larmu_0.1.0-1_amd64.deb': '!<arch>\ndebian-binary',
+    'apt/dists/stable/InRelease': '-----BEGIN PGP SIGNED MESSAGE-----\nOrigin: Larmu\n',
+    'apt/dists/stable/Release': 'Origin: Larmu\nAcquire-By-Hash: yes\n',
+    'apt/dists/stable/Release.gpg': '-----BEGIN PGP SIGNATURE-----\n',
+    'apt/dists/stable/main/binary-amd64/Packages': 'Package: larmu\n',
+    'apt/dists/stable/main/binary-amd64/Packages.gz': '\x1f\x8b',
+    [`apt/dists/stable/main/binary-amd64/by-hash/SHA256/${'b'.repeat(64)}`]: 'Package: larmu\n',
+    'apt/larmu.gpg': 'key', 'apt/larmu.asc': '-----BEGIN PGP PUBLIC KEY BLOCK-----\n',
+    'rpm/packages/larmu-0.1.0-1.x86_64.rpm': '\xed\xab\xee\xdb',
+    'rpm/repodata/repomd.xml': '<repomd/>', 'rpm/repodata/repomd.xml.asc': '-----BEGIN PGP SIGNATURE-----\n',
+    [`rpm/repodata/${HASH}-primary.xml.gz`]: '\x1f\x8b', 'rpm/larmu.asc': '-----BEGIN PGP PUBLIC KEY BLOCK-----\n',
+    'rpm/larmu.repo': '[larmu]\n', 'updates/linux.json': '{"version":"0.1.1"}\n',
+  };
 
   test.beforeAll(async () => {
     upstream = createServer((req, res) => {
@@ -69,7 +87,13 @@ test.describe('deploy Caddyfile on the built app', () => {
     await new Promise<void>((resolve) => firebase!.listen(0, '127.0.0.1', resolve));
     firebaseHost = `127.0.0.1:${(firebase.address() as AddressInfo).port}`;
     dir = mkdtempSync(join(tmpdir(), 'larmu-caddy-'));
+    repo = join(dir, 'linux-repo');
+    for (const [path, body] of Object.entries(REPO_FILES)) {
+      mkdirSync(join(repo, dirname(path)), { recursive: true });
+      writeFileSync(join(repo, path), body);
+    }
     const config = readFileSync(join(web, '../deploy/Caddyfile'), 'utf8').replace('\n:80 {', `\nhttp://127.0.0.1:${PORT} {`)
+      .replaceAll('root * /linux-repo', `root * ${repo}`)
       .replace('reverse_proxy server:{$SERVER_PORT:8080}', 'reverse_proxy 127.0.0.1:{$SERVER_PORT:8080}')
       .replace('\n:8081 {', `\nhttp://127.0.0.1:${TUNNEL_PORT} {`).replace('servers :8081 {', `servers :${TUNNEL_PORT} {`).replaceAll('root * /srv', `root * ${dist}`)
       .replaceAll('root /srv', `root ${dist}`) // the site pages' matcher (file { root … })
@@ -298,6 +322,60 @@ test.describe('deploy Caddyfile on the built app', () => {
         .toEqual([`script-src-elem ${BEACON}vTEST`, 'script-src-elem https://static.cloudflareinsights.com/other.js']);
       expect(await seen(), path).toMatchObject({ beacon: undefined, other: undefined });
     }
+  });
+
+  test('Linux repositories: /apt, /rpm and /updates are the folder\'s files, typed and cached by kind; never the app page or a listing', async ({ request }) => {
+    const YEAR = 'public, max-age=31536000, immutable';
+    const served: [string, string, string][] = [
+      // Named by their version or content, never rewritten: a year.
+      ['apt/pool/main/l/larmu/larmu_0.1.0-1_amd64.deb', 'application/vnd.debian.binary-package', YEAR],
+      [`apt/dists/stable/main/binary-amd64/by-hash/SHA256/${'b'.repeat(64)}`, 'application/octet-stream', YEAR],
+      ['rpm/packages/larmu-0.1.0-1.x86_64.rpm', 'application/x-rpm', YEAR],
+      [`rpm/repodata/${HASH}-primary.xml.gz`, 'application/gzip', YEAR],
+      // The entry points naming them, their signatures, the keys and the app's version file: checked every time.
+      ['apt/dists/stable/InRelease', 'text/plain; charset=utf-8', 'no-cache'],
+      ['apt/dists/stable/Release', 'text/plain; charset=utf-8', 'no-cache'],
+      ['apt/dists/stable/Release.gpg', 'application/pgp-signature', 'no-cache'],
+      ['apt/dists/stable/main/binary-amd64/Packages', 'text/plain; charset=utf-8', 'no-cache'],
+      ['apt/dists/stable/main/binary-amd64/Packages.gz', 'application/gzip', 'no-cache'],
+      ['apt/larmu.gpg', 'application/pgp-keys', 'no-cache'],
+      ['apt/larmu.asc', 'application/pgp-keys', 'no-cache'],
+      ['rpm/repodata/repomd.xml', 'application/xml', 'no-cache'],
+      ['rpm/repodata/repomd.xml.asc', 'application/pgp-signature', 'no-cache'],
+      ['rpm/larmu.asc', 'application/pgp-keys', 'no-cache'],
+      ['rpm/larmu.repo', 'text/plain; charset=utf-8', 'no-cache'],
+      ['updates/linux.json', 'application/json', 'no-cache'],
+    ];
+    for (const base of [BASE, TUNNEL]) {
+      for (const [path, type, cache] of served) {
+        const r = await request.get(`${base}/${path}`);
+        expect(r.status(), path).toBe(200);
+        expect(r.headers()['content-type'], path).toBe(type);
+        expect(r.headers()['cache-control'], path).toBe(cache);
+        expect(r.headers()['x-content-type-options'], path).toBe('nosniff');
+        expect(r.headers()['content-security-policy'], path).toBeUndefined(); // files, not the app's pages
+        expect((await r.body()).equals(readFileSync(join(repo, path))), path).toBe(true);
+      }
+      // No listing and no app page: a directory, a root or a missing file is 404.
+      for (const path of ['/apt', '/apt/', '/apt/dists/', '/apt/pool/main/l/larmu/', '/rpm', '/rpm/repodata/', '/rpm/packages/', '/updates', '/updates/',
+        '/apt/pool/main/l/larmu/larmu_9.9.9-1_amd64.deb', '/apt/dists/stable/main/binary-amd64/by-hash/SHA256/0000', '/rpm/packages/missing.rpm',
+        `/rpm/repodata/${'c'.repeat(64)}-primary.xml.gz`, '/updates/windows.json']) {
+        const r = await request.get(base + path);
+        expect(r.status(), `${base}${path}`).toBe(404);
+        expect(await r.text(), path).not.toContain('<div id="root">');
+        // Never a cached 404: a file published later under that name must be seen (review M1).
+        expect(r.headers()['cache-control'], path).toBe('no-cache');
+        expect(r.headers()['cache-control'], path).not.toContain('immutable');
+      }
+    }
+    // apt resumes a cut download with a range.
+    const part = await request.get(`${BASE}/apt/pool/main/l/larmu/larmu_0.1.0-1_amd64.deb`, { headers: { Range: 'bytes=0-6' } });
+    expect(part.status()).toBe(206);
+    expect(await part.text()).toBe('!<arch>');
+    expect((await request.get(`${TUNNEL}/updates/linux.json`)).headers()['strict-transport-security']).toBe('max-age=31536000');
+    expect((await request.get(`${BASE}/updates/linux.json`)).headers()['strict-transport-security']).toBeUndefined();
+    // The app's own pages are unchanged around them.
+    expect(await (await request.get(BASE + '/apt-guide')).text()).toContain('<div id="root">');
   });
 
   test('I4: the tunnel site is the same app with HSTS; the Tailscale HTTP site has none; well-known files are never the app page', async ({ request }) => {

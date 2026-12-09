@@ -20,6 +20,14 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ../web/dist:/srv:ro
+      # The Linux repositories (Caddyfile /apt, /rpm, /updates): LARMU_LINUX_REPO_DIR, a folder made by
+      # deploy/linux-repo/publish.sh; without it the empty deploy/linux-repo/empty, so they answer 404 (as compose.oracle.yaml).
+      - type: bind
+        source: ${LARMU_LINUX_REPO_DIR:-./linux-repo/empty}
+        target: /linux-repo
+        read_only: true
+        bind:
+          create_host_path: false
       - caddy_data:/data
     depends_on:
       server:

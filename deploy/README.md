@@ -562,6 +562,7 @@ Docker 접근은 2026-10-15 승인된 `sudo -n usermod -aG docker ubuntu`로 설
 - `~/letsalarm/releases/<UTC-ID>/`: deploy, 사전 빌드 server 배포본, web/dist.
 - `~/letsalarm/current`: 현재 release 심볼릭 링크. Compose는 실제 release 경로를 사용한다.
 - `~/letsalarm/backups`: 700, dump/checksum 각각 600. `records/`는 사전/배포/검증 기록.
+- `~/letsalarm/linux-repo`: Linux 저장소 정적 폴더(아래 “Linux 저장소”). release 밖에 두고 release와 무관하게 갱신한다. `.env`의 `LARMU_LINUX_REPO_DIR`(선택: 없으면 release의 빈 `deploy/linux-repo/empty`, 404).
 - Caddy **100.89.229.73:80만 publish**. 80 충돌 시 비어 있는 8088/8089를 선택해 `.env`의 CADDY_PORT만 변경한다.
 - `compose.oracle.yaml`은 Tailscale IP를 고정하고 server/DB/backup 호스트 포트를 만들지 않는다.
 - 제품 API `/api/v1/...`, health `/api/health`, 웹 base `/api/v1`. Caddy `handle /api/*`로 prefix 보존.
@@ -598,7 +599,7 @@ PATH="$HOME/.local/bin:$PATH" pnpm -C web build:release
 # 별도 staging 디렉터리에 다음 구조로 복사한다(.env/소스/Gradle 캐시 제외):
 # server/ = server/build/install/server/ 내용
 # web/dist/ = web/dist/
-# deploy/ = compose.oracle.yaml, Caddyfile, server-runtime.Dockerfile, backup/
+# deploy/ = compose.oracle.yaml, Caddyfile, server-runtime.Dockerfile, backup/, linux-repo/empty/ (LARMU_LINUX_REPO_DIR가 없을 때 Caddy가 붙이는 빈 폴더, 없으면 caddy가 뜨지 않음)
 # tar/scp로 ~/letsalarm/releases/<UTC-ID>/ 에 전송한다.
 ```
 
@@ -746,6 +747,54 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 4. healthcheck가 `/api/health/ready`(DB+LISTEN 연결)로 바뀌었다. `revocations` 볼륨(외부 철회 원장 sink)이 추가됐다.
 5. PITR(pgBackRest) 이미지는 아직 oracle 구성에 넣지 않았다. VM은 런타임 전용(빌드 금지)이므로 CI buildx의 arm64
    `deploy/postgres-pitr.Dockerfile` 이미지를 digest로 가져오는 경로와 OCI Object Storage 자격증명이 준비된 뒤 별도 승인으로 전환한다.
+
+## Linux 저장소 (apt·rpm) — 2026-12-09, 브랜치 `linux-repo`, **운영 미적용(첫 배포는 사용자 재확인 후)**
+
+설계는 [m10-linux-plan 6.1](../docs/m10-linux-plan.md), 로컬 검증은 [m10-linux-verification](../docs/m10-linux-verification.md) 1절.
+
+- 주소: `https://larmu.app/apt`(apt), `https://larmu.app/rpm`(dnf), `https://larmu.app/updates/linux.json`(앱의 “새 버전이 있어요”).
+- Caddy(`Caddyfile` `@linux_repo`): 세 경로를 `/linux-repo`의 정적 파일로만 답한다. 목록 없음, 없는 파일·디렉터리는 앱 화면이 아니라 404, CSP 없음, `nosniff`, Content-Type 고정.
+  캐시는 `pool/`·`by-hash/`·`packages/`·`repodata/<해시>-…` 1년 immutable, 나머지(InRelease·Release·repomd.xml·서명·키·`linux.json`) `no-cache`. 터널 리스너에는 HSTS.
+- compose(두 파일 같음): caddy에 `${LARMU_LINUX_REPO_DIR:-./linux-repo/empty}` → `/linux-repo` 읽기 전용 bind(`create_host_path: false`).
+  **선택 값**: 없으면 release에 든 빈 `deploy/linux-repo/empty`를 붙여 세 경로가 404이고 다른 것은 그대로다(저장소와 무관한 배포에 영향 없음).
+  값을 둘 때는 Docker가 root 소유로 만들지 않게 폴더를 미리 만들어 둔다(없으면 caddy가 뜨지 않음). release staging에 `deploy/linux-repo/empty/`를 꼭 넣는다.
+- Cloudflare: `.deb`·`.rpm`은 기본 캐시 확장자가 아니어서 엣지가 캐시하지 않고 VM이 낸다. `.gz`는 우리 헤더(1년 또는 no-cache)를 따른다.
+  트래픽이 늘면 `/apt/pool/*`·`/rpm/packages/*` Cache Rule(“Eligible for cache”, 원본 헤더 존중)은 사용자 콘솔 작업이다.
+
+### 첫 배포 (사용자 승인 후, 서비스는 caddy만)
+
+**먼저 버전을 올린다**: 첫 저장소 릴리스는 `desktopApp/build.gradle.kts`의 `appVersion`을 0.1.0에서 올린 뒤(예: 0.1.1) 빌드한 패키지로 한다.
+0.1.0 그대로 내면 이미 0.1.0을 가진 사용자에게는 업데이트도 “새 버전이 있어요”도 뜨지 않고(같은 버전), 저장소의 불변 규칙 때문에
+0.1.0-1이라는 이름은 다른 내용으로 다시 쓸 수 없다(배포된 0.1.0 deb와 내용이 다름).
+
+```bash
+# VM: 폴더(ubuntu 소유 755)와 .env 값. .env는 백업 후 한 줄만 더한다.
+mkdir -m 755 ~/letsalarm/linux-repo
+cp -p ~/letsalarm/.env ~/letsalarm/.env.bak-<UTC-ID>
+echo 'LARMU_LINUX_REPO_DIR=/home/ubuntu/letsalarm/linux-repo' >> ~/letsalarm/.env
+# 로컬 LXC: 저장소 폴더를 올린다(새 파일을 다 받은 뒤 한꺼번에 바꾸고, 지울 것은 마지막에).
+rsync -a --delete-delay --delay-updates ~/larmu-linux-repo/ oracle-test3:letsalarm/linux-repo/
+# VM: 이 Caddyfile·compose가 든 release로 caddy만 다시 만든다(dry-run에 postgres가 없어야 함).
+docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.env" -f "$release/deploy/compose.oracle.yaml" up -d --no-build --no-deps --wait --wait-timeout 180 caddy
+```
+
+스모크(로컬 LXC): `curl -fsSI https://larmu.app/apt/dists/stable/InRelease`(200, `no-cache`), `…/apt/pool/main/l/larmu/<deb>`(200, 1년),
+`…/rpm/repodata/repomd.xml`, `…/updates/linux.json`, `…/apt/`(404, 앱 화면 아님), 기존 `/`·`/api/health`·`/assets/*` 헤더 그대로.
+깨끗한 컨테이너에서 `apt update`(`W:`/`E:` 없음)와 `dnf makecache`가 운영 주소로 성공하는지 본다.
+되돌리기: 이전 release의 compose·Caddyfile로 `up … caddy`(이전 compose는 이 변수를 읽지 않으므로 `.env` 줄은 남겨도 된다).
+저장소만 내리려면 `.env`의 `LARMU_LINUX_REPO_DIR` 줄을 지우고 `up … caddy`(빈 폴더, 404).
+
+### 릴리스 (새 데스크톱 버전마다)
+
+1. `desktopApp/build.gradle.kts` `appVersion`을 올리고 `larmu-heavy ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:packageChecksums`.
+   rpm 도구가 시스템에 없으면 `-Prpmbuild=<경로>`(이 LXC는 `sudo apt install rpm createrepo-c` 전까지 `~/.local/opt/larmu-rpm-tools/bin`).
+2. `deploy/linux-repo/publish.sh ~/larmu-linux-repo <deb> <rpm>`: rpm 서명, apt·rpm 색인과 서명, `updates/linux.json`, 최근 3개, 공개 키로 검증 뒤 교체.
+   서명 키는 `~/.larmu-signing/`(LXC에만). 실패하면 폴더는 그대로다.
+3. 위 `rsync` 한 줄로 VM에 올린다. Caddy 재시작은 필요 없다.
+4. 스모크: `InRelease`의 `Date`, `linux.json`의 버전, 새 `.deb`·`.rpm` 200.
+
+같은 버전을 다른 내용으로 다시 내면 `publish.sh`가 거부한다(캐시가 1년이라). 잘못 낸 버전은 다음 버전으로 덮는다. 폴더를 통째로 이전 상태로 돌리려면
+LXC의 `~/larmu-linux-repo`를 백업에서 되살려 같은 `rsync`로 올린다(색인이 이전 버전을 가리키면 apt·dnf는 그대로 둔다. 내려가지는 않는다).
 
 ## Cloudflare Web Analytics — 공개 페이지만 (2026-12-03, 브랜치 `legal-analytics`, 2026-12-03 17:38 UTC 운영 배포 — 운영 기록 (14))
 
