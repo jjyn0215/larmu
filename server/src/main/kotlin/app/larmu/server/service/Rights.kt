@@ -349,6 +349,14 @@ class Rights(private val app: App, private val groups: Groups) {
                     // Whatever the restored row looks like (active or already removed), the epoch ends up at least at the journal's,
                     // so a rejoin after the restore never reuses an epoch whose messages may still be around (PRD 6.4/6.7).
                     val group = e.subjectId?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: continue
+                    // PRD rev 13: the Owner deleted the group (every earlier leave was journaled before it) — a restored group goes
+                    // again, with whatever rows it had at the backup's time.
+                    if (GROUP_DELETED in e.detail?.split(' ').orEmpty()) {
+                        if (sqlQuery("SELECT 1 FROM groups WHERE id = ? FOR UPDATE", group) { true }.isEmpty()) continue
+                        with(groups) { purgeGroup(group) }
+                        applied++
+                        continue
+                    }
                     // An Owner again in the restored state hands over first: the journaled explicit choice if still valid, else the
                     // automatic rule (D1), so the restore never leaves the group without an Owner.
                     if (loadMembership(group, user)?.let { it.active && it.epoch < epoch && it.role == GroupRole.OWNER } == true)
@@ -366,14 +374,6 @@ class Rights(private val app: App, private val groups: Groups) {
                     if (m.active) with(groups) { endMembership(group, user, "REAPPLIED", journaled = false) }
                     sqlUpdate("UPDATE memberships SET membership_epoch = GREATEST(membership_epoch, ?), removed_at = COALESCE(removed_at, ?), share_response = false " +
                         "WHERE group_id = ? AND user_id = ?", epoch, now, group, user)
-                    applied++
-                }
-                "GROUP_DELETED" -> {
-                    // PRD rev 13: the Owner deleted the group (its own MEMBERSHIP_ENDED, and every earlier leave, came first). A
-                    // restored group goes again, with whatever rows it had at the backup's time.
-                    val group = e.subjectId?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: continue
-                    if (sqlQuery("SELECT 1 FROM groups WHERE id = ? FOR UPDATE", group) { true }.isEmpty()) continue
-                    with(groups) { purgeGroup(group) }
                     applied++
                 }
                 "CONSENT_REVOKED" -> {

@@ -77,6 +77,9 @@ internal fun orbIndex(color: Int?, groupId: String): Int {
     return (groupId.filter { it in '0'..'9' || it.lowercaseChar() in 'a'..'f' }.takeLast(4).ifEmpty { "0" }).toInt(16) % 6
 }
 
+/** The MEMBERSHIP_ENDED reason of an Owner who deleted the group (PRD rev 13): re-applied after a restore by deleting it again. */
+const val GROUP_DELETED = "GROUP_DELETED"
+
 /** A succession preview answer is kept this long unless the group's membership changes (S1-a re-review). */
 val SUCCESSION_PREVIEW_TTL = 24.hours
 
@@ -371,7 +374,8 @@ class Groups(private val app: App) {
     /**
      * DELETE /groups/{id} (PRD rev 13): the Owner alone in the group deletes it — anyone else still in it is 422 GROUP_NOT_EMPTY.
      * The group's alarms are tombstoned and the membership ended first, so the Owner's devices get the usual ALARM_DELETE and
-     * closing messages (they stay in the sync log), then the rows go ([purgeGroup]). Journaled for a restore (PRD 6.7).
+     * closing messages (they stay in the sync log), then the rows go ([purgeGroup]). Its MEMBERSHIP_ENDED journal entry carries
+     * the reason GROUP_DELETED, so a restore deletes it again (PRD 6.7; the journal's kinds are fixed by V2, no migration).
      */
     fun Transaction.delete(p: Principal, groupId: UUID, requestId: String) {
         val group = groupRow(groupId, forUpdate = true) ?: notFound()
@@ -380,8 +384,7 @@ class Groups(private val app: App) {
         if (group[GroupsTable.archivedAt] != null) policy("GROUP_ARCHIVED")
         if (activeMembers(groupId).any { it.userId != p.userId }) policy("GROUP_NOT_EMPTY")
         archive(groupId)
-        endMembership(groupId, p.userId, "GROUP_DELETED")
-        journal(app, "GROUP_DELETED", p.userId, groupId.toString(), null, null)
+        endMembership(groupId, p.userId, GROUP_DELETED)
         purgeGroup(groupId)
         previews.remove(p.userId to groupId)
         audit(app, requestId, "GROUP_DELETE", p.userId, "group", groupId.toString(), "OK")

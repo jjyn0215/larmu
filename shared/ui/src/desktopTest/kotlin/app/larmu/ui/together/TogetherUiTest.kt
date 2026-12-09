@@ -357,7 +357,7 @@ class TogetherUiTest {
         }
     }
 
-    /** PRD rev 13: no one can take over (long inactive) — the sheet says the group closes; someone who can after all is picked instead. */
+    /** PRD rev 13: no one can take over (long inactive) — the sheet says the group closes, and closing and leaving is offered. */
     @Test fun theGroupClosesOnlyWhenNoOneCanTakeOver() = withLocale("ko") {
         val rig = rig()
         rig.groups.successors[familyId] = null
@@ -367,20 +367,29 @@ class TogetherUiTest {
             assertTrue(has("넘겨받을 수 있는 멤버가 없어 나가면 그룹이 닫혀요.") && has("다른 멤버에게 넘기고 나가기"))
             click("그룹 닫고 나가기")
             assertTrue(has("우리 가족 그룹을 닫고 나갈까요?"))
-            // Meanwhile someone came back: the server refuses to close it, the sheet to pick names them.
-            rig.groups.successors[familyId] = minjun
-            click("닫고 나가기")
-            assertTrue(has("넘겨받을 수 있는 멤버가 있어 닫지 않았어요"))
-            assertTrue(has("누구에게 넘길까요?") && has("관리자 (자동 승계 대상)"), "pick again, the one who can take over first")
-            assertTrue(rig.groups.left.isEmpty())
-            rig.groups.successors[familyId] = null
-            click("취소")
-            tap("그룹 나가기")
-            click("그룹 닫고 나가기")
             click("닫고 나가기")
             assertEquals(listOf(Triple<String, String?, Boolean>(familyId, null, true)), rig.groups.left.toList())
             assertEquals(listOf(Route.Together), nav.backStack.map { it.route })
             assertTrue(has("우리 가족 그룹을 닫고 나왔어요"))
+        }
+    }
+
+    /** PRD rev 13: someone can take over after all (422 ARCHIVE_NOT_ALLOWED) — not closed; the pick names them first. */
+    @Test fun aRefusedCloseHandsOnInstead() = withLocale("ko") {
+        val rig = rig()
+        rig.groups.successors[familyId] = null
+        app(rig, on(Route.Together, Route.Group(familyId))) {
+            tap("그룹 나가기")
+            click("그룹 닫고 나가기")
+            rig.groups.successors[familyId] = minjun // came back meanwhile
+            click("닫고 나가기")
+            assertTrue(has("넘겨받을 수 있는 멤버가 있어 닫지 않았어요"))
+            assertTrue(has("누구에게 넘길까요?") && has("관리자 (자동 승계 대상)"), "pick again, the one who can take over first")
+            assertTrue(rig.groups.left.isEmpty())
+            click("다음")
+            assertTrue(has("소유권은 민준님에게 넘어가요."))
+            click("나가기")
+            assertEquals(listOf(Triple<String, String?, Boolean>(familyId, minjun, false)), rig.groups.left.toList())
         }
     }
 

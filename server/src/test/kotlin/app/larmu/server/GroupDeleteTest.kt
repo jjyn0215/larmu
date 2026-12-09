@@ -35,7 +35,8 @@ class GroupDeleteTest {
         sqlQuery("SELECT count(*) FROM $table WHERE $column = ?", UUID.fromString(id)) { it.getLong(1) }.single()
     }
 
-    private fun TestEnv.journalKinds(): List<String> = db.blockingTx { sqlQuery("SELECT kind FROM revocation_journal ORDER BY seq") { it.getString(1) } }
+    private fun TestEnv.journal(): List<String> =
+        db.blockingTx { sqlQuery("SELECT kind || ' ' || COALESCE(detail, '') FROM revocation_journal ORDER BY seq") { it.getString(1) } }
 
     @Test fun ownerAloneDeletesTheGroupAndItsRows() = TestEnv().use { env ->
         env.http {
@@ -60,7 +61,7 @@ class GroupDeleteTest {
                 assertEquals(0, env.count(table, column, g), table)
             }
             for (table in listOf("participations", "occurrences", "alarm_versions")) assertEquals(0, env.count(table, "alarm_id", a), table)
-            assertTrue("GROUP_DELETED" in env.journalKinds(), "${env.journalKinds()}")
+            assertTrue("MEMBERSHIP_ENDED GROUP_DELETED" in env.journal(), "${env.journal()}")
             // The Owner's other phone reads the closing participation (then re-reads its groups and takes a snapshot, README).
             val closing = own2.get("/sync?cursor=0&limit=100").decode<SyncPage>().events.filter {
                 it["type"]!!.jsonPrimitive.content == "PARTICIPATION_CHANGED" && it["aggregateId"]!!.jsonPrimitive.content == a
