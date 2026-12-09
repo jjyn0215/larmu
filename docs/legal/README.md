@@ -140,20 +140,16 @@
   - en: `A group you are alone in can be deleted`
 - 화면 용어: 앱과 웹은 이제 “보관”을 “닫힌 그룹”이라고 부른다. 4절 “계정을 삭제하면” 3번의 “멤버가 없으면 보관 처리합니다”는 뜻이 같으니 그대로 두어도 된다. 바꾼다면 ko `넘겨받을 멤버가 없으면 그룹을 닫습니다(앞으로의 알람 취소)`, en `if no one can take over, the group is closed (upcoming alarms canceled)`. 지금 문장의 “멤버가 없으면”은 실제 규칙(“넘겨받을 수 있는 멤버가 없으면”: 30일 미접속이나 삭제 중인 멤버는 빠짐)보다 좁게 읽힐 수 있어, 바꿀 때 함께 맞춘다.
 
-### D. Play 제출 준비 (브랜치 `play-fixes`, 2026-12-09, 필수 아님)
+### D. Play 제출 준비 (2026-12-09 초안, 2026-12-10 반영, 개정 B와 같은 시행일)
 
-docs/play/data-safety.md D1~D3, permissions.md P1에서 나온 것이다. 지금 방침과 어긋나는 사실은 없고(로그인 전 전송 없음은 코드로 확인, 생체 권한은 앱에서 뺌, 앱 문구의 “운영 로그 14일”은 앱 쪽을 고침), 아래는 정확도를 높이는 보완이다. 넣으면 위 “고칠 때” 절차를 따른다.
+docs/play/data-safety.md D1~D3, permissions.md P1에서 나온 정확도 보완이다(브랜치 `play-fixes`에서 초안). 방침과 어긋나던 사실은 없었다(로그인 전 전송 없음은 코드로 확인, 생체 권한은 앱에서 뺌, 앱 문구의 “운영 로그 14일”은 앱 쪽을 고침).
 
-- 8절 권리 표 “열람과 내보내기”, “삭제(계정 삭제)” 행의 웹 화면 이름: 웹 메뉴는 지금 “계정”(`/account`, `web.nav.acct`)이고 “계정과 데이터”라는 화면은 없다(웹 v4 재디자인에서 또 바뀌면 그때 맞춘다).
-  - ko: `웹의 계정과 데이터에서` → `웹의 계정 화면(larmu.app/account)에서`
-  - en: `On the web: Account & data,` → `On the web: the Account page (larmu.app/account),`
-- 8절 “삭제(계정 삭제)” 행 끝에 공개 안내를 더한다(Play 계정 삭제 URL과 같은 곳).
-  - ko: `앱 없이 하는 방법과 로그인할 수 없을 때의 요청은 [지원 페이지](https://larmu.app/support/#delete)에 있습니다`
-  - en: `How to do it without the app, and how to ask when you cannot sign in, is on the [support page](https://larmu.app/en/support/#delete)`
-- 4절 운영 로그 문장(선택): 운영 로그는 기간이 아니라 크기로 지운다(`deploy/compose.oracle.yaml`, 서비스마다 `json-file` 10MB × 3).
-  - ko: `운영 로그에는 개인정보를 남기지 않습니다(오류의 종류, 코드 위치, 요청 번호만 기록). 서버 구성요소마다 최근 로그 일정량(30MB)만 두고 오래된 것부터 지웁니다.`
-  - en: `Operational logs hold no personal information (only the kind of error, where in the code it happened and a request number). Each server component keeps only a fixed amount of recent logs (30 MB) and deletes the oldest first.`
-- 10절 권한 목록: 바꿀 것 없음. `USE_BIOMETRIC`, `USE_FINGERPRINT`는 다음 APK부터 빠져 지금 목록과 맞는다.
+- 사용자 결정(2026-12-09): 공지 없이 지금 판에 넣는다. 시행일은 B와 같이 이 판을 내보내는 다음 웹 배포일이다. `effective.json`, `## 15`의 이전 버전 줄, 정책 버전은 B가 이미 정한 대로이고 이 항목으로 따로 바꾸지 않았다(배포 때 B의 절차대로 채운다). 운영 로그 보관은 크기 기준을 유지하기로 했고 PRD 개정 15에서 같은 사실로 맞췄다.
+- 넣은 곳(`privacy-ko.md`, `privacy-en.md`, 같은 뜻):
+  - 4절 운영 로그 문장 끝: ko “서버 구성요소마다 최근 로그 일정량(30MB)만 두고 오래된 것부터 지웁니다.”, en “Each server component keeps only a fixed amount of recent logs (30 MB) and deletes the oldest first.” ko 각주 `[^logs]`에 근거(`deploy/compose.oracle.yaml`, Docker `json-file` 10MB × 3)를 더했다.
+  - 8절 권리 표 “열람과 내보내기”, “삭제(계정 삭제)” 행의 웹 화면 이름: 웹 메뉴는 “계정”(`/account`, `web.nav.acct`)이라 ko “웹의 계정 화면(larmu.app/account)에서”, en “On the web: the Account page (larmu.app/account),”로 고쳤다(웹 v4 재디자인에서 또 바뀌면 그때 맞춘다).
+  - 8절 “삭제(계정 삭제)” 행 끝: ko “앱 없이 하는 방법과 로그인할 수 없을 때의 요청은 [지원 페이지](/support/#delete)에 있습니다”, en “How to do it without the app, and how to ask when you cannot sign in, is on the [support page](/en/support/#delete)”(Play 계정 삭제 URL과 같은 곳, 사이트 안 경로라 ko와 en의 링크 구조가 같게 남는다).
+- 10절 권한 목록은 고치지 않았다. `USE_BIOMETRIC`, `USE_FINGERPRINT`는 다음 APK부터 빠져 지금 목록과 맞는다.
 
 ## 알려진 차이와 후속
 

@@ -105,7 +105,7 @@ We delete personal information without delay once its purpose is met. Each kind 
 | Support emails | 1 year after the request is closed |
 | Backups | Made daily and deleted automatically after a set period. Deleted information stays in backups for at most 30 days |
 
-Operational logs hold no personal information (only the kind of error, where in the code it happened and a request number).
+Operational logs hold no personal information (only the kind of error, where in the code it happened and a request number). Each server component keeps only a fixed amount of recent logs (30 MB) and deletes the oldest first.
 
 ### When you delete your account
 
@@ -198,9 +198,9 @@ You can use these rights over your personal information at any time.
 
 | Right | How |
 |---|---|
-| Access and export | In the app: Settings, My data, Export my data. On the web: Account & data, export. After signing in with Google again, you get a JSON file that stays available for 15 minutes |
+| Access and export | In the app: Settings, My data, Export my data. On the web: the Account page (larmu.app/account), export. After signing in with Google again, you get a JSON file that stays available for 15 minutes |
 | Correction | Change your display name, device names, alarms and groups yourself in the app or on the web. Your email and Google account details are changed in your Google account |
-| Deletion (delete account) | In the app: Settings, My data, Delete account. On the web: Account & data, delete account. After signing in with Google again |
+| Deletion (delete account) | In the app: Settings, My data, Delete account. On the web: the Account page (larmu.app/account), delete account. After signing in with Google again. How to do it without the app, and how to ask when you cannot sign in, is on the [support page](/en/support/#delete) |
 | Stopping processing and withdrawing consent | Turn off response sharing, remote dismiss and snooze, getting alarms, or ringing in this browser. You can also leave a group or remove a device |
 | Anything else | If you have no app, cannot sign in, or need something the above does not cover, email [{OPERATOR_EMAIL}](mailto:{OPERATOR_EMAIL}) |
 
