@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionIds, newIdempotencyKey, selfAction, type ApiClient } from '../api';
 import { apiBaseUrl } from '../app/config';
+import { useUiV4 } from '../app/uiV4Context';
 import { useI18n } from '../i18n/I18nProvider';
 import { useToast } from '../layout/Toaster';
 import { useIsMobileBrowser } from '../platform/media';
@@ -71,6 +72,7 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
   const env = useRingingEnv();
   const { sessionEnded, sessionGeneration } = useSession();
   const mobile = useIsMobileBrowser();
+  const v4 = useV4Ringing();
   const [on, setOn] = useRingOn(userId);
   const permission = useNotificationPermission();
   const registration = useMemo(() => env.registration(api), [env, api]);
@@ -334,12 +336,15 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
   }, [active, env]);
 
   if (!active) return null;
+  // Web v4 on: its ring screen and setup (the old ones if its module cannot be had in time).
+  const Screen = v4.mod?.RingScreenV4 ?? RingScreen;
+  const Setup = v4.mod?.RingSetupV4 ?? RingSetupDialog;
   return (
     <>
       <RingBands api={api} view={view} audio={env.audio} soundOutput={env.output} run={run} />
-      {view.ringing.length ? <RingScreen api={api} rounds={view.ringing} clockOffsetMs={view.clockOffsetMs} audio={env.audio} soundOutput={env.output} run={run} /> : null}
-      {refused ? (
-        <RingSetupDialog env={env} registration={registration} start="limit" refused={refused}
+      {view.ringing.length && !v4.waiting ? <Screen api={api} rounds={view.ringing} clockOffsetMs={view.clockOffsetMs} audio={env.audio} soundOutput={env.output} run={run} /> : null}
+      {refused && !v4.waiting ? (
+        <Setup env={env} registration={registration} start="limit" refused={refused}
           onClose={() => { setRefused(null); setOn(null); }}
           onDone={(deviceId, from) => {
             setRefused(null);
@@ -350,4 +355,30 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
       ) : null}
     </>
   );
+}
+
+/** How long the ring screen waits for web v4's module before it shows the old one (it loads with the page, long before). */
+const V4_WAIT_MS = 3_000;
+
+type V4Ringing = typeof import('../v4/Ringing');
+
+/**
+ * Web v4's ring screen and setup (v4/Ringing), loaded as soon as the page shows web v4 — before anything rings — and kept for
+ * the page. `waiting` while it loads (at most [V4_WAIT_MS]: then, or if it cannot be had, the old ones show — ringing never
+ * waits longer); with web v4 off nothing is loaded and nothing waits.
+ */
+function useV4Ringing(): { mod: V4Ringing | null; waiting: boolean } {
+  const v4 = useUiV4();
+  const [state, setState] = useState<{ mod: V4Ringing | null; waiting: boolean }>({ mod: null, waiting: v4 });
+  useEffect(() => {
+    if (!v4) return;
+    let alive = true;
+    const giveUp = setTimeout(() => { if (alive) setState((s) => (s.mod ? s : { mod: null, waiting: false })); }, V4_WAIT_MS);
+    import('../v4/Ringing').then(
+      (m) => { if (alive) setState({ mod: m, waiting: false }); },
+      () => { if (alive) setState({ mod: null, waiting: false }); },
+    );
+    return () => { alive = false; clearTimeout(giveUp); };
+  }, [v4]);
+  return v4 ? state : { mod: null, waiting: false };
 }

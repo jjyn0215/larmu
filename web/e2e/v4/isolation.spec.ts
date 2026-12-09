@@ -52,13 +52,13 @@ function differences(a: string[], b: string[], props: string[]): string[] {
 test('an old page in the v4 frame computes its text, colours, borders and spacing as in the old frame', async ({ page }) => {
   const TEXT = ['color', 'background-color', 'border-top-color', 'border-top-width', 'border-top-left-radius', 'font-size', 'font-weight', 'letter-spacing', 'padding-top', 'padding-left', 'list-style-type', 'cursor'];
   await page.setViewportSize({ width: 1440, height: 900 });
-  // The devices (moved in V6; the schedules and groups are v4 from V3 and V5).
-  await page.goto('/devices?mock=1&ui=v3');
-  await page.getByRole('heading', { level: 1, name: '기기' }).waitFor();
+  // Every page of the nav is v4 from V6: the dev-only catalogue of the old components is the old page left in the frame.
+  await page.goto('/_catalog?mock=1&ui=v3');
+  await page.getByRole('heading', { level: 1, name: /catalogue/ }).waitFor();
   await page.waitForTimeout(500);
   const old = await dump(page, '.page-in', TEXT);
-  await page.goto('/devices?mock=1&ui=v4');
-  await page.getByRole('heading', { level: 1, name: '기기' }).waitFor();
+  await page.goto('/_catalog?mock=1&ui=v4');
+  await page.getByRole('heading', { level: 1, name: /catalogue/ }).waitFor();
   await page.waitForTimeout(500);
   const inV4 = await dump(page, '.page-in', TEXT);
   expect(inV4.length).toBe(old.length);
