@@ -698,6 +698,14 @@ test('on a phone the bar keeps the brand, the moon, the language and sign-in ins
  * The text effects experiment (src/site/landing/fx, user request 2026-12-09): in the dev server (and builds with
  * VITE_LANDING_FX=1) only when the address asks for it, effect by effect; nothing of it otherwise.
  */
+const layoutShift = (page: Page) => page.evaluate(() => new Promise<number>((done) => {
+  let sum = 0;
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean })[]) if (!e.hadRecentInput) sum += e.value;
+  }).observe({ type: 'layout-shift', buffered: true });
+  setTimeout(() => done(sum), 3500);
+}));
+
 test('text effects (experiment): none without ?fx — no effect code, no panel, no marks', async ({ page }) => {
   const seen: string[] = [];
   page.on('request', (r) => seen.push(new URL(r.url()).pathname));
@@ -709,3 +717,52 @@ test('text effects (experiment): none without ?fx — no effect code, no panel, 
   expect(await page.locator('html').getAttribute('class')).not.toMatch(/\bfx-/);
 });
 
+test('text effects: ?fx=all marks every effect, the folded panel turns one off (the page reloads), no layout shift, the texts as written', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?mock=out');
+  const base = await layoutShift(page);
+  await page.goto('/?mock=out&fx=all');
+  const shift = await layoutShift(page);
+  expect(shift).toBeLessThanOrEqual(base + 0.001);
+  for (const n of ['ink', 'grad', 'glow', 'fill', 'lines', 'roll']) await expect(page.locator('html')).toHaveClass(new RegExp(`\\bfx-${n}\\b`));
+  await expect(page.locator('html')).toHaveClass(/\bfx-go-lines\b/);
+  await expect(page.locator('html')).toHaveClass(/\bfx-go-roll\b/);
+  // After the moves: the title and the time are text again, exactly as written (the key word in its gradient span).
+  await expect(page.locator('#hero-title .fx-line')).toHaveCount(0);
+  await expect(page.locator('.lp-giant .fx-roll')).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1, name: '그룹 알람 시간을 함께 정하세요' })).toBeVisible();
+  await expect(page.locator('#hero-title .fx-em')).toHaveText('함께');
+  await expect(page.locator('.lp-giant')).toHaveText('07:00');
+  const panel = page.locator('details.fx-panel');
+  await expect(panel).not.toHaveAttribute('open', '');
+  await panel.locator('summary').click();
+  await panel.getByRole('checkbox', { name: /roll/ }).click(); // the change reloads the page at once
+  await expect(page).toHaveURL(/fx=ink,grad,glow,fill,lines$/);
+  await expect(page.locator('html')).not.toHaveClass(/\bfx-roll\b/);
+});
+
+test('text effects: the sentence fills word by word as it comes up; the chapter’s title holds still', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/ja/?mock=out&fx=fill');
+  const sentence = page.locator('#features .lp-copy > p.fx-fill-on');
+  await expect.poll(() => sentence.locator('.fx-w').count()).toBeGreaterThan(8);
+  await expect(sentence).toHaveText(/^グループアラームは.+鳴ります。$/); // the sentence as written
+  expect(await sentence.locator('.fx-w.on').count()).toBe(0);
+  await expect(page.locator('#same-title')).toHaveClass(/\bin\b/);
+  await page.locator('#features').scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollBy(0, 200));
+  await expect.poll(() => sentence.locator('.fx-w.on').count()).toBeGreaterThan(0);
+});
+
+test('text effects with reduced motion: the moving ones keep their texts still and shown; the still ones apply', async ({ browser }) => {
+  const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  await page.goto('/?mock=out&fx=lines,roll,fill,grad');
+  await expect(page.locator('html')).toHaveClass(/\bfx-grad\b/);
+  await expect(page.locator('#hero-title .fx-em')).toHaveText('함께');
+  await expect(page.locator('#hero-title')).toHaveCSS('visibility', 'visible');
+  await expect(page.locator('.lp-giant')).toHaveCSS('visibility', 'visible');
+  await page.waitForTimeout(500);
+  await expect(page.locator('#hero-title .fx-line, .lp-giant .fx-roll, .fx-w')).toHaveCount(0);
+  await context.close();
+});
