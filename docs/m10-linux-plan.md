@@ -289,6 +289,8 @@ updates/linux.json                             {"version":"0.1.1"} 앱 알림용
 **유출**: 즉시 새 키로 저장소를 다시 서명하고, 옛 키를 뺀 keyring을 담은 패키지를 낸다. 공격자도 옛 키로 서명할 수 있으므로 공지와 함께 손 설치 안내, 폐기 인증서(`openpgp-revocs.d/`)를 공개 키와 함께 게시한다.
 
 **보안 메모**: `Signed-By`로 이 키는 Larmu 저장소에만 쓰인다(다른 저장소 서명에 쓰일 수 없음). 저장소 파일은 HTTPS지만 신뢰는 서명에서 온다(HTTP로 받아도 검증됨, 컨테이너 검증은 HTTP). `linux.json`은 서명하지 않는다: 알림 문구만 바꾸고 설치는 서명된 저장소로만 일어나므로 위조돼도 "새 버전이 있어요"가 잘못 보이는 것뿐이다.
+Fedora의 dnf는 `skip_if_unavailable=1`이 기본이라 repomd.xml 서명이 맞지 않거나 없는 저장소는 읽지 않고 건너뛴다(명령은 0으로 끝나고 그 저장소의 패키지는 보이지 않음, 컨테이너 검증).
+`larmu.repo`에 `skip_if_unavailable=0`을 두지 않는다: larmu.app이 잠시 안 될 때 사용자의 `dnf upgrade` 전체가 멈추지 않게.
 
 **AppImage(계획만)**: 저장소를 못 쓰는 배포판용. 업데이트는 AppImageUpdate의 zsync(`gh-releases-zsync` 대신 `zsync|https://larmu.app/appimage/Larmu-latest-x86_64.AppImage.zsync`) 또는 앱 알림에서 다운로드 페이지를 여는 방식 중 택일, 서명은 같은 키로 분리 서명. 앱 알림의 "시스템 업데이트로" 문구는 AppImage에서는 쓰지 않는다(지금은 `/opt/larmu`가 아니면 확인하지 않음).
 
