@@ -760,6 +760,10 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
   - **카탈로그 위치**: 계획의 `/_catalog`(옛 앱 셸 안) 대신 별도 문서. 옛 앱 CSS가 `.btn`, `.field`, `.seg`, `.toast`, `.panel`, `.orb`, `.opt` 등 B2와 같은 클래스 이름을 전역으로 써서 섞이기 때문이다. V2에서 이 충돌을 어떻게 풀지 정해야 한다(계획 3.4).
   - **44를 못 넘던 B2 컨트롤**: 스위치(28), 슬라이더(28), 달력 날짜(36)도 누르는 영역 44로(스위치는 투명 영역, 슬라이더는 입력 높이, 달력은 44 칸). B2 원본도 같이 고쳤다.
   - **사이트 토큰 부분집합**: 사이트는 `generated/b2-site.css`(사이트 CSS가 쓰는 토큰만)를 읽어 V0에서 늘었던 CSS를 되돌렸다.
+- **웹 v4 V2 틀과 계정(브랜치 `web-v4`, 2026-12-10, docs/web-v4-plan.md 3.5)**: `?ui=v4` 뒤에 v4 틀(사이드바, 레일, 위 막대와 탭 막대)과 계정 화면. 옛 CSS는 `@layer legacy`(`theme/legacy.css`)로 묶었고, 플래그가 켜졌을 때 v4 요소는 `all: revert`, 옛 UI(`[data-v3]`)는 `all: revert-layer`로 서로의 규칙을 보지 않는다. 계획과 다르게 한 것:
+  - **띠와 토스트**: 소유자 마크업은 그대로 두고 v4 CSS로 B2 모양만 입혔다(소유자는 각 화면 단계에서 옮긴다).
+  - **시간대**: 계정 화면에서 바꾸지 않는다(U7 범위 밖, 앱에서).
+  - **사이드바**는 랜드마크가 아니다(안의 nav가 랜드마크이고 탭 막대가 같은 nav, 폭에 따라 하나만 보임).
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 
