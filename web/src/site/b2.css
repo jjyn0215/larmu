@@ -1,0 +1,111 @@
+/* The web v4 B2 design system's components for the public site (design/web-v4/b2/components.css at ce865c5e, user decision
+   2026-12-09): the landing and the policy pages. The rules are B2's, on the --b2- tokens (generated/site-b2.css, site-b2.mjs);
+   only what the site uses is here, and none of B2's base resets (the policy pages keep their own lists and type). Where the
+   site differs from B2 it says so (site/landing/README.md “B2 디자인 시스템”). */
+@import '../generated/site-b2.css';
+
+/* Focus and scrollbars, everywhere on the page. */
+:focus { outline: none; }
+:focus-visible { outline: var(--b2-focus-w) solid var(--b2-focus); outline-offset: var(--b2-focus-off); }
+* { scrollbar-width: thin; scrollbar-color: var(--b2-scroll-thumb) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--b2-scroll-thumb); border-radius: var(--b2-r-sm); border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* Icons drawn the B2 way (24 grid, 1.75 stroke, round ends). */
+.ic { flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Buttons: secondary (the default), primary, text; sm and lg. */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--b2-sp-1); min-height: var(--b2-control-h); padding: var(--b2-sp-0) var(--b2-sp-2);
+  border: var(--b2-hair) solid var(--b2-border); border-radius: var(--b2-r); background: transparent; color: var(--b2-text); font: inherit; font-size: var(--b2-fs-base);
+  font-weight: var(--b2-fw-semibold); line-height: var(--b2-lh-snug); text-decoration: none; cursor: pointer; white-space: nowrap;
+  transition: background-color var(--b2-dur-fast) var(--b2-ease-std), filter var(--b2-dur-fast) var(--b2-ease-std); }
+.btn:hover { background: var(--b2-surface-sunken); }
+.btn:active { background: var(--b2-surface-pressed); }
+.btn.sm { min-height: var(--b2-control-h-sm); padding: var(--b2-sp-0) var(--b2-sp-1h); font-size: var(--b2-fs-md); border-radius: var(--b2-r-sm); }
+.btn.lg { min-height: var(--b2-control-h-lg); padding: var(--b2-sp-0) var(--b2-sp-3); }
+.btn.primary { background: linear-gradient(135deg, var(--b2-accent-a), var(--b2-accent-b)); border-color: transparent; color: var(--b2-on-accent); }
+.btn.primary:hover { filter: brightness(1.05); box-shadow: var(--b2-shadow-accent); }
+.btn.primary:active { filter: brightness(.95); box-shadow: none; }
+.btn.text { border-color: transparent; padding: var(--b2-sp-0) var(--b2-sp-1); color: var(--b2-text-link); }
+.btn.text:hover { background: var(--b2-surface-sunken); }
+.btn[disabled] { color: var(--b2-text-disabled); border-color: var(--b2-border); background: transparent; filter: none; box-shadow: none; cursor: default; }
+.btn.primary[disabled] { background: var(--b2-surface-pressed); color: var(--b2-text-disabled); }
+.icon-btn { display: inline-grid; place-items: center; width: var(--b2-control-h); height: var(--b2-control-h); flex: none; padding: 0; border: 0; border-radius: var(--b2-r);
+  background: none; color: var(--b2-text-2); cursor: pointer; transition: background-color var(--b2-dur-fast) var(--b2-ease-std); }
+.icon-btn:hover { background: var(--b2-surface-sunken); color: var(--b2-text); }
+.icon-btn:active { background: var(--b2-surface-pressed); }
+.icon-btn[aria-pressed='true'] { color: var(--b2-text-link); background: var(--b2-surface-selected); }
+.link { color: var(--b2-text-link); font-weight: var(--b2-fw-semibold); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.link:hover { text-decoration-thickness: 2px; }
+
+/* Fields (the landing's sign-up step). */
+.input { width: 100%; min-width: 0; min-height: var(--b2-control-h-lg); padding: var(--b2-sp-0) var(--b2-sp-2); border: var(--b2-hair) solid var(--b2-border-strong); border-radius: var(--b2-r);
+  background: var(--b2-surface-solid); color: var(--b2-text); font: inherit; font-size: var(--b2-fs-base); transition: border-color var(--b2-dur-fast) var(--b2-ease-std); }
+.input::placeholder { color: var(--b2-text-3); }
+.input:hover { border-color: var(--b2-text-3); }
+.input:focus-visible { outline: var(--b2-focus-w) solid var(--b2-focus); outline-offset: var(--b2-sp-0); border-color: transparent; }
+.input[aria-invalid='true'] { border-color: var(--b2-danger); }
+
+/* The select trigger (a listbox of its own, site/langPicker.ts). */
+.pick { display: flex; align-items: center; gap: var(--b2-sp-1); min-width: 0; min-height: var(--b2-control-h); padding: var(--b2-sp-0) var(--b2-sp-1h);
+  border: var(--b2-hair) solid var(--b2-border-strong); border-radius: var(--b2-r-sm); background: var(--b2-surface-solid); color: var(--b2-text); font: inherit;
+  font-size: var(--b2-fs-md); font-weight: var(--b2-fw-semibold); text-align: start; cursor: pointer; }
+.pick > .pv { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick > .chev { color: var(--b2-text-2); transition: transform var(--b2-dur-fast) var(--b2-ease-std); }
+.pick:hover { border-color: var(--b2-text-3); }
+.pick[aria-expanded='true'] { border-color: var(--b2-focus); }
+.pick[aria-expanded='true'] > .chev { transform: rotate(180deg); }
+
+/* Popover (600 px and up) and bottom sheet (under 600), in one root at the end of the page. */
+#pop-root { position: fixed; inset: 0; z-index: 80; pointer-events: none; }
+#pop-root:empty { display: none; }
+.pop { position: fixed; pointer-events: auto; min-width: 200px; max-width: min(360px, calc(100vw - var(--b2-sp-2))); padding: var(--b2-sp-1h) var(--b2-sp-0) var(--b2-sp-half);
+  border: var(--b2-hair) solid var(--b2-border); border-radius: var(--b2-r); background: var(--b2-surface-solid); color: var(--b2-text); box-shadow: var(--b2-shadow-pop);
+  animation: b2PopIn var(--b2-dur) var(--b2-ease-out); }
+.pop.up { animation-name: b2PopUp; }
+@keyframes b2PopIn { from { opacity: 0; transform: translateY(calc(-1 * var(--b2-move))); } }
+@keyframes b2PopUp { from { opacity: 0; transform: translateY(var(--b2-move)); } }
+.listbox { max-height: var(--b2-pop-max-h); margin: 0; overflow-y: auto; padding: var(--b2-sp-0) var(--b2-sp-half); list-style: none; outline: none; }
+.listbox:focus-visible { outline: none; }
+.opt { display: flex; align-items: center; gap: var(--b2-sp-1); min-height: var(--b2-control-h); padding: var(--b2-sp-0) var(--b2-sp-1h); border-radius: var(--b2-r-sm);
+  font-size: var(--b2-fs-md); color: var(--b2-text); cursor: pointer; }
+.opt .ok-ic { margin-inline-start: auto; color: var(--b2-text-link); visibility: hidden; }
+.opt[aria-selected='true'] { font-weight: var(--b2-fw-bold); }
+.opt[aria-selected='true'] .ok-ic { visibility: visible; }
+.opt:hover { background: var(--b2-surface-sunken); }
+.opt.active { background: var(--b2-surface-selected); box-shadow: inset 0 0 0 var(--b2-hair) var(--b2-focus); }
+.sheet-layer { position: fixed; inset: 0; pointer-events: auto; }
+.scrim { position: absolute; inset: 0; background: var(--b2-scrim); animation: b2Fade var(--b2-dur) var(--b2-ease-std); }
+.bsheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: var(--b2-sheet-max-h); display: flex; flex-direction: column; border-radius: var(--b2-r-panel) var(--b2-r-panel) 0 0;
+  background: var(--b2-surface-solid); color: var(--b2-text); box-shadow: var(--b2-shadow-overlay); padding-bottom: env(safe-area-inset-bottom); animation: b2SheetUp var(--b2-dur-slow) var(--b2-ease-out); }
+.bs-grip { width: 40px; height: 4px; margin: var(--b2-sp-1) auto var(--b2-sp-0); border-radius: var(--b2-r-track); background: var(--b2-border-strong); }
+.bs-h { display: flex; align-items: center; gap: var(--b2-sp-1); min-height: 56px; padding: var(--b2-sp-0) var(--b2-sp-1) var(--b2-sp-0) var(--b2-sp-3); }
+.bs-h h2 { flex: 1; margin: 0; font-size: var(--b2-fs-lg); font-weight: var(--b2-fw-bold); letter-spacing: normal; }
+.bs-b { overflow-y: auto; padding: var(--b2-sp-0) var(--b2-sp-1) var(--b2-sp-2); }
+.bs-b .listbox { max-height: none; }
+.bs-b .opt { min-height: var(--b2-tap); font-size: var(--b2-fs-base); }
+@keyframes b2Fade { from { opacity: 0; } }
+@keyframes b2SheetUp { from { transform: translateY(var(--b2-sp-6)); opacity: 0; } }
+
+/* Tooltip (icon buttons). */
+.tip { position: fixed; z-index: 95; max-width: 240px; padding: var(--b2-sp-half) var(--b2-sp-1); border-radius: var(--b2-r-sm); background: var(--b2-surface-inverse); color: var(--b2-text-inverse);
+  font-size: var(--b2-fs-xs); font-weight: var(--b2-fw-semibold); line-height: var(--b2-lh-snug); box-shadow: var(--b2-shadow-pop); pointer-events: none; animation: b2Fade var(--b2-dur-fast) var(--b2-ease-std); }
+
+/* Dialog (the landing's sign-up step): B2's .dlg on the native <dialog>. */
+.dlg { width: min(440px, calc(100vw - var(--b2-sp-4))); padding: var(--b2-sp-3); border: 0; border-radius: var(--b2-r-panel); background: var(--b2-surface-solid); color: var(--b2-text);
+  box-shadow: var(--b2-shadow-overlay); }
+.dlg[open] { animation: b2PopIn var(--b2-dur) var(--b2-ease-out); }
+.dlg::backdrop { background: var(--b2-scrim); }
+.dlg h2 { font-size: var(--b2-fs-xl); font-weight: var(--b2-fw-bold); line-height: var(--b2-lh-snug); letter-spacing: normal; }
+.dlg-a { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--b2-sp-1); margin-top: var(--b2-sp-3); }
+
+@media (forced-colors: active) { .btn, .pick, .icon-btn { border: 1px solid ButtonText; } .opt.active { outline: 2px solid Highlight; } }
+
+/* The site's language picker (site-pages.mjs langSwitch): B2's select, as wide as its language; without script, plain links. */
+.site-langs { position: relative; display: inline-flex; flex: none; } /* never cut: the bar gives way elsewhere */
+.site-langs .pick { width: auto; }
+.site-langs-plain { display: inline-flex; gap: var(--b2-sp-half); }
+.site-langs-plain a { display: inline-flex; align-items: center; min-height: var(--b2-control-h); padding: 0 var(--b2-sp-1); border-radius: var(--b2-r-sm); color: var(--b2-text-2);
+  font-size: var(--b2-fs-md); font-weight: var(--b2-fw-semibold); }
+@media (scripting: none) { .site-langs .pick { display: none; } }

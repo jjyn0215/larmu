@@ -75,12 +75,12 @@ test('icon addresses carry the icon version in the page as served; the logo is d
   await page.emulateMedia({ colorScheme: 'dark' });
   expect(await ink('.site-brand')).toBe('rgb(245, 242, 238)'); // light ink on the dark page
   await page.emulateMedia({ colorScheme: 'light' });
-  // The landing's bar is over the dawn sky: the app's dark-theme ink, light or dark.
+  // The landing's bar: B2's text, dark on the morning sky, light on the night sky.
   await page.goto('/');
   await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute('href', '/favicon.svg?v=dawnbell2');
-  expect(await ink('.lp-brand')).toBe(LANDING_INK);
+  expect(await ink('.lp-brand')).toBe(LANDING_INK.light);
   await page.emulateMedia({ colorScheme: 'dark' });
-  expect(await ink('.lp-brand')).toBe(LANDING_INK);
+  expect(await ink('.lp-brand')).toBe(LANDING_INK.dark);
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/schedules?mock=1');
   expect(await ink('.web-nav')).toBe('rgb(33, 29, 25)');
@@ -99,9 +99,10 @@ const LIGHT_PAGE = 'rgb(251, 249, 246)';
 /** The landing is on the app's sky: dark is every section under the night sky (`--s1` overhead, the app's sky tokens). */
 const skyTop = (page: import('@playwright/test').Page) => page.locator('#start').evaluate((el) => getComputedStyle(el).getPropertyValue('--s1').trim());
 const NIGHT_TOP = 'rgb(6, 10, 30)';
-/** The dark theme's ink (ui-contract tokens), the landing bar's over the sky. */
-const LANDING_INK = 'rgb(246, 244, 255)';
-const DAY_TOP = 'rgb(168, 199, 236)';
+/** B2's text (scripts/site-b2.mjs), the landing bar's. */
+const LANDING_INK = { light: 'rgb(27, 23, 51)', dark: 'rgb(244, 241, 251)' };
+/** The morning sky's day stage overhead (scripts/landing-sky.mjs), the steps chapter in light. */
+const DAY_TOP = 'rgb(207, 226, 247)';
 
 test('the system’s dark: the landing, sign-in and the app follow it', async ({ browser }) => {
   const context = await browser.newContext({ colorScheme: 'dark', locale: 'ko-KR' });

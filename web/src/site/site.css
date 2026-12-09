@@ -1,8 +1,10 @@
 /* The policy pages (terms, privacy, support) on the web's own tokens (design/web-v3 1안 밝은 단색): a warm white page, dark
-   type, the sign-in button outlined. Nothing of the app's sky, glass or theme is loaded here — the landing has its own
-   stylesheet (site/landing/landing.css). */
+   type. Their controls — the sign-in button, the language picker — and the focus ring and scrollbars are the web v4 B2 design
+   system's, as on the landing (site/b2.css, design/landing-v4). Nothing of the app's sky, glass or theme is loaded here — the
+   landing has its own stylesheet (site/landing/landing.css). */
 @import '../theme/pretendard.css';
 @import '../theme/web.css';
+@import './b2.css';
 
 *, *::before, *::after { box-sizing: border-box; }
 html { background: var(--w-page); color: var(--w-text); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
@@ -15,8 +17,6 @@ a { color: var(--w-link); text-underline-offset: 3px; }
 img { display: block; max-width: 100%; height: auto; }
 figure { margin: 0; }
 h1, h2 { margin: 0; font-weight: var(--w-fw-head); letter-spacing: -.02em; }
-:focus { outline: none; }
-:focus-visible { outline: 3px solid var(--w-focus); outline-offset: 2px; }
 main:focus { outline: none; }
 
 .skip-link { position: absolute; z-index: 100; top: 8px; inset-inline-start: 12px; padding: 10px 16px; border-radius: var(--w-r-control);
@@ -30,13 +30,6 @@ main:focus { outline: none; }
 .logo-mark .lm-sun { fill: #FFD3B0; }
 .logo-mark .lm-hands { stroke: var(--w-logo-hand); }
 
-/* Buttons: 8px corners, 44px or taller, outlined. */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--w-touch); padding: 8px 18px;
-  border-radius: var(--w-r-control); border: 1px solid transparent; font: inherit; font-weight: 650; line-height: 1.25; text-align: center;
-  text-decoration: none; cursor: pointer; transition: background-color var(--w-dur-out) linear, border-color var(--w-dur-out) linear; }
-.btn-secondary { background: var(--w-surface); color: var(--w-text); border-color: var(--w-control); }
-.btn-secondary:hover { background: var(--w-hover); }
-.btn-sm { min-height: var(--w-touch); padding-inline: 14px; font-size: .9375rem; }
 
 /* Header: home, the other language, sign in. */
 .site-top { position: sticky; top: 0; z-index: 10; background: var(--w-page); border-bottom: 1px solid var(--w-line); }
@@ -44,23 +37,11 @@ main:focus { outline: none; }
 .site-top-in { display: flex; align-items: center; gap: 8px 12px; min-height: 64px; }
 .site-brand { display: inline-flex; align-items: center; gap: 10px; min-height: var(--w-touch); margin-inline-end: auto; color: var(--w-text);
   font-weight: 650; font-size: 1.125rem; text-decoration: none; }
-.site-lang { display: inline-flex; align-items: center; min-height: var(--w-touch); padding: 0 10px; color: var(--w-text-2); font-size: .9375rem;
+a.site-lang { display: inline-flex; align-items: center; min-height: var(--w-touch); padding: 0 10px; color: var(--w-text-2); font-size: .9375rem;
   font-weight: 550; text-decoration: none; border-radius: var(--w-r-control); }
-.site-lang:hover { color: var(--w-text); background: var(--w-hover); }
-/* Three or more languages (site-pages.mjs langSwitch): the current one opens a list of the page's languages, each in its own
-   name. Two languages stay one link to the other. */
-.site-langs { position: relative; display: inline-block; padding: 0; }
-.site-langs > summary { display: inline-flex; align-items: center; gap: 4px; min-height: var(--w-touch); padding: 0 10px; border-radius: var(--w-r-control); cursor: pointer; list-style: none; }
-.site-langs-arrow { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--w-dur-in, .15s); }
-.site-langs[open] .site-langs-arrow { transform: rotate(180deg); }
-.site-langs > summary::-webkit-details-marker { display: none; }
-.site-langs > summary:hover { color: var(--w-text); background: var(--w-hover); }
-.site-langs ul { position: absolute; z-index: 20; inset-inline-end: 0; top: calc(100% + 4px); min-width: 11rem; margin: 0; padding: 6px; list-style: none;
-  background: var(--w-surface); border: 1px solid var(--w-line); border-radius: var(--w-r-box); box-shadow: var(--w-lift); }
-.site-langs li > a, .site-langs li > span { display: flex; align-items: center; min-height: var(--w-touch); padding: 0 12px; border-radius: var(--w-r-control);
-  color: var(--w-text); text-decoration: none; white-space: nowrap; }
-.site-langs li > a:hover { background: var(--w-hover); }
-.site-langs li > span[aria-current] { font-weight: 650; }
+a.site-lang:hover { color: var(--w-text); background: var(--w-hover); }
+/* Three or more languages: B2's select (site/b2.css .site-langs); two languages stay one link to the other (.site-lang). */
+.site-langs { padding: 0; }
 
 
 .site-doc { padding-block: 56px var(--w-section-gap); }
@@ -107,4 +88,3 @@ main:focus { outline: none; }
 /* Short viewports (landscape phones, high zoom): the bar scrolls away with the page. */
 @media (max-height: 560px) { .site-top { position: static; } }
 @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
-@media (forced-colors: active) { .btn { border-color: ButtonText; } }

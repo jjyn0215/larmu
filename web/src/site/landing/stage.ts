@@ -11,6 +11,11 @@
  * GPU resources are freed when the stage cannot go on: a texture that does not load (the promise rejects, the caller shows the
  * stills), a lost WebGL context (`onLost`: the caller shows the stills), and the page being unloaded. Frames stop while the
  * tab is hidden or the page is put in the back-forward cache, and start again when it comes back.
+ *
+ * The phones show the app in the page's light or dark (design/landing-v4): dark the app's night captures, light its day-sky
+ * ones (screens/*-light.webp, shared/ui LandingShots). Only the shown set is fetched; on a switch the other set loads (or was
+ * fetched ahead, `prefetch`) and replaces the screens in one frame, the old set then given back to the GPU. The web window is
+ * the web's light schedule either way.
  */
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -21,6 +26,12 @@ import groupUrl from './screens/group.webp';
 import togetherUrl from './screens/together.webp';
 import membersUrl from './screens/members.webp';
 import todayUrl from './screens/today.webp';
+import ringGroupLightUrl from './screens/ring-group-light.webp';
+import ringPersonalLightUrl from './screens/ring-personal-light.webp';
+import groupLightUrl from './screens/group-light.webp';
+import togetherLightUrl from './screens/together-light.webp';
+import membersLightUrl from './screens/members-light.webp';
+import todayLightUrl from './screens/today-light.webp';
 import schedKoUrl from './screens/sched-ko.webp';
 import schedEnUrl from './screens/sched-en.webp';
 
@@ -145,6 +156,13 @@ class Toggle {
 }
 
 type Screen = 'ring' | 'personal' | 'group' | 'together' | 'members' | 'today';
+export type Scheme = 'light' | 'dark';
+/** The captures of each light or dark ('group' is the base of the painted group screen). */
+const SETS: Record<Scheme, Record<Screen, string>> = {
+  dark: { ring: ringGroupUrl, personal: ringPersonalUrl, group: groupUrl, together: togetherUrl, members: membersUrl, today: todayUrl },
+  light: { ring: ringGroupLightUrl, personal: ringPersonalLightUrl, group: groupLightUrl, together: togetherLightUrl, members: membersLightUrl, today: todayLightUrl },
+};
+const SCREENS = Object.keys(SETS.dark) as Screen[];
 
 /** Frees everything the scene holds on the GPU (geometries, materials, their textures) and the renderer itself. */
 function disposeScene(scene: THREE.Scene, renderer: THREE.WebGLRenderer, extra: THREE.Texture[]): void {
@@ -161,9 +179,15 @@ function disposeScene(scene: THREE.Scene, renderer: THREE.WebGLRenderer, extra: 
   renderer.dispose();
 }
 
-export type StageOptions = { onLost?: () => void };
+export type StageOptions = { onLost?: () => void; scheme?: Scheme };
+export type StageControl = {
+  /** Shows the phones in [scheme]'s captures (fetched first if they are not yet). */
+  setScheme: (scheme: Scheme) => void;
+  /** Fetches [scheme]'s captures ahead of a switch. */
+  prefetch: (scheme: Scheme) => void;
+};
 
-export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, lang: 'ko' | 'en', opts: StageOptions = {}): Promise<void> {
+export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, lang: 'ko' | 'en', opts: StageOptions = {}): Promise<StageControl> {
   const narrowMQ = matchMedia('(max-aspect-ratio: 11/10)');
   const fineMQ = matchMedia('(hover: hover) and (pointer: fine)');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -191,23 +215,29 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
 
   const loader = new THREE.TextureLoader();
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  const loaded: THREE.Texture[] = [];
+  const loaded = new Set<THREE.Texture>();
   const load = (url: string) => loader.loadAsync(url).then((tex) => {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = anisotropy;
-    loaded.push(tex);
+    loaded.add(tex);
     return tex;
   });
-  let ringGroup: THREE.Texture, ringPersonal: THREE.Texture, groupImg: THREE.Texture, together: THREE.Texture, members: THREE.Texture,
-    today: THREE.Texture, sched: THREE.Texture;
+  // One light or dark's captures, fetched once (a failed fetch may be asked again).
+  const sets: Partial<Record<Scheme, Promise<Record<Screen, THREE.Texture>>>> = {};
+  const fetchSet = (scheme: Scheme) => (sets[scheme] ??= Promise.all(SCREENS.map((k) => load(SETS[scheme][k])))
+    .then((list) => Object.fromEntries(SCREENS.map((k, i) => [k, list[i]])) as Record<Screen, THREE.Texture>)
+    .catch((e) => { delete sets[scheme]; throw e; }));
+  let scheme: Scheme = opts.scheme ?? 'dark';
+  let shots: Record<Screen, THREE.Texture>;
+  let sched: THREE.Texture;
   try {
-    [ringGroup, ringPersonal, groupImg, together, members, today, sched] =
-      await Promise.all([ringGroupUrl, ringPersonalUrl, groupUrl, togetherUrl, membersUrl, todayUrl, lang === 'en' ? schedEnUrl : schedKoUrl].map(load));
+    [shots, sched] = await Promise.all([fetchSet(scheme), load(lang === 'en' ? schedEnUrl : schedKoUrl)]);
   } catch (e) {
     // A capture did not load: nothing of the stage is shown, so nothing of it is kept.
     disposeScene(scene, renderer, [env, ...loaded]);
     throw e;
   }
+  let groupImg = shots.group;
 
   function painted(w: number, h: number) {
     const c = document.createElement('canvas');
@@ -246,7 +276,7 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
     }
     web.tex.needsUpdate = true;
   };
-  const TEX: Record<Screen, THREE.Texture> = { ring: ringGroup, personal: ringPersonal, group: group.tex, together, members, today };
+  const TEX: Record<Screen, THREE.Texture> = { ...shots, group: group.tex };
 
   const mats = makeMaterials(env);
   const phones: Record<'A' | 'B' | 'C', Phone> = { A: makePhone(mats), B: makePhone(mats), C: makePhone(mats) };
@@ -422,6 +452,26 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
     seen.disconnect();
     disposeScene(scene, renderer, [env, ...loaded, group.tex, web.tex]);
   };
+  /** Light or dark: the other captures in one frame once they are here; the ones they replace leave the GPU. */
+  let wanted: Scheme = scheme;
+  const setScheme = (next: Scheme) => {
+    wanted = next;
+    if (next === scheme) return;
+    void fetchSet(next).then((set) => {
+      if (stopped || wanted !== next || scheme === next) return;
+      const old = shots;
+      shots = set;
+      scheme = next;
+      groupImg = set.group;
+      for (const k of SCREENS) if (k !== 'group') TEX[k] = set[k];
+      paintGroup(sw.v);
+      update(0); // every phone's screen from the new set
+      renderer.render(scene, camera);
+      dirty = false;
+      for (const tex of Object.values(old)) { tex.dispose(); loaded.delete(tex); }
+      delete sets[next === 'light' ? 'dark' : 'light'];
+    }).catch(() => { /* the screens stay as they are; the next switch asks again */ });
+  };
   narrowMQ.addEventListener('change', () => { resize(); wakeUp(); }, { signal });
   window.addEventListener('scroll', wakeUp, { passive: true, signal });
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else wakeUp(); }, { signal });
@@ -435,4 +485,5 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
     wakeUp();
   }, { passive: true, signal });
   schedule();
+  return { setScheme, prefetch: (s) => { if (s !== scheme) void fetchSet(s).catch(() => {}); } };
 }

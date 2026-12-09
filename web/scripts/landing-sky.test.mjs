@@ -1,10 +1,12 @@
-// node --test: the landing's sky (landing-sky.mjs) comes from the app's tokens, is deterministic, and keeps the chapters' text AA.
+// node --test: the landing's sky (landing-sky.mjs) and the site's B2 tokens (site-b2.mjs): deterministic, the morning sky in
+// light and the app's night sky in dark, and B2's text AA on every sky as drawn (glow included) and on the cross-fades.
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { css, FIRST_LIGHT, firstLight, landingSkyCss, mix, parse, TOKENS_PATH, writeLandingSkyCss } from './landing-sky.mjs';
+import { landingSkyCss, mix, MORNING, MORNING_ROOT, parse, STAGES, TOKENS_PATH, writeLandingSkyCss } from './landing-sky.mjs';
+import { DARK, LIGHT, LIGHT_OVERRIDES, SHARED, siteB2Css, writeSiteB2Css } from './site-b2.mjs';
 
 const tokens = JSON.parse(readFileSync(TOKENS_PATH, 'utf8'));
 const tmp = mkdtempSync(join(tmpdir(), 'larmu-landing-sky-'));
@@ -14,6 +16,7 @@ const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 
 const luminance = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 const over = (fg, bg) => fg.slice(0, 3).map((v, i) => v * fg[3] + bg[i] * (1 - fg[3])).concat(1);
 const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const parsed = (stage) => Object.fromEntries(['s1', 's2', 's3', 's4', 'glow'].map((k) => [k, parse(stage[k])]));
 
 /**
  * The sky at a height of the screen (0 top, 1 bottom) down its middle, as landing.css draws it: the four stops at 0, 34, 70
@@ -28,46 +31,77 @@ function skyAt(stage, y) {
   glow[3] *= Math.max(0, 1 - (1.08 - y) / 0.52 / 0.72);
   return over(glow, sky);
 }
+const check = (what, fg, bg, min = 4.5) => { const c = contrast(fg, bg); assert.ok(c >= min, `${what}: ${c.toFixed(2)}`); };
 
-test('first light is dawn moved toward day by FIRST_LIGHT, overhead more than the horizon', () => {
-  const f = firstLight(tokens);
-  const { dawn, day } = tokens.sky.stages;
-  for (const k of ['s1', 's2', 's3', 's4', 'glow']) assert.deepEqual(f[k], mix(parse(dawn[k]), parse(day[k]), FIRST_LIGHT[k]));
-  assert.ok(FIRST_LIGHT.s1 > 0 && FIRST_LIGHT.s1 >= FIRST_LIGHT.s4);
-  assert.ok(f.stars < dawn.stars && f.stars > day.stars);
-  assert.match(landingSkyCss(tokens), new RegExp(`\\.lp \\[data-sky='first-light'\\] \\{ --s1: ${css(f.s1).replace(/[()/]/g, '\\$&')};`));
-});
-
-test('the dark theme\u2019s text is AA everywhere on first light: ink and ink-2 down the whole screen, a button\u2019s label on its chip, the horizon under the full glow', () => {
-  const f = firstLight(tokens);
-  const dark = tokens.theme.themes.dark.colors;
-  const check = (what, fg, bg) => { const c = contrast(fg, bg); assert.ok(c >= 4.5, `${what}: ${c.toFixed(2)}`); };
-  for (let i = 0; i <= 100; i++) {
-    const y = i / 100, bg = skyAt(f, y);
-    for (const ink of ['ink', 'ink-2']) check(`${ink} at ${i} %`, over(parse(dark[ink]), bg), bg);
-    check(`.lp-btn at ${i} %`, parse(dark.ink), over(parse(dark.chip), bg)); // the web chapter's button: ink on --chip
-  }
-  const horizon = over(f.glow, f.s4); // the app's own rule (check-tokens): the glow at full strength over s4
-  check('ink-2 on s4 + glow', over(parse(dark['ink-2']), horizon), horizon);
-});
-
-test('dark (pinned, or the system’s with nothing pinned): every section under the night sky in the dark theme', () => {
+test('light: each stage is the morning sky (no stars), in the order the page shows them; dark: the app’s night sky everywhere', () => {
   const out = landingSkyCss(tokens);
+  assert.deepEqual(STAGES, ['dawn', 'first-light', 'day', 'night']);
+  for (const name of STAGES) {
+    const m = MORNING[name];
+    assert.ok(out.includes(`.lp [data-sky='${name}'] { --s1: ${m.s1}; --s2: ${m.s2}; --s3: ${m.s3}; --s4: ${m.s4}; --glow: ${m.glow}; --stars: 0; }`), name);
+  }
   const night = tokens.sky.stages.night;
   for (const scope of [":root[data-scheme='dark'] .lp", ":root:not([data-scheme='light']) .lp"]) {
-    assert.ok(out.includes(`${scope} [data-sky] { --s1: ${night.s1}; --s2: ${night.s2}; --s3: ${night.s3}; --s4: ${night.s4}; --glow: ${night.glow};`), scope);
-    assert.ok(out.includes(`${scope} [data-theme] { color-scheme: dark; --ink: ${tokens.theme.themes.dark.colors.ink};`), scope);
+    assert.ok(out.includes(`${scope} [data-sky] { --s1: ${night.s1}; --s2: ${night.s2}; --s3: ${night.s3}; --s4: ${night.s4}; --glow: ${night.glow}; --stars: ${night.stars};`), scope);
   }
-  assert.match(out, /@media \(prefers-color-scheme: dark\) \{ :root:not\(\[data-scheme='light'\]\)/);
-  assert.ok(out.includes(":root[data-scheme='dark'] { color-scheme: dark; }"));
-  assert.ok(out.includes(":root:not([data-scheme='light']) { color-scheme: dark; } }"));
-  assert.ok(out.includes(`--lp-root: ${night.s1}; --lp-sun: ${tokens.theme.themes.dark.colors.accent};`));
+  assert.match(out, /@media \(prefers-color-scheme: dark\) \{ :root:not\(\[data-scheme='light'\]\) \.lp \[data-sky\]/);
+  assert.ok(out.includes(`:root { --lp-root: ${MORNING_ROOT}; }`));
+  assert.ok(out.includes(`:root[data-scheme='dark'] { --lp-root: ${night.s1}; }`));
+  // Bright: every stop of every stage lighter than the app's day sky overhead.
+  for (const name of STAGES) for (const k of ['s1', 's2', 's3', 's4']) assert.ok(luminance(parse(MORNING[name][k])) > luminance(parse(tokens.sky.stages.day.s1)), `${name} ${k}`);
 });
 
-test('deterministic: the written file is what landingSkyCss gives, twice', () => {
+test('light: B2’s text, secondary and dim text, links and the focus ring are AA down every morning sky and across every cross-fade', () => {
+  const light = { ...LIGHT, ...LIGHT_OVERRIDES };
+  const inks = ['text', 'text-2', 'text-3', 'text-link'];
+  for (const name of STAGES) {
+    const s = parsed(MORNING[name]);
+    for (let i = 0; i <= 100; i++) {
+      const bg = skyAt(s, i / 100);
+      for (const ink of inks) check(`${ink} on ${name} at ${i} %`, parse(light[ink]), bg);
+      check(`focus on ${name} at ${i} %`, parse(light.focus), bg, 3);
+      // A primary button's label on its gradient's lighter end; the floating bar's text on its surface.
+      check('on-accent', parse(light['on-accent']), parse(light['accent-a']));
+      check('bar text', parse(light.text), over(parse(light['surface-solid']), bg));
+    }
+  }
+  // The fixed sky cross-fades between neighbouring stages (landing.ts): halfway is no darker than AA allows.
+  for (let j = 1; j < STAGES.length; j++) {
+    const a = parsed(MORNING[STAGES[j - 1]]), b = parsed(MORNING[STAGES[j]]);
+    for (let i = 0; i <= 20; i++) for (const k of [0.25, 0.5, 0.75]) {
+      const y = i / 20, bg = mix(skyAt(a, y), skyAt(b, y), k);
+      for (const ink of inks) check(`${ink} between ${STAGES[j - 1]} and ${STAGES[j]}`, parse(light[ink]), bg);
+    }
+  }
+});
+
+test('dark: B2’s text and links are AA down the night sky, the focus ring 3:1', () => {
+  const night = parsed(tokens.sky.stages.night);
+  for (let i = 0; i <= 100; i++) {
+    const bg = skyAt(night, i / 100);
+    for (const ink of ['text', 'text-2', 'text-3', 'text-link']) check(`${ink} at ${i} %`, parse(DARK[ink]), bg);
+    check(`focus at ${i} %`, parse(DARK.focus), bg, 3);
+  }
+  check('on-accent', parse(DARK['on-accent']), parse(DARK['accent-a']));
+});
+
+test('site-b2: B2’s values under --b2-, light on :root, dark when pinned and for the system’s dark; reduced motion', () => {
+  const out = siteB2Css();
+  assert.match(out, /^\/\* Generated by web\/scripts\/site-b2\.mjs from design\/web-v4\/b2\/tokens\.css/);
+  assert.ok(out.includes(`--b2-sp-2: ${SHARED['sp-2']};`) && out.includes(`--b2-r: ${SHARED.r};`));
+  assert.ok(out.includes(`--b2-text: ${LIGHT.text};`) && out.includes(`--b2-focus: ${LIGHT['text-link']};`)); // the light ring (README)
+  assert.ok(out.includes(`:root[data-scheme='dark'] { color-scheme: dark; --b2-surface-glass: ${DARK['surface-glass']};`));
+  assert.ok(out.includes(`@media (prefers-color-scheme: dark) { :root:not([data-scheme='light']) { color-scheme: dark; --b2-surface-glass: ${DARK['surface-glass']};`));
+  assert.ok(out.includes('@media (prefers-reduced-motion: reduce) { :root { --b2-dur-fast: 1ms; --b2-dur: 1ms; --b2-dur-slow: 1ms; --b2-move: 0px; } }'));
+  assert.deepEqual(Object.keys(DARK).sort(), Object.keys(LIGHT).sort()); // every colour in both
+  assert.doesNotMatch(out, /undefined|NaN/);
+});
+
+test('deterministic: the written files are what the generators give, twice', () => {
   const a = writeLandingSkyCss(TOKENS_PATH, join(tmp, 'a.css'));
   const b = writeLandingSkyCss(TOKENS_PATH, join(tmp, 'b.css'));
   assert.equal(a, b);
   assert.equal(readFileSync(join(tmp, 'a.css'), 'utf8'), landingSkyCss(tokens));
   assert.doesNotMatch(a, /undefined|NaN/);
+  assert.equal(writeSiteB2Css(join(tmp, 'c.css')), siteB2Css());
 });
