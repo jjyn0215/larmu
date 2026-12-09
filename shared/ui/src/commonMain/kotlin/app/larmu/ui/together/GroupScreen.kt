@@ -88,7 +88,10 @@ import app.larmu.ui.resources.ar_confirm
 import app.larmu.ui.resources.common_cancel
 import app.larmu.ui.resources.common_ok
 import app.larmu.ui.resources.grp_alarms
+import app.larmu.ui.resources.gd_body
+import app.larmu.ui.resources.gd_confirm
 import app.larmu.ui.resources.grp_archived
+import app.larmu.ui.resources.grp_delete
 import app.larmu.ui.resources.grp_inviteLink
 import app.larmu.ui.resources.grp_leave
 import app.larmu.ui.resources.grp_noAlarms
@@ -103,7 +106,6 @@ import app.larmu.ui.resources.own_autoTag
 import app.larmu.ui.resources.own_give
 import app.larmu.ui.resources.own_handOn
 import app.larmu.ui.resources.own_leaveNoAuto
-import app.larmu.ui.resources.own_leaveNone
 import app.larmu.ui.resources.own_leaveTitle
 import app.larmu.ui.resources.own_leftAnon
 import app.larmu.ui.resources.own_newB
@@ -140,8 +142,9 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * 그룹 (design/final `group`, A6): the orb and name with my role, the “you are the Owner now” notice after a succession (D1,
  * with 다른 멤버에게 넘기기), today's responses as I may see them (D4, [GroupNow]), the group's alarms with my participation switch, members and roles, sharing my responses (on
- * after an explanation, online; off at once), the remote rules, and 그룹 나가기 — an Owner chooses who takes over, hands it
- * on or archives. Owners and admins open the invite link sheet from the bar. [onLeft]: back with what happened.
+ * after an explanation, online; off at once), the remote rules, and 그룹 나가기 — an Owner hands it on (to the automatic
+ * successor or one picked), closing it only when no one can take over; an Owner alone deletes it instead (그룹 삭제, PRD rev 13).
+ * Owners and admins open the invite link sheet from the bar. [onLeft]: back with what happened.
  * [freshInvite]: right after making the group — its invite link sheet opens (il.freshTitle), once.
  */
 @Composable
@@ -227,6 +230,7 @@ private fun ColumnScope.GroupDetails(
     var leaveOwner by rememberSaveable { mutableStateOf(false) }
     var leaving by rememberSaveable { mutableStateOf<String?>(null) } // "" = no successor named
     var archiving by rememberSaveable { mutableStateOf(false) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
     val alarms = ports.alarms.alarms.collectAsStateWithLifecycle().value.orEmpty().filter { it.group?.id == g.id }
     val change = g.ownerChange
     // 확인 hides that change on this device for good (web `ownerSeen.*`); a newer change shows again (A6 review M4).
@@ -273,12 +277,17 @@ private fun ColumnScope.GroupDetails(
                 contentDescription = stringResource(Res.string.tg_sharing))
         }
     }
-    LarmuButton(stringResource(Res.string.grp_leave), {
-        if (g.role == GroupRole.OWNER) { model.loadSuccessor(); leaveOwner = true } else leaving = ""
+    // PRD rev 13: an Owner with no one else in the group deletes it; leaving would leave nobody. A closed group has no Owner.
+    val owning = g.role == GroupRole.OWNER && !g.archived
+    if (owning && view.members.none { !it.me }) LarmuButton(stringResource(Res.string.grp_delete), { deleting = true },
+        Modifier.padding(top = Dimens.section).align(Alignment.CenterHorizontally), kind = ButtonKind.DANGER, icon = LarmuIcons.trash)
+    else LarmuButton(stringResource(Res.string.grp_leave), {
+        if (owning) { model.loadSuccessor(); leaveOwner = true } else leaving = ""
     }, Modifier.padding(top = Dimens.section).align(Alignment.CenterHorizontally), kind = ButtonKind.DANGER, icon = LarmuIcons.logout)
     ShareSheet(sharing, g.name, onYes = { if (guard.requireOnline()) { sharing = false; model.setSharing(true) } }, onClose = { sharing = false })
-    val auto = model.autoSuccessor.collectAsStateWithLifecycle().value?.let { id -> view.members.firstOrNull { it.userId == id && !it.me } }
-    LeaveOwnerSheet(leaveOwner, view, auto,
+    val successor = model.autoSuccessor.collectAsStateWithLifecycle().value
+    val auto = (successor as? GroupViewModel.Successor.To)?.let { s -> view.members.firstOrNull { it.userId == s.userId && !it.me } }
+    LeaveOwnerSheet(leaveOwner, view, auto, closes = successor == GroupViewModel.Successor.NoOne,
         onAuto = { leaveOwner = false; leaving = auto?.userId ?: "" },
         onTransfer = { leaveOwner = false; onTransfer(TransferPurpose.LEAVE) },
         onArchive = { leaveOwner = false; archiving = true },
@@ -307,6 +316,15 @@ private fun ColumnScope.GroupDetails(
         text = { DialogText(stringResource(Res.string.ar_body)) },
         confirm = DialogAction(stringResource(Res.string.ar_confirm), { archiving = false; if (guard.requireOnline()) model.leave(null, archive = true) }, destructive = true),
         dismiss = DialogAction(stringResource(Res.string.common_cancel), { archiving = false }),
+    )
+    LarmuDialog(
+        visible = deleting,
+        onDismissRequest = { deleting = false },
+        title = LarmuText.gd_title(name = g.name).resolve(),
+        icon = { Icon(LarmuIcons.trash, contentDescription = null) },
+        text = { DialogText(stringResource(Res.string.gd_body)) },
+        confirm = DialogAction(stringResource(Res.string.gd_confirm), { deleting = false; if (guard.requireOnline()) model.delete() }, destructive = true),
+        dismiss = DialogAction(stringResource(Res.string.common_cancel), { deleting = false }),
     )
 }
 
@@ -374,12 +392,16 @@ internal fun ShareSheet(visible: Boolean, name: String, onYes: () -> Unit, onClo
     }
 }
 
-/** design `SH.leaveOwner`: leave to the automatic successor (named), hand it to someone and leave, or archive and leave. */
+/**
+ * design `SH.leaveOwner`: leave to the automatic successor (named) or hand it to someone and leave. Closing and leaving is
+ * there only when [closes]: the server says no one can take over (PRD rev 13); still asking, or not known, it is not offered.
+ */
 @Composable
 private fun LeaveOwnerSheet(
     visible: Boolean,
     view: GroupView,
     auto: app.larmu.ui.platform.GroupMember?,
+    closes: Boolean,
     onAuto: () -> Unit,
     onTransfer: () -> Unit,
     onArchive: () -> Unit,
@@ -389,11 +411,10 @@ private fun LeaveOwnerSheet(
     val others = view.members.filter { !it.me }
     LarmuBottomSheet(visible, onClose, title) {
         TitleWithRule(title)
-        SheetText(when {
-            auto != null -> LarmuText.own_leaveAuto(name = auto.displayName).resolve()
-            others.isNotEmpty() -> stringResource(Res.string.own_leaveNoAuto)
-            else -> stringResource(Res.string.own_leaveNone)
-        })
+        when {
+            auto != null -> SheetText(LarmuText.own_leaveAuto(name = auto.displayName).resolve())
+            closes -> SheetText(stringResource(Res.string.own_leaveNoAuto))
+        }
         GlassList {
             if (auto != null) {
                 ListRow(LarmuText.own_leaveAutoRow(name = auto.displayName).resolve(), onClick = onAuto,
@@ -403,10 +424,12 @@ private fun LeaveOwnerSheet(
             if (others.isNotEmpty()) {
                 ListRow(stringResource(Res.string.own_transferLeave), onClick = onTransfer,
                     leading = { Icon(LarmuIcons.crown, contentDescription = null, size = 22.dp) })
-                Divider()
             }
-            ListRow(stringResource(Res.string.own_archiveLeave), stringResource(Res.string.own_archiveLeaveSub), onClick = onArchive,
-                leading = { Icon(LarmuIcons.archive, contentDescription = null, size = 22.dp) })
+            if (closes) {
+                Divider()
+                ListRow(stringResource(Res.string.own_archiveLeave), stringResource(Res.string.own_archiveLeaveSub), onClick = onArchive,
+                    leading = { Icon(LarmuIcons.archive, contentDescription = null, size = 22.dp) })
+            }
         }
         SheetActions { LarmuButton(stringResource(Res.string.common_cancel), onClose, Modifier.fillMaxWidth(), kind = ButtonKind.TEXT) }
     }

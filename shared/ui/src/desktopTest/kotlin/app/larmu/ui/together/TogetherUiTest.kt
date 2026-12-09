@@ -348,6 +348,75 @@ class TogetherUiTest {
         }
     }
 
+    /** PRD rev 13: someone can take over, so the Owner hands it on — no closing it. */
+    @Test fun anOwnerWithSomeoneToTakeOverCannotCloseTheGroup() = withLocale("ko") {
+        app(rig(), on(Route.Together, Route.Group(familyId))) {
+            tap("그룹 나가기")
+            assertTrue(has("민준님에게 넘기고 나가기") && has("다른 멤버에게 넘기고 나가기"))
+            assertFalse(has("그룹 닫고 나가기") || has("그룹 보관하고 나가기"), "no closing while someone can take over")
+        }
+    }
+
+    /** PRD rev 13: no one can take over (long inactive) — the sheet says the group closes; someone who can after all is picked instead. */
+    @Test fun theGroupClosesOnlyWhenNoOneCanTakeOver() = withLocale("ko") {
+        val rig = rig()
+        rig.groups.successors[familyId] = null
+        val nav = on(Route.Together, Route.Group(familyId))
+        app(rig, nav) {
+            tap("그룹 나가기")
+            assertTrue(has("넘겨받을 수 있는 멤버가 없어 나가면 그룹이 닫혀요.") && has("다른 멤버에게 넘기고 나가기"))
+            click("그룹 닫고 나가기")
+            assertTrue(has("우리 가족 그룹을 닫고 나갈까요?"))
+            // Meanwhile someone came back: the server refuses to close it, the sheet to pick names them.
+            rig.groups.successors[familyId] = minjun
+            click("닫고 나가기")
+            assertTrue(has("넘겨받을 수 있는 멤버가 있어 닫지 않았어요"))
+            assertTrue(has("누구에게 넘길까요?") && has("관리자 (자동 승계 대상)"), "pick again, the one who can take over first")
+            assertTrue(rig.groups.left.isEmpty())
+            rig.groups.successors[familyId] = null
+            click("취소")
+            tap("그룹 나가기")
+            click("그룹 닫고 나가기")
+            click("닫고 나가기")
+            assertEquals(listOf(Triple<String, String?, Boolean>(familyId, null, true)), rig.groups.left.toList())
+            assertEquals(listOf(Route.Together), nav.backStack.map { it.route })
+            assertTrue(has("우리 가족 그룹을 닫고 나왔어요"))
+        }
+    }
+
+    /** PRD rev 13: an Owner alone deletes the group (asked first) instead of leaving it to no one. */
+    @Test fun anOwnerAloneDeletesTheGroup() = withLocale("ko") {
+        val rig = rig(views = listOf(aloneInFamily()))
+        val nav = on(Route.Together, Route.Group(familyId))
+        app(rig, nav) {
+            assertFalse(has("그룹 나가기"), "leaving would leave no one")
+            tap("그룹 삭제")
+            assertTrue(has("우리 가족 그룹을 삭제할까요?") && has("그룹 알람과 기록이 모두 지워지고 되돌릴 수 없어요."))
+            click("취소")
+            assertTrue(rig.groups.deleted.isEmpty())
+            tap("그룹 삭제")
+            click("삭제")
+            assertEquals(listOf(familyId), rig.groups.deleted.toList())
+            assertEquals(listOf(Route.Together), nav.backStack.map { it.route })
+            assertTrue(has("우리 가족 그룹을 삭제했어요"))
+        }
+    }
+
+    /** PRD rev 13: someone joined after the group was read — not deleted, read again, so leaving is offered. */
+    @Test fun aGroupSomeoneJoinedMeanwhileIsNotDeleted() = withLocale("ko") {
+        val rig = rig(views = listOf(aloneInFamily()))
+        app(rig, on(Route.Together, Route.Group(familyId))) {
+            rig.groups.serverAdd(familyId, GroupMember(seoyeon, "서연", GroupRole.MEMBER, now))
+            tap("그룹 삭제")
+            click("삭제")
+            assertTrue(has("그사이 멤버가 들어와 삭제하지 않았어요"))
+            assertTrue(rig.groups.deleted.isEmpty())
+            assertTrue(has("그룹 나가기") && !has("그룹 삭제"), "read again: not alone any more")
+        }
+    }
+
+    private fun aloneInFamily() = family().let { v -> GroupView(v.group.copy(memberCount = 1), v.members.filter { it.me }) }
+
     @Test fun aNewOwnerIsToldWhyOnce() = withLocale("ko") {
         val change = OwnerChange(now - 1.hours, OwnerChangeReason.AUTO_LEFT, "하린")
         app(rig(views = listOf(family(ownerChange = change))), on(Route.Together, Route.Group(familyId))) {
