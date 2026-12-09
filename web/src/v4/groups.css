@@ -1,0 +1,62 @@
+/* The groups and the invite page in web v4 (docs/web-v4-plan.md V5, design/web-v4/b2/style.css groups). Every value from the
+   B2 tokens (scripts/lint-b2.mjs). */
+
+.g-list { display: grid; }
+.g-row { padding: var(--b2-sp-0); }
+.li-link { appearance: none; display: flex; align-items: center; gap: var(--b2-sp-2); width: 100%; min-height: 64px; margin: 0; padding: var(--b2-sp-1) var(--b2-sp-1);
+  border: 0; border-radius: var(--b2-r); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.li-link:hover { background: var(--b2-surface-sunken); }
+.li-link > .ic:last-child { flex: none; color: var(--b2-text-3); }
+.li-t small { display: flex; flex-wrap: wrap; gap: var(--b2-sp-0) var(--b2-sp-1h); }
+.g-orb { display: inline-flex; flex: none; }
+.g-orb.closed { opacity: .45; }
+.li.is-off .li-t strong { color: var(--b2-text-3); }
+.g-sk { grid-template-columns: 48px 1fr; }
+.g-empty { padding: var(--b2-sp-2) var(--b2-sp-0); color: var(--b2-text-3); font-size: var(--b2-fs-md); }
+
+/* one group */
+.back { margin-left: calc(-1 * var(--b2-sp-1)); }
+.gh { display: flex; align-items: center; flex-wrap: wrap; gap: var(--b2-sp-2); padding: var(--b2-sp-0) var(--b2-sp-0) var(--b2-sp-3); border-bottom: var(--b2-hair) solid var(--b2-border); }
+.gh-t { flex: 1; min-width: 200px; }
+.gh h1 { font-size: var(--b2-fs-3xl); line-height: var(--b2-lh-snug); font-weight: var(--b2-fw-bold); letter-spacing: var(--b2-ls-tight); overflow-wrap: anywhere; }
+.gh h1:focus { outline: none; }
+.gh p { display: flex; align-items: center; flex-wrap: wrap; gap: var(--b2-sp-0) var(--b2-sp-1h); color: var(--b2-text-2); font-size: var(--b2-fs-md); }
+.main .banner { margin-top: var(--b2-sp-2); }
+.g-acts { display: flex; flex-wrap: wrap; gap: var(--b2-sp-1); }
+.gtabs { padding-top: var(--b2-sp-2); }
+.gpanel { padding-top: var(--b2-sp-1); }
+.gpanel:focus-visible { outline: var(--b2-focus-w) solid var(--b2-focus); outline-offset: var(--b2-focus-off); }
+
+/* status */
+.occs { display: grid; gap: var(--b2-sp-3); }
+.occ .ih { margin-bottom: var(--b2-sp-half); font-size: var(--b2-fs-lg); }
+.g-updated { color: var(--b2-text-3); font-size: var(--b2-fs-sm); margin-bottom: var(--b2-sp-1); }
+.li-r.resp { display: grid; justify-items: end; text-align: end; }
+.li-r.resp small { color: var(--b2-text-3); font-size: var(--b2-fs-sm); }
+
+/* members */
+.m-role { display: flex; align-items: center; gap: var(--b2-sp-half); }
+.m-role .pick { min-width: 140px; }
+
+/* invites */
+.inv-make { display: flex; align-items: center; flex-wrap: wrap; gap: var(--b2-sp-1); padding: var(--b2-sp-1) var(--b2-sp-0) var(--b2-sp-2); }
+.inv-make .pick { width: auto; min-width: 120px; }
+.inv-make .btn.primary { margin-left: auto; }
+.fresh { display: grid; gap: var(--b2-sp-1); padding: var(--b2-sp-2); margin-bottom: var(--b2-sp-2); border-radius: var(--b2-r); background: var(--b2-surface-selected); }
+.fresh code { word-break: break-all; font-size: var(--b2-fs-md); }
+.fresh-a { display: flex; align-items: center; gap: var(--b2-sp-1h); flex-wrap: wrap; }
+.fresh-a small { display: inline-flex; align-items: center; gap: var(--b2-sp-half); color: var(--b2-text-2); }
+.inv-fresh { color: var(--b2-text-link); }
+
+/* alarms and sharing */
+.g-alarm .li-t { flex: 1 1 0; }
+.g-time { min-width: 64px; font-weight: var(--b2-fw-bold); font-size: var(--b2-fs-base); }
+.g-share { margin-top: var(--b2-sp-2); }
+.g-pick { display: grid; gap: var(--b2-sp-1); margin-top: var(--b2-sp-1); }
+
+/* the invite page */
+.inv-card { display: grid; justify-items: start; gap: var(--b2-sp-1); max-width: var(--b2-content); padding: var(--b2-sp-2) var(--b2-sp-0); }
+.inv-card h2 { font-size: var(--b2-fs-2xl); font-weight: var(--b2-fw-bold); overflow-wrap: anywhere; }
+.inv-line { color: var(--b2-text-2); font-size: var(--b2-fs-md); }
+.inv-acts { display: flex; flex-wrap: wrap; gap: var(--b2-sp-1); padding-top: var(--b2-sp-1); }
+.inv-app { display: grid; justify-items: start; gap: var(--b2-sp-half); padding-top: var(--b2-sp-1); }

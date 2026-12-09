@@ -42,6 +42,9 @@
 .mh h1 { font-size: var(--b2-fs-2xl); line-height: var(--b2-lh-snug); font-weight: var(--b2-fw-bold); letter-spacing: var(--b2-ls-tight); }
 .mh h1:focus { outline: none; }
 .main .bands { padding-top: var(--b2-sp-2); }
+/* a heading inside a screen with its small note beside it (today's list, a group's occurrence) */
+.ih { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--b2-sp-0) var(--b2-sp-1); font-size: var(--b2-fs-md); font-weight: var(--b2-fw-bold); }
+.ih small { color: var(--b2-text-3); font-weight: var(--b2-fw-medium); }
 /* the page's arrival wrapper (App.tsx .page-in) passes the main panel's height on: a screen can fill it (the week scrolls inside) */
 .main > .page-in { flex: 1 0 auto; display: flex; flex-direction: column; }
 

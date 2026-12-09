@@ -33,6 +33,8 @@ const AccountPage = lazy(() => import('../account/AccountPage'));
 /** Web v4 screens (behind the flag): chunks of their own, never loaded with it off. */
 const AccountScreen = lazy(() => import('../v4/AccountScreen'));
 const SchedulesScreen = lazy(() => import('../v4/SchedulesScreen'));
+const GroupsScreen = lazy(() => import('../v4/GroupsScreen'));
+const InviteScreen = lazy(() => import('../v4/InviteScreen'));
 
 /** Component catalogue for development and screenshots; not part of a production build. */
 const Catalog = import.meta.env.DEV ? lazy(() => import('../dev/Catalog')) : null;
@@ -43,10 +45,10 @@ const Catalog = import.meta.env.DEV ? lazy(() => import('../dev/Catalog')) : nul
  */
 export const ROUTES: readonly RouteDef[] = [
   { id: 'schedules', path: '/schedules', title: 'web.sched', nav: { label: 'web.nav.schedules', icon: 'alarm' }, Page: SchedulesPage, v4: SchedulesScreen },
-  { id: 'groups', path: '/groups', title: 'web.groups', nav: { label: 'web.nav.groups', icon: 'users' }, Page: GroupsPage },
+  { id: 'groups', path: '/groups', title: 'web.groups', nav: { label: 'web.nav.groups', icon: 'users' }, Page: GroupsPage, v4: GroupsScreen },
   { id: 'devices', path: '/devices', title: 'web.nav.devices', nav: { label: 'web.nav.devices', icon: 'phone' }, Page: DevicesPage },
   { id: 'account', path: '/account', title: 'web.nav.acct', nav: { label: 'web.nav.acct', icon: 'user' }, Page: AccountPage, v4: AccountScreen },
-  { id: 'invite', path: '/invite', title: 'inv.title', public: true, Page: InvitePage },
+  { id: 'invite', path: '/invite', title: 'inv.title', public: true, Page: InvitePage, v4: InviteScreen },
   ...(Catalog ? [{ id: 'catalog' as const, path: '/_catalog', title: 'appName' as const, Page: Catalog }] : []),
 ];
 
