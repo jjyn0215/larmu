@@ -340,7 +340,7 @@
     'data.export': ['내 정보 내보내기', 'Export my data'], 'data.exportBtn': ['JSON으로 내보내기', 'Export as JSON'],
     'data.inc1': ['내 알람 정의, 알람별 내 설정, 동의 상태', 'My alarms, per-alarm settings and consents'], 'data.inc2': ['최근 30일 내 응답 기록', 'My responses from the last 30 days'],
     'data.exc1': ['다른 멤버의 응답과 푸시 토큰은 넣지 않아요', 'Other members’ responses and push tokens are excluded'], 'data.exported': ['내보냈어요', 'Exported'],
-    'data.retention': ['기록은 30일, 운영 로그는 14일 뒤 지워져요. 계정 삭제는 7일 안에 서버에서 지워요.', 'History is kept 30 days, ops logs 14 days. Account deletion completes on the server within 7 days.'],
+    'data.retention': ['기록은 30일 뒤 지워지고, 운영 로그에는 개인정보를 남기지 않아요. 계정 삭제는 7일 안에 서버에서 지워요.', 'History is deleted after 30 days, and ops logs hold no personal data. Account deletion completes on the server within 7 days.'],
     'data.delete': ['삭제', 'Delete'], 'data.deleteLocal': ['이 기기 데이터 삭제', 'Delete data on this device'], 'data.deleteLocalSub': ['로컬 알람과 기록', 'Local alarms and history'],
     'data.deleteAccount': ['계정 삭제', 'Delete account'], 'data.deleteAccountSub': ['다시 로그인해 확인한 뒤 삭제해요', 'Requires signing in again'],
     'dl.title': ['이 기기 데이터를 지울까요?', 'Delete data on this device?'], 'dl.body': ['로컬 알람과 이 기기 기록을 지워요. 예약도 취소돼요.', 'Deletes local alarms and device history and cancels their alarms.'],

@@ -15,6 +15,11 @@
          installs (the system camera link, or another phone, does the scan). -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- Play P1 (docs/play/permissions.md): androidx.credentials 1.6.0 brings androidx.biometric 1.1.0, which declares these. The
+         app never shows a biometric prompt (Google sign-in is a GetGoogleIdOption, its UI is Play services' own), so they go;
+         check<Variant>PlayManifest (after assemble and bundle) keeps them out of the merged manifest. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />
     <!-- Predictive back on API33~35 too (default from targetSdk 36): Back reaches OnBackPressedCallback via OnBackInvokedCallback, never onBackPressed. -->
     <!-- sound-plan 6: the system sound picker (휴대폰 소리 고르기) must be visible to resolveActivity on Android 11+. -->
     <queries><intent><action android:name="android.intent.action.RINGTONE_PICKER" /></intent></queries>

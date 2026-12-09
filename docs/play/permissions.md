@@ -24,7 +24,7 @@
 | `POST_NOTIFICATIONS` | 앱 | 런타임 | 없음 | 울림 알림, 상태 알림 |
 | `VIBRATE`, `WAKE_LOCK` | 앱 | 일반 | 없음 | 울리는 동안 진동, 깨우기 |
 | `CAMERA`(`camera.any` required=false) | 앱 | 런타임 | 없음(데이터 보안: 수집 안 함) | PC 로그인 QR 읽기 |
-| `USE_BIOMETRIC`, `USE_FINGERPRINT` | androidx.biometric 1.1.0(androidx.credentials 경유) | 일반 | 없음 | **쓰지 않음**(P1) |
+| ~~`USE_BIOMETRIC`, `USE_FINGERPRINT`~~ | androidx.biometric 1.1.0(androidx.credentials 1.6.0의 compile 의존) | 일반 | 없음 | 쓰지 않음. **`play-fixes`에서 뺌**(P1), 0.2.3 APK에만 있음 |
 | `com.google.android.c2dm.permission.RECEIVE` | firebase-messaging 26.0.1 | 일반 | 없음 | FCM 수신 |
 | `app.larmu.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | androidx.core | 앱 내부 서명 권한 | 없음 | 내부 수신기 보호 |
 
@@ -83,8 +83,8 @@ debug 매니페스트의 진단 화면, 스파이크, 프로브는 릴리스에 
 
 | # | 내용 | 제안 |
 |---|---|---|
-| P1 | `USE_BIOMETRIC`, `USE_FINGERPRINT`가 APK에 들어 있지만 앱은 생체 인증을 쓰지 않는다. 방침 10절에도 없다 | 매니페스트에 `tools:node="remove"`로 빼고 Google 로그인(Credential Manager)을 실기기에서 다시 확인한다(코드 변경, 구현 담당). 빼지 않는다면 방침 10절 “자동 허용 권한”에 한 줄 더하는 것을 검토 |
-| P2 | README “매니페스트의 자동 확인 경로는 `/invite` 하나”는 옛 문장이다. 지금 매니페스트는 `/pair`도 자동 확인한다 | README 한 줄 수정(문서) |
+| P1 | `USE_BIOMETRIC`, `USE_FINGERPRINT`가 APK에 들어 있지만 앱은 생체 인증을 쓰지 않는다. 방침 10절에도 없다 | **고침**(`play-fixes`): 출처는 androidx.credentials 1.6.0 → androidx.biometric 1.1.0의 매니페스트. 메인 매니페스트에 `tools:node="remove"` 두 줄, APK 검사가 병합 매니페스트에 다시 생기면 실패. 앱 코드에 생체 인증 호출이 없고 Google 로그인은 `GetGoogleIdOption`(화면은 Play 서비스 프로세스)이라 영향 없다고 봄. 실기기 Google 로그인 한 번 확인은 남음 |
+| P2 | README “매니페스트의 자동 확인 경로는 `/invite` 하나”는 옛 문장이다. 지금 매니페스트는 `/pair`도 자동 확인한다 | **고침**(`play-fixes`, README App Links 줄) |
 | P3 | 콘솔의 정확 알람 신고 화면, FGS 목록의 systemExempted 표시는 실제 콘솔에서 확인해야 한다 | 첫 AAB 업로드 뒤 앱 콘텐츠의 “조치 필요” 탭을 보고 이 문서를 고친다 |
 
 ## 4. FGS와 FSI 영상 시나리오
