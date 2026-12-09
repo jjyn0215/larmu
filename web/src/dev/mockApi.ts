@@ -123,6 +123,8 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
   // Browser tests (web/e2e): `&ringAt=<epoch ms>` makes the ring plan one round of the first alarm at that instant (every tab
   // passes the same value), and the ring decisions are recorded on `window.__larmuRings` (whether this tab decided it).
   const ringAt = Number(new URLSearchParams(window.location.search).get('ringAt')) || null;
+  // `&ringAt2=<epoch ms>`: a second round, of the next personal alarm, at that instant (two rings one after the other).
+  const ringAt2 = Number(new URLSearchParams(window.location.search).get('ringAt2')) || null;
   if (ringAt !== null) {
     const log: { occurrenceId: string; cycle: number; resumed: boolean; here: boolean; at: number }[] = [];
     (window as unknown as { __larmuRings: typeof log }).__larmuRings = log;
@@ -309,13 +311,14 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     }
     if (path === '/ring-plan' && ringAt !== null) {
       const now = Date.now();
-      const a = alarms.find((x) => x.optedIn)!;
-      const item = { occurrenceId: `e2e-${ringAt}`, alarmId: a.id, scheduleVersion: '1', plannedAt: new Date(ringAt).toISOString(),
-        lateRingUntil: new Date(ringAt + 600_000).toISOString(), expiresAt: new Date(ringAt + 3_600_000).toISOString(), title: a.title, scope: 'PERSONAL',
+      const round = (a: MockAlarm, at: number, id: string) => ({ occurrenceId: id, alarmId: a.id, scheduleVersion: '1', plannedAt: new Date(at).toISOString(),
+        lateRingUntil: new Date(at + 600_000).toISOString(), expiresAt: new Date(at + 3_600_000).toISOString(), title: a.title, scope: 'PERSONAL',
         localLabel: a.time, ownState: 'NONE', snoozeCount: 0, remoteSnoozeCount: 0, memberRevision: '1', snoozeMinutes: 5, dismissScope: 'SELF_DEVICES',
-        snoozeScope: 'SELF_DEVICES' };
+        snoozeScope: 'SELF_DEVICES' });
+      const items = [round(alarms.find((x) => x.optedIn)!, ringAt, `e2e-${ringAt}`)];
+      if (ringAt2 !== null) items.push(round(alarms.filter((x) => x.optedIn && !x.groupId)[1]!, ringAt2, `e2e2-${ringAt2}`));
       return json(200, { userId: USER, serverNow: new Date(now).toISOString(), generatedAt: new Date(now).toISOString(), cursor: '1',
-        from: new Date(now - 3_600_000).toISOString(), to: new Date(now + 172_800_000).toISOString(), truncated: false, items: [item] });
+        from: new Date(now - 3_600_000).toISOString(), to: new Date(now + 172_800_000).toISOString(), truncated: false, items });
     }
     if (path === '/ring-plan') {
       // Crude stand-in for the server's ring plan (participating, enabled; 10/60-minute windows) — the product web never plans.

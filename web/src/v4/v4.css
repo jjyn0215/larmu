@@ -22,7 +22,7 @@
 
 /* ---------- the frame (design/web-v4/b2/style.css): from 1024 a sidebar beside the main panel, 600–1023 a rail of icons,
    under 600 a bar on top and the tab bar at the bottom ---------- */
-.skip { position: fixed; left: var(--b2-sp-1); top: -60px; z-index: 100; padding: var(--b2-sp-1) var(--b2-sp-2); border-radius: var(--b2-r-sm); background: var(--b2-surface-inverse); color: var(--b2-text-inverse); }
+.skip { position: fixed; left: var(--b2-sp-1); top: -60px; z-index: var(--layer-skip); padding: var(--b2-sp-1) var(--b2-sp-2); border-radius: var(--b2-r-sm); background: var(--b2-surface-inverse); color: var(--b2-text-inverse); }
 .skip:focus { top: var(--b2-sp-1); }
 .app { display: grid; grid-template-columns: var(--b2-side) minmax(0, 1fr); gap: var(--b2-sp-2); height: 100vh; height: 100dvh; padding: var(--b2-sp-2) var(--b2-sp-2) var(--b2-sp-2) var(--b2-sp-0); }
 .mtop, .tabbar { display: none; }
@@ -38,7 +38,7 @@
 .me { display: flex; align-items: center; gap: var(--b2-sp-1); padding: var(--b2-sp-1) var(--b2-sp-0) var(--b2-sp-0) var(--b2-sp-1); border-top: var(--b2-hair) solid var(--b2-border); }
 .me-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--b2-fw-semibold); font-size: var(--b2-fs-md); }
 .main { min-height: 0; overflow-y: auto; padding: var(--b2-sp-0) var(--b2-sp-3) var(--b2-sp-4); display: flex; flex-direction: column; container: main / inline-size; }
-.mh { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--b2-sp-2); min-height: 72px; flex-wrap: wrap; padding: var(--b2-sp-2) var(--b2-sp-0); }
+.mh { position: sticky; top: 0; z-index: var(--layer-sticky); display: flex; align-items: center; gap: var(--b2-sp-2); min-height: 72px; flex-wrap: wrap; padding: var(--b2-sp-2) var(--b2-sp-0); }
 .mh h1 { font-size: var(--b2-fs-2xl); line-height: var(--b2-lh-snug); font-weight: var(--b2-fw-bold); letter-spacing: var(--b2-ls-tight); }
 .mh h1:focus { outline: none; }
 .main .bands { padding-top: var(--b2-sp-2); }
@@ -61,7 +61,7 @@
 @media (max-width: 599px) {
   .app { display: block; height: auto; padding: var(--b2-sp-0) var(--b2-sp-1) var(--b2-sp-12); }
   .side { display: none; }
-  .mtop { display: flex; align-items: center; gap: var(--b2-sp-half); padding: var(--b2-sp-1) var(--b2-sp-1) var(--b2-sp-1) var(--b2-sp-1h); position: sticky; top: 0; z-index: 25;
+  .mtop { display: flex; align-items: center; gap: var(--b2-sp-half); padding: var(--b2-sp-1) var(--b2-sp-1) var(--b2-sp-1) var(--b2-sp-1h); position: sticky; top: 0; z-index: var(--layer-topbar);
     border-bottom: var(--b2-hair) solid transparent; transition: background-color var(--b2-dur) var(--b2-ease-std), box-shadow var(--b2-dur) var(--b2-ease-std), border-color var(--b2-dur) var(--b2-ease-std); }
   /* over the scrolled page the bar is solid like the tab bar (U4) */
   .mtop[data-scrolled] { background: var(--b2-surface-solid); border-bottom-color: var(--b2-border-glass); box-shadow: var(--b2-shadow-overlay); }
@@ -70,7 +70,7 @@
   .main { overflow: visible; padding: var(--b2-sp-0) var(--b2-sp-2) var(--b2-sp-2); min-height: calc(100vh - 160px); }
   .mh { position: static; min-height: 64px; }
   .mh h1 { font-size: var(--b2-fs-xl); }
-  .tabbar { display: grid; grid-template-columns: repeat(4, 1fr); position: fixed; left: var(--b2-sp-1); right: var(--b2-sp-1); bottom: var(--b2-sp-1); z-index: 20; padding: var(--b2-sp-half);
+  .tabbar { display: grid; grid-template-columns: repeat(4, 1fr); position: fixed; left: var(--b2-sp-1); right: var(--b2-sp-1); bottom: var(--b2-sp-1); z-index: var(--layer-tabbar); padding: var(--b2-sp-half);
     border-radius: var(--b2-r-panel); background: var(--b2-surface-solid); border: var(--b2-hair) solid var(--b2-border-glass); box-shadow: var(--b2-shadow-overlay); padding-bottom: calc(var(--b2-sp-half) + env(safe-area-inset-bottom)); }
   .tabbar a { display: grid; justify-items: center; gap: var(--b2-sp-0); min-height: var(--b2-tap-min); padding: var(--b2-sp-1) var(--b2-sp-0); border-radius: var(--b2-r); text-decoration: none; font-size: var(--b2-fs-xs); font-weight: var(--b2-fw-semibold); color: var(--b2-text-3); text-align: center; }
   .tabbar a[aria-current='page'] { background: var(--b2-surface-inverse); color: var(--b2-text-inverse); }

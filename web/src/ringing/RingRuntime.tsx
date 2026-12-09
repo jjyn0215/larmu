@@ -73,6 +73,11 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
   const { sessionEnded, sessionGeneration } = useSession();
   const mobile = useIsMobileBrowser();
   const v4 = useV4Ringing();
+  /**
+   * What the old screens are showing while web v4's module was not there in time (V6 review P2): that round's screen, and the
+   * setup asked then, stay as they are until they end — a module that arrives later takes over from the next one.
+   */
+  const oldShown = useRef<{ round: string | null; setup: boolean }>({ round: null, setup: false });
   const [on, setOn] = useRingOn(userId);
   const permission = useNotificationPermission();
   const registration = useMemo(() => env.registration(api), [env, api]);
@@ -336,9 +341,14 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
   }, [active, env]);
 
   if (!active) return null;
-  // Web v4 on: its ring screen and setup (the old ones if its module cannot be had in time).
-  const Screen = v4.mod?.RingScreenV4 ?? RingScreen;
-  const Setup = v4.mod?.RingSetupV4 ?? RingSetupDialog;
+  // Web v4 on: its ring screen and setup (the old ones if its module cannot be had in time, for what they started showing).
+  const first = view.ringing[0];
+  const round = first ? `${first.occurrenceId}#${first.cycle}` : null;
+  if (!v4.waiting && !v4.mod) oldShown.current = { round, setup: refused !== null };
+  if (oldShown.current.round !== round) oldShown.current.round = null;
+  if (!refused) oldShown.current.setup = false;
+  const Screen = v4.mod && round !== oldShown.current.round ? v4.mod.RingScreenV4 : RingScreen;
+  const Setup = v4.mod && !oldShown.current.setup ? v4.mod.RingSetupV4 : RingSetupDialog;
   return (
     <>
       <RingBands api={api} view={view} audio={env.audio} soundOutput={env.output} run={run} />

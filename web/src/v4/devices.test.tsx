@@ -348,6 +348,18 @@ describe('v4 devices: ringing in this browser (W7)', () => {
     expect(await screen.findByRole('switch', { name: 'Galaxy S24 알람 받기' })).toBeTruthy();
   });
 
+  it('a phone browser with ringing left on from before and notifications blocked: no banner, no “고치는 법” either (plan 5.2)', async () => {
+    installNotification('denied', () => 'denied');
+    localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
+    media.set('(pointer: coarse) and (hover: none)', true);
+    setup();
+    const h = await here();
+    await screen.findByRole('switch', { name: 'Galaxy S24 알람 받기' });
+    expect(within(h).queryByRole('button', { name: '고치는 법' })).toBeNull();
+    expect(h.textContent).not.toContain('알림이 차단돼 있어요');
+    expect(within(h).queryByRole('list', { name: '이 브라우저에서 울리기' })).toBeNull();
+  });
+
   it('[plain HTTP] and a browser without the APIs: no switch, the reason', async () => {
     Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
     try {

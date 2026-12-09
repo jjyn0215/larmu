@@ -1,7 +1,7 @@
 /* The ring screen and the ringing setup in web v4 (docs/web-v4-plan.md V6, design/web-v4/b2/style.css ring and steps). Every
    value from the B2 tokens (scripts/lint-b2.mjs). The ring has its own dark sky in both themes, so its ink is the focus ring. */
 
-.ring4 { position: fixed; inset: var(--b2-sp-0); z-index: 60; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain;
+.ring4 { position: fixed; inset: var(--b2-sp-0); z-index: var(--layer-ring); display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain;
   color: var(--b2-ring-ink); --b2-focus: var(--b2-ring-ink); }
 .ring4 .ring-sky { position: fixed; inset: var(--b2-sp-0); overflow: hidden;
   background: linear-gradient(180deg, var(--b2-ring-sky-1) 0%, var(--b2-ring-sky-2) 45%, var(--b2-ring-sky-3) 78%, var(--b2-ring-sky-4) 100%); }

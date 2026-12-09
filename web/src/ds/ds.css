@@ -76,7 +76,7 @@ kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; 
 .pick[disabled] { color: var(--b2-text-disabled); background: var(--b2-surface-sunken); border-color: var(--b2-border); cursor: default; }
 .pick.lg { min-height: var(--b2-control-h-lg); font-size: var(--b2-fs-base); border-radius: var(--b2-r); }
 /* popover and listbox */
-#pop-root { position: fixed; inset: var(--b2-sp-0); z-index: 80; pointer-events: none; }
+#pop-root { position: fixed; inset: var(--b2-sp-0); z-index: var(--layer-pop); pointer-events: none; }
 .pop.static { position: relative; animation: none; max-width: none; }
 @keyframes popIn { from { opacity: 0; transform: translateY(calc(-1 * var(--b2-move))); } }
 @keyframes popUp { from { opacity: 0; transform: translateY(var(--b2-move)); } }
@@ -205,7 +205,7 @@ kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; 
 .slider[disabled] { cursor: default; opacity: .5; }
 .sl-scale { display: flex; justify-content: space-between; font-size: var(--b2-fs-xs); color: var(--b2-text-3); }
 /* ---------- overlays: tooltip, toast, dialog ---------- */
-#tip-root { position: fixed; z-index: 95; pointer-events: none; }
+#tip-root { position: fixed; z-index: var(--layer-tip); pointer-events: none; }
 .tip { position: fixed; max-width: 240px; padding: var(--b2-sp-half) var(--b2-sp-1); border-radius: var(--b2-r-sm); background: var(--b2-surface-inverse); color: var(--b2-text-inverse); font-size: var(--b2-fs-xs); font-weight: var(--b2-fw-semibold); line-height: var(--b2-lh-snug); box-shadow: var(--b2-shadow-pop); animation: fade var(--b2-dur-fast) var(--b2-ease-std); }
 .tip.static { position: relative; display: inline-block; }
 .toast { display: flex; align-items: center; gap: var(--b2-sp-1); min-height: var(--b2-control-h-lg); padding: var(--b2-sp-half) var(--b2-sp-half) var(--b2-sp-half) var(--b2-sp-2); border-radius: var(--b2-r); background: var(--b2-surface-inverse); color: var(--b2-text-inverse); font-size: var(--b2-fs-md); box-shadow: var(--b2-shadow-overlay); animation: popUp var(--b2-dur) var(--b2-ease-out); }
@@ -215,7 +215,7 @@ kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; 
 .toast { --b2-focus: var(--b2-text-inverse-link); }
 /* rings drawn on the inverse surface: the inverse link colour is 3:1 and more there */
 #dlg-root:empty { display: none; }
-.dlg-layer { position: fixed; inset: var(--b2-sp-0); z-index: 90; display: grid; place-items: center; padding: var(--b2-sp-2); }
+.dlg-layer { position: fixed; inset: var(--b2-sp-0); z-index: var(--layer-dialog); display: grid; place-items: center; padding: var(--b2-sp-2); }
 .dlg { position: relative; width: min(440px, 100%); padding: var(--b2-sp-3); border-radius: var(--b2-r-panel); background: var(--b2-surface-solid); box-shadow: var(--b2-shadow-overlay); animation: popIn var(--b2-dur) var(--b2-ease-out); }
 .dlg.static { animation: none; }
 .dlg h2 { font-size: var(--b2-fs-xl); font-weight: var(--b2-fw-bold); }
@@ -329,7 +329,7 @@ kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; 
 .banner .btn { flex: none; }
 
 /* ---------- the toast's place: the bottom middle of the window ---------- */
-.toast-region { position: fixed; left: 50%; bottom: var(--b2-sp-3); z-index: 70; display: grid; gap: var(--b2-sp-1); width: max-content; max-width: min(480px, calc(100vw - var(--b2-sp-4))); transform: translateX(-50%); }
+.toast-region { position: fixed; left: 50%; bottom: var(--b2-sp-3); z-index: var(--layer-toast); display: grid; gap: var(--b2-sp-1); width: max-content; max-width: min(480px, calc(100vw - var(--b2-sp-4))); transform: translateX(-50%); }
 
 /* ---------- leaving: the copy of a closed layer's last frame (components/exitGhost.ts) plays its exit, then goes ---------- */
 .pop[data-state='closing'] { animation: b2PopOut var(--b2-dur-fast) var(--b2-ease-in) forwards; }

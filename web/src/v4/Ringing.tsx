@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { focusElement } from '../a11y/focus';
 import { useModal } from '../a11y/useModal';
 import type { ApiClient } from '../api';
 import { deviceName } from '../devices/deviceName';
@@ -54,14 +55,23 @@ function Screen({ api, rounds, clockOffsetMs, audio, soundOutput, run }: {
   const roundKey = round ? `${round.main.occurrenceId}#${round.main.cycle}` : '';
   // 다른 기기 opens 내 기기 모두; a new round starts closed again (its scope is 이 브라우저만 again).
   const [open, setOpen] = useState<string | null>(null);
+  // One modal for every round: the layer and the panel stay, only what is in them changes (V6 review P1-1) — the modal's
+  // inert page, Tab inside and focus back to where it was all hold on these elements.
   useModal(panel, round !== null, { initialFocus: heading, layer });
+  // The next round in the same screen (the one before stopped or snoozed): its name takes focus, as the first one's did.
+  const shownRound = useRef(roundKey);
+  useEffect(() => {
+    if (shownRound.current === roundKey) return;
+    shownRound.current = roundKey;
+    if (roundKey) focusElement(heading.current);
+  }, [roundKey]);
   if (!round) return null;
-  const { main, title, group, upNext, time, date, sound, busy, scope, setScope, again, againLabel, used, left, canSnooze, shorter, longer, said, stop, snooze } = round;
+  const { main, title, group, upNext, time, date, sound, busy, scope, setScope, again, againLabel, used, left, canSnooze, shorter, longer, said, problem, stop, snooze } = round;
   const more = open === roundKey || scope === 'all';
   const ap = time.ap ? <span className="ap">{time.ap}</span> : null;
 
   return (
-    <div ref={layer} className="ring4" key={roundKey}>
+    <div ref={layer} className="ring4">
       <div className="ring-sky" aria-hidden="true"><i className="ring-dawn" /><i className="ring-sun" /></div>
       <div ref={panel} className="ring-in" role="alertdialog" aria-modal="true" aria-labelledby={nameId} aria-describedby={timeId} tabIndex={-1}>
         {upNext ? <p className="ring-plate">{upNext}</p> : null}
@@ -101,6 +111,8 @@ function Screen({ api, rounds, clockOffsetMs, audio, soundOutput, run }: {
               ]} />
           </div>
         </div>
+        {/* What a press could not do, here: the ring screen is above the toasts (V6 review P1-2). */}
+        {problem ? <p className="ring-plate ring-problem" role="alert">{problem}</p> : null}
         {/* PRD 11 웹 보조 울림 과신: in the status bar's words, one small line, last. */}
         <p className="ring-backup">{t('web.top.on')}</p>
         <p className="vh" aria-live="polite">{said}</p>

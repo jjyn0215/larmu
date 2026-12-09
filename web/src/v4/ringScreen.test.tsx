@@ -27,7 +27,7 @@ function due(extra: Record<string, unknown> = {}) {
 }
 
 function setup(o: { item?: () => Record<string, unknown>; env?: ReturnType<typeof testEnv>; phoneApplied?: boolean; groups?: unknown[]; serverAhead?: number;
-  more?: () => Record<string, unknown>[] } = {}) {
+  more?: () => Record<string, unknown>[]; path?: string } = {}) {
   installNotification('granted', () => 'granted');
   localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
   const t = o.env ?? testEnv();
@@ -54,7 +54,7 @@ function setup(o: { item?: () => Record<string, unknown>; env?: ReturnType<typeo
       return undefined;
     },
   });
-  window.history.replaceState(null, '', '/groups');
+  window.history.replaceState(null, '', o.path ?? '/groups');
   renderApp({ fetcher: b.fetcher, ringingEnv: t.env, v4: true });
   return { ...t, ...b, acted, setItem: (next: () => Record<string, unknown>) => { item = next; } };
 }
@@ -217,7 +217,7 @@ describe('v4 ring screen', () => {
     expect(await screen.findByText(T('wr.snoozedAll', { min: 10 }))).toBeTruthy();
   });
 
-  it('offline: 내 기기 모두 is not sent (said why); 이 브라우저만 still works', async () => {
+  it('offline: 내 기기 모두 is not sent (said why, on the screen: it is over the toasts); 이 브라우저만 still works', async () => {
     const t = setup();
     const dlg = await ringScreen();
     Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
@@ -225,7 +225,7 @@ describe('v4 ring screen', () => {
       act(() => { window.dispatchEvent(new Event('offline')); });
       allMine(dlg);
       fireEvent.click(again(dlg));
-      expect(await screen.findByText(T('web.wr.needOnline'))).toBeTruthy();
+      expect((await within(dlg).findByRole('alert')).textContent).toBe(T('web.wr.needOnline'));
       expect(t.acted).toEqual([]);
       // Closing 다른 기기 goes back to this browser.
       fireEvent.click(within(dlg).getByRole('button', { name: T('web.dev.others') }));
@@ -235,6 +235,51 @@ describe('v4 ring screen', () => {
     } finally {
       Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
     }
+  });
+
+  it('[V6 review P1-1] one round after another: the same modal layer, the next name takes focus, Tab goes round inside it', async () => {
+    const t = setup({ more: () => [due({ occurrenceId: 'occ-2', alarmId: 'a2222222-2222-4222-8222-222222222222', title: '약', plannedAt: iso(Date.now() - 10_000) })] });
+    const dlg = await ringScreen();
+    const layer = dlg.closest('.ring4') as HTMLElement;
+    await waitFor(() => expect(document.activeElement).toBe(within(dlg).getByRole('heading', { level: 1, name: '출근' })));
+    await act(async () => { fireEvent.click(stop(dlg)); });
+    const next = await screen.findByRole('alertdialog', { name: '약' });
+    expect(next).toBe(dlg); // the same panel, its contents changed
+    expect(next.closest('.ring4')).toBe(layer);
+    expect(layer.hasAttribute('data-modal-layer')).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(within(next).getByRole('heading', { level: 1, name: '약' })));
+    expect(document.querySelector('.app')!.closest('[inert]')).toBeTruthy(); // the page under it still inert
+    // Tab from the last control goes to the first, both in the panel.
+    const controls = [...next.querySelectorAll<HTMLElement>('button:not([disabled])')].filter((b) => !b.closest('[hidden]'));
+    controls.at(-1)!.focus();
+    fireEvent.keyDown(controls.at(-1)!, { key: 'Tab' });
+    expect(next.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(controls[0]);
+    await act(async () => { fireEvent.click(stop(next)); });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(t.acted).toEqual([]);
+  });
+
+  it('[V6 review P1-2] a ring over an open dialog: the dialog stays (inert under it); when the ring ends focus goes back into it', async () => {
+    const ringIn = Date.now() + 1_500;
+    setup({ path: '/devices', item: () => due({ plannedAt: iso(ringIn), expiresAt: iso(ringIn + 59 * 60_000), lateRingUntil: iso(ringIn + 9 * 60_000) }) });
+    fireEvent.click(await screen.findByRole('button', { name: '웹 브라우저 이름 바꾸기' }));
+    const named = await screen.findByRole('dialog', { name: '기기 이름 바꾸기' });
+    const input = within(named).getByRole('textbox', { name: '기기 이름' });
+    fireEvent.change(input, { target: { value: '회사 노트북' } });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    const dlg = await screen.findByRole('alertdialog', { name: '출근' }, { timeout: 5000 });
+    expect(named.isConnected).toBe(true); // not closed
+    expect(named.closest('[inert]')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(within(dlg).getByRole('heading', { level: 1, name: '출근' })));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); // neither the ring nor the dialog under it closes
+    expect(screen.getByRole('alertdialog', { name: '출근' })).toBeTruthy();
+    await act(async () => { fireEvent.click(stop(dlg)); });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(screen.getByRole('dialog', { name: '기기 이름 바꾸기' })).toBe(named);
+    expect(named.closest('[inert]')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect((input as HTMLInputElement).value).toBe('회사 노트북');
   });
 
   it('the phone dismissed (server state): the screen closes and says why', async () => {

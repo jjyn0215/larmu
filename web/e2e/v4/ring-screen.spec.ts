@@ -79,3 +79,61 @@ test('keyboard: Tab stays in the ring screen, Esc does nothing, the scope radios
   await expect(screen).toBeHidden();
   await expect(page.getByText(/이 브라우저에서 해제했어요/)).toBeVisible();
 });
+
+/** Tab (inside the ring screen) until 끄기 has focus, then Enter: the keyboard alone. */
+const stopByKeyboard = async (page: Page) => {
+  for (let i = 0; i < 12; i++) {
+    if (await page.evaluate(() => document.activeElement?.classList.contains('ring-stop'))) break;
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => !!document.activeElement?.closest('.ring4'))).toBe(true);
+  }
+  expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('끄기');
+  await page.keyboard.press('Enter');
+};
+
+test('[V6 review P1-1] two alarms one after the other, both stopped with the keyboard alone: the next name takes focus, Tab stays in the screen', async ({ page }) => {
+  await ringing(page.context());
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const now = Date.now();
+  await page.goto(`/schedules?mock=e2e&ringAt=${now - 20_000}&ringAt2=${now - 10_000}&ui=v4`);
+  const first = page.getByRole('alertdialog', { name: '출근 준비' });
+  await expect(first).toBeVisible({ timeout: 15_000 });
+  await expect(first.getByText(/^이어서 .*LA 팀 회의$/)).toBeVisible();
+  await expect(first.getByRole('heading', { level: 1, name: '출근 준비' })).toBeFocused();
+  await stopByKeyboard(page);
+  const second = page.getByRole('alertdialog', { name: 'LA 팀 회의' });
+  await expect(second).toBeVisible();
+  await expect(second.getByRole('heading', { level: 1, name: 'LA 팀 회의' })).toBeFocused();
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => !!document.activeElement?.closest('.ring4 [role="alertdialog"]'))).toBe(true);
+  }
+  await stopByKeyboard(page);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+});
+
+test('[V6 review P1-2] a ring over an open dialog: the ring screen is on top, the dialog stays under it; when it ends focus is back in the dialog', async ({ page }) => {
+  await ringing(page.context());
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/devices?mock=e2e&ringAt=${Date.now() + 6_000}&ui=v4`);
+  await page.getByRole('region', { name: '이 브라우저' }).getByRole('button', { name: /이름 바꾸기$/ }).click();
+  const named = page.getByRole('dialog', { name: '기기 이름 바꾸기' });
+  const input = named.getByRole('textbox', { name: '기기 이름' });
+  await input.fill('회사 노트북');
+  await expect(input).toBeFocused();
+  const screen = page.getByRole('alertdialog', { name: '출근 준비' });
+  await expect(screen).toBeVisible({ timeout: 15_000 });
+  // On top: the dialog's middle and the toasts' place are the ring screen's.
+  const box = (await page.locator('.dlg').boundingBox())!;
+  const top = await page.evaluate(([x, y]) => [document.elementFromPoint(x, y), document.elementFromPoint(window.innerWidth / 2, window.innerHeight - 40)]
+    .map((el) => !!el?.closest('.ring4')), [box.x + box.width / 2, box.y + box.height / 2]);
+  expect(top).toEqual([true, true]);
+  await expect(page.locator('.dlg')).toBeAttached(); // not closed
+  await page.keyboard.press('Escape');
+  await expect(screen).toBeVisible();
+  await stopByKeyboard(page);
+  await expect(screen).toHaveCount(0);
+  await expect(named).toBeVisible();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('회사 노트북');
+});

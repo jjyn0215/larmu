@@ -60,7 +60,7 @@ export default function DevicesScreen({ route }: { route: RouteDef }) {
         {r.unsent ? (
           <Banner tone="req" icon="wifiOff" role="alert" action={<Button size="sm" onClick={() => { void r.turnOff(); }}>{t('exp.retry')}</Button>}>{t('web.ring.offFailed')}</Banner>
         ) : null}
-        {r.denied ? (
+        {r.denied && !r.none ? (
           <Banner tone="req" icon="alert" role="status" action={<Button size="sm" onClick={() => r.setSetup('denied')}>{t('wr.howFix')}</Button>}>{t('wrs.deniedB').trim()}</Banner>
         ) : r.on && !r.none ? (
           <ul className="dv-state" aria-label={t('wrp.title')}>

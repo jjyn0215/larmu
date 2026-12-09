@@ -19,6 +19,13 @@ export const TARGETS = ['src/site/b2.css', 'src/ds', 'src/dev/catalogV4.css', 's
 const B2 = JSON.parse(readFileSync(fileURLToPath(new URL('../../ui-contract/b2-tokens.json', import.meta.url)), 'utf8'));
 export const TOKEN_NAMES = new Set(Object.keys({ ...B2.type, ...B2.space, ...B2.radius, ...B2.size, ...B2.motion, ...B2.effect, ...B2.color.light, ...B2.shadow.light }));
 
+/**
+ * The stacking order's names (src/ds/layers.css, V6 review P1-2): `var(--layer-…)` is one of them, and a z-index is one of
+ * them or a small number that orders parts inside one component (-1 to 9).
+ */
+export const LAYER_NAMES = new Set([...readFileSync(fileURLToPath(new URL('../src/ds/layers.css', import.meta.url)), 'utf8')
+  .matchAll(/--(layer-[\w-]+)\s*:/g)].map((m) => m[1]));
+
 const COLOR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|\b(?:white|black|red|green|blue|gray|grey|orange|yellow|purple|pink|silver|navy|teal|maroon)\b/;
 const KEYWORDS = new Set(['0', 'auto', 'inherit', 'initial', 'unset', 'none', 'normal', 'transparent', 'currentcolor', 'linear', 'infinite', 'alternate', 'both', 'forwards']);
 
@@ -45,8 +52,10 @@ export function lintCss(text) {
     if (prop.startsWith('--')) return; // a custom property's own definition (a local value for the rules below)
     const decl = `${prop}: ${value}`;
     for (const [, name] of value.matchAll(/var\(\s*--([\w-]+)/g)) {
+      if (name.startsWith('layer-')) { if (!LAYER_NAMES.has(name)) problems.push(['unknown layer', where, decl]); continue; }
       if (name.startsWith('b2-') ? !TOKEN_NAMES.has(name.slice(3)) : !local.has(name)) problems.push([name.startsWith('b2-') ? 'unknown token' : 'foreign token', where, decl]);
     }
+    if (prop === 'z-index' && !/^(var\(--layer-[\w-]+\)|-1|[0-9]|auto)$/.test(value)) problems.push(['layer', where, decl]);
     if (COLOR.test(value.replace(/var\(--[\w-]+\)/g, ''))) problems.push(['colour', where, decl]);
     const parts = splitTop(value.replace(/,/g, ' '));
     if (/^(padding|margin|gap|row-gap|column-gap)(-|$)/.test(prop)) { if (!parts.every(tokenish)) problems.push(['spacing', where, decl]); }

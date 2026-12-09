@@ -84,6 +84,8 @@ export function useRingRound({ api, rounds, clockOffsetMs = 0, audio, run }: {
 
   // Codex L6: what −/+ changed and a new “이어서” line are said (polite) — the pill's label and the line change silently otherwise.
   const [said, setSaid] = useState('');
+  /** What the last press of this round could not do (said in a toast as well; a screen over the toasts shows it itself). */
+  const [problem, setProblem] = useState<{ key: string; text: string } | null>(null);
   const upNext = next ? t('app.ring.upNext', { time: f.instantTime(next.item.plannedAt), name: name(next) }) : null;
   const lastUpNext = useRef(upNext);
   useEffect(() => {
@@ -106,13 +108,15 @@ export function useRingRound({ api, rounds, clockOffsetMs = 0, audio, run }: {
   const longer = i >= 0 && i < fit.steps.length - 1 ? () => step(fit.steps[i + 1]) : null;
 
   /** [done]: what the toast says when it happened ([taken]: the minutes a snooze here took, fewer when time ran short). */
+  const failed = (text: string) => { setProblem({ key: roundKey, text }); toast.show(text); };
   const press = async (command: RingCommand, done: (taken: number | undefined) => string) => {
-    if (command.kind === 'all' && !isOnline()) { toast.show(t('web.wr.needOnline')); return; }
+    setProblem(null);
+    if (command.kind === 'all' && !isOnline()) { failed(t('web.wr.needOnline')); return; }
     setBusy(true);
     try {
       const outcome = await run(command);
       const problem = outcomeProblem(outcome, t);
-      if (problem) { toast.show(problem); return; }
+      if (problem) { failed(problem); return; }
       if (outcome.ok) toast.show(done(outcome.minutes));
     } finally {
       setBusy(false);
@@ -141,6 +145,6 @@ export function useRingRound({ api, rounds, clockOffsetMs = 0, audio, run }: {
 
   return {
     main, next, title: name(main), group, upNext, time, date, sound, busy, scope, setScope, minutes, again, againLabel,
-    left, used, canSnooze, shorter, longer, said, stop, snooze,
+    left, used, canSnooze, shorter, longer, said, problem: problem?.key === roundKey ? problem.text : null, stop, snooze,
   };
 }
