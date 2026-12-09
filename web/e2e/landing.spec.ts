@@ -693,3 +693,19 @@ test('on a phone the bar keeps the brand, the moon, the language and sign-in ins
     await expect(el).toBeInViewport();
   }
 });
+
+/*
+ * The text effects experiment (src/site/landing/fx, user request 2026-12-09): in the dev server (and builds with
+ * VITE_LANDING_FX=1) only when the address asks for it, effect by effect; nothing of it otherwise.
+ */
+test('text effects (experiment): none without ?fx — no effect code, no panel, no marks', async ({ page }) => {
+  const seen: string[] = [];
+  page.on('request', (r) => seen.push(new URL(r.url()).pathname));
+  await page.goto('/?mock=out');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(seen.filter((p) => /\/landing\/fx\//.test(p))).toEqual([]);
+  await expect(page.locator('.fx-panel')).toHaveCount(0);
+  expect(await page.locator('html').getAttribute('class')).not.toMatch(/\bfx-/);
+});
+

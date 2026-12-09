@@ -192,6 +192,12 @@ else {
   titles.forEach((el) => io.observe(el));
 }
 
+/* The text effects experiment (fx/index.ts): only in the dev server and a build with VITE_LANDING_FX=1, and only when the
+   address asks (`?fx=`). Other builds leave this out altogether. */
+if ((import.meta.env.DEV || import.meta.env.VITE_LANDING_FX === '1') && new URLSearchParams(location.search).has('fx')) {
+  void import('./fx/fx').then(({ startFx }) => startFx({ moving, lang: root.lang }));
+}
+
 /* A little inertia on wheels and trackpads (touch keeps the native scroll), so the scrubbed 3D follows the hand evenly. Its
    own chunk, fetched only with motion. */
 if (moving) void import('lenis').then(({ default: Lenis }) => new Lenis({ lerp: 0.11, wheelMultiplier: 0.9, anchors: true, autoRaf: true }));

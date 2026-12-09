@@ -175,6 +175,12 @@ describe('public site pages', () => {
     }
   });
 
+  it('the landing’s text effects experiment: its pre-paint script only on the landing of a build that has it (dev, VITE_LANDING_FX=1)', () => {
+    expect(renderSitePage('landing', 'ko')).not.toContain('fx-pre');
+    expect(renderSitePage('landing', 'ja', { landingFx: true })).toContain('<script src="/scheme.js?v=1"></script><script src="/fx-pre.js?v=1"></script>');
+    expect(renderSitePage('support', 'ko', { landingFx: true })).not.toContain('fx-pre');
+  });
+
   it('the limits on the public pages are the free plan’s', () => {
     expect(FREE_WEB_SESSIONS).toBe(FREE_PLAN.webSessions);
     expect(FREE_ALARM_DEVICES).toBe(FREE_PLAN.alarmDevices);

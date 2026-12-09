@@ -1,0 +1,10 @@
+/* The text effects experiment's corner panel (fx/index.ts): a developer's tool on B2's tokens, never in a production build. */
+.fx-panel { position: fixed; z-index: 120; inset-inline-start: var(--b2-sp-1); bottom: var(--b2-sp-1); display: grid; gap: 2px; padding: var(--b2-sp-1) var(--b2-sp-1h);
+  border: var(--b2-hair) solid var(--b2-border); border-radius: var(--b2-r); background: var(--b2-surface-solid); color: var(--b2-text); box-shadow: var(--b2-shadow-pop);
+  font-size: var(--b2-fs-sm); line-height: var(--b2-lh-snug); }
+.fx-panel summary { cursor: pointer; font-weight: var(--b2-fw-bold); }
+.fx-panel form { display: grid; gap: 2px; margin-top: var(--b2-sp-half); }
+.fx-panel label { display: flex; align-items: center; gap: 6px; min-height: 28px; cursor: pointer; font-weight: var(--b2-fw-semibold); }
+.fx-panel small { color: var(--b2-text-3); font-weight: var(--b2-fw-semibold); }
+.fx-panel input { accent-color: var(--b2-accent-b); }
+@media (max-width: 599px) { .fx-panel { inset-inline-start: auto; inset-inline-end: var(--b2-sp-1); bottom: calc(var(--b2-sp-1) + env(safe-area-inset-bottom)); } }

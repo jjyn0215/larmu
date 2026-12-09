@@ -279,6 +279,10 @@ html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-t
   .lp-faq .lp-copy { grid-template-columns: minmax(0, 1fr); }
   .static .lp-chapter:not(.lp-hero) { gap: 28px; }
 }
+/* The text effects experiment (fx/, dev server and VITE_LANDING_FX builds only, `?fx=`): a text an effect starts hidden stays
+   hidden until the effect has prepared it (`fx-go-*`), and shows by itself after 3 s should the effect never come. */
+:root.fx-lines:not(.fx-go-lines) #hero-title, :root.fx-roll:not(.fx-go-roll) .lp-giant { visibility: hidden; animation: fx-show 0s 3s forwards; }
+@keyframes fx-show { to { visibility: visible; } }
 @media (max-height: 560px) { .lp-bar { position: absolute; } }
 @media (prefers-reduced-motion: reduce) { .lp *, .lp *::before, .lp *::after { transition: none !important; } }
 @media (forced-colors: active) { .lp-bar-in { border-color: CanvasText; } .lp-stage, .lp-hero-still, .lp-still { display: none; } .lp-stage + .lp-section { margin-top: 0; } }
