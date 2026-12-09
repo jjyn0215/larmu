@@ -1548,6 +1548,8 @@
   "web.viewList": { "ko": "목록", "en": "List" },
   "web.viewTable": { "ko": "표", "en": "Table" },
   "web.viewWeek": { "ko": "주간", "en": "Week" },
+  "web.week.next": { "ko": "다음 주", "en": "Next week" },
+  "web.week.prev": { "ko": "이전 주", "en": "Previous week" },
   "web.weekOf": { "ko": "{from} – {to}", "en": "{from} – {to}" },
   "web.wn.missedBody": { "ko": "이 브라우저에서 {time} 알람을 놓쳤어요", "en": "Missed the {time} alarm in this browser" },
   "web.wn.ringBody": { "ko": "{time} 알람이에요. 누르면 이 탭으로 와요.", "en": "The {time} alarm. Click to come back to this tab." },

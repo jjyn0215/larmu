@@ -85,7 +85,11 @@ export function useSchedules(routePath: string, { fromToday = false }: {
   const mode: 'table' | 'calendar' = viewParam === 'calendar' ? 'calendar' : 'table';
   const setMode = useCallback((v: 'table' | 'calendar') => setViewParam(v === 'table' ? null : v, { replace: true }), [setViewParam]);
   const [showOff, setShowOff] = useState(false);
-  const weekStart = addDays(today, -((isoDayOf(today) - f.week[0] + 7) % 7));
+  /** Weeks away from this one (the v4 week moves; the old page's stays on this week). */
+  const [weekShift, setWeekShift] = useState(0);
+  /** Another week ([by] weeks on, back with a negative), or this week again with 0. */
+  const moveWeek = useCallback((by: number) => setWeekShift((w) => (by === 0 ? 0 : w + by)), []);
+  const weekStart = addDays(today, -((isoDayOf(today) - f.week[0] + 7) % 7) + 7 * weekShift);
   const week = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
   const weekPlan = useLoad<SchedulePlan>(
     () => (mode === 'calendar' ? fetchPlan(api, { ...view, from: utcMidnight(addDays(weekStart, -1)), to: utcMidnight(addDays(weekStart, 8)) })
@@ -106,14 +110,16 @@ export function useSchedules(routePath: string, { fromToday = false }: {
   const pendingEdit = useRef<PeekEdit | null>(null);
   /** Alarms deleted from this page: their peek closes without “this alarm is gone”. */
   const deletedHere = useRef(new Set<string>());
+  /** What a new alarm opens with besides the blank one (the v4 week: the day and time pressed). */
+  const newSeed = useRef<Partial<Content> | null>(null);
+  const seeded = (): PeekEdit => {
+    const blank = { ...blankContent(profile.displayZoneId, today), ...newSeed.current };
+    return { alarmId: null, base: blank, baseRevision: null, draft: blank, start: blank };
+  };
   useEffect(() => {
-    if (peek === null) { setEdit(null); return; }
+    if (peek === null) { setEdit(null); newSeed.current = null; return; }
     if (peek === 'new') {
-      setEdit((e) => {
-        if (e && e.alarmId === null) return e;
-        const blank = blankContent(profile.displayZoneId, today);
-        return { alarmId: null, base: blank, baseRevision: null, draft: blank, start: blank };
-      });
+      setEdit((e) => (e && e.alarmId === null ? e : seeded()));
       return;
     }
     const alarm = alarmsById.get(peek);
@@ -141,6 +147,15 @@ export function useSchedules(routePath: string, { fromToday = false }: {
   /** The groups a new alarm can go to: mine to manage, not closed. */
   const manageable = useMemo(() => [...groups.values()].filter((g) => !g.archived && (g.role === 'OWNER' || g.role === 'ADMIN')), [groups]);
   const setDraft = useCallback((draft: Content) => setEdit((e) => (e ? { ...e, draft } : e)), []);
+  /**
+   * A new alarm, opened with [seed] over the blank one (a day and a time): saved as it opens. A new one already open starts
+   * again from the seed unless it was changed.
+   */
+  const openNew = useCallback((seed?: Partial<Content>) => {
+    newSeed.current = seed ?? null;
+    if (peek !== 'new') { openPeek('new'); return; }
+    setEdit((e) => (e && e.alarmId === null && !sameContent(e.draft, e.start) ? e : seeded()));
+  }, [peek, openPeek, profile.displayZoneId, today]);
   const resetDraft = useCallback(() => setEdit((e) => (e ? { ...e, draft: e.start } : e)), []);
 
   /**
@@ -386,8 +401,8 @@ export function useSchedules(routePath: string, { fromToday = false }: {
 
   return {
     api, profile, f, view, online, now, data, alarms, alarmsById, groups, next, deviceState,
-    mode, setMode, showOff, setShowOff, today, week, weekPlan,
-    peek, openPeek, edit, setDraft, resetDraft, peekAlarm, dirty, leaving, requestClose, stay, discard, newGroup, setNewGroup, manageable,
+    mode, setMode, showOff, setShowOff, today, week, weekPlan, weekShift, moveWeek,
+    peek, openPeek, openNew, edit, setDraft, resetDraft, peekAlarm, dirty, leaving, requestClose, stay, discard, newGroup, setNewGroup, manageable,
     saving, conflict, conflicted: conflicted.current, savePeek, toggle, join, revokeConsent, setSound, setSnooze, part, keepLatest, applyConflict, reedit,
     asking, setAsking, remove, confirmRemove, ringHere, loading, empty,
   };
