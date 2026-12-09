@@ -40,6 +40,10 @@ function firebaseAuthProxy(upstream: string | undefined): Record<string, ProxyOp
 export default defineConfig(({ mode }) => ({
   appType: 'mpa',
   plugins: [sitePages(), thirdPartyNotices()],
+  // The dev server's dependency scan reads the HTML entries' scripts, but the site's entry files hold only a marker (the plugin
+  // writes their scripts in): name the site's scripts too, or the landing's own packages (lenis, three) are found on its first
+  // load and the dev server reloads the page under a test (a new checkout's first e2e run).
+  optimizeDeps: { entries: ['app.html', 'src/site/site.ts', 'src/site/landing/landing.ts'] },
   server: { fs: { allow: [here('.'), here('../ui-contract'), here('../docs/legal/effective.json')] }, proxy: firebaseAuthProxy(loadEnv(mode, here('.'), 'VITE_').VITE_FIREBASE_AUTH_UPSTREAM) },
   preview: { proxy: firebaseAuthProxy(loadEnv(mode, here('.'), 'VITE_').VITE_FIREBASE_AUTH_UPSTREAM) },
   build: {
