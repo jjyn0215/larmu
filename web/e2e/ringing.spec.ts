@@ -119,3 +119,28 @@ test('W9 with sound and notifications on: only the leader plays and notifies (on
   await expect.poll(() => outputOf(b)).toEqual(['start', `notify:${tag}`, 'stop', `close:${tag}`]);
   expect(await outputOf(c)).toEqual([]);
 });
+
+test('web v4: a ring goes on across page changes, old page to v4 and back (the scheduler and the sound are not restarted); the press then works', async ({ context }) => {
+  const at = Date.now() + 6_000;
+  const a = await openTab(context, at, '&ui=v4'); // /groups: a page not moved to v4 yet, in the v4 frame
+  await a.getByRole('navigation', { name: '관리 메뉴' }).getByRole('link', { name: '계정' }).click();
+  await expect(a.getByRole('heading', { level: 1, name: '계정' })).toBeVisible(); // the v4 account screen
+  const screenA = a.getByRole('alertdialog', { name: /^출근 준비/ });
+  await expect(screenA).toBeVisible({ timeout: 15_000 });
+  const outputOf = () => a.evaluate(() => ((window as unknown as { __larmuOutput?: { what: string; tag?: string }[] }).__larmuOutput ?? [])
+    .map((o) => (o.tag ? `${o.what}:${o.tag}` : o.what)));
+  const tag = `e2e-${at}#0`;
+  await expect.poll(outputOf).toEqual(['start', `notify:${tag}`]);
+  for (const [go, heading] of [[() => a.goBack(), '그룹'], [() => a.goForward(), '계정'], [() => a.goBack(), '그룹']] as const) {
+    await go();
+    await expect(a.getByRole('heading', { level: 1, name: heading })).toBeAttached();
+    await a.waitForTimeout(1_500);
+    await expect(screenA).toBeVisible();
+    expect(await outputOf()).toEqual(['start', `notify:${tag}`]); // no stop, no second start
+    expect(await here(a)).toEqual([expect.objectContaining({ occurrenceId: `e2e-${at}`, cycle: 0, resumed: false })]); // decided once
+  }
+  await screenA.getByRole('button', { name: '끄기', exact: true }).click();
+  await expect(screenA).toBeHidden();
+  await expect(a.getByText(/이 브라우저에서 해제했어요/)).toBeVisible(); // carried out by this tab's runtime, not noLeader
+  await expect.poll(outputOf).toEqual(['start', `notify:${tag}`, 'stop', `close:${tag}`]);
+});

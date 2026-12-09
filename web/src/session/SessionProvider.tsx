@@ -233,11 +233,11 @@ const browserSessionChannel = (): ChannelLike | null =>
  * export or deletion keeps its step.
  */
 export function SessionProvider({ children, fetch: givenFetch, tokenSource: givenSource, sessionChannel, leave }: SessionProviderProps) {
-  const { t, lang } = useI18n();
-  const langRef = useRef(lang);
-  langRef.current = lang;
+  const { t, lang, browserLang } = useI18n();
+  const langRef = useRef(browserLang);
+  langRef.current = browserLang;
   const leaveRef = useRef(leave ?? ((url: string) => window.location.assign(url)));
-  /** To the landing in the language shown (`/`, `/en/`…). */
+  /** To the landing in this browser's language (`/`, `/en/`…): the account's was for the session only (I18nProvider.follow). */
   const toLanding = useRef(() => leaveRef.current(`${siteBase(langRef.current)}/`));
   /**
    * Said once before the landing: why the session ended when someone or something else ended it, and that this browser no

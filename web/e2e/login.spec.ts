@@ -182,3 +182,26 @@ test('QR: a tab put away asks nothing until it is back, on the same QR', async (
   await expect.poll(async () => (await qr(page)).polls).toBeGreaterThan(asked);
   expect((await qr(page)).made).toBe(1);
 });
+
+test('the account’s language while signed in only (PRD 개정 16): ja picked on the landing, an en account shows en, signing out is ja again (landing and sign-in page)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.getByRole('banner').getByRole('button', { name: '언어, 한국어' }).click();
+  await page.getByRole('listbox', { name: '언어' }).getByRole('option', { name: '日本語' }).click();
+  await expect(page).toHaveURL(/\/ja\/$/);
+  expect(await page.evaluate(() => localStorage.getItem('larmu.lang'))).toBe('ja');
+  await page.goto('/schedules?mock=out&accountLang=en'); // signed out: the sign-in page, in ja
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+  await expect(page).toHaveTitle('Larmuにログイン');
+  await Promise.all([page.waitForEvent('framenavigated'), page.locator('#main').getByRole('button', { name: /Google/ }).click()]);
+  await expect(page.getByRole('navigation', { name: 'Admin menu' })).toBeVisible(); // the en account
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  expect(await page.evaluate(() => localStorage.getItem('larmu.lang'))).toBe('ja'); // not saved for this browser
+  await page.getByRole('button', { name: 'Account menu for 지민' }).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
+  await expect(page).toHaveURL(/\/ja\/$/); // the landing in this browser's language
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+  await page.goto('/login?mock=out');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+  await expect(page).toHaveTitle('Larmuにログイン');
+});

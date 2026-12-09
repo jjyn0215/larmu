@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import type { ApiResult } from '../api';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
@@ -15,7 +15,10 @@ const MARGIN_MS = 30_000;
  * signing in, then `POST /sessions/reauth`. The window (10 minutes from the Google sign-in) is kept in memory only; a
  * `REAUTH_REQUIRED` answer ends it early and asks once more.
  */
-export function useRecentSignIn() {
+/** How the recent sign-in is asked for: the old dialog here, the v4 screens their own (web v4 V2, same steps). */
+export type ReauthView = (props: { confirm(): Promise<{ validUntil: number } | { notice: StringKey | null }>; prepare(): void; onDone(validUntil: number): void; onCancel(): void }) => ReactNode;
+
+export function useRecentSignIn(View: ReauthView = ReauthDialog) {
   const { confirmIdentity, prepareSignIn } = useSession();
   const until = useRef(0);
   /** One check serves export and deletion alike (web-simple dropped the per-purpose sentence). */
@@ -37,7 +40,7 @@ export function useRecentSignIn() {
   }, [ensure]);
 
   const dialog = asking ? (
-    <ReauthDialog confirm={confirmIdentity} prepare={prepareSignIn}
+    <View confirm={confirmIdentity} prepare={prepareSignIn}
       onDone={(validUntil) => { until.current = validUntil; asking.resolve(true); setAsking(null); }}
       onCancel={() => { asking.resolve(false); setAsking(null); }} />
   ) : null;

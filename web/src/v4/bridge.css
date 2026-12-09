@@ -1,0 +1,7 @@
+/* The old screens' side of the v4 frame (web v4 V2): what the old frame gave a page, for a screen not moved yet that is shown
+   in the v4 main panel ([data-v3], v4.css). Old tokens on purpose (they are the old pages' own): not B2 code, not linted by
+   scripts/lint-b2.mjs. Goes with V9. */
+/* What the old frame (.shell) gave its pages: its spacing variables and the text it set. Two id weights: stronger than the
+   wrapper's own revert-layer. */
+.v3-page:not(#\#):not(#\#) { --banner-h: 0px; --web-gutter: 0px; --web-content-max: 100%; --web-peek-width: 400px;
+  display: block; color: var(--w-text); font-size: var(--fs-body-s); line-height: 1.45; }

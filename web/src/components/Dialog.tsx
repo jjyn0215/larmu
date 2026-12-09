@@ -68,7 +68,8 @@ function DialogLayer({ open, onClose, title, description, children, actions, rol
     return () => leaveGhost(el, el?.ownerDocument.body);
   }, []);
   return (
-    <div ref={layer} className="dlg-layer" data-state="open">
+    // data-v3: old UI — with web v4 on it keeps to the old stylesheets (v4/v4.css), this layer and the copy it leaves alike.
+    <div ref={layer} className="dlg-layer" data-state="open" data-v3="">
       <div className="scrim" aria-hidden="true" onClick={dismissible ? onClose : undefined} />
       <div ref={panel} role={role} aria-modal="true" aria-labelledby={titleId} aria-describedby={description ? descId : undefined} tabIndex={-1}
         className={['wdialog', 'glass', size === 'lg' && 'wdialog-lg', className].filter(Boolean).join(' ')}>

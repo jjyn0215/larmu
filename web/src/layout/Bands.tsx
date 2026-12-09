@@ -66,7 +66,12 @@ interface BandsApi {
 const BandsContext = createContext<BandsApi | null>(null);
 let order = 0;
 
+/**
+ * The bands of a frame. Inside another provider it is that one: the app keeps one above its frames (App.tsx), so a band owner
+ * that outlives a page change (this browser's ringing) and the frame's stack share it.
+ */
 export function BandsProvider({ children }: { children: ReactNode }) {
+  const outer = useContext(BandsContext);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [slots, setSlots] = useState<ReadonlyMap<string, HTMLElement>>(new Map());
   const add = useCallback((id: string, kind: BandKind) => setEntries((list) => {
@@ -82,6 +87,7 @@ export function BandsProvider({ children }: { children: ReactNode }) {
     return next;
   }), []);
   const value = useMemo(() => ({ add, remove, slots, setSlot, entries }), [add, remove, slots, setSlot, entries]);
+  if (outer) return <>{children}</>;
   return <BandsContext.Provider value={value}>{children}</BandsContext.Provider>;
 }
 

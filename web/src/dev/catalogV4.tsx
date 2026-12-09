@@ -6,7 +6,7 @@
  */
 import { StrictMode, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import '../ds/ds.css';
+import '../v4/v4.css'; // B2 and the v4 isolation (the old stylesheets come in with ?legacy=1, e2e/v4/isolation.spec.ts)
 import './catalogV4.css';
 import {
   AlertDialog, Avatar, Bands, Banner, Button, Checkbox, DatePicker, DayPicker, Dialog, Field, IconButton, ICON_NAMES, Icon, Input, Kbd, LimitRing,
@@ -56,6 +56,7 @@ function Catalogue() {
   const [radio, setRadio] = useState('24');
   const [dialog, setDialog] = useState(false);
   const [alert, setAlert] = useState(false);
+  const [withPickers, setWithPickers] = useState(false);
   const [band, setBand] = useState(true);
   const toasts = useToasts();
   const groupOptions = [
@@ -148,7 +149,8 @@ function Catalogue() {
       </Section>
 
       <Section id="feedback" title="Dialogs, toasts, bands, banners">
-        <Spec cap="dialog"><Button onClick={() => setDialog(true)}>Open dialog</Button><Button variant="danger" onClick={() => setAlert(true)}>Alert dialog</Button></Spec>
+        <Spec cap="dialog"><Button onClick={() => setDialog(true)}>Open dialog</Button><Button variant="danger" onClick={() => setAlert(true)}>Alert dialog</Button>
+          <Button onClick={() => setWithPickers(true)}>Dialog with pickers</Button></Spec>
         <Spec cap="toast"><Button onClick={() => toasts.show('Deleted', { label: t('snack.undo'), run: () => toasts.show('Restored') })}>Show toast</Button></Spec>
         <Spec cap="band" wide><Button size="sm" onClick={() => setBand((b) => !b)}>Toggle band</Button><div className="cat-full"><Bands items={bandItems} /></div></Spec>
         <Spec cap="banners" wide>
@@ -186,11 +188,19 @@ function Catalogue() {
 
       <Dialog open={dialog} onClose={() => setDialog(false)} title="Change the time zone?" description="Alarms keep their local time." actions={<><Button onClick={() => setDialog(false)}>{t('common.cancel')}</Button><Button variant="primary" onClick={() => setDialog(false)}>{t('common.ok')}</Button></>} />
       <AlertDialog open={alert} title="Leave this group?" description="Its alarms stop on your devices." cancelLabel={t('common.cancel')} confirmLabel="Leave" danger onConfirm={() => setAlert(false)} onCancel={() => setAlert(false)} />
+      {/* Pickers inside a modal dialog: their list or sheet opens inside the dialog's layer (ds/Overlay.tsx popRoot). */}
+      <Dialog open={withPickers} onClose={() => setWithPickers(false)} title="Move the alarm" actions={<Button variant="primary" onClick={() => setWithPickers(false)}>{t('common.ok')}</Button>}>
+        <div className="cat-stack">
+          <Select label="Group in dialog" value={sel} onChange={setSel} options={groupOptions} />
+          <DatePicker label="Date in dialog" value={date} onChange={setDate} min="2026-12-10" today="2026-12-10" />
+        </div>
+      </Dialog>
       <ToastRegion items={toasts.items} onDismiss={toasts.dismiss} />
     </main>
   );
 }
 
+if (q.has('legacy')) await import('../theme/legacy.css');
 if (q.has('frame') || innerWidth < 900) {
   const scheme = q.get('scheme');
   if (scheme === 'light' || scheme === 'dark') document.documentElement.dataset.scheme = scheme;

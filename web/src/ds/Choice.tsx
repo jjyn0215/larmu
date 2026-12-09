@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 /**
  * Switch, checkbox and radio (web v4 plan 2.2 C1). The switch is a button with role="switch" for settings that apply at once;
@@ -15,7 +15,8 @@ export function Switch({ checked, onChange, label, labelledBy, disabled, id }: {
 
 export function Checkbox({ checked, onChange, children, disabled, invalid, indeterminate, name }: { checked: boolean; onChange: (on: boolean) => void; children: ReactNode; disabled?: boolean; invalid?: boolean; indeterminate?: boolean; name?: string }) {
   const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (ref.current) ref.current.indeterminate = !!indeterminate; }, [indeterminate]);
+  // Before the first paint: a mixed state never shows as empty for a frame.
+  useLayoutEffect(() => { if (ref.current) ref.current.indeterminate = !!indeterminate; }, [indeterminate]);
   return (
     <label className="chk">
       <input ref={ref} type="checkbox" className="check" name={name} checked={checked} disabled={disabled} aria-invalid={invalid || undefined} onChange={(e) => onChange(e.target.checked)} />

@@ -56,8 +56,9 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-export function Providers({ children, lang = 'ko' }: { children: ReactNode; lang?: Lang }) {
-  return <I18nProvider lang={lang}>{children}</I18nProvider>;
+/** [lang] fixes the language (ko unless given); null leaves it to the page, as in the app (saved choice, browser, account). */
+export function Providers({ children, lang = 'ko' }: { children: ReactNode; lang?: Lang | null }) {
+  return <I18nProvider lang={lang ?? undefined}>{children}</I18nProvider>;
 }
 
 export function renderUi(ui: ReactElement, { lang, ...options }: { lang?: Lang } & Omit<RenderOptions, 'wrapper'> = {}) {

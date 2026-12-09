@@ -1,0 +1,126 @@
+/* The web v4 app (docs/web-v4-plan.md V2, behind ui=v4): B2's components (ds/ds.css), the frame and the screens moved so far.
+   Loaded only with the flag on (the v4 frame's own chunk); with it off nothing here is on the page.
+
+   The old stylesheets are still on the page (theme/legacy.css, the `legacy` cascade layer) for the screens not moved yet, and
+   they use some of B2's class names (.btn, .field, .seg, .toast, .panel, .day, .orb, .opt…). Two rules keep each set to its own
+   elements:
+   - v4 elements ignore the old stylesheets: every declaration goes back to the browser's own (`all: revert`, weaker than any
+     B2 rule, stronger than the layer; SVG drawings excepted, below), and B2's rules apply on top — the page as B2 was designed, with or without the layer
+     (e2e/v4/isolation.spec.ts compares the two).
+   - the old screens shown inside the v4 frame ([data-v3]: the page area of a screen not moved yet, old dialogs) ignore B2:
+     `all: revert-layer` takes them back to the legacy layer, and it is stronger than any B2 rule (an id's weight that
+     matches every element). Custom properties are not touched by `all`, so their tokens still reach them. */
+@import './isolate.css';
+@import '../ds/ds.css';
+@import './bridge.css';
+
+:is([data-v3], [data-v3] *):not(#\#), :is([data-v3], [data-v3] *):not(#\#)::before, :is([data-v3], [data-v3] *):not(#\#)::after { all: revert-layer; }
+
+/* a picker's own root inside a modal dialog (ds/Overlay.tsx popRoot) */
+.pop-root { position: fixed; inset: var(--b2-sp-0); z-index: 1; pointer-events: none; }
+.pop-root:empty { display: none; }
+
+/* ---------- the frame (design/web-v4/b2/style.css): from 1024 a sidebar beside the main panel, 600–1023 a rail of icons,
+   under 600 a bar on top and the tab bar at the bottom ---------- */
+.skip { position: fixed; left: var(--b2-sp-1); top: -60px; z-index: 100; padding: var(--b2-sp-1) var(--b2-sp-2); border-radius: var(--b2-r-sm); background: var(--b2-surface-inverse); color: var(--b2-text-inverse); }
+.skip:focus { top: var(--b2-sp-1); }
+.app { display: grid; grid-template-columns: var(--b2-side) minmax(0, 1fr); gap: var(--b2-sp-2); height: 100vh; height: 100dvh; padding: var(--b2-sp-2) var(--b2-sp-2) var(--b2-sp-2) var(--b2-sp-0); }
+.mtop, .tabbar { display: none; }
+.side { display: flex; flex-direction: column; gap: var(--b2-sp-2); min-height: 0; overflow-y: auto; padding: var(--b2-sp-0) var(--b2-sp-0) var(--b2-sp-0) var(--b2-sp-2); }
+.brand { display: inline-flex; align-items: center; gap: var(--b2-sp-1); min-height: var(--b2-control-h); padding: var(--b2-sp-0) var(--b2-sp-1); font-size: var(--b2-fs-lg); font-weight: var(--b2-fw-bold); text-decoration: none; }
+.nav { display: grid; gap: var(--b2-sp-half); }
+.nav a { display: flex; align-items: center; gap: var(--b2-sp-1h); min-height: var(--b2-control-h); padding: var(--b2-sp-0) var(--b2-sp-1h); border-radius: var(--b2-r); color: var(--b2-text-2); text-decoration: none; font-weight: var(--b2-fw-semibold); }
+.nav a:hover { background: var(--b2-surface-sunken); color: var(--b2-text); }
+.nav a[aria-current='page'] { background: var(--b2-surface-inverse); color: var(--b2-text-inverse); }
+.side-end { margin-top: auto; display: grid; gap: var(--b2-sp-1); }
+.ringon { display: flex; align-items: center; gap: var(--b2-sp-1); min-height: var(--b2-control-h); padding: var(--b2-sp-0) var(--b2-sp-1h); border-radius: var(--b2-r-sm); font-size: var(--b2-fs-sm); color: var(--b2-text-2); text-decoration: none; background: var(--b2-surface-selected); }
+.ringon > .ic { color: var(--b2-text-link); flex: none; }
+.me { display: flex; align-items: center; gap: var(--b2-sp-1); padding: var(--b2-sp-1) var(--b2-sp-0) var(--b2-sp-0) var(--b2-sp-1); border-top: var(--b2-hair) solid var(--b2-border); }
+.me-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--b2-fw-semibold); font-size: var(--b2-fs-md); }
+.main { min-height: 0; overflow-y: auto; padding: var(--b2-sp-0) var(--b2-sp-3) var(--b2-sp-4); display: flex; flex-direction: column; container: main / inline-size; }
+.mh { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--b2-sp-2); min-height: 72px; flex-wrap: wrap; padding: var(--b2-sp-2) var(--b2-sp-0); }
+.mh h1 { font-size: var(--b2-fs-2xl); line-height: var(--b2-lh-snug); font-weight: var(--b2-fw-bold); letter-spacing: var(--b2-ls-tight); }
+.mh h1:focus { outline: none; }
+.main .bands { padding-top: var(--b2-sp-2); }
+
+@media (max-width: 1023px) {
+  .app { grid-template-columns: var(--b2-rail) minmax(0, 1fr); }
+  .side { padding: var(--b2-sp-0); align-items: center; gap: var(--b2-sp-1h); }
+  .side .brand > span, .me-name, .ringon > span { display: none; }
+  .nav { width: 100%; justify-items: center; }
+  .nav a { flex-direction: column; justify-content: center; gap: var(--b2-sp-0); width: 64px; min-height: 56px; padding: var(--b2-sp-half) var(--b2-sp-0); font-size: var(--b2-fs-xs); text-align: center; }
+  .nav a > span { white-space: nowrap; }
+  .me { flex-direction: column; padding: var(--b2-sp-1) var(--b2-sp-0) var(--b2-sp-0); }
+  .ringon { width: var(--b2-control-h); justify-content: center; padding: var(--b2-sp-0); }
+}
+@media (max-width: 599px) {
+  .app { display: block; height: auto; padding: var(--b2-sp-0) var(--b2-sp-1) var(--b2-sp-12); }
+  .side { display: none; }
+  .mtop { display: flex; align-items: center; gap: var(--b2-sp-half); padding: var(--b2-sp-1) var(--b2-sp-1) var(--b2-sp-1) var(--b2-sp-1h); position: sticky; top: 0; z-index: 25;
+    border-bottom: var(--b2-hair) solid transparent; transition: background-color var(--b2-dur) var(--b2-ease-std), box-shadow var(--b2-dur) var(--b2-ease-std), border-color var(--b2-dur) var(--b2-ease-std); }
+  /* over the scrolled page the bar is solid like the tab bar (U4) */
+  .mtop[data-scrolled] { background: var(--b2-surface-solid); border-bottom-color: var(--b2-border-glass); box-shadow: var(--b2-shadow-overlay); }
+  .mtop .brand { margin-right: auto; padding: var(--b2-sp-0); }
+  .mtop .bell { color: var(--b2-text-link); }
+  .main { overflow: visible; padding: var(--b2-sp-0) var(--b2-sp-2) var(--b2-sp-2); min-height: calc(100vh - 160px); }
+  .mh { position: static; min-height: 64px; }
+  .mh h1 { font-size: var(--b2-fs-xl); }
+  .tabbar { display: grid; grid-template-columns: repeat(4, 1fr); position: fixed; left: var(--b2-sp-1); right: var(--b2-sp-1); bottom: var(--b2-sp-1); z-index: 20; padding: var(--b2-sp-half);
+    border-radius: var(--b2-r-panel); background: var(--b2-surface-solid); border: var(--b2-hair) solid var(--b2-border-glass); box-shadow: var(--b2-shadow-overlay); padding-bottom: calc(var(--b2-sp-half) + env(safe-area-inset-bottom)); }
+  .tabbar a { display: grid; justify-items: center; gap: var(--b2-sp-0); min-height: var(--b2-tap-min); padding: var(--b2-sp-1) var(--b2-sp-0); border-radius: var(--b2-r); text-decoration: none; font-size: var(--b2-fs-xs); font-weight: var(--b2-fw-semibold); color: var(--b2-text-3); text-align: center; }
+  .tabbar a[aria-current='page'] { background: var(--b2-surface-inverse); color: var(--b2-text-inverse); }
+  /* the toasts above the tab bar, so they never cover a tab: its top as drawn, safe area included (Shell.tsx measures it) */
+  :root { --v4-tabbar-top: var(--b2-sp-12); }
+  .toast-region { bottom: calc(var(--v4-tabbar-top) + var(--b2-sp-1)); }
+}
+
+/* ---------- account (design/web-v4/b2 account) ---------- */
+.narrow { max-width: var(--b2-content); }
+.sec { padding-top: var(--b2-sp-3); }
+.sh { display: flex; align-items: center; gap: var(--b2-sp-1); margin-bottom: var(--b2-sp-1); min-height: 32px; font-size: var(--b2-fs-base); font-weight: var(--b2-fw-bold); }
+.sec.danger .sh { color: var(--b2-danger); }
+.me-card { display: flex; align-items: center; gap: var(--b2-sp-2); }
+.srow { display: grid; grid-template-columns: 200px minmax(0, 1fr); align-items: center; gap: var(--b2-sp-2); min-height: 56px; padding: var(--b2-sp-1) var(--b2-sp-0); border-top: var(--b2-hair) solid var(--b2-border); }
+.sec > .srow:last-child, .sec > .srow.last { border-bottom: var(--b2-hair) solid var(--b2-border); }
+.s-l { color: var(--b2-text-2); font-weight: var(--b2-fw-semibold); font-size: var(--b2-fs-md); }
+.s-c { display: flex; align-items: center; flex-wrap: wrap; gap: var(--b2-sp-1); min-width: 0; }
+.s-c .pick { width: auto; min-width: 240px; max-width: 100%; }
+.s-c > .link { display: inline-flex; align-items: center; min-height: var(--b2-control-h); } /* a link alone in its row: a control's height */
+.s-note { flex: 1 1 100%; font-size: var(--b2-fs-sm); color: var(--b2-text-3); }
+.links { display: grid; }
+.links a { display: flex; align-items: center; gap: var(--b2-sp-1); min-height: var(--b2-control-h); color: var(--b2-text-link); font-weight: var(--b2-fw-semibold); }
+.steps { display: grid; gap: var(--b2-sp-1); padding: var(--b2-sp-1) var(--b2-sp-0); }
+.steps li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--b2-sp-half) var(--b2-sp-1); align-items: start; }
+.steps li > small { grid-column: 2; color: var(--b2-text-3); }
+.succ { display: grid; gap: var(--b2-sp-1); }
+.succ-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--b2-sp-2); }
+.succ-row > span { display: inline-flex; align-items: center; gap: var(--b2-sp-1); font-weight: var(--b2-fw-semibold); }
+.acts { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--b2-sp-1); padding-top: var(--b2-sp-1); }
+@container main (max-width: 560px) {
+  .srow, .succ-row { grid-template-columns: minmax(0, 1fr); gap: var(--b2-sp-1); }
+  .s-c .pick { min-width: 0; width: 100%; }
+}
+
+/* ---------- old markup drawn by v4 (web v4 V2): the bands' owners (layout/Bands) and the toasts (layout/Toaster) keep their
+   markup; here it takes B2's look. Old buttons (components/Button: btn-primary, btn-text, btn-sm, btn-danger…) by B2's names. ---------- */
+.bands-list { display: grid; gap: var(--b2-sp-1); }
+.wband { display: flex; align-items: center; gap: var(--b2-sp-1h); min-height: var(--b2-control-h-lg); padding: var(--b2-sp-1) var(--b2-sp-1) var(--b2-sp-1) var(--b2-sp-2);
+  border-radius: var(--b2-r); background: var(--b2-surface-sunken); color: var(--b2-text-2); font-size: var(--b2-fs-md); }
+.wband.warn { background: var(--b2-surface-danger); color: var(--b2-text); box-shadow: inset 0 0 0 var(--b2-hair) var(--b2-danger); }
+.wband > .ic { flex: none; color: var(--b2-text-3); }
+.wband.warn > .ic { color: var(--b2-danger); }
+.wband .grow { flex: 1; min-width: 0; }
+.wband b { font-weight: var(--b2-fw-bold); color: var(--b2-text); }
+.wband .small { font-size: var(--b2-fs-sm); color: var(--b2-text-3); }
+.band-acts { display: flex; flex-wrap: wrap; gap: var(--b2-sp-1); }
+.missed-list ul { display: grid; gap: var(--b2-sp-half); margin-top: var(--b2-sp-half); }
+.bands-more { justify-self: start; }
+.btn.btn-sm { min-height: var(--b2-control-h-sm); padding: var(--b2-sp-0) var(--b2-sp-1h); font-size: var(--b2-fs-md); border-radius: var(--b2-r-sm); }
+.btn.btn-primary { background: linear-gradient(135deg, var(--b2-accent-a), var(--b2-accent-b)); border-color: transparent; color: var(--b2-on-accent); }
+.btn.btn-text { border-color: transparent; padding: var(--b2-sp-0) var(--b2-sp-1); color: var(--b2-text-link); }
+.btn:is(.btn-danger, .btn-danger-solid) { border-color: var(--b2-danger); color: var(--b2-danger); }
+.toast .grow { flex: 1; min-width: 0; }
+.toast .btn { min-height: var(--b2-control-h); border-color: transparent; background: transparent; color: var(--b2-text-inverse-link); font-weight: var(--b2-fw-bold); }
+.toast .btn:hover { background: var(--b2-surface-sunken); }
+:is(.btn.btn-sm)::after { content: ''; position: absolute; inset: min(0px, (100% - var(--b2-tap-min)) / 2); }
+.btn.btn-sm { position: relative; }

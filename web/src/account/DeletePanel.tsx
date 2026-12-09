@@ -16,9 +16,9 @@ type Member = z.infer<typeof schemas.GroupMemberDto>;
 type JobStatus = z.infer<typeof schemas.JobStatus>;
 /** What the server showed once for this flow (`succession-preview`); `unknown` when it could not say or no longer holds. */
 type Preview = { outcome: 'TRANSFER'; userId: string } | { outcome: 'ARCHIVE' } | { outcome: 'unknown' };
-type Owned = { group: Group; members: Member[]; preview: Preview };
+export type Owned = { group: Group; members: Member[]; preview: Preview };
 
-type Phase =
+export type Phase =
   | { at: 'idle' }
   | { at: 'loading' }
   | { at: 'choosing' }
@@ -35,7 +35,7 @@ type Sent = { body: { confirm: true; successors: { groupId: string; userId: stri
 
 const STATUS_POLL_MS = 15_000;
 const STATUS_POLL_LIMIT = 40;
-const roleKey = (r: string) => `role.${r.toLowerCase() as 'owner' | 'admin' | 'member'}` as const;
+export const roleKey = (r: string) => `role.${r.toLowerCase() as 'owner' | 'admin' | 'member'}` as const;
 /** What a preview depends on: who is in the group with which role (the server recomputes only when that changes). */
 const membersKey = (members: readonly Member[]) => members.map((m) => `${m.userId}:${m.role}`).sort().join(',');
 /** No answer, or an answer that does not say whether the write happened (timeout, a proxy's 5xx). */
@@ -52,6 +52,64 @@ const unanswered = (r: { ok: false; status: number | null }) => r.status === nul
  * means “probably accepted”, never a new sign-in. Accepted: the four steps (status token only) and “확인 · 로그아웃”.
  */
 export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; recent: ReturnType<typeof useRecentSignIn> }) {
+  const t = useT();
+  const { deletion, phase, owned, picked, problems, begin, cancel, pick, send, resend } = useAccountDeletion(api, me, recent);
+  if (deletion) return <DeletionStatus api={api} job={deletion} />;
+
+  const choosing = phase.at === 'choosing' || phase.at === 'sending' || phase.at === 'refused';
+  const notice = phase.at === 'refused' ? <><b>{t(phase.why)}</b>{phase.why === 'del.failed' ? <><br />{t('del.failedBody')}</> : null}</>
+    : phase.at === 'unloaded' ? t('web.loadFailed')
+    : phase.at === 'unanswered' ? t('web.delNoAnswer')
+    : phase.at === 'maybe' ? t('web.delMaybe') : null;
+  return (
+    // Its own danger area below everything else (design/web-v2 계정 삭제); once started, numbered steps: who gets my groups, what
+    // deletion does and that it cannot be undone, then the Google check (the button).
+    <section className="panel glass danger-zone" aria-labelledby="del-h">
+      <h2 id="del-h">{t('data.deleteAccount')}</h2>
+      {/* What it is in one line; what it does, that it is final and the Google check come as its steps (design/web-v2). */}
+      {notice ? <div className="notice-line problem" role="alert">{notice}</div> : null}
+      {problems.length ? <div className="notice-line problem" role="alert">{problems.map((p) => <p key={p}>{p}</p>)}</div> : null}
+      {choosing ? (
+        <ol className="del-steps">
+          {owned.length ? (
+            <li>
+              <h3>{t('del.ownedGroups')}</h3>
+              <div>
+                {owned.map((o) => <Successor key={o.group.groupId} owned={o} picked={picked.get(o.group.groupId) ?? ''} disabled={phase.at === 'sending'}
+                  onPick={(userId) => pick(o.group.groupId, userId)} />)}
+              </div>
+            </li>
+          ) : null}
+          <li>
+            <h3>{t('web.del.impact')}</h3>
+            <p className="small"><b>{t('web.del.permanent')}</b></p>
+          </li>
+        </ol>
+      ) : null}
+      <div className="head-acts mt">
+        {phase.at === 'unanswered' ? (
+          <Button variant="danger-solid" onClick={() => { void resend(); }}>{t('exp.retry')}</Button>
+        ) : phase.at === 'maybe' ? null /* the session's dialog offers the sign-out (any page, review R1) */ : choosing ? (
+          <>
+            <Button onClick={cancel} disabled={phase.at === 'sending'}>{t('common.cancel')}</Button>
+            <Button variant="danger-solid" icon="trash" disabled={phase.at === 'sending'} aria-busy={phase.at === 'sending' || undefined}
+              onClick={() => { void send(); }}>{t('del.reauthGo')}</Button>
+          </>
+        ) : (
+          <Button variant="danger" icon="trash" disabled={phase.at === 'loading'} aria-busy={phase.at === 'loading' || undefined}
+            onClick={() => { void begin(); }}>{t(phase.at === 'unloaded' ? 'exp.retry' : 'data.deleteAccount')}</Button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The deletion's steps without their look (web v4 V2: the old panel and the v4 account screen share them; the rules are the
+ * panel's comment above): [deletion] set once it was accepted, [phase] where the flow is, [owned] the groups to hand over with
+ * [picked] choices, [problems] what to choose again; [begin], [cancel], [pick], [send], [resend].
+ */
+export function useAccountDeletion(api: ApiClient, me: string, recent: ReturnType<typeof useRecentSignIn>) {
   const t = useT();
   const toast = useToast();
   const { deletion, accountDeletionAccepted, deletionUnanswered } = useSession();
@@ -172,60 +230,35 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     settle(r, sent, { at: 'unanswered' });
   };
 
-  if (deletion) return <DeletionStatus api={api} job={deletion} />;
-
-  const choosing = phase.at === 'choosing' || phase.at === 'sending' || phase.at === 'refused';
-  const notice = phase.at === 'refused' ? <><b>{t(phase.why)}</b>{phase.why === 'del.failed' ? <><br />{t('del.failedBody')}</> : null}</>
-    : phase.at === 'unloaded' ? t('web.loadFailed')
-    : phase.at === 'unanswered' ? t('web.delNoAnswer')
-    : phase.at === 'maybe' ? t('web.delMaybe') : null;
-  return (
-    // Its own danger area below everything else (design/web-v2 계정 삭제); once started, numbered steps: who gets my groups, what
-    // deletion does and that it cannot be undone, then the Google check (the button).
-    <section className="panel glass danger-zone" aria-labelledby="del-h">
-      <h2 id="del-h">{t('data.deleteAccount')}</h2>
-      {/* What it is in one line; what it does, that it is final and the Google check come as its steps (design/web-v2). */}
-      {notice ? <div className="notice-line problem" role="alert">{notice}</div> : null}
-      {problems.length ? <div className="notice-line problem" role="alert">{problems.map((p) => <p key={p}>{p}</p>)}</div> : null}
-      {choosing ? (
-        <ol className="del-steps">
-          {owned.length ? (
-            <li>
-              <h3>{t('del.ownedGroups')}</h3>
-              <div>
-                {owned.map((o) => <Successor key={o.group.groupId} owned={o} picked={picked.get(o.group.groupId) ?? ''} disabled={phase.at === 'sending'}
-                  onPick={(userId) => setPicked((m) => { const next = new Map(m); if (userId) next.set(o.group.groupId, userId); else next.delete(o.group.groupId); return next; })} />)}
-              </div>
-            </li>
-          ) : null}
-          <li>
-            <h3>{t('web.del.impact')}</h3>
-            <p className="small"><b>{t('web.del.permanent')}</b></p>
-          </li>
-        </ol>
-      ) : null}
-      <div className="head-acts mt">
-        {phase.at === 'unanswered' ? (
-          <Button variant="danger-solid" onClick={() => { void resend(); }}>{t('exp.retry')}</Button>
-        ) : phase.at === 'maybe' ? null /* the session's dialog offers the sign-out (any page, review R1) */ : choosing ? (
-          <>
-            <Button onClick={() => { setPhase({ at: 'idle' }); setProblems([]); }} disabled={phase.at === 'sending'}>{t('common.cancel')}</Button>
-            <Button variant="danger-solid" icon="trash" disabled={phase.at === 'sending'} aria-busy={phase.at === 'sending' || undefined}
-              onClick={() => { void send(owned, picked); }}>{t('del.reauthGo')}</Button>
-          </>
-        ) : (
-          <Button variant="danger" icon="trash" disabled={phase.at === 'loading'} aria-busy={phase.at === 'loading' || undefined}
-            onClick={() => { void begin(); }}>{t(phase.at === 'unloaded' ? 'exp.retry' : 'data.deleteAccount')}</Button>
-        )}
-      </div>
-    </section>
-  );
+  const pick = (groupId: string, userId: string) => setPicked((m) => { const next = new Map(m); if (userId) next.set(groupId, userId); else next.delete(groupId); return next; });
+  const cancel = () => { setPhase({ at: 'idle' }); setProblems([]); };
+  return { deletion, phase, owned, picked, problems, begin, cancel, pick, send: () => send(owned, picked), resend };
 }
 
 /** Accepted: the four steps, followed with the status token (the account's sessions are already gone). */
 function DeletionStatus({ api, job }: { api: ApiClient; job: { jobId: string; statusToken: string | null } }) {
   const t = useT();
   const { signOutAfterDeletion, ringingStopped } = useSession();
+  const rows = useDeletionSteps(api, job);
+  return (
+    <section className="panel glass" aria-labelledby="del-h">
+      <h2 id="del-h">{t('del.statusTitle')}</h2>
+      <ol className="web-del-steps" role="list">
+        {rows.map(([kind, title, sub]) => (
+          <li key={title} className="lg-row"><StatusIcon kind={kind} /><b>{t(title)}</b><span className="muted small">{t(sub)}</span></li>
+        ))}
+      </ol>
+      {/* An account being deleted cannot sign in (ACCOUNT_DELETION_PENDING): not the app's `del.webToo`. */}
+      <p className="small mt">{t('web.del.continues')}</p>
+      {/* W13: this browser was set to ring; with every session ended it does not any more. */}
+      {ringingStopped ? <p className="small">{t('web.ring.signedOutNoRing')}</p> : null}
+      <Button variant="primary" className="mt" onClick={() => signOutAfterDeletion()}>{t('web.del.signOut')}</Button>
+    </section>
+  );
+}
+
+/** The accepted deletion's four steps, as the status token says (both looks). */
+export function useDeletionSteps(api: ApiClient, job: { jobId: string; statusToken: string | null }): [ApplyKind, StringKey, StringKey][] {
   const [status, setStatus] = useState<JobStatus | null>(null);
   const { jobId, statusToken } = job;
   useEffect(() => {
@@ -251,30 +284,22 @@ function DeletionStatus({ api, job }: { api: ApiClient; job: { jobId: string; st
     serverDone ? ['applied', 'del.s3', 'web.delStepDone'] : ['saved', 'del.s3', 'web.del.s3Sub'],
     ['off', 'del.s4', 'del.s4Sub'],
   ];
-  return (
-    <section className="panel glass" aria-labelledby="del-h">
-      <h2 id="del-h">{t('del.statusTitle')}</h2>
-      <ol className="web-del-steps" role="list">
-        {rows.map(([kind, title, sub]) => (
-          <li key={title} className="lg-row"><StatusIcon kind={kind} /><b>{t(title)}</b><span className="muted small">{t(sub)}</span></li>
-        ))}
-      </ol>
-      {/* An account being deleted cannot sign in (ACCOUNT_DELETION_PENDING): not the app's `del.webToo`. */}
-      <p className="small mt">{t('web.del.continues')}</p>
-      {/* W13: this browser was set to ring; with every session ended it does not any more. */}
-      {ringingStopped ? <p className="small">{t('web.ring.signedOutNoRing')}</p> : null}
-      <Button variant="primary" className="mt" onClick={() => signOutAfterDeletion()}>{t('web.del.signOut')}</Button>
-    </section>
-  );
+  return rows;
 }
 
 /** One owned group: automatic (as shown once by the server) or a member I choose (design ownedHandover). */
+/** What “automatic” means for a group: the server's shown successor, closing it, or not known. */
+export function autoSuccessor(owned: Owned, t: (key: StringKey, params?: Record<string, string>) => string): string {
+  const { members, preview } = owned;
+  const autoName = preview.outcome === 'TRANSFER' ? members.find((m) => m.userId === preview.userId)?.displayName : undefined;
+  return preview.outcome === 'ARCHIVE' ? t('web.del.autoNone') : autoName ? t('web.del.auto', { name: autoName }) : t('web.del.autoUnknown');
+}
+
 function Successor({ owned, picked, disabled, onPick }: { owned: Owned; picked: string; disabled: boolean; onPick(userId: string): void }) {
   const t = useT();
-  const { group, members, preview } = owned;
+  const { group, members } = owned;
   const id = `del-succ-${group.groupId}`;
-  const autoName = preview.outcome === 'TRANSFER' ? members.find((m) => m.userId === preview.userId)?.displayName : undefined;
-  const auto = preview.outcome === 'ARCHIVE' ? t('web.del.autoNone') : autoName ? t('web.del.auto', { name: autoName }) : t('web.del.autoUnknown');
+  const auto = autoSuccessor(owned, t);
   return (
     <div className="prop">
       <label className="pk" htmlFor={members.length ? id : undefined}><Orb color={group.color} groupId={group.groupId} size={22} />{group.name}</label>

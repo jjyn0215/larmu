@@ -1,8 +1,9 @@
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { focusElement } from '../a11y/focus';
-import { I18nProvider, useT } from '../i18n/I18nProvider';
+import { I18nProvider, useI18n } from '../i18n/I18nProvider';
 import type { Lang } from '../i18n/strings';
 import { AppShell } from '../layout/AppShell';
+import { BandsProvider } from '../layout/Bands';
 import { PublicShell } from '../layout/PublicShell';
 import { ShellStatusContext } from '../layout/shellStatus';
 import type { NavItem } from '../layout/SideNav';
@@ -18,10 +19,16 @@ import { LoginPage } from '../session/LoginPage';
 import { ConnectionBand } from '../session/ConnectionBand';
 import { ReplacedBand } from '../session/ReplacedBand';
 import { SessionProvider, useSession } from '../session/SessionProvider';
+import { uiV4 } from './config';
 import { HOME, LOGIN, matchRoute, nextAfterLogin, ROUTES } from './routes';
 
 /** The W8 scheduler loads only for a browser with ringing on (most never turn it on): its own chunk. */
 const RingRuntime = lazy(() => import('../ringing/RingRuntime').then((m) => ({ default: m.RingRuntime })));
+/** The web v4 frame (docs/web-v4-plan.md V2): its own chunk with B2's stylesheets, loaded only with the ui=v4 flag. */
+const V4Shell = lazy(() => import('../v4/Shell'));
+
+/** Whether this page shows web v4 (decided once per page: app/config.ts uiV4, or given by a test or the dev mock). */
+export const UiV4Context = createContext(false);
 
 export interface AppProps {
   lang?: Lang;
@@ -30,11 +37,14 @@ export interface AppProps {
   tokenSource?: IdTokenSource;
   /** Browser ringing platform double (the development mock: no real SSE). */
   ringingEnv?: RingingEnv;
+  /** Web v4 on (`?ui=v4`, app/config.ts uiV4 by default; tests say it). */
+  v4?: boolean;
 }
 
 /** The web has one light look (design/web-v3 1안): no sky stage, theme switch or ripple any more. */
-export function App({ lang, fetch, tokenSource, ringingEnv }: AppProps) {
+export function App({ lang, fetch, tokenSource, ringingEnv, v4 = uiV4() }: AppProps) {
   return (
+    <UiV4Context.Provider value={v4}>
     <I18nProvider lang={lang}>
       <ToastProvider>
         <SessionProvider fetch={fetch} tokenSource={tokenSource}>
@@ -44,10 +54,15 @@ export function App({ lang, fetch, tokenSource, ringingEnv }: AppProps) {
         </SessionProvider>
       </ToastProvider>
     </I18nProvider>
+    </UiV4Context.Provider>
   );
 }
 
 const NAV: readonly NavItem[] = ROUTES.flatMap((r) => (r.nav ? [{ path: r.path, ...r.nav }] : []));
+const V4_NAV = ROUTES.flatMap((r) => (r.nav ? [{ path: r.path, label: r.nav.label, id: r.id }] : []));
+
+/** With web v4 on, the old screens that still show (the public frame, the sign-in page) keep to the old stylesheets (v4/v4.css). */
+const Old = ({ v4, children }: { v4: boolean; children: ReactNode }) => (v4 ? <div data-v3="">{children}</div> : <>{children}</>);
 
 const focusHeading = () => focusElement(document.querySelector<HTMLElement>('#main h1') ?? document.getElementById('main'));
 
@@ -58,7 +73,8 @@ const focusHeading = () => focusElement(document.querySelector<HTMLElement>('#ma
  * query changes (?peek) do not move it.
  */
 export function AppRoutes() {
-  const t = useT();
+  const { t, follow } = useI18n();
+  const v4 = useContext(UiV4Context);
   const session = useSession();
   const outer = useContext(ShellStatusContext);
   const location = useLocation();
@@ -71,6 +87,10 @@ export function AppRoutes() {
   const status = useMemo(() => ({ ...(outer ?? { ringEnabled, notificationPermission }), signedIn }),
     [outer, ringEnabled, notificationPermission, signedIn]);
   const { reloadProfile } = session;
+  // Signed in, the account's language is shown (PRD 개정 16: an account setting, every device), for the session only — also when
+  // the profile read again has another (changed on another device); signed out, this browser's again (I18nProvider.follow).
+  const accountLanguage = session.state.status === 'signedIn' ? session.state.profile.uiLanguage : null;
+  useEffect(() => { follow(accountLanguage); }, [accountLanguage, follow]);
   const accountMismatch = useCallback(() => { void reloadProfile(); }, [reloadProfile]); // W13 completes this (all tabs, caches)
 
   useEffect(() => {
@@ -120,11 +140,12 @@ export function AppRoutes() {
   }, [session.state.status, signedIn]);
 
   // The session is over and the landing is next (after a dialog or the clean-up): an empty public frame, not the sign-in page.
-  if (session.state.status === 'leaving') return <PublicShell>{null}</PublicShell>;
+  if (session.state.status === 'leaving') return <Old v4={v4}><PublicShell>{null}</PublicShell></Old>;
   if (!signedIn) {
     return (
       <ShellStatusContext.Provider value={status}>
         {/* Before signing in: the public site's frame, no ringing status (design/web-v3 로그인 전). */}
+        <Old v4={v4}>
         <PublicShell>
           <ConnectionBand />
           {route?.public ? (
@@ -134,16 +155,15 @@ export function AppRoutes() {
             ? <p className="muted center-note" role="status">{t(session.arriving ? 'web.signingIn' : 'web.checkingSession')}</p>
             : <LoginPage />}
         </PublicShell>
+        </Old>
       </ShellStatusContext.Provider>
     );
   }
-  if (!route) return null;
-  return (
-    <ShellStatusContext.Provider value={status}>
-      <AppShell nav={NAV} current={route.path} navFooter={<AccountMenu />}>
-        {userId && ringEnabled ? (
-          <Suspense fallback={null}><RingRuntime key={userId} api={session.api} userId={userId} onAccountMismatch={accountMismatch} /></Suspense>
-        ) : null}
+  let frame: ReactNode = null; // none for an unknown address on its way home
+  if (route) {
+    const Page = v4 && route.v4 ? route.v4 : route.Page;
+    const content = (
+      <>
         <ConnectionBand />
         <ReplacedBand />
         <Suspense fallback={null}>
@@ -151,11 +171,36 @@ export function AppRoutes() {
           <div key={route.path} className="page-in">
             <Arrived path={route.path} onArrive={arrived}>
               {/* Keyed on the account: nothing loaded for another account survives a switch. */}
-              <route.Page key={session.accountKey} route={route} />
+              <Page key={session.accountKey} route={route} />
             </Arrived>
           </div>
         </Suspense>
+      </>
+    );
+    frame = v4 ? (
+      <Suspense fallback={null}>
+        <V4Shell nav={V4_NAV} current={route.path} legacyPage={!route.v4}>{content}</V4Shell>
+      </Suspense>
+    ) : (
+      <AppShell nav={NAV} current={route.path} navFooter={<AccountMenu />}>
+        {content}
       </AppShell>
+    );
+  }
+  return (
+    <ShellStatusContext.Provider value={status}>
+      {/* The frames' bands, shared with this browser's ringing (layout/Bands). */}
+      <BandsProvider>
+        {/*
+          This browser's ringing (W8–W11) above the routes and the frame, whatever the flag: a page change, from an old page to
+          a v4 one or back, never unmounts it (which would stop the scheduler and the sound, and end a press with noLeader).
+          It draws nothing in place: its bands go to the stack, its screen and dialogs to the dialog host.
+        */}
+        {userId && ringEnabled ? (
+          <Suspense fallback={null}><RingRuntime key={userId} api={session.api} userId={userId} onAccountMismatch={accountMismatch} /></Suspense>
+        ) : null}
+        {frame}
+      </BandsProvider>
     </ShellStatusContext.Provider>
   );
 }

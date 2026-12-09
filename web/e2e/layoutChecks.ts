@@ -59,7 +59,7 @@ export function problems(page: Page, within?: string) {
     };
     if (document.documentElement.scrollWidth > vw + 1) out.push(`page scrolls sideways: ${document.documentElement.scrollWidth} > ${vw}`);
     for (const el of document.querySelectorAll('body *')) {
-      if (!shown(el) || el.closest('.skip-link')) continue;
+      if (!shown(el) || el.closest('.skip-link, .skip')) continue;
       const r = el.getBoundingClientRect();
       if ((r.right > vw + 1 || r.left < -1) && !scrolls(el)) out.push(`wider than the window: ${label(el)} [${Math.round(r.left)}, ${Math.round(r.right)}]`);
     }
@@ -67,7 +67,7 @@ export function problems(page: Page, within?: string) {
     const measured: Element[] = [];
     const scope = within ? document.querySelector(within) ?? document.createElement('div') : document.querySelector('dialog:modal') ?? document;
     for (const el of scope.querySelectorAll(controls)) {
-      if (!shown(el) || el.closest('.skip-link') || el.closest('[inert]')) continue;
+      if (!shown(el) || el.closest('.skip-link, .skip') || el.closest('[inert]')) continue;
       // WCAG 2.5.8: a link inside a sentence or block of text (a paragraph, a list item, a table cell of the policies) may stay
       // the size of its text.
       const inline = el.tagName === 'A' && getComputedStyle(el).display === 'inline' && el.parentElement?.closest('p, li, td, th') !== null;
