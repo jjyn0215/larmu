@@ -170,6 +170,13 @@ const L = '/src/site/landing';
 const play = (t, lang) => download('lp-play', DOWNLOADS.play,
   `<img src="${L}/badges/google-play-${badgeLang(lang)}.png" width="646" height="250" alt="${t('web.landing.play')}">`);
 
+/**
+ * The hero title's key word in each language (user decision 2026-12-09, design/landing-text-fx `grad`): wrapped as written (the
+ * text does not change) for its two-ink gradient (landing.css .lp-em). A language without its word here shows the title plain.
+ */
+export const KEY_WORD = { ko: '함께', en: 'shared', ja: '一緒に' };
+const emphasize = (title, lang) => (KEY_WORD[lang] && title.includes(KEY_WORD[lang]) ? title.replace(KEY_WORD[lang], `<span class="lp-em">${KEY_WORD[lang]}</span>`) : title);
+
 /** The words the landing's Google button may need after the page is built (site/landing/signIn.ts reads them by key). */
 const GSI_WORDS = ['web.signingIn', 'web.signInFailed', 'offline.login', 'web.deletionPending', 'web.signInUnavailable', 'web.popupBlocked',
   'web.signup.expired', 'web.signup.nameRule', 'inv.needName', 'web.signup.create', 'web.signup.creating'];
@@ -237,7 +244,7 @@ function landing(t, lang, landingGis) {
     `<picture class="lp-hero-still"><source media="${NARROW} and ${DARK}" srcset="${L}/posters/hero-narrow.webp" data-scheme="dark" data-media="${NARROW}">` +
     `<source media="${NARROW}" srcset="${L}/posters/hero-narrow-light.webp"><source media="${DARK}" srcset="${L}/posters/hero-wide.webp" data-scheme="dark">` +
     `<img src="${L}/posters/hero-wide-light.webp" alt="" fetchpriority="high" decoding="async"></picture></div>` +
-    `<div class="lp-copy"><h1 id="hero-title">${t('web.site.hero.title')}</h1><div class="lp-hero-side"><p class="lp-lead">${t('web.landing.hero.lead')}</p>` +
+    `<div class="lp-copy"><h1 id="hero-title">${emphasize(t('web.site.hero.title'), lang)}</h1><div class="lp-hero-side"><p class="lp-lead">${t('web.landing.hero.lead')}</p>` +
     `<div class="lp-actions">${play(t, lang)}<a class="btn text lp-text-link" href="${login}">${t('web.site.start')}${NEXT_ICON}</a></div></div>${landingGis ? gsi(t, lang) : ''}` +
     `${sr('web.landing.alt.hero')}</div></section>`;
   const steps = `<ol class="lp-steps">${[1, 2, 3].map((n) => `<li><strong>${t(`web.landing.steps.s${n}`)}</strong><span>${t(`web.landing.steps.s${n}Body`)}</span></li>`).join('')}</ol>`;
