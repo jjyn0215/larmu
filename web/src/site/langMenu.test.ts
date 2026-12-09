@@ -121,6 +121,19 @@ describe('language picker', () => {
     expect(document.getElementById('pop-root')!.innerHTML).toBe('');
   });
 
+  it('a new width closes the sheet with focus back on the language button and the page given back; a new height alone does not', () => {
+    width(390);
+    trigger().click();
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 500 });
+    window.dispatchEvent(new Event('resize'));
+    expect(trigger().getAttribute('aria-expanded')).toBe('true');
+    width(800);
+    window.dispatchEvent(new Event('resize'));
+    expect(trigger().getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger());
+    expect(document.querySelector('main')!.hasAttribute('inert')).toBe(false);
+  });
+
   it('a page part already inert stays inert after the sheet closes', () => {
     width(390);
     document.querySelector('main')!.setAttribute('inert', '');

@@ -23,6 +23,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { makeMaterials, makePhone, makeWebPanel, PHONE, type Phone } from './phone';
+import { schemeSwitch } from './schemeSwitch';
 import ringGroupUrl from './screens/ring-group.webp';
 import ringPersonalUrl from './screens/ring-personal.webp';
 import groupUrl from './screens/group.webp';
@@ -481,22 +482,14 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
     dirty = false;
   };
   /**
-   * Light or dark: the screens go dark at once, then light up with the other captures in one frame once they are all here;
-   * the ones they replace leave the GPU. Back to the scheme still loaded before the other arrived: lit again at once, the
-   * other set freed when it comes. The other set failing ends the stage (the caller shows the stills).
+   * Light or dark (schemeSwitch.ts: only the last request decides): the screens go dark at once, then light up with the other
+   * captures in one frame once they are all here; the ones they replace leave the GPU. Back to the scheme still loaded before
+   * the other arrived: lit again at once, the other set freed when it comes. The other set failing ends the stage (the caller
+   * shows the stills).
    */
-  let wanted: Scheme = scheme;
-  const setScheme = (next: Scheme) => {
-    if (stopped) return;
-    wanted = next;
-    if (next === scheme) {
-      if (shown !== scheme) { shown = scheme; redraw(); }
-      return;
-    }
-    if (shown !== null) { shown = null; redraw(); }
-    void fetchSet(next).then((set) => {
-      if (stopped) return; // freed with everything else by stop()
-      if (wanted !== next) { freeSet(set); delete sets[next]; return; }
+  const setScheme = schemeSwitch<Scheme, Record<Screen, THREE.Texture>>(scheme, {
+    fetch: fetchSet,
+    show: (next, set) => {
       const old = shots;
       shots = set;
       scheme = next;
@@ -505,14 +498,14 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
       for (const k of SCREENS) if (k !== 'group') TEX[k] = set[k];
       paintGroup(sw.v);
       redraw(); // every phone's screen from the new set
-      freeSet(old);
+      if (old !== set) freeSet(old);
       delete sets[next === 'light' ? 'dark' : 'light'];
-    }).catch(() => {
-      if (stopped || wanted !== next) return;
-      stop();
-      opts.onLost?.();
-    });
-  };
+    },
+    blank: (off) => { shown = off ? null : scheme; redraw(); },
+    drop: (s, set) => { if (set !== shots) freeSet(set); delete sets[s]; },
+    fail: () => { stop(); opts.onLost?.(); },
+    stopped: () => stopped,
+  });
   narrowMQ.addEventListener('change', () => { resize(); wakeUp(); }, { signal });
   window.addEventListener('scroll', wakeUp, { passive: true, signal });
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else wakeUp(); }, { signal });

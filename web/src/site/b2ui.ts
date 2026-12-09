@@ -12,7 +12,7 @@
  * choosing the current one closes the list.
  */
 type Picker = { root: HTMLElement; trigger: HTMLButtonElement; list: HTMLElement };
-type Open = Picker & { active: HTMLElement | null; closer: HTMLButtonElement | null; inert: Element[] };
+type Open = Picker & { active: HTMLElement | null; closer: HTMLButtonElement | null; inert: Element[]; width: number };
 
 export type PickerDeps = { go?: (href: string) => void; win?: Window };
 
@@ -89,7 +89,7 @@ export function startLanguagePickers(doc: Document = document, deps: PickerDeps 
     p.list.hidden = false;
     if (!closer) place(r.querySelector<HTMLElement>('.pop')!, p.trigger);
     p.trigger.setAttribute('aria-expanded', 'true');
-    open = { ...p, active: null, closer, inert };
+    open = { ...p, active: null, closer, inert, width: win.innerWidth };
     setActive(options(p).find((o) => o.getAttribute('aria-selected') === 'true') ?? options(p)[0] ?? null);
     p.list.focus();
   }
@@ -175,7 +175,11 @@ export function startLanguagePickers(doc: Document = document, deps: PickerDeps 
     if (t.closest('[data-pick-close]')) { close(true); return; }
     if (!t.closest('#pop-root') && !open.root.contains(t)) close(false);
   }, { signal });
-  win.addEventListener('resize', () => close(false), { signal });
+  // A new width may change popover for sheet: closed, focus back on the language button (it was in the list or the sheet).
+  // A new height alone (a phone's address bar coming and going) keeps it open.
+  win.addEventListener('resize', () => {
+    if (open && win.innerWidth !== open.width) close(true);
+  }, { signal });
   return () => { close(false); off.abort(); };
 }
 
