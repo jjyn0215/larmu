@@ -1,42 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
-import { newIdempotencyKey, type ApiClient } from '../api';
+import { useState } from 'react';
+import type { ApiClient } from '../api';
 import type { RouteDef } from '../app/routes';
 import { Button } from '../components/Button';
 import { LoadProblem } from '../components/LoadProblem';
 import { useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
-import { useToast } from '../layout/Toaster';
 import { inAppBrowser } from '../platform/inAppBrowser';
-import { isOnline } from '../platform/online';
 import { navigate } from '../router/router';
-import { useLoad } from '../schedules/data';
 import { SignInForm, SignupPanel } from '../session/LoginPage';
 import { useSession } from '../session/SessionProvider';
-import { forgetInviteToken, heldInviteToken, holdInviteToken, INVITE_TOKEN } from './inviteToken';
 import { isAndroid, openInAppUrl } from './openInApp';
 import { Orb } from './Orb';
+import { useInviteJoin, useInviteToken } from './useGroup';
 
 
 /** Why a preview failed, without the next step (the problem screen says that on its own line). */
 const PREVIEW_ERRORS: Record<number, StringKey> = { 404: 'web.inv.notFoundWhy', 410: 'web.inv.goneWhy', 429: 'web.inv.tooMany' };
-
-/**
- * The invite token, in this page's memory only (review H1, `inviteToken.ts`): Firebase's sign-in sends `location.href` to its
- * auth domain as `redirectUrl` (leaving for Google and the popup alike), so a token left in the fragment would leave the
- * browser when someone signs in here. The first render moves it out of the address bar (`/invite`, replace); a reload
- * therefore loses it — the page asks to open the link again. Signing in here by leaving for Google takes it along in this
- * tab's sessionStorage and back into memory (`signInReturn.ts`). 'none': no token (reload, plain /invite); 'bad': not an
- * invite token; else the token.
- */
-function takeInviteToken(): string | 'none' | 'bad' {
-  const fromHash = window.location.hash.replace(/^#/, '');
-  if (fromHash) {
-    window.history.replaceState(window.history.state, '', '/invite'); // before anything (Google sign-in) can read the address
-    holdInviteToken(INVITE_TOKEN.test(fromHash) ? fromHash : null);
-    return heldInviteToken() ?? 'bad';
-  }
-  return heldInviteToken() ?? 'none';
-}
 
 /**
  * `/invite#<token>` (user decision 2026-10-23: invites are accepted on the web too). The token goes to memory and the address
@@ -48,19 +27,7 @@ function takeInviteToken(): string | 'none' | 'bad' {
 export default function InvitePage({ route }: { route: RouteDef }) {
   const t = useT();
   const { state, signup, api } = useSession();
-  const [token, setToken] = useState(takeInviteToken);
-  useEffect(() => {
-    navigate('/invite', { replace: true }); // tell the router the address changed (no fragment any more)
-    // Another invite link opened in this same tab changes only the fragment: no new page load, so the token is taken again
-    // here — the last link's group must never stay with “가입하기” (web-check bug 3).
-    const onHash = () => {
-      if (!window.location.hash.replace(/^#/, '')) return;
-      setToken(takeInviteToken());
-      navigate('/invite', { replace: true });
-    };
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, []);
+  const token = useInviteToken();
   return (
     <>
       <div className="web-head">
@@ -102,12 +69,7 @@ function OpenInApp({ token }: { token: string }) {
 
 function InviteCard({ api, token }: { api: ApiClient; token: string }) {
   const t = useT();
-  const toast = useToast();
-  const preview = useLoad(() => api.previewInvite(token), [api, token]);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  /** One key per join until it is answered (a press after no answer repeats the same write). */
-  const attempt = useRef<string | null>(null);
+  const { preview, busy, problem, accept, decline } = useInviteJoin(api, token);
 
   if (preview.status === 'loading') return <p className="muted" role="status">{t('web.loading')}</p>;
   if (preview.status === 'error') {
@@ -120,31 +82,6 @@ function InviteCard({ api, token }: { api: ApiClient; token: string }) {
     return <section className="panel glass invite-panel"><LoadProblem failure={preview.failure} onRetry={preview.reload} /></section>;
   }
   const p = preview.value;
-
-  /** Join (or, for a member, read the group: the server answers a member's accept with the group and uses nothing). */
-  const accept = async (member: boolean) => {
-    if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
-    attempt.current ??= newIdempotencyKey();
-    setBusy(true);
-    setProblem(null);
-    try {
-      const r = await api.acceptInvite(token, attempt.current);
-      if (r.ok || r.kind !== 'BACKOFF') attempt.current = null;
-      if (r.ok) {
-        forgetInviteToken();
-        if (!member) toast.show(t('inv.joined', { name: r.value.name }));
-        navigate(`/groups?g=${encodeURIComponent(r.value.groupId)}`, { replace: true });
-        return;
-      }
-      if (r.kind === 'REAUTH') return;
-      setProblem(r.code === 'GROUP_FULL' ? t('web.inv.full') : r.code === 'GROUP_LIMIT_EXCEEDED' ? t('web.inv.groupLimit')
-        : r.status === 410 ? `${t('web.inv.goneWhy')} ${t('web.inv.askNew')}` : r.status === 404 ? `${t('web.inv.notFoundWhy')} ${t('web.inv.askNew')}`
-        : r.status === 429 ? t('web.inv.tooMany')
-        : t('web.inv.joinFailed', { code: r.code }));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <section className="panel glass invite-panel" aria-labelledby="inv-group">
@@ -165,7 +102,7 @@ function InviteCard({ api, token }: { api: ApiClient; token: string }) {
           {/* How many, never which: titles, times and days stay with the group's members (PRD 5.3, S1-d8). */}
           {p.alarmCount ? <h3 className="small mt">{t('inv.alarmsN', { n: p.alarmCount })}</h3> : null}
           <div className="head-acts mt">
-            <Button onClick={() => { forgetInviteToken(); toast.show(t('inv.declined')); navigate('/schedules', { replace: true }); }} disabled={busy}>{t('inv.decline')}</Button>
+            <Button onClick={decline} disabled={busy}>{t('inv.decline')}</Button>
             <Button variant="primary" onClick={() => { void accept(false); }} disabled={busy} aria-busy={busy || undefined}>{t('inv.join')}</Button>
           </div>
         </>

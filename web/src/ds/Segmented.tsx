@@ -88,7 +88,8 @@ export function Tabs<V extends string>({ id, label, tabs, value, onChange, under
       <i ref={ind} className="ind" aria-hidden="true" />
       {tabs.map((x) => (
         <button key={x.value} type="button" role="tab" id={`${id}-tab-${x.value}`} className="tab" aria-selected={x.value === value}
-          aria-controls={`${id}-panel-${x.value}`} tabIndex={x.value === value ? 0 : -1} onClick={() => onChange(x.value)}>
+          // Only the chosen tab's panel is on the page: the others point at nothing (APG allows the one that is there).
+          aria-controls={x.value === value ? `${id}-panel-${x.value}` : undefined} tabIndex={x.value === value ? 0 : -1} onClick={() => onChange(x.value)}>
           {x.lead}{x.icon ? <Icon name={x.icon} size={18} /> : null}{x.label}
         </button>
       ))}

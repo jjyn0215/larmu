@@ -1,6 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import type { z } from 'zod';
-import { newIdempotencyKey, type Alarm, type ApiClient, type Group, type schemas } from '../api';
+import { useId, useRef } from 'react';
+import type { Alarm, ApiClient, Group } from '../api';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { LoadProblem } from '../components/LoadProblem';
@@ -9,28 +8,13 @@ import { Table } from '../components/Table';
 import { useT } from '../i18n/I18nProvider';
 import { useToast } from '../layout/Toaster';
 import { joined } from '../participation/participation';
-import { isOnline } from '../platform/online';
-import { useLoad } from '../schedules/data';
 import type { Formats } from '../schedules/format';
 import { Orb } from './Orb';
+import { useInvites, useLeaveGroup, useMemberRoles, type Detail, type Member } from './useGroup';
 
-type Detail = z.infer<typeof schemas.GroupDetail>;
-type Member = Detail['members'][number];
-type Invite = z.infer<typeof schemas.InviteDto>;
-
-/** Invite links open the app (App Links on `/invite`, the token stays in the fragment: never sent or logged, m4-api-gap 2.3). */
-export const INVITE_ORIGIN = 'https://larmu.app';
-export const inviteLink = (token: string) => `${INVITE_ORIGIN}/invite#${token}`;
-/**
- * “7일 뒤 만료” (design il.r2, the server's longest) and **one use by default** (orchestrator decision 2026-10-23: a leaked
- * many-use link is the bigger risk); the inviter may pick more uses, up to the seats left (20 members per group).
- */
-export const INVITE_TTL_HOURS = 168;
-export const INVITE_DEFAULT_USES = 1;
-export const MEMBERS_PER_GROUP = 20;
+export { INVITE_DEFAULT_USES, INVITE_ORIGIN, INVITE_TTL_HOURS, MEMBERS_PER_GROUP, inviteLink } from './useGroup';
 
 const lower = (r: string) => r.toLowerCase() as GroupRole;
-const upper = (r: GroupRole) => r.toUpperCase() as 'OWNER' | 'ADMIN' | 'MEMBER';
 
 /**
  * Members & roles (design web.js membersTab): roles are schedule rights, not remote-control consent. The owner changes
@@ -43,32 +27,8 @@ export function GroupMembers({ api, group, detail, alarms, me, f, onDetail, onRe
   onGone(): void;
 }) {
   const t = useT();
-  const toast = useToast();
   const owner = group.role === 'OWNER';
-  const [transfer, setTransfer] = useState<Member | null>(null);
-  const [busy, setBusy] = useState(false);
-  const keys = useRef(new Map<string, string>());
-  const keyFor = (s: string) => { let k = keys.current.get(s); if (!k) { k = newIdempotencyKey(); keys.current.set(s, k); } return k; };
-
-  const setRole = async (m: Member, role: GroupRole) => {
-    if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
-    setBusy(true);
-    try {
-      const result = await api.updateMemberRole(group.groupId, m.userId, upper(role), keyFor(JSON.stringify([group.groupId, m.userId, role, detail.group.revision])));
-      if (result.ok) {
-        onDetail(result.value);
-        toast.show(role === 'owner' ? t('web.own.transferred', { name: m.displayName }) : t('role.changed', { name: m.displayName, role: t(`role.${role}`) }));
-      } else if (result.status === 403 || result.status === 404 || result.status === 422) {
-        // The member left, I am no longer the owner (handed over elsewhere) or the group was archived: say which, then show
-        // what the server has now instead of keeping a menu that cannot work.
-        toast.show(result.status === 404 ? t('web.mem.gone') : result.status === 403 ? t('web.mem.notOwner')
-          : result.code === 'GROUP_ARCHIVED' ? t('web.grp.archivedNoChange') : t('web.saveFailed', { code: result.code }));
-        onReload();
-      } else if (result.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: result.code }));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { setRole, busy, transfer, setTransfer, confirmTransfer } = useMemberRoles(api, group, detail, onDetail, onReload);
 
   const joinedCount = alarms.filter(joined).length;
   return (
@@ -94,7 +54,7 @@ export function GroupMembers({ api, group, detail, alarms, me, f, onDetail, onRe
         title={transfer ? t('own.transferTo', { name: transfer.displayName }) : ''} description={transfer ? t('web.own.transferShort') : ''}
         actions={<>
           <Button onClick={() => setTransfer(null)}>{t('common.cancel')}</Button>
-          <Button variant="primary" disabled={busy} onClick={() => { const m = transfer; setTransfer(null); if (m) void setRole(m, 'owner'); }}>{t('own.give')}</Button>
+          <Button variant="primary" disabled={busy} onClick={confirmTransfer}>{t('own.give')}</Button>
         </>} />
     </div>
   );
@@ -104,43 +64,9 @@ export function GroupMembers({ api, group, detail, alarms, me, f, onDetail, onRe
 function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group; memberCount: number; f: Formats }) {
   const t = useT();
   const toast = useToast();
-  const list = useLoad(async () => {
-    const r = await api.invites(group.groupId);
-    return r.ok ? { ...r, value: r.value.invites } : r;
-  }, [api, group.groupId]);
-  /** The link just made (shown once), with its invite so revoking it takes it away too (web-check bug 4). */
-  const [made, setMade] = useState<{ inviteId: string; link: string } | null>(null);
-  /** The link just made, so its row says so (rows made in the same minute looked alike, web polish 2026-12-03) — revoked or not. */
-  const [freshId, setFreshId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const seats = Math.max(0, MEMBERS_PER_GROUP - memberCount);
-  const [uses, setUses] = useState(INVITE_DEFAULT_USES);
+  const { list, fresh, freshId, busy, seats, uses, setUses, create, revoke, now } = useInvites(api, group, memberCount);
   const linkRef = useRef<HTMLInputElement>(null);
   const usesId = useId();
-  /** The key of a create that got no answer: pressing again repeats the same write, so no second link appears. */
-  const attempt = useRef<{ sig: string; key: string } | null>(null);
-
-  const create = async () => {
-    if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
-    const body = { ttlHours: INVITE_TTL_HOURS, maxUses: Math.min(uses, seats) };
-    const sig = JSON.stringify([group.groupId, body]);
-    if (attempt.current?.sig !== sig) attempt.current = { sig, key: newIdempotencyKey() };
-    setBusy(true);
-    try {
-      const r = await api.createInvite(group.groupId, body, attempt.current.key);
-      if (r.ok) {
-        attempt.current = null;
-        setMade({ inviteId: r.value.inviteId, link: inviteLink(r.value.token) });
-        setFreshId(r.value.inviteId);
-        list.reload();
-        return;
-      }
-      if (r.kind !== 'BACKOFF') attempt.current = null; // a definite answer: a new press is a new write
-      if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
-    } finally {
-      setBusy(false);
-    }
-  };
   const copy = async () => {
     if (!fresh) return;
     try {
@@ -151,20 +77,6 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
       toast.show(t('web.inv.copyFailed'));
     }
   };
-  const revoke = async (invite: Invite) => {
-    if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
-    const r = await api.revokeInvite(invite.inviteId, newIdempotencyKey());
-    if (r.ok) {
-      if (made?.inviteId === invite.inviteId) setMade(null);
-      toast.show(t('web.il.revoked'));
-      list.reload();
-    }
-    else if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
-  };
-  const now = Date.now();
-  // Revoked or expired meanwhile (here, in another tab, by another admin): the link no longer works, so it is not offered.
-  const madeRow = made && list.status === 'ok' ? list.value.find((i) => i.inviteId === made.inviteId) : undefined;
-  const fresh = made && !(madeRow && (madeRow.revoked || Date.parse(madeRow.expiresAt) <= now)) ? made.link : null;
   const when = (iso: string) => `${f.dayLabel(f.today(Date.parse(iso)))} ${f.instantTime(iso)}`;
 
   return (
@@ -176,7 +88,7 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
           <div className="inv-make">
             <label className="inv-uses" htmlFor={usesId}>
               <span className="small">{t('web.inv.uses')}</span>
-              <select id={usesId} className="field sm" value={Math.min(uses, seats)} onChange={(e) => setUses(Number(e.target.value))}>
+              <select id={usesId} className="field sm" value={uses} onChange={(e) => setUses(Number(e.target.value))}>
                 {Array.from({ length: seats }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{t('web.inv.usesN', { n })}</option>)}
               </select>
             </label>
@@ -226,8 +138,6 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
   );
 }
 
-type Successor = { at: 'asking' } | { at: 'to'; userId: string } | { at: 'none' } | { at: 'unknown' };
-
 /**
  * 그룹 나가기 / 그룹 삭제 (PRD rev 13, the app's GroupScreen): a member leaves after one question. An owner hands the group on —
  * to the one the succession preview names (picked first) or another member — and closes it only when the preview names no one
@@ -239,86 +149,10 @@ function LeaveGroup({ api, group, members, me, onDetail, onReload, onGone }: {
   api: ApiClient; group: Group; members: readonly Member[]; me: string; onDetail(d: Detail): void; onReload(): void; onGone(): void;
 }) {
   const t = useT();
-  const toast = useToast();
-  const owner = group.role === 'OWNER' && !group.archived;
-  /** Who is in the group: the page's detail, or what this dialog read again after a refusal (until the page has it too). */
-  const [inGroup, setInGroup] = useState(members);
-  useEffect(() => setInGroup(members), [members]);
-  const others = inGroup.filter((m) => m.userId !== me);
-  const alone = owner && others.length === 0;
-  const [open, setOpen] = useState<'leave' | 'owner' | 'delete' | null>(null);
-  const [successor, setSuccessor] = useState<Successor>({ at: 'asking' });
-  const [pick, setPick] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { alone, others, open, start, close, successor, pick, setPick, busy, leave, remove, confirmOwner, autoId, nameOf } =
+    useLeaveGroup(api, group, members, me, onDetail, onReload, onGone);
   const pickId = useId();
-  /** The key of a write that got no answer: pressing again repeats the same write. */
-  const attempt = useRef<{ sig: string; key: string } | null>(null);
-  const keyOf = (sig: string) => { if (attempt.current?.sig !== sig) attempt.current = { sig, key: newIdempotencyKey() }; return attempt.current.key; };
-  const nameOf = (userId: string) => inGroup.find((m) => m.userId === userId)?.displayName ?? '';
 
-  /** Who would take over, judged against [candidates] — the members in the group as last read, never an older list. */
-  const readSuccessor = async (candidates: readonly Member[]) => {
-    setSuccessor({ at: 'asking' });
-    const r = await api.successionPreview(group.groupId);
-    const to = r.ok && r.value.outcome === 'TRANSFER' ? r.value.successorUserId : undefined;
-    const next: Successor = !r.ok ? { at: 'unknown' } : to && candidates.some((m) => m.userId === to) ? { at: 'to', userId: to }
-      : r.value.outcome === 'ARCHIVE' ? { at: 'none' } : { at: 'unknown' };
-    setSuccessor(next);
-    setPick(next.at === 'to' ? next.userId : next.at === 'none' ? '' : candidates[0]?.userId ?? '');
-  };
-  const start = () => {
-    if (alone) setOpen('delete');
-    else if (owner) { setOpen('owner'); void readSuccessor(others); }
-    else setOpen('leave');
-  };
-  /**
-   * After a refused hand-over or close: the group read again first (its members, who may have joined or left), then the choice
-   * again from them. Gone: it is no longer mine. Alone now: the dialog closes and the page offers 그룹 삭제.
-   */
-  const chooseAgain = async (why: 'own.closeRefused' | 'own.notAvailable') => {
-    const again = await api.group(group.groupId);
-    if (!again.ok) {
-      toast.show(t(why));
-      setOpen(null);
-      if (again.status === 404) onGone(); else onReload();
-      return;
-    }
-    onDetail(again.value);
-    setInGroup(again.value.members);
-    const now = again.value.members.filter((m) => m.userId !== me);
-    if (now.length === 0) { toast.show(t('own.noOne')); setOpen(null); return; }
-    toast.show(t(why));
-    await readSuccessor(now);
-  };
-  const close = () => setOpen(null);
-
-  const send = async (write: () => ReturnType<ApiClient['deleteGroup']>, done: string) => {
-    if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
-    setBusy(true);
-    try {
-      const r = await write();
-      if (r.ok || r.kind !== 'BACKOFF') attempt.current = null; // a definite answer: a new press is a new write
-      if (r.ok) { setOpen(null); toast.show(done); onGone(); return; }
-      if (r.code === 'SUCCESSOR_NOT_AVAILABLE' || r.code === 'ARCHIVE_NOT_ALLOWED') {
-        // The one picked left, or someone can take over after all: read who is there and who would take over, then pick again.
-        await chooseAgain(r.code === 'ARCHIVE_NOT_ALLOWED' ? 'own.closeRefused' : 'own.notAvailable');
-        return;
-      }
-      if (r.code === 'GROUP_NOT_EMPTY') { setOpen(null); toast.show(t('gd.notEmpty')); onReload(); return; }
-      if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
-      if (r.status === 403 || r.status === 404) { setOpen(null); onReload(); }
-    } finally {
-      setBusy(false);
-    }
-  };
-  const leave = (choice: { successorUserId?: string; archive?: boolean }) => {
-    const to = choice.successorUserId ? nameOf(choice.successorUserId) : '';
-    const done = choice.archive ? t('leave.archivedToast', { name: group.name }) : to ? t('leave.toastHanded', { name: group.name, to }) : t('leave.toast', { name: group.name });
-    return send(() => api.leaveGroup(group.groupId, keyOf(JSON.stringify(['leave', group.groupId, choice])), choice), done);
-  };
-  const remove = () => send(() => api.deleteGroup(group.groupId, keyOf(JSON.stringify(['delete', group.groupId]))), t('gd.toast', { name: group.name }));
-
-  const autoId = successor.at === 'to' ? successor.userId : null;
   return (
     <div className="leave-row">
       {alone ? <Button variant="danger" icon="trash" onClick={start}>{t('grp.delete')}</Button>
@@ -336,7 +170,7 @@ function LeaveGroup({ api, group, members, me, onDetail, onReload, onGone }: {
         actions={<>
           <Button onClick={close}>{t('common.cancel')}</Button>
           <Button variant="danger-solid" disabled={busy || successor.at === 'asking' || (!pick && successor.at !== 'none')} aria-busy={busy || undefined}
-            onClick={() => { void leave(pick ? { successorUserId: pick } : { archive: true }); }}>
+            onClick={() => { void confirmOwner(); }}>
             {pick ? t('own.leaveAutoRow', { name: nameOf(pick) }) : t('own.archiveLeave')}
           </Button>
         </>}>

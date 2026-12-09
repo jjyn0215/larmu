@@ -13,7 +13,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const WEB = fileURLToPath(new URL('..', import.meta.url));
-export const TARGETS = ['src/site/b2.css', 'src/ds', 'src/dev/catalogV4.css', 'src/v4/v4.css', 'src/v4/schedules.css'];
+export const TARGETS = ['src/site/b2.css', 'src/ds', 'src/dev/catalogV4.css', 'src/v4/v4.css', 'src/v4/schedules.css', 'src/v4/groups.css'];
 
 /** Every B2 token name (ui-contract/b2-tokens.json): a `var(--b2-…)` that is none of them is a typo or a renamed local. */
 const B2 = JSON.parse(readFileSync(fileURLToPath(new URL('../../ui-contract/b2-tokens.json', import.meta.url)), 'utf8'));

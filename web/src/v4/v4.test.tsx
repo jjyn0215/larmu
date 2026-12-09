@@ -36,8 +36,8 @@ describe('v4 frame', () => {
   });
 
   it('a page not moved yet shows in the main panel as it was, under the old stylesheets; a link moves focus to the new heading', async () => {
-    setup('/groups');
-    const h1 = await screen.findByRole('heading', { level: 1, name: '그룹' });
+    setup('/devices'); // moved in V6
+    const h1 = await screen.findByRole('heading', { level: 1, name: '기기' });
     expect(h1.closest('[data-v3]')).toHaveClass('v3-page');
     expect(h1.closest('main')).toHaveAttribute('id', 'main');
     fireEvent.click(within(document.querySelector<HTMLElement>('.side')!).getByRole('link', { name: '계정' }));
