@@ -52,12 +52,13 @@ function differences(a: string[], b: string[], props: string[]): string[] {
 test('an old page in the v4 frame computes its text, colours, borders and spacing as in the old frame', async ({ page }) => {
   const TEXT = ['color', 'background-color', 'border-top-color', 'border-top-width', 'border-top-left-radius', 'font-size', 'font-weight', 'letter-spacing', 'padding-top', 'padding-left', 'list-style-type', 'cursor'];
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/schedules?mock=1&ui=v3');
-  await page.getByRole('heading', { level: 1, name: '일정' }).waitFor();
+  // The groups (moved in V5; the schedules are v4 from V3).
+  await page.goto('/groups?mock=1&ui=v3');
+  await page.getByRole('heading', { level: 1, name: '그룹' }).waitFor();
   await page.waitForTimeout(500);
   const old = await dump(page, '.page-in', TEXT);
-  await page.goto('/schedules?mock=1&ui=v4');
-  await page.getByRole('heading', { level: 1, name: '일정' }).waitFor();
+  await page.goto('/groups?mock=1&ui=v4');
+  await page.getByRole('heading', { level: 1, name: '그룹' }).waitFor();
   await page.waitForTimeout(500);
   const inV4 = await dump(page, '.page-in', TEXT);
   expect(inV4.length).toBe(old.length);

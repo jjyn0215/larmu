@@ -1,9 +1,17 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type RefObject } from 'react';
 import { focusElement, inertOthers, tabbables, trapTab } from './focus';
 
 /** Open modals, innermost last: only the top one answers Tab/Esc. */
 const stack: symbol[] = [];
 let scrollLocks = 0;
+const watchers = new Set<() => void>();
+const changed = () => { for (const watch of [...watchers]) watch(); };
+
+/**
+ * Marks a modal's layer while it is modal (the layer it keeps interactive: its scrim and panel). A picker opened inside it
+ * puts its list or sheet in this layer (ds/Overlay popRoot), never in the page's root that the modal made inert.
+ */
+export const MODAL_LAYER = 'data-modal-layer';
 
 export type InitialFocus = 'first' | 'container' | RefObject<HTMLElement | null>;
 
@@ -38,7 +46,11 @@ export function useModal(ref: RefObject<HTMLElement | null>, active: boolean, op
     const id = Symbol('modal');
     const opener = doc.activeElement instanceof HTMLElement && doc.activeElement !== doc.body ? doc.activeElement : null;
     stack.push(id);
-    const release = inertOthers(opts.current.layer?.current ?? root);
+    const layer = opts.current.layer?.current ?? root;
+    const marked = !layer.hasAttribute(MODAL_LAYER);
+    if (marked) layer.setAttribute(MODAL_LAYER, '');
+    const release = inertOthers(layer);
+    changed();
     if (scrollLocks++ === 0) doc.documentElement.classList.add('modal-open');
 
     // Focus already inside (a panel that became modal while someone was typing in it) stays where it is.
@@ -63,6 +75,8 @@ export function useModal(ref: RefObject<HTMLElement | null>, active: boolean, op
       const at = stack.indexOf(id);
       if (at >= 0) stack.splice(at, 1);
       release();
+      if (marked) layer.removeAttribute(MODAL_LAYER);
+      changed();
       if (--scrollLocks === 0) doc.documentElement.classList.remove('modal-open');
       if (opts.current.returnFocus?.() === false) return;
       if (!focusElement(opener)) focusElement(opts.current.fallbackFocus?.() ?? null);
@@ -72,3 +86,8 @@ export function useModal(ref: RefObject<HTMLElement | null>, active: boolean, op
 
 /** True while some modal is open (other layers, e.g. menus, use it to stay out of the way). */
 export const modalOpen = (): boolean => stack.length > 0;
+
+/** How many modals are open, followed as they open and close (a panel that becomes modal waits while another is on top). */
+export function useModalCount(): number {
+  return useSyncExternalStore((watch) => { watchers.add(watch); return () => { watchers.delete(watch); }; }, () => stack.length, () => 0);
+}

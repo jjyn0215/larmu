@@ -33,6 +33,9 @@ const TEXT: Record<Cause, StringKey> = {
  * “다시 시도” while trying again may help (offline, no answer, too many requests, the server's trouble), “새로 고침” when Access's login expired,
  * “일정으로 돌아가기” when it is not ours to see or no longer there. Announced here once (`alert`), not again elsewhere.
  */
+/** What a failed load is said as (the v4 screens' state blocks too). */
+export const loadProblemKey = (failure?: LoadFailure): StringKey => TEXT[causeOf(failure)];
+
 export function LoadProblem({ failure, onRetry, className }: { failure?: LoadFailure; onRetry?(): void; className?: string }) {
   const t = useT();
   const cause = causeOf(failure);

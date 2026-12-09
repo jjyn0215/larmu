@@ -197,14 +197,18 @@ export interface ScheduleData {
   plan: Loadable<SchedulePlan> & { reload(): void };
 }
 
-export function useScheduleData(api: ApiClient, view: ViewQuery): ScheduleData {
+/**
+ * [window]: the `/plan` window, asked at each read (none: the server's own, now to 7 days on); [windowKey] changes when it
+ * moves (the v4 screen's from today's 00:00: a new day reads it again).
+ */
+export function useScheduleData(api: ApiClient, view: ViewQuery, window?: () => { from: string; to: string }, windowKey = ''): ScheduleData {
   // The language too: the server writes the labels in it (i18n S2), so a language change reads the plan again.
-  const viewKey = `${view.displayZoneId}|${view.formatLocale}|${view.hourCycle}|${view.uiLanguage}`;
+  const viewKey = `${view.displayZoneId}|${view.formatLocale}|${view.hourCycle}|${view.uiLanguage}|${windowKey}`;
   const alarms = useAlarmList(api);
   const groups = useLoad(async () => {
     const result = await api.groups();
     return result.ok ? { ...result, value: result.value.groups } : result;
   }, [api]);
-  const plan = useLoad(() => fetchPlan(api, view), [api, viewKey]);
+  const plan = useLoad(() => fetchPlan(api, { ...view, ...window?.() }), [api, viewKey]);
   return { alarms, groups, plan };
 }

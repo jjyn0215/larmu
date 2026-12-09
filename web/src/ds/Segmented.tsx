@@ -99,16 +99,21 @@ export function Tabs<V extends string>({ id, label, tabs, value, onChange, under
 export const tabPanelProps = (id: string, value: string) => ({ id: `${id}-panel-${value}`, role: 'tabpanel', 'aria-labelledby': `${id}-tab-${value}`, tabIndex: 0 }) as const;
 
 /**
- * The days of the week as toggles (aria-pressed), Monday first; each is in the Tab order. `value` holds 1 (Monday) to 7.
- * Names come from the browser in the page's language: short on the button, the full name as its accessible name.
+ * The days of the week as toggles (aria-pressed), Monday first unless `order` says the week starts on another day (the
+ * account's region); each is in the Tab order. `value` holds 1 (Monday) to 7. Names come from the browser in the page's
+ * language: short on the button, the full name as its accessible name.
  */
-export function DayPicker({ label, value, onChange, lang, disabled }: { label: string; value: readonly number[]; onChange: (days: number[]) => void; lang: string; disabled?: boolean }) {
+const WEEK = [1, 2, 3, 4, 5, 6, 7] as const;
+
+export function DayPicker({ label, value, onChange, lang, disabled, order = WEEK }: {
+  label: string; value: readonly number[]; onChange: (days: number[]) => void; lang: string; disabled?: boolean; order?: readonly number[];
+}) {
   const short = new Intl.DateTimeFormat(lang, { weekday: 'narrow' });
   const long = new Intl.DateTimeFormat(lang, { weekday: 'long' });
   const toggle = (d: number) => onChange(value.includes(d) ? value.filter((x) => x !== d) : [...value, d].sort((a, b) => a - b));
   return (
     <div className="days" role="group" aria-label={label}>
-      {[1, 2, 3, 4, 5, 6, 7].map((d) => {
+      {order.map((d) => {
         const date = new Date(2024, 0, d); // 1 January 2024 was a Monday
         return (
           <button key={d} type="button" className="day" aria-pressed={value.includes(d)} aria-label={long.format(date)} disabled={disabled} onClick={() => toggle(d)}>

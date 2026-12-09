@@ -39,11 +39,15 @@ for (const width of WIDTHS) {
 
 test('a nav link opens its page and moves focus to its heading (sidebar), the old page inside the frame', async ({ page }) => {
   await open(page, 1440);
-  await page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('link', { name: '일정' }).click();
-  const h1 = page.getByRole('heading', { level: 1, name: '일정' });
+  await page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('link', { name: '그룹' }).click();
+  const h1 = page.getByRole('heading', { level: 1, name: '그룹' });
   await expect(h1).toBeFocused();
-  await expect(page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('link', { name: '일정' })).toHaveAttribute('aria-current', 'page');
-  expect(await h1.evaluate((el) => !!el.closest('[data-v3]'))).toBe(true);
+  await expect(page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('link', { name: '그룹' })).toHaveAttribute('aria-current', 'page');
+  expect(await h1.evaluate((el) => !!el.closest('[data-v3]'))).toBe(true); // the groups move in V5
+  await page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('link', { name: '일정' }).click();
+  const schedules = page.getByRole('heading', { level: 1, name: '일정' });
+  await expect(schedules).toBeFocused();
+  expect(await schedules.evaluate((el) => !!el.closest('[data-v3]'))).toBe(false); // v4 from V3
 });
 
 test('the tab bar (390): Tab goes through it in order; a tab opens its page, focus on its heading', async ({ page }) => {

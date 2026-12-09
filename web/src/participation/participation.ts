@@ -46,6 +46,18 @@ export function soundBody(alarm: Alarm, sound: string): ParticipationUpdate {
   };
 }
 
+/** The snooze lengths a member may choose (shared `Participation.SNOOZE_MINUTES`). */
+export const SNOOZE_MINUTES = [5, 10, 15] as const;
+
+/** The PUT body for another snooze length: the rest as the server has it (the sound too: absent keeps it), CAS on its revision. */
+export function snoozeBody(alarm: Alarm, minutes: number): ParticipationUpdate {
+  const p = participationOf(alarm);
+  return {
+    optedIn: alarm.definition.scope === 'PERSONAL' ? true : p.optedIn, snoozeMinutes: minutes, dismissScope: p.dismissScope, snoozeScope: p.snoozeScope,
+    allowRemoteDismiss: p.allowRemoteDismiss, allowRemoteSnooze: p.allowRemoteSnooze, baseRevision: p.revision,
+  };
+}
+
 const withParticipation = (alarm: Alarm, participation: Participation): Alarm => ({ ...alarm, participation });
 
 export interface ParticipationActions {
@@ -55,6 +67,8 @@ export interface ParticipationActions {
   revoke(alarm: Alarm, type: 'DISMISS' | 'SNOOZE'): Promise<Alarm | null>;
   /** Choose the sound I ring it with (sound-plan); resolves with the alarm as the server now has it, or null. */
   setSound(alarm: Alarm, sound: string): Promise<Alarm | null>;
+  /** Choose my snooze length for it ([SNOOZE_MINUTES]); resolves like [setSound]. */
+  setSnooze(alarm: Alarm, minutes: number): Promise<Alarm | null>;
   /** Alarm IDs with a write in flight (their switches wait). */
   busy: ReadonlySet<string>;
 }
@@ -113,13 +127,13 @@ export function useParticipationActions(api: ApiClient): ParticipationActions {
     }
   }, [api, t, toast]);
 
-  const setSound = useCallback(async (alarm: Alarm, sound: string): Promise<Alarm | null> => {
+  /** A setting of mine for the alarm (its sound, its snooze length): the rest as the server has it; 409 shows the server's. */
+  const setting = useCallback(async (alarm: Alarm, kind: 'sound' | 'snooze', body: ParticipationUpdate): Promise<Alarm | null> => {
     if (!isOnline()) { toast.show(t('web.offlineWrite')); return null; }
     const id = alarm.definition.alarmId;
-    const body = soundBody(alarm, sound);
     mark(id, true);
     try {
-      const result = await api.setParticipation(id, body, keyFor(JSON.stringify(['sound', id, body])));
+      const result = await api.setParticipation(id, body, keyFor(JSON.stringify([kind, id, body])));
       if (result.ok) return withParticipation(alarm, result.value);
       if (result.status === 409 && result.error?.participation) {
         toast.show(t('web.partConflict'));
@@ -132,5 +146,8 @@ export function useParticipationActions(api: ApiClient): ParticipationActions {
     }
   }, [api, t, toast]);
 
-  return { setJoined, revoke, setSound, busy };
+  const setSound = useCallback((alarm: Alarm, sound: string) => setting(alarm, 'sound', soundBody(alarm, sound)), [setting]);
+  const setSnooze = useCallback((alarm: Alarm, minutes: number) => setting(alarm, 'snooze', snoozeBody(alarm, minutes)), [setting]);
+
+  return { setJoined, revoke, setSound, setSnooze, busy };
 }

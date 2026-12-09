@@ -21,7 +21,7 @@ const G1 = '00000000-0000-4000-8000-000000000001';
 const G2 = '00000000-0000-4000-8000-000000000002';
 const G3 = '00000000-0000-4000-8000-000000000003';
 
-interface MockAlarm { id: string; title: string; time: string; days: number; zone: string; enabled: boolean; groupId?: string; optedIn: boolean; rev: number; by?: string }
+interface MockAlarm { id: string; title: string; time: string; days: number; zone: string; enabled: boolean; groupId?: string; optedIn: boolean; rev: number; by?: string; snooze?: number; sound?: string }
 
 const groups: { groupId: string; name: string; role: string; memberCount: number; color: number; shareResponse: boolean; shareRevision: number; ownerChange?: Json }[] = [
   { groupId: G1, name: '우리 가족', role: 'OWNER', memberCount: 4, color: 0, shareResponse: true, shareRevision: 1,
@@ -96,8 +96,8 @@ function dto(a: MockAlarm): Json {
 
 function participation(a: MockAlarm): Json {
   const c = consent[a.id] ?? { d: false, s: false, scope: 'SELF_DEVICES', rev: 1 };
-  return { alarmId: a.id, userId: USER, optedIn: a.optedIn, revision: String(c.rev), snoozeMinutes: 5, dismissScope: c.scope, snoozeScope: 'SELF_DEVICES',
-    allowRemoteDismiss: c.d, allowRemoteSnooze: c.s, dismissConsentEpoch: '1', snoozeConsentEpoch: '1' };
+  return { alarmId: a.id, userId: USER, optedIn: a.optedIn, revision: String(c.rev), snoozeMinutes: a.snooze ?? 5, dismissScope: c.scope, snoozeScope: 'SELF_DEVICES',
+    allowRemoteDismiss: c.d, allowRemoteSnooze: c.s, dismissConsentEpoch: '1', snoozeConsentEpoch: '1', ...(a.sound ? { sound: a.sound } : {}) };
 }
 
 function occurrences(a: MockAlarm, from: number, to: number, zone: string) {
@@ -112,7 +112,7 @@ function occurrences(a: MockAlarm, from: number, to: number, zone: string) {
     const local = Date.UTC(y, m - 1, d, h, mi);
     const at = local - offsetMin(a.zone, Date.UTC(y, m - 1, d, 12)) * 60_000;
     if (at < from || at >= to || out.some((o) => o.plannedAt === new Date(at).toISOString())) continue;
-    out.push({ occurrenceId: `${a.id.slice(0, 8)}-${date}`, alarmId: a.id, scheduleVersion: '1', plannedAt: new Date(at).toISOString(), alarmLocalDate: date,
+    out.push({ occurrenceId: `${a.id}-${date}`, alarmId: a.id, scheduleVersion: '1', plannedAt: new Date(at).toISOString(), alarmLocalDate: date,
       displayLocalDate: dateIn(zone, at), localLabel: `${dateIn(zone, at)} ${pad(h)}:${pad(mi)}`, title: a.title, scope: a.groupId ? 'GROUP' : 'PERSONAL', optedIn: a.optedIn });
   }
   return out;
@@ -301,7 +301,9 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     if (path === '/alarms' && method === 'GET') return json(200, { alarms: alarms.map(dto) });
     if (path === '/alarms' && method === 'POST') {
       const s = body.schedule as Json;
-      const a: MockAlarm = { id: `a0000000-0000-4000-8000-${String(Date.now()).slice(-12)}`, title: String(body.title), time: String(s.localTime), days: Number(s.weekdays), zone: String(s.zoneId), enabled: s.enabled !== false, optedIn: true, rev: 1 };
+      // A group alarm (its owner or an admin): every member, me too, starts not taking part (edit.groupHint).
+      const groupId = body.scope === 'GROUP' ? String(body.groupId) : undefined;
+      const a: MockAlarm = { id: `a0000000-0000-4000-8000-${String(Date.now()).slice(-12)}`, title: String(body.title), time: String(s.localTime), days: Number(s.weekdays), zone: String(s.zoneId), enabled: s.enabled !== false, optedIn: !groupId, rev: 1, groupId };
       alarms.push(a);
       return json(201, dto(a));
     }
@@ -338,6 +340,8 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
       const c = consent[pa.id] ?? (consent[pa.id] = { d: false, s: false, scope: 'SELF_DEVICES', rev: 1 });
       if (pm[2] === 'participation') {
         pa.optedIn = Boolean(body.optedIn);
+        if (typeof body.snoozeMinutes === 'number') pa.snooze = body.snoozeMinutes;
+        if (typeof body.sound === 'string') pa.sound = body.sound;
         if (!pa.optedIn) { c.d = false; c.s = false; c.scope = 'SELF_DEVICES'; }
       } else if (body.type === 'DISMISS' || body.type === 'BOTH') { c.d = false; c.scope = 'SELF_DEVICES'; }
       if (pm[2] !== 'participation' && (body.type === 'SNOOZE' || body.type === 'BOTH')) c.s = false;
@@ -368,6 +372,12 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
       if (String(a.rev) !== String(body.baseRevision)) return error(409, 'REVISION_CONFLICT', { currentRevision: String(a.rev), latestAlarm: dto(a) });
       const s = body.schedule as Json;
       Object.assign(a, { title: String(body.title), time: String(s.localTime), days: Number(s.weekdays), zone: String(s.zoneId), enabled: s.enabled !== false, rev: a.rev + 1, by: '지민' });
+      return json(200, dto(a));
+    }
+    if (a && method === 'DELETE') {
+      // CAS on the revision shown; the answer is the alarm as it was (the server keeps a tombstone).
+      if (url.searchParams.get('baseRevision') !== String(a.rev)) return error(409, 'REVISION_CONFLICT', { currentRevision: String(a.rev), latestAlarm: dto(a) });
+      alarms.splice(alarms.indexOf(a), 1);
       return json(200, dto(a));
     }
     return error(404, 'NOT_FOUND');

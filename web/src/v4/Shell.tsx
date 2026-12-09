@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { focusElement } from '../a11y/focus';
+import { modalOpen } from '../a11y/useModal';
 import { PeekSlotContext } from '../components/SidePeek';
-import { Avatar, IconButton, Icon, Logo, Menu, useGlassIdle, type IconName } from '../ds';
+import { Avatar, Button, IconButton, Icon, Logo, Menu, useGlassIdle, type IconName } from '../ds';
 import { HelpProvider, useHelp } from '../help/help';
 import { useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
@@ -12,6 +13,7 @@ import { useMobileKind } from '../platform/media';
 import { Link } from '../router/Link';
 import { navigate } from '../router/router';
 import { useSession } from '../session/SessionProvider';
+import { V4FrameContext } from './shellContext';
 import './v4.css';
 
 /**
@@ -54,6 +56,23 @@ function Frame({ nav, current, legacyPage, ringSettingsPath, children }: { nav: 
   const bar = useRef<HTMLElement>(null);
   const tabs = useRef<HTMLElement>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [inspector, setInspector] = useState<HTMLElement | null>(null);
+  // “새 일정”: the screen's own when it has one (the schedules' editor), else the schedules with a new one open.
+  const own = useRef<(() => void) | null>(null);
+  const newAlarm = useCallback(() => (own.current ? own.current() : navigate('/schedules?peek=new')), []);
+  const frame = useMemo(() => ({ inspector, setNewAlarm: (run: (() => void) | null) => { own.current = run; } }), [inspector]);
+  useEffect(() => {
+    // N and Alt+N (U9; Ctrl+N is the browser's own new window): not while typing, nor with a dialog or a picker open.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'KeyN' || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat || e.defaultPrevented || modalOpen()) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('input, textarea, select, [contenteditable], [role="spinbutton"], [role="combobox"], [role="listbox"], [role="menu"], .pop, .bsheet')) return;
+      e.preventDefault();
+      newAlarm();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [newAlarm]);
   // The phone bar stays on top and turns solid once the page has scrolled under it (U4).
   useEffect(() => {
     const onScroll = () => bar.current?.toggleAttribute('data-scrolled', window.scrollY > 0);
@@ -97,6 +116,7 @@ function Frame({ nav, current, legacyPage, ringSettingsPath, children }: { nav: 
         {/* Not a landmark of its own: its nav is (the tab bar's is the same nav at another width; one shows at a time). */}
         <div className="side">
           <Link className="brand" to={nav[0]?.path ?? '/'} aria-label={t('appName')}><Logo size={28} /><span aria-hidden="true">{t('appName')}</span></Link>
+          <Button variant="primary" icon="plus" className="new" aria-keyshortcuts="N Alt+N" onClick={newAlarm}><span className="new-l">{t('web.newAlarm')}</span></Button>
           <nav className="nav" aria-label={t('web.menu')}>{nav.map((item) => link(item))}</nav>
           <div className="side-end">
             {ringOn ? (
@@ -116,8 +136,10 @@ function Frame({ nav, current, legacyPage, ringSettingsPath, children }: { nav: 
                 <div ref={setSlot} className="peek-slot" />
               </div>
             </div>
-          ) : children}
+          ) : <V4FrameContext.Provider value={frame}>{children}</V4FrameContext.Provider>}
         </main>
+        {/* The inspector's place (from 1024 px the third column): a screen's inspector or editor comes here (shellContext). */}
+        <div ref={setInspector} className="insp-slot" />
       </div>
       <nav ref={tabs} className="tabbar" aria-label={t('web.menu')}>{nav.map((item) => link(item, true))}</nav>
     </>
