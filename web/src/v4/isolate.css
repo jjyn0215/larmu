@@ -1,0 +1,5 @@
+/* v4 elements ignore the old stylesheets (v4.css, web v4 V2): every declaration back to the browser's own, before any B2 rule —
+   first in the cascade, so B2's rules of the same (zero) weight, like `:where(.v4) * { box-sizing }`, still win after it. */
+/* SVG is left out: its drawing (d, cx, r, fill, stroke, width…) comes from presentation attributes, which `all: revert` would
+   undo like any author style; the old rules that reach SVG are scoped to old containers (and `.ic { flex: none }`, as B2). */
+:where(.v4), :where(.v4) :where(:not(svg, svg *)), :where(.v4) :where(:not(svg, svg *))::before, :where(.v4) :where(:not(svg, svg *))::after { all: revert; }

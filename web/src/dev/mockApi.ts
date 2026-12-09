@@ -194,6 +194,14 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     if (path === '/sessions/csrf') return json(200, { csrfToken: 'mock-csrf' });
     if (path === '/sessions/revoke') { signedIn = false; return json(204); }
     if (path === '/account/profile') return json(200, profile);
+    // The account's language and time format (web v4 account, U7): kept for this mock's life, the revision moving on.
+    if (path === '/account/preferences') {
+      const b = JSON.parse(String(init?.body ?? '{}')) as Record<string, string>;
+      if (b.baseRevision !== profile.profileRevision) return error(409, 'PROFILE_REVISION_CONFLICT');
+      for (const k of ['uiLanguage', 'formatLocale', 'displayZoneId', 'hourCycle'] as const) if (b[k]) (profile as Record<string, string>)[k] = b[k];
+      profile.profileRevision = String(Number(profile.profileRevision) + 1);
+      return json(200, profile);
+    }
     if (path === '/invites/preview') {
       return json(200, { groupName: '토요 러닝 크루', inviterDisplayName: '민아', memberCount: 9, expiresAt: new Date(Date.now() + 6 * 86_400_000).toISOString(), alreadyMember: false, alarmCount: 3, orb: 3 });
     }

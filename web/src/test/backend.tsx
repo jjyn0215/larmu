@@ -5,7 +5,7 @@
 import { act, fireEvent, render, within } from '@testing-library/react';
 import { StrictMode, type ReactNode } from 'react';
 import { fakeFetch, type Answer, type Seen } from '../api/testing';
-import { AppRoutes } from '../app/App';
+import { AppRoutes, UiV4Context } from '../app/App';
 import type { Lang } from '../i18n/strings';
 import { ShellStatusContext, type ShellStatus } from '../layout/shellStatus';
 import { ToastProvider } from '../layout/Toaster';
@@ -289,15 +289,18 @@ export function tokens(result: () => string | SignInError = () => 'id-token', di
 /** Where the app sent the browser (`SessionProvider.leave`, web-simple: the landing after a session ends), newest last. */
 export const leftTo: string[] = [];
 
-export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell, ringingEnv, children, sessionChannel = null, strict = false }: {
+export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell, ringingEnv, children, sessionChannel = null, strict = false, v4 = false }: {
   fetcher: typeof fetch; tokenSource?: IdTokenSource; lang?: Lang; shell?: Partial<ShellStatus>; ringingEnv?: RingingEnv; children?: ReactNode;
   /** The other tabs (W13); none unless a test gives one. */
   sessionChannel?: (() => ChannelLike | null) | null;
   /** In <StrictMode>, as main.tsx renders: development mounts, unmounts and mounts every effect once more. */
   strict?: boolean;
+  /** Web v4 on (the ui=v4 flag, docs/web-v4-plan.md). */
+  v4?: boolean;
 }) {
   leftTo.length = 0;
   const app = (
+    <UiV4Context.Provider value={v4}>
     <Providers lang={lang}>
       <ToastProvider>
         <SessionProvider fetch={fetcher} tokenSource={tokenSource} sessionChannel={sessionChannel} leave={(url) => { leftTo.push(url); }}>
@@ -308,6 +311,7 @@ export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell,
         </SessionProvider>
       </ToastProvider>
     </Providers>
+    </UiV4Context.Provider>
   );
   const tree = shell ? <ShellStatusContext.Provider value={{ signedIn: false, ringEnabled: false, notificationPermission: 'default', ...shell }}>{app}</ShellStatusContext.Provider> : app;
   return render(strict ? <StrictMode>{tree}</StrictMode> : tree);

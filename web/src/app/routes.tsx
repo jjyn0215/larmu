@@ -14,6 +14,8 @@ export interface RouteDef {
   nav?: { label: StringKey; icon: IconName };
   /** Shown to signed-out visitors too (the invite landing page); everything else needs a session. */
   public?: boolean;
+  /** The page's web v4 screen (docs/web-v4-plan.md V2–V7), shown with the ui=v4 flag; without one the old page shows in the v4 frame. */
+  v4?: LazyExoticComponent<ComponentType<{ route: RouteDef }>>;
   Page: ComponentType<{ route: RouteDef }> | LazyExoticComponent<ComponentType<{ route: RouteDef }>>;
 }
 
@@ -28,6 +30,8 @@ const GroupsPage = lazy(() => import('../groups/GroupsPage'));
 const InvitePage = lazy(() => import('../groups/InvitePage'));
 const DevicesPage = lazy(() => import('../devices/DevicesPage'));
 const AccountPage = lazy(() => import('../account/AccountPage'));
+/** Web v4 screens (behind the flag): chunks of their own, never loaded with it off. */
+const AccountScreen = lazy(() => import('../v4/AccountScreen'));
 
 /** Component catalogue for development and screenshots; not part of a production build. */
 const Catalog = import.meta.env.DEV ? lazy(() => import('../dev/Catalog')) : null;
@@ -40,7 +44,7 @@ export const ROUTES: readonly RouteDef[] = [
   { id: 'schedules', path: '/schedules', title: 'web.sched', nav: { label: 'web.nav.schedules', icon: 'alarm' }, Page: SchedulesPage },
   { id: 'groups', path: '/groups', title: 'web.groups', nav: { label: 'web.nav.groups', icon: 'users' }, Page: GroupsPage },
   { id: 'devices', path: '/devices', title: 'web.nav.devices', nav: { label: 'web.nav.devices', icon: 'phone' }, Page: DevicesPage },
-  { id: 'account', path: '/account', title: 'web.nav.acct', nav: { label: 'web.nav.acct', icon: 'user' }, Page: AccountPage },
+  { id: 'account', path: '/account', title: 'web.nav.acct', nav: { label: 'web.nav.acct', icon: 'user' }, Page: AccountPage, v4: AccountScreen },
   { id: 'invite', path: '/invite', title: 'inv.title', public: true, Page: InvitePage },
   ...(Catalog ? [{ id: 'catalog' as const, path: '/_catalog', title: 'appName' as const, Page: Catalog }] : []),
 ];
