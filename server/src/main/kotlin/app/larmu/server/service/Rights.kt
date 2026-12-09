@@ -368,6 +368,14 @@ class Rights(private val app: App, private val groups: Groups) {
                         "WHERE group_id = ? AND user_id = ?", epoch, now, group, user)
                     applied++
                 }
+                "GROUP_DELETED" -> {
+                    // PRD rev 13: the Owner deleted the group (its own MEMBERSHIP_ENDED, and every earlier leave, came first). A
+                    // restored group goes again, with whatever rows it had at the backup's time.
+                    val group = e.subjectId?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: continue
+                    if (sqlQuery("SELECT 1 FROM groups WHERE id = ? FOR UPDATE", group) { true }.isEmpty()) continue
+                    with(groups) { purgeGroup(group) }
+                    applied++
+                }
                 "CONSENT_REVOKED" -> {
                     // Journal epoch = that type's consent epoch right after the revocation. Older restored state is revoked up to it;
                     // a missing row (participation created after T) is recreated opted-out at that epoch; newer state is kept.

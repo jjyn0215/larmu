@@ -252,6 +252,8 @@ class LarmuApi(
     suspend fun groups() = call<GroupList>(HttpMethod.Get, "/groups")
     suspend fun group(groupId: String) = call<GroupDetail>(HttpMethod.Get, "/groups/${seg(groupId)}")
     suspend fun updateGroup(groupId: String, req: GroupUpdate, key: String) = call<GroupDto>(HttpMethod.Patch, "/groups/${seg(groupId)}", json(req), key)
+    /** The Owner alone deletes the group (PRD rev 13): 204; 422 GROUP_NOT_EMPTY while anyone else is in it. */
+    suspend fun deleteGroup(groupId: String, key: String) = callNoContent(HttpMethod.Delete, "/groups/${seg(groupId)}", key = key)
     suspend fun createInvite(groupId: String, req: InviteCreate, key: String) = call<InviteCreated>(HttpMethod.Post, "/groups/${seg(groupId)}/invites", json(req), key)
     /** The token travels in the body, never in a URL (no logging). */
     suspend fun previewInvite(token: String) = call<InvitePreview>(HttpMethod.Post, "/invites/preview", json(InviteToken(token)))
@@ -263,7 +265,10 @@ class LarmuApi(
         call<GroupDto>(HttpMethod.Patch, "/groups/${seg(groupId)}/members/me", json(req), key)
     suspend fun updateMemberRole(groupId: String, userId: String, req: MemberRoleUpdate, key: String) =
         call<GroupDetail>(HttpMethod.Patch, "/groups/${seg(groupId)}/members/${seg(userId)}", json(req), key)
-    /** Leaving as Owner: [successorUserId] or [archive], otherwise automatic succession (D1). */
+    /**
+     * Leaving as Owner: [successorUserId] or [archive], otherwise automatic succession (D1). [archive] is 422 ARCHIVE_NOT_ALLOWED
+     * while the Owner's succession preview names someone (PRD rev 13).
+     */
     suspend fun leaveGroup(groupId: String, key: String, successorUserId: String? = null, archive: Boolean = false) =
         callNoContent(HttpMethod.Delete, "/groups/${seg(groupId)}/members/me", key = key,
             query = listOf("successorUserId" to successorUserId, "archive" to if (archive) "true" else null))

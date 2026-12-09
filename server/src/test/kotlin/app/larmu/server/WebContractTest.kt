@@ -79,6 +79,11 @@ class WebContractTest {
             val detail = web.get("/groups/$g").expect(OK).golden("GroupDetail")
             web.get("/groups/$g/invites").expect(OK).golden("InviteList")
             web.get("/groups/$g/succession-preview").expect(OK).golden("SuccessionPreview")
+            // PRD rev 13: an Owner whose group someone can take over neither closes (archives) nor deletes it; alone, it goes.
+            web.delete("/groups/$g/members/me?archive=true").expect(UnprocessableEntity, "ARCHIVE_NOT_ALLOWED").golden("ApiError.archiveNotAllowed")
+            web.delete("/groups/$g").expect(UnprocessableEntity, "GROUP_NOT_EMPTY").golden("ApiError.groupNotEmpty")
+            val solo = web.post("/groups", """{"name":"Solo","color":1}""").expect(Created).str("groupId")
+            web.delete("/groups/$solo").expect(NoContent)
 
             // Alarms: a group alarm both take part in (consent is granted on the phone, D9) and a personal one.
             val a = web.post("/alarms", """{"scope":"GROUP","groupId":"$g","title":"Wake up","schedule":$DAILY_0700}""").expect(Created).golden("AlarmDto")

@@ -390,7 +390,9 @@ data class InviteDto(
 /**
  * PATCH /groups/{id}/members/{uid} (Owner only). OWNER moves ownership to the chosen member at once (D1, no prior consent);
  * the previous Owner becomes ADMIN. Every member whose role changed gets SYNC_FETCH_HINT(ROLE_CHANGED).
- * Leaving as Owner: DELETE /groups/{id}/members/me[?successorUserId=…|?archive=true], otherwise automatic succession.
+ * Leaving as Owner: DELETE /groups/{id}/members/me[?successorUserId=…|?archive=true], otherwise automatic succession; archive only
+ * while the Owner's succession preview names nobody (else 422 ARCHIVE_NOT_ALLOWED). The Owner alone deletes the group instead:
+ * DELETE /groups/{id} (else 422 GROUP_NOT_EMPTY), PRD rev 13.
  */
 @Serializable data class MemberRoleUpdate(val role: GroupRole)
 

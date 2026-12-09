@@ -353,16 +353,50 @@ class Groups(private val app: App) {
     /**
      * DELETE /groups/{id}/members/me. An Owner may name [successor] (another current member whose account is not being deleted,
      * else 422 SUCCESSOR_NOT_AVAILABLE) or [archive] the group (G7); otherwise the automatic rule picks the next Owner (D1).
-     * Only an Owner may pass either option.
+     * Only an Owner may pass either option. PRD rev 13: an Owner whose group someone can take over hands it on — [archive] is
+     * then 422 ARCHIVE_NOT_ALLOWED, judged by the answer the Owner's succession preview gives (kept a day, recomputed when the
+     * membership changes), so the refusal never tells more about others' activity than the preview does (S1-a review).
      */
     fun Transaction.leave(p: Principal, groupId: UUID, successor: UUID?, archive: Boolean, requestId: String) {
         val group = groupRow(groupId, forUpdate = true) ?: notFound()
         val m = requireMember(p, groupId, forUpdate = true)
         if (m.role != GroupRole.OWNER && (successor != null || archive)) forbidden("OWNER_REQUIRED")
-        val choice = if (m.role == GroupRole.OWNER && group[GroupsTable.archivedAt] == null)
-            handOver(groupId, p.userId, successor, archive, strictChoice = true, deleting = false, requestId) else null
+        val owning = m.role == GroupRole.OWNER && group[GroupsTable.archivedAt] == null
+        if (archive && owning && previewFor(p.userId, groupId).outcome == SuccessionOutcome.TRANSFER) policy("ARCHIVE_NOT_ALLOWED")
+        val choice = if (owning) handOver(groupId, p.userId, successor, archive, strictChoice = true, deleting = false, requestId) else null
         endMembership(groupId, p.userId, "LEFT", choice = choice)
         audit(app, requestId, "MEMBER_LEAVE", p.userId, "group", groupId.toString(), "OK")
+    }
+
+    /**
+     * DELETE /groups/{id} (PRD rev 13): the Owner alone in the group deletes it — anyone else still in it is 422 GROUP_NOT_EMPTY.
+     * The group's alarms are tombstoned and the membership ended first, so the Owner's devices get the usual ALARM_DELETE and
+     * closing messages (they stay in the sync log), then the rows go ([purgeGroup]). Journaled for a restore (PRD 6.7).
+     */
+    fun Transaction.delete(p: Principal, groupId: UUID, requestId: String) {
+        val group = groupRow(groupId, forUpdate = true) ?: notFound()
+        val m = requireMember(p, groupId, forUpdate = true)
+        if (m.role != GroupRole.OWNER) forbidden("OWNER_REQUIRED")
+        if (group[GroupsTable.archivedAt] != null) policy("GROUP_ARCHIVED")
+        if (activeMembers(groupId).any { it.userId != p.userId }) policy("GROUP_NOT_EMPTY")
+        archive(groupId)
+        endMembership(groupId, p.userId, "GROUP_DELETED")
+        journal(app, "GROUP_DELETED", p.userId, groupId.toString(), null, null)
+        purgeGroup(groupId)
+        previews.remove(p.userId to groupId)
+        audit(app, requestId, "GROUP_DELETE", p.userId, "group", groupId.toString(), "OK")
+    }
+
+    /**
+     * Hard-deletes a group: its alarms with everything that cascades from them (versions, participations, bindings, occurrences
+     * with their states, gates and remote effects, executions, apply acks) — past members' records of them too — its invites and
+     * every membership period, then the row. Messages already in the members' sync logs stay for their 30 days.
+     */
+    fun Transaction.purgeGroup(groupId: UUID) {
+        sqlUpdate("DELETE FROM alarms WHERE group_id = ?", groupId)
+        sqlUpdate("DELETE FROM invites WHERE group_id = ?", groupId)
+        sqlUpdate("DELETE FROM memberships WHERE group_id = ?", groupId)
+        sqlUpdate("DELETE FROM groups WHERE id = ?", groupId)
     }
 
     /**
@@ -400,14 +434,19 @@ class Groups(private val app: App) {
         val m = requireMember(p, groupId)
         if (m.role != GroupRole.OWNER) forbidden("OWNER_REQUIRED")
         if (!app.limiter.tryHit("succession-preview:${p.userId}", SUCCESSION_PREVIEW_PER_HOUR, 1.hours)) tooMany()
+        return previewFor(p.userId, groupId)
+    }
+
+    /** The kept answer for ([owner], group) while the membership is the same and younger than a day, else a fresh one. */
+    private fun Transaction.previewFor(owner: UUID, groupId: UUID): SuccessionPreview {
         val now = clock.now()
         val archived = groupRow(groupId)!![GroupsTable.archivedAt] != null
         val membership = activeMembers(groupId).sortedBy { it.userId.toString() }.joinToString(";") { "${it.userId}:${it.role}:${it.epoch}" } + "|$archived"
-        previews[p.userId to groupId]?.takeIf { it.membership == membership && now - it.at < SUCCESSION_PREVIEW_TTL }?.let { return it.preview }
-        val successor = if (archived) null else successorFor(groupId, p.userId)
+        previews[owner to groupId]?.takeIf { it.membership == membership && now - it.at < SUCCESSION_PREVIEW_TTL }?.let { return it.preview }
+        val successor = if (archived) null else successorFor(groupId, owner)
         val preview = SuccessionPreview(groupId.toString(), if (successor == null) SuccessionOutcome.ARCHIVE else SuccessionOutcome.TRANSFER, successor?.toString())
         if (previews.size > 10_000) previews.entries.removeIf { now - it.value.at >= SUCCESSION_PREVIEW_TTL }
-        previews[p.userId to groupId] = CachedPreview(membership, now, preview)
+        previews[owner to groupId] = CachedPreview(membership, now, preview)
         return preview
     }
 
