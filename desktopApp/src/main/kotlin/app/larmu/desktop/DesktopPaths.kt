@@ -37,6 +37,17 @@ class DesktopPaths(private val env: (String) -> String? = System::getenv, privat
         }
 
         /**
+         * Keeps [file] owner-only (600): made so before anything is in it, an existing one (0.1.1 left the ledger 664 under the
+         * umask) narrowed. SQLite gives its journal and WAL files the database file's mode.
+         */
+        fun privateFile(file: Path): Path {
+            val owner = PosixFilePermissions.fromString("rw-------")
+            runCatching { Files.createFile(file, PosixFilePermissions.asFileAttribute(owner)) }
+            runCatching { Files.setPosixFilePermissions(file, owner) }
+            return file
+        }
+
+        /**
          * [privateDir] that must hold: [dir] is a real directory (not a symbolic link), owned by this user, owner-only afterwards —
          * else [IllegalStateException] and the app does not start (another user's or a planted directory in `/tmp` would get
          * the lock and the socket).

@@ -93,6 +93,26 @@ class DesktopBasicsTest {
         again.close()
     }
 
+    /** ubuntu-vm 0.1.1: larmu.db was 664 (the umask's); new and existing ledgers are the user's alone, SQLite's side files too. */
+    @Test fun theLedgerIsOwnerOnly() {
+        val fresh = dir.resolve("data/larmu.db")
+        val old = dir.resolve("old/larmu.db")
+        DesktopPaths.privateDir(fresh.parent)
+        DesktopPaths.privateDir(old.parent)
+        Files.createFile(old, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-rw-r--")))
+        Files.createFile(old.resolveSibling("larmu.db-journal"), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-rw-r--")))
+        for (file in listOf(fresh, old)) {
+            val host = app.larmu.desktop.engine.DesktopEngineHost(file, { h -> app.larmu.desktop.engine.DesktopRinging(h) { error("no ring here") } }, log = { _, _ -> })
+            try {
+                host.call { it.status() } // opens and migrates the ledger
+            } finally {
+                host.close()
+            }
+            assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)), "$file")
+        }
+        Files.list(old.parent).use { s -> s.forEach { f -> assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(f)), "$f") } }
+    }
+
     @Test fun settingsFileIsOwnerOnlyAndAtomic() {
         val file = dir.resolve("cfg/settings.properties")
         val prefs = PrefsFile(file)

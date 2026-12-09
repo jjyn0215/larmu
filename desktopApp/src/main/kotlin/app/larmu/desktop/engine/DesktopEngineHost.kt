@@ -11,6 +11,7 @@ import app.larmu.engine.event
 import app.larmu.storage.AlarmDatabase
 import app.larmu.storage.LocalLedger
 import kotlinx.datetime.Clock
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
 import java.util.UUID
@@ -42,6 +43,14 @@ class DesktopEngineHost(
     val alarms = InProcessAlarms(timer) { trigger -> submit { it.onTrigger(trigger.occurrenceId, trigger.kind) } }
 
     private fun ledger(): LocalLedger = opened ?: run {
+        ledgerFile?.let { file ->
+            // The user's alone (600, the directory 700): SQLite makes its journal and WAL with the database file's mode, and
+            // those left from before are narrowed too.
+            app.larmu.desktop.DesktopPaths.privateFile(file)
+            for (suffix in listOf("-journal", "-wal", "-shm")) {
+                file.resolveSibling("${file.fileName}$suffix").takeIf { Files.exists(it) }?.let { app.larmu.desktop.DesktopPaths.privateFile(it) }
+            }
+        }
         val url = ledgerFile?.let { "jdbc:sqlite:${it.toAbsolutePath()}" } ?: JdbcSqliteDriver.IN_MEMORY
         val d = JdbcSqliteDriver(url, Properties(), AlarmDatabase.Schema)
         driver = d
