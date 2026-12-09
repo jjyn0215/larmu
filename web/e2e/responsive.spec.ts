@@ -1,4 +1,5 @@
 import { devices, expect, test, type Page } from '@playwright/test';
+import { problems } from './layoutChecks';
 
 /*
  * W6: every screen at 768px and below (the design's narrow layout, `NARROW` in platform/media.ts) against the mock API —
@@ -88,46 +89,7 @@ const PAGES: {
   { name: 'no groups', widths: FINAL_WIDTHS, url: '/groups?mock=nogroups', ready: (p) => p.getByRole('heading', { name: '가입한 그룹이 없어요' }).waitFor() },
 ];
 
-/** What on the page breaks the narrow layout: wider than the window, too small to touch, or without a name. */
-function problems(page: Page) {
-  return page.evaluate(() => {
-    const vw = window.innerWidth;
-    const out: string[] = [];
-    const label = (el: Element) => `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}.${[...el.classList].join('.')} “${(el.textContent ?? '').trim().slice(0, 30)}”`;
-    const shown = (el: Element) => {
-      const r = el.getBoundingClientRect();
-      const s = getComputedStyle(el);
-      return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && !el.closest('[hidden], [aria-hidden="true"]');
-    };
-    const scrolls = (el: Element) => {
-      for (let a = el.parentElement; a; a = a.parentElement) if (/(auto|scroll|hidden|clip)/.test(getComputedStyle(a).overflowX) && a !== document.documentElement && a !== document.body) return true;
-      return false;
-    };
-    if (document.documentElement.scrollWidth > vw + 1) out.push(`page scrolls sideways: ${document.documentElement.scrollWidth} > ${vw}`);
-    for (const el of document.querySelectorAll('body *')) {
-      if (!shown(el) || el.closest('.skip-link')) continue;
-      const r = el.getBoundingClientRect();
-      if ((r.right > vw + 1 || r.left < -1) && !scrolls(el)) out.push(`wider than the window: ${label(el)} [${Math.round(r.left)}, ${Math.round(r.right)}]`);
-    }
-    const controls = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=switch], [role=tab], [role=menuitem], [role=radio], [role=checkbox], [role=option]';
-    for (const el of document.querySelectorAll(controls)) {
-      if (!shown(el) || el.closest('.skip-link')) continue;
-      const r = el.getBoundingClientRect();
-      // WCAG 2.5.8: a link inside a sentence or block of text (a paragraph, a list item, a table cell of the policies) may stay
-      // the size of its text.
-      const inline = el.tagName === 'A' && getComputedStyle(el).display === 'inline' && el.parentElement?.closest('p, li, td, th') !== null;
-      const box = el.closest('label') ?? el; // a checkbox or radio is touched through its label
-      const b = box.getBoundingClientRect();
-      if (!inline && (Math.max(r.height, b.height) < 44 - 0.5 || Math.max(r.width, b.width) < 44 - 0.5)) out.push(`smaller than 44px: ${label(el)} ${Math.round(r.width)}×${Math.round(r.height)}`);
-      const named = el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.getAttribute('title') || (el.textContent ?? '').trim()
-        || (el as HTMLInputElement).labels?.length || el.querySelector('img[alt]:not([alt=""])');
-      if (!named) out.push(`no name: ${label(el)}`);
-    }
-    return out;
-  });
-}
-
-test('the check itself finds a page wider than the window, a small control and a nameless one', async ({ page }) => {
+test('the check itself finds a page wider than the window, a small control (its press area, not its box) and a nameless one', async ({ page }) => {
   await page.setViewportSize(WIDTHS[0]);
   await page.goto('/schedules?mock=out');
   await PAGES[0].ready(page);
@@ -138,11 +100,21 @@ test('the check itself finds a page wider than the window, a small control and a
     small.style.cssText = 'width:20px;height:20px;padding:0;min-width:0;min-height:0';
     const nameless = document.createElement('button');
     nameless.style.cssText = 'width:48px;height:48px';
-    document.querySelector('main')!.append(wide, small, nameless);
+    // 36 px to see with a 44 px press area (B2's small controls, U5): passes. The same without the hit area: too small.
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('.hit36 { position: relative; } .hit36::after { content: ""; position: absolute; inset: min(0px, (100% - 44px) / 2) 0; }'); // ds.css's rule
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    const roomy = Object.assign(document.createElement('button'), { textContent: 'hit', className: 'hit36' });
+    roomy.style.cssText = 'width:80px;height:36px;padding:0;min-height:0;display:flex;margin:24px 0'; // a flex box like B2's buttons
+    const tight = Object.assign(document.createElement('button'), { textContent: 'tight' });
+    tight.style.cssText = 'width:80px;height:36px;padding:0;min-height:0;display:flex;margin:24px 0';
+    document.querySelector('main')!.append(wide, small, nameless, roomy, tight);
   });
   const found = (await problems(page)).join('\n');
   expect(found).toMatch(/page scrolls sideways|wider than the window/);
   expect(found).toMatch(/smaller than 44px: button.* “x”/);
+  expect(found).toMatch(/smaller than 44px: button.* “tight”/);
+  expect(found).not.toMatch(/“hit”/);
   expect(found).toMatch(/no name: button/);
 });
 
