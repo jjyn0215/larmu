@@ -29,13 +29,19 @@ interface GroupsPort {
     suspend fun acceptInvite(token: String, displayName: String): GroupResult<GroupSummary>
     /** Owner only. [GroupRole.OWNER] hands the group over at once (D1: no request, no acceptance); the Owner becomes Admin. */
     suspend fun setRole(groupId: String, userId: String, role: GroupRole): GroupResult<GroupView>
-    /** Owner only, for the leave screens: who would get the group if the Owner left now (null: it would be archived). */
+    /** Owner only, for the leave screens: who would get the group if the Owner left now (null: no one can, it would close). */
     suspend fun successor(groupId: String): GroupResult<String?>
     /**
-     * Leave. An Owner names [successorUserId] (the one shown, D1), or [archive]s, or leaves it to the automatic succession.
+     * Leave. An Owner names [successorUserId] (the one shown, D1), or [archive]s — closes it, only while no one can take over
+     * (PRD rev 13: else [GroupResult.Failed] `ARCHIVE_NOT_ALLOWED`) — or leaves it to the automatic succession.
      * [GroupResult.SuccessorGone]: that member left meanwhile — pick again.
      */
     suspend fun leave(groupId: String, successorUserId: String?, archive: Boolean): GroupResult<Unit>
+    /**
+     * The Owner alone deletes the group with its alarms and records (PRD rev 13). [GroupResult.Failed] `GROUP_NOT_EMPTY`: someone
+     * joined meanwhile.
+     */
+    suspend fun delete(groupId: String): GroupResult<Unit>
     /** Showing my responses to the group: on only online (after the explanation); off at once, queued when offline. */
     suspend fun setSharing(groupId: String, on: Boolean): GroupResult<GroupSummary>
 
@@ -80,7 +86,7 @@ data class GroupSummary(
     /** Why the current Owner got the group, for the “you are the Owner now” banner (G9b). */
     val ownerChange: OwnerChange? = null,
 ) {
-    /** Owner or Admin of a group that is not archived (an archived group is read-only: no schedules, invites or roles). */
+    /** Owner or Admin of a group that is not archived (closed: read-only, no schedules, invites or roles). */
     val canEditSchedule: Boolean get() = (role == GroupRole.OWNER || role == GroupRole.ADMIN) && !archived
 }
 

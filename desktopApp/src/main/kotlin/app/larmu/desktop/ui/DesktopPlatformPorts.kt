@@ -213,6 +213,7 @@ private object SignedOutGroups : GroupsPort {
     override suspend fun setRole(groupId: String, userId: String, role: GroupRole) = GroupResult.SignedOut
     override suspend fun successor(groupId: String) = GroupResult.SignedOut
     override suspend fun leave(groupId: String, successorUserId: String?, archive: Boolean) = GroupResult.SignedOut
+    override suspend fun delete(groupId: String) = GroupResult.SignedOut
     override suspend fun setSharing(groupId: String, on: Boolean) = GroupResult.SignedOut
     override suspend fun occurrences(groupId: String) = GroupResult.SignedOut
 }

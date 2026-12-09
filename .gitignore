@@ -37,3 +37,25 @@ web/src/generated/
 # Playwright output (web/e2e)
 web/test-results/
 web/playwright-report/
+
+# Editors and OS (2026-12-09, before the public repository)
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.fleet/
+# Local agent and tool state
+.claude/
+.paseo/
+# Test coverage and local caches
+coverage/
+.cache/
+.pytest_cache/
+# Local signing and repository keys never live in the tree
+.larmu-signing/
+*.gpg
+!desktopApp/packaging/linux/*.gpg
+*.asc
+!desktopApp/packaging/linux/*.asc

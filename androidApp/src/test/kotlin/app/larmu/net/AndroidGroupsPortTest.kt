@@ -154,6 +154,12 @@ class AndroidGroupsPortTest {
         code = "SUCCESSOR_NOT_AVAILABLE"
         assertEquals(GroupResult.SuccessorGone, port.leave(gid, "u-2", archive = false))
         assertTrue(server.seen.last().query.contains("successorUserId=u-2"), "the successor shown is named (D1)")
+        // PRD rev 13: closing while someone can take over, deleting while someone is in it — the codes reach the screen.
+        code = "ARCHIVE_NOT_ALLOWED"
+        assertEquals(GroupResult.Failed("ARCHIVE_NOT_ALLOWED"), port.leave(gid, null, archive = true))
+        code = "GROUP_NOT_EMPTY"
+        assertEquals(GroupResult.Failed("GROUP_NOT_EMPTY"), port.delete(gid))
+        assertEquals("DELETE" to "/groups/$gid", server.seen.last().let { it.method to it.path })
         assertTrue(server.seen.none { it.body.contains("tok_") && it.query.contains("tok_") }, "the token only in a body, never in a URL")
     }
 

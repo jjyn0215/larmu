@@ -380,9 +380,14 @@ class S1aTest {
             bob.delete("/groups/$g/members/me?archive=true").expect(Forbidden, "OWNER_REQUIRED")
             owner.delete("/groups/$g/members/me?successorUserId=${bob.userId}").expect(NoContent)
             assertEquals(listOf(bob.userId), env.activeOwners(g))
-            // archive=true archives even with members left.
+            // archive=true only when nobody left can take over (PRD rev 13): refused while cat is active, then (after the day-long
+            // preview answer) accepted with cat inactive, members still in it.
             val g2 = bob.createGroup("Other"); cat.join(bob.invite(g2)); val a2 = bob.groupAlarm(g2)
             bob.delete("/groups/$g2/members/me?archive=true&successorUserId=${cat.userId}").expect(BadRequest)
+            bob.delete("/groups/$g2/members/me?archive=true").expect(UnprocessableEntity, "ARCHIVE_NOT_ALLOWED")
+            env.lastSeen(cat.userId, env.clock.now() - 30.days)
+            bob.delete("/groups/$g2/members/me?archive=true").expect(UnprocessableEntity, "ARCHIVE_NOT_ALLOWED")
+            env.clock.advance(25.hours)
             bob.delete("/groups/$g2/members/me?archive=true").expect(NoContent)
             assertTrue(cat.get("/groups/$g2").decode<GroupDetail>().group.archived)
             assertTrue(cat.get("/alarms/$a2").json["definition"].toString().contains("deletedAt"))

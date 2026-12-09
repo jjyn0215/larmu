@@ -58,7 +58,7 @@ class AuthorizationMatrixTest {
                 Patch to "/account/preferences", Post to "/account/deletion", Put to "/alarms/$ga/participation", Post to "/sessions/revoke",
                 Get to "/alarms/$ga/devices", Get to "/groups/$g/invites", Get to "/account/export/${UUID.randomUUID()}/status",
                 Get to "/groups/$g/succession-preview", Get to "/plan", Get to "/ring-plan", Post to "/devices/${owner.deviceId}/resync",
-                Put to "/devices/${owner.deviceId}/ringer")
+                Put to "/devices/${owner.deviceId}/ringer", Delete to "/groups/$g")
             for ((m, path) in sessionRoutes) { cases += Case("anon", m, path, "{}", Unauthorized); cases += Case("revoked", m, path, "{}", Unauthorized) }
             // Outsider: existence hidden (404) for group/alarm/device resources of others.
             listOf(Get to "/groups/$g", Patch to "/groups/$g", Post to "/groups/$g/invites", Get to "/alarms/$ga", Patch to "/alarms/$ga", Delete to "/alarms/$ga?baseRevision=1",
@@ -67,7 +67,7 @@ class AuthorizationMatrixTest {
                 Get to "/alarms/$pa", Patch to "/devices/${owner.deviceId}", Delete to "/devices/${owner.deviceId}", Put to "/devices/${owner.deviceId}/alarm-bindings/$ga",
                 Post to "/occurrences/$occ/actions", Delete to "/invites/$inviteId", Get to "/alarms/$ga/devices", Get to "/groups/$g/invites",
                 Delete to "/groups/$g/members/me?archive=true", Get to "/groups/$g/succession-preview", Post to "/devices/${owner.deviceId}/resync",
-                Put to "/devices/${web.deviceId}/ringer",
+                Put to "/devices/${web.deviceId}/ringer", Delete to "/groups/$g",
             ).forEach { (m, path) ->
                 val body = when {
                     path.endsWith("/participation") -> participation
@@ -106,6 +106,7 @@ class AuthorizationMatrixTest {
                 Case("member", Get, "/groups/$g/succession-preview", null, Forbidden, "OWNER_REQUIRED"),
                 Case("member", Delete, "/groups/$g/members/me?archive=true", null, Forbidden, "OWNER_REQUIRED"),
                 Case("member", Delete, "/groups/$g/members/me?successorUserId=${admin.userId}", null, Forbidden, "OWNER_REQUIRED"),
+                Case("member", Delete, "/groups/$g", null, Forbidden, "OWNER_REQUIRED"),
                 Case("member", Get, "/plan", null, OK),
                 Case("member", Get, "/ring-plan", null, OK),
                 Case("member", Post, "/devices/${owner.deviceId}/resync", "{}", NotFound),
@@ -124,6 +125,7 @@ class AuthorizationMatrixTest {
                 Case("admin", Get, "/alarms/$pa", null, NotFound),
                 Case("admin", Get, "/groups/$g/invites", null, OK),
                 Case("admin", Get, "/groups/$g/succession-preview", null, Forbidden, "OWNER_REQUIRED"),
+                Case("admin", Delete, "/groups/$g", null, Forbidden, "OWNER_REQUIRED"),
             )
             // Owner.
             cases += listOf(
@@ -131,6 +133,9 @@ class AuthorizationMatrixTest {
                 Case("owner", Get, "/alarms/$pa", null, OK),
                 Case("owner", Get, "/groups/$g/succession-preview", null, OK),
                 Case("owner", Patch, "/groups/$g/members/${owner.userId}", """{"role":"MEMBER"}""", UnprocessableEntity, "CANNOT_CHANGE_OWN_ROLE"),
+                // PRD rev 13: not alone (deleting) and someone can take over (no archiving).
+                Case("owner", Delete, "/groups/$g", null, UnprocessableEntity, "GROUP_NOT_EMPTY"),
+                Case("owner", Delete, "/groups/$g/members/me?archive=true", null, UnprocessableEntity, "ARCHIVE_NOT_ALLOWED"),
             )
             // Web session: management with CSRF works, SELF control of its own occurrence too (S1-c), GROUP control and
             // execution ACK never (FR-029 개정 7). Member already dismissed `occ` from the phone, so SELF is an idempotent 200.

@@ -241,6 +241,18 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     if (sp) return json(200, { groupId: sp[1], outcome: 'TRANSFER', successorUserId: 'm1' });
     if (gm && g) {
       const list = members[g.groupId] ?? [{ userId: USER, displayName: '지민', role: g.role, joinedAt: '2026-09-01T00:00:00Z' }];
+      // PRD rev 13: the owner alone deletes; the preview here always names m1, so an owner never closes a group with others.
+      if (!gm[2] && method === 'DELETE') {
+        if (g.role !== 'OWNER') return error(403, 'OWNER_REQUIRED');
+        if (list.some((m) => m.userId !== USER)) return error(422, 'GROUP_NOT_EMPTY');
+        groups.splice(groups.indexOf(g), 1);
+        return json(204);
+      }
+      if (gm[3] === 'me' && method === 'DELETE') {
+        if (g.role === 'OWNER' && url.searchParams.get('archive') === 'true' && list.some((m) => m.userId !== USER)) return error(422, 'ARCHIVE_NOT_ALLOWED');
+        groups.splice(groups.indexOf(g), 1);
+        return json(204);
+      }
       if (!gm[2]) return json(200, { group: groupDto(g), members: list });
       if (gm[2] === '/occurrences') {
         const now = Date.now();
@@ -367,9 +379,9 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
  * this same path, the answer waiting in sessionStorage — so the way back runs as after Google: a new page, memory gone. The
  * load keeps the query the page was opened with (the invite page drops it from the address), so this mock comes back too.
  * `?google=cancel`: back without an account. `?redirect=off`: the page cannot leave (the popup instead, at once).
- * The browser's account chooser (FedCM, user decision 2026-12-09) only with `?fedcm=`: `on` (an account is picked), `none`
- * (nothing to sign in with — none shown, closed or broken, which the browser does not tell apart: Google's page at once),
- * `abort` (aborted: one line, Google's page next), `fail` (another failure). Asked on `window.__larmuFedCm`.
+ * The browser's account chooser (FedCM, user decision 2026-12-09) only with `?fedcm=`: `on` (an account is picked), `close`
+ * or `abort` (closed, not shown or aborted: one line, Google's page on this tab's next press), `none` (certainly broken: Google's
+ * page at once), `fail` (another failure). Asked on `window.__larmuFedCm`.
  */
 function mockGoogle(): IdTokenSource {
   const opened = window.location.search;
@@ -387,7 +399,7 @@ function mockGoogle(): IdTokenSource {
       chooser.asked += 1;
       if (fedcm === 'none') throw new SignInError('noChooser');
       await later();
-      if (fedcm === 'abort') throw new SignInError('cancelled');
+      if (fedcm === 'abort' || fedcm === 'close') throw new SignInError('cancelled');
       if (fedcm === 'fail') throw new SignInError('failed');
       return account;
     },

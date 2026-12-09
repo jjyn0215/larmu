@@ -70,8 +70,9 @@ test('back without an account: the sign-in page again with one line, no session 
 
 /*
  * The browser's own Google account chooser first (FedCM, user decision 2026-12-09), mocked (`?fedcm=`, dev/mockApi.ts): the
- * account picked signs in on this very page; nothing to sign in with (none shown, closed or broken: the browser does not tell
- * them apart) → Google's page at once; aborted → one line, and the next press goes to Google's page. The button keeps its look.
+ * account picked signs in on this very page; closed (or not shown, aborted) → one line, no Google page, and the next press in
+ * this tab goes to Google's page (a new tab asks the chooser again); certainly broken → Google's page at once. The button keeps
+ * its look.
  */
 const chooser = (page: Page) => page.evaluate(() => (window as unknown as { __larmuFedCm?: { asked: number } }).__larmuFedCm?.asked ?? 0);
 test('the browser’s account chooser: signed in on this page (it never leaves), one session request', async ({ page }) => {
@@ -94,7 +95,25 @@ test('the chooser aborted: one line, no request; the next press goes to Google a
   expect(await signIns(page)).toBe(1);
 });
 
-test('nothing from the chooser (none shown, closed or broken): to Google at once, without a line', async ({ page }) => {
+test('the chooser closed: one line, it stays on this page; the next press in this tab goes to Google, a new tab asks the chooser', async ({ page, context }) => {
+  await page.goto('/login?mock=out&fedcm=close');
+  await page.getByRole('button', { name: 'Google로 계속하기' }).click();
+  await expect(page.getByText('로그인을 마치지 않았어요.')).toBeVisible();
+  expect(await chooser(page)).toBe(1);
+  expect(await page.evaluate(() => localStorage.getItem('larmu.fedcm'))).toBeNull(); // no week
+  expect(page.url()).toContain('/login');
+  const other = await context.newPage();
+  await other.goto('/login?mock=out&fedcm=close');
+  await other.getByRole('button', { name: 'Google로 계속하기' }).click();
+  await expect(other.getByText('로그인을 마치지 않았어요.')).toBeVisible();
+  expect(await chooser(other)).toBe(1); // a new tab: the chooser again
+  await other.close();
+  await Promise.all([page.waitForEvent('framenavigated'), page.getByRole('button', { name: 'Google로 계속하기' }).click()]);
+  await expect(page.getByRole('navigation', { name: '관리 메뉴' })).toBeVisible();
+  expect(await signIns(page)).toBe(1);
+});
+
+test('the chooser certainly broken: to Google at once, without a line', async ({ page }) => {
   await page.goto('/login?mock=out&fedcm=none');
   await Promise.all([page.waitForEvent('framenavigated'), page.getByRole('button', { name: 'Google로 계속하기' }).click()]);
   await expect(page.getByRole('navigation', { name: '관리 메뉴' })).toBeVisible();

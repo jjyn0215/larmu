@@ -263,6 +263,8 @@ describe('ApiClient', () => {
     expect(groups.ok && 'futureField' in groups.value).toBe(false);
     expect(await api.leaveGroup('g-1', 'leave-key-1', { archive: true })).toMatchObject({ ok: true, status: 204 });
     expect(seen.at(-1)).toMatchObject({ method: 'DELETE', path: '/groups/g-1/members/me', query: { archive: 'true' } });
+    expect(await api.deleteGroup('g-1', 'delete-key-1')).toMatchObject({ ok: true, status: 204 });
+    expect(seen.at(-1)).toMatchObject({ method: 'DELETE', path: '/groups/g-1', headers: { 'Idempotency-Key': 'delete-key-1' } });
   });
 
   it('W5: a rights 401 (REAUTH_REQUIRED, REAUTH_STALE) is answered by a recent sign-in, never news of the session', async () => {

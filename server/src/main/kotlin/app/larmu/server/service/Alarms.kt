@@ -173,7 +173,9 @@ class Alarms(private val app: App) {
         val (alarm, m) = requireReadable(p, alarmId, forUpdate = true)
         if (m != null) {
             if (m.role == GroupRole.MEMBER) forbidden("ROLE_REQUIRED")
-            if (GroupsTable.selectAll().where { GroupsTable.id eq m.groupId }.single()[GroupsTable.archivedAt] != null) policy("GROUP_ARCHIVED")
+            // A group deleted meanwhile (PRD rev 13) is 404, as its alarm is.
+            val group = GroupsTable.selectAll().where { GroupsTable.id eq m.groupId }.singleOrNull() ?: notFound()
+            if (group[GroupsTable.archivedAt] != null) policy("GROUP_ARCHIVED")
         }
         if (alarm.deletedAt != null) gone("ALARM_DELETED")
         return alarm to m
@@ -229,7 +231,8 @@ class Alarms(private val app: App) {
                 val groupId = req.groupId?.let { runCatching { UUID.fromString(Uuids.requireCanonical(it, "groupId")) }.getOrNull() } ?: badRequest("GROUP_REQUIRED")
                 val membership = activeMembership(groupId, p.userId) ?: notFound()
                 if (membership.role == GroupRole.MEMBER) forbidden("ROLE_REQUIRED")
-                val group = GroupsTable.selectAll().where { GroupsTable.id eq groupId }.forUpdate().single()
+                // Deleted while this waited for its row (PRD rev 13): 404, as for anyone no longer in it.
+                val group = GroupsTable.selectAll().where { GroupsTable.id eq groupId }.forUpdate().singleOrNull() ?: notFound()
                 if (group[GroupsTable.archivedAt] != null) policy("GROUP_ARCHIVED")
                 val active = AlarmsTable.selectAll().where { (AlarmsTable.groupId eq groupId) and AlarmsTable.deletedAt.isNull() }.count()
                 if (active >= groupEntitlements(app, groupId).activeAlarmsPerGroup) policy("GROUP_ALARM_LIMIT_EXCEEDED")
