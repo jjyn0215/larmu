@@ -5,6 +5,7 @@ import { MORNING as MORNING_ANY, mix as mixAny, parse as parseAny } from '../../
 // @ts-expect-error — a plain ES module of the build (scripts/), typed by use here
 import { DARK as DARK_ANY, LIGHT as LIGHT_ANY } from '../../../../scripts/site-b2.mjs';
 import { filled, words } from './fill';
+import { KEY_WORD } from './grad';
 import { FX, fxHref, parseFx } from './fx';
 import { lineBreaks } from './lines';
 import { reel } from './roll';
@@ -18,7 +19,7 @@ const LIGHT = LIGHT_ANY as Record<string, string>, DARK = DARK_ANY as Record<str
 /* The landing's text effects experiment (fx/): the switches, the pieces each effect computes, and its colours' contrast. */
 describe('fx switches', () => {
   it('?fx= names the effects in FX’s order; all, none, unknown names', () => {
-    expect(FX.map((f) => f.name)).toEqual(['ink', 'fill', 'lines', 'roll']);
+    expect(FX.map((f) => f.name)).toEqual(['ink', 'grad', 'fill', 'lines', 'roll']);
     expect(parseFx(null)).toEqual([]);
     expect(parseFx('')).toEqual([]);
     expect(parseFx('roll,lines,nope')).toEqual(['lines', 'roll']);
@@ -56,6 +57,13 @@ describe('fx pieces', () => {
     expect(filled(400, 1000, 10)).toBe(10);
     expect(filled(-50, 1000, 10)).toBe(10);
   });
+  it('grad: the key word is in each shipped language’s hero title as written', () => {
+    const strings = JSON.parse(readFileSync(new URL('../../../../../ui-contract/i18n/strings.json', import.meta.url), 'utf8'));
+    const ja = JSON.parse(readFileSync(new URL('../../../../../ui-contract/i18n/l10n/ja.json', import.meta.url), 'utf8'));
+    expect(strings['web.site.hero.title'].ko).toContain(KEY_WORD.ko);
+    expect(strings['web.site.hero.title'].en).toContain(KEY_WORD.en);
+    expect(JSON.stringify(ja)).toContain(KEY_WORD.ja);
+  });
 });
 
 /* Contrast as drawn: landing.css's sky (four stops, the glow) down the screen, the way scripts/landing-sky.test.mjs measures. */
@@ -84,6 +92,14 @@ describe('fx colours are AA on the sky as drawn', () => {
       expect(css).toContain(ink);
       expect(minOver(ink, MORNING[stage as keyof typeof MORNING]), stage).toBeGreaterThanOrEqual(4.5);
     }
+  });
+  it('grad: both ends and the middle of the light and dark gradients on the hero’s sky', () => {
+    const css = readFileSync(new URL('./grad.css', import.meta.url), 'utf8');
+    const light = ['#A8411A', '#7A2E6E'], dark = ['#FFB48A', '#C9B6FF'];
+    for (const c of [...light, ...dark]) expect(css).toContain(c);
+    const middle = (a: string, b: string) => `#${mix(parse(a), parse(b), 0.5).slice(0, 3).map((v: number) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+    for (const c of [...light, middle(light[0], light[1])]) expect(minOver(c, MORNING.dawn), c).toBeGreaterThanOrEqual(4.5);
+    for (const c of [...dark, middle(dark[0], dark[1])]) expect(minOver(c, NIGHT), c).toBeGreaterThanOrEqual(4.5);
   });
   it('fill: B2’s dim and full text, both AA on every morning sky and the night', () => {
     for (const stage of Object.values(MORNING)) for (const k of ['text-3', 'text'] as const) expect(minOver(LIGHT[k], stage)).toBeGreaterThanOrEqual(4.5);
