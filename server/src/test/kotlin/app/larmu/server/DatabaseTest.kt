@@ -18,7 +18,7 @@ class DatabaseTest {
         val name = Pg.freshDatabase()
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12", "13"), versions)
             val legacy = db.blockingTx { sqlQuery("SELECT to_regclass('public.outbox') IS NULL") { it.getBoolean(1) } }.single()
             assertTrue(legacy, "M0 skeleton queue is replaced")
             DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { listener ->
@@ -88,7 +88,7 @@ class DatabaseTest {
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12", "13"), versions)
             val updatedBy = db.blockingTx { sqlQuery("SELECT id::text, updated_by::text FROM alarms") { it.getString(1) to it.getString(2) } }.toMap()
             assertEquals(mapOf(personal to u1, fresh to u2, edited to null, orphan to null), updatedBy)
             val groupRow = db.blockingTx {
@@ -143,7 +143,7 @@ class DatabaseTest {
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12", "13"), versions)
             assertEquals(listOf("FREE"), db.blockingTx { sqlQuery("SELECT plan FROM users") { it.getString(1) } })
             assertEquals(5, db.blockingTx { sqlQuery("SELECT count(*) FROM devices WHERE alarm_enabled AND revoked_at IS NULL") { it.getInt(1) } }.single())
             assertEquals(0, db.blockingTx { sqlQuery("SELECT count(*) FROM devices WHERE ringer_enabled_at IS NOT NULL") { it.getInt(1) } }.single())
@@ -184,7 +184,7 @@ class DatabaseTest {
             }
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"),
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12", "13"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
             assertEquals(mapOf("h1" to null, "h2" to "REPLACED_BY_NEW_WEB_SESSION"),
                 db.blockingTx { sqlQuery("SELECT token_hash, revoked_reason FROM sessions") { it.getString(1) to it.getString(2) } }.toMap())
@@ -220,7 +220,7 @@ class DatabaseTest {
             }
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"),
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12", "13"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
             assertEquals(listOf<Any?>(null, null), db.blockingTx { sqlQuery("SELECT opted_in_at FROM participations") { it.getObject(1) } })
         }
@@ -265,7 +265,7 @@ class DatabaseTest {
             }
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"),
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12", "13"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
             assertEquals(listOf("2026-10"), db.blockingTx { sqlQuery("SELECT age_policy_version FROM users WHERE id = '$u'") { it.getString(1) } })
             db.blockingTx {
@@ -278,8 +278,8 @@ class DatabaseTest {
     }
 
     /**
-     * M10 Q1 V9: the pairing table (two-digit code, three choices, DESKTOP only, at most 10 minutes, an approver from SCANNED on)
-     * and `sessions.rotated_to` (U14) arrive without touching existing sessions.
+     * M10 Q1 V9: the pairing table (two-digit code, three choices, DESKTOP only — V13 adds WEB, at most 10 minutes, an approver from
+     * SCANNED on) and `sessions.rotated_to` (U14) arrive without touching existing sessions.
      */
     @Test fun v9AddsPairingsAndKeepsSessions() {
         val name = Pg.freshDatabase()
@@ -296,7 +296,7 @@ class DatabaseTest {
             }
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"),
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12", "13"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
             assertEquals(listOf<Any?>(null, null, null), db.blockingTx { sqlQuery("SELECT rotated_to, rotated_key_hash, rotated_grant FROM sessions") {
                 listOf(it.getObject(1), it.getObject(2), it.getObject(3)) }.single() })
@@ -312,7 +312,8 @@ class DatabaseTest {
             assertTrue(insert())
             assertFalse(insert(code = "7"), "two digits")
             assertFalse(insert(choices = "07,41"), "three choices")
-            assertFalse(insert(platform = "ANDROID"), "a PC asks")
+            assertFalse(insert(platform = "ANDROID"), "a PC or a browser asks")
+            assertTrue(insert(platform = "WEB"), "V13: a browser asks too (web-qr)")
             assertFalse(insert(ttl = "11 minutes"), "short-lived")
             assertFalse(insert(status = "SCANNED"), "scanned means someone scanned")
             assertTrue(insert(status = "SCANNED", approver = "'$u'"))

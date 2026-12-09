@@ -57,6 +57,23 @@ export interface SessionValue {
    * `suggestedName` is the Google name fitted to the server rule ('' when none). The ID token waits in memory for this step only.
    */
   signup: { suggestedName: string } | null;
+  /**
+   * A browser's QR sign-in finished (web-qr): the server answered the completion with the session cookie set — taken like a
+   * Google sign-in's session answer (the other tabs told, the cookie asked, other accounts' data dropped, the browsers it signed
+   * out shown). False: see [notice].
+   */
+  qrSignedIn(session: WebSession): Promise<boolean>;
+  /**
+   * The QR's completion is about to be asked (web-qr review L3): from then this is the page's one sign-in under way ([busy], no
+   * Google press) until the returned release. Null: another sign-in is under way (the approval waits for it), or there is nothing
+   * to sign in for ([qrSuperseded]).
+   */
+  qrClaim(): (() => void) | null;
+  /**
+   * A QR approval is not to be used (web-qr review M): this page is signed in or at Google's sign-up step, as the session is now —
+   * not as the page last rendered it (a Google sign-in that just ended is not on screen yet). The approval is then cancelled.
+   */
+  qrSuperseded(): boolean;
   /** Make the account with [displayName] (16+ was confirmed before Google), then the session. False: see [notice]. */
   completeSignup(displayName: string): Promise<boolean>;
   cancelSignup(): void;
@@ -231,6 +248,19 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const cleaned = useRef<Promise<unknown>>(Promise.resolve());
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  /** Whose [busy] it is: a sign-in that ends clears it only while it is still its own (web-qr review L3). */
+  const busyOwner = useRef<object | null>(null);
+  const holdBusy = useCallback(() => {
+    const owner = {};
+    busyOwner.current = owner;
+    setBusy(true);
+    return owner;
+  }, []);
+  const dropBusy = useCallback((owner: object | null) => {
+    if (owner === null || busyOwner.current !== owner) return;
+    busyOwner.current = null;
+    setBusy(false);
+  }, []);
   const [notice, setNotice] = useState<StringKey | null>(null);
   const [accountKey, setAccountKey] = useState('none');
   /** The open “sign in again” dialog (null: none). */
@@ -537,7 +567,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const signInWith = useCallback(async (account?: () => Promise<GoogleAccount>, notices?: typeof FAILURE_NOTICE) => {
     if (signingIn.current) return false;
     signingIn.current = true;
-    setBusy(true);
+    const owner = holdBusy();
     setNotice(null);
     try {
       const result = await exchange(account, notices, true);
@@ -555,15 +585,43 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       return false;
     } finally {
       signingIn.current = false;
-      setBusy(false);
+      dropBusy(owner);
     }
-  }, [exchange]);
+  }, [dropBusy, exchange, holdBusy]);
+  /** The session core's state, not the last render's, and the sign-up step's token (set before its step is shown): review M. */
+  const qrSuperseded = useCallback(() => core.state.status === 'signedIn' || pendingSignup.current !== null, [core]);
+  /**
+   * The QR's completion (web-qr): held as the one sign-in under way from before it is asked until its session is taken (or not),
+   * as a Google press is — Google's button waits meanwhile, and an approval waits for a press already under way.
+   */
+  const qrClaim = useCallback((): (() => void) | null => {
+    if (signingIn.current || qrSuperseded()) return null;
+    signingIn.current = true;
+    const owner = holdBusy();
+    setNotice(null);
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      signingIn.current = false;
+      dropBusy(owner);
+    };
+  }, [dropBusy, holdBusy, qrSuperseded]);
+  /** The QR's completion set the cookie (web-qr): the same handling as a Google sign-in's session answer (inside [qrClaim]). */
+  const qrSignedIn = useCallback(async (session: WebSession): Promise<boolean> => {
+    const result = await madeSession(session);
+    if (!('profile' in result)) { setNotice('notice' in result ? result.notice : 'web.signInFailed'); return false; }
+    if (!result.adopted) setReplaced(result.replaced ?? null);
+    return true;
+  }, [madeSession]);
   /** On the way to Google (whole page): the browser's back button may bring this very page back from its cache. */
   const leavingForGoogle = useRef(false);
+  /** That press's [busy]. */
+  const leavingBusy = useRef<object | null>(null);
   /** The browser's account chooser was tried in this tab and did not sign in: Google's page from then on (fedcm.ts, sessionStorage). */
   const chooserDone = useRef(false);
   useEffect(() => {
-    // A session made in this tab (the chooser, Google's page, the popup, or one found): the skip was for the next press only.
+    // A session made in this tab (the chooser, Google's page, the popup, the QR, or one found): the skip was for the next press only.
     if (state.status !== 'signedIn') return;
     chooserDone.current = false;
     forgetChooserSkip();
@@ -599,13 +657,15 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     if (signingIn.current) return false;
     if (!isOnline()) { setNotice('offline.login'); return false; }
     signingIn.current = true;
-    setBusy(true);
+    const owner = holdBusy();
+    leavingBusy.current = owner;
     setNotice(null);
     const stay = (why: StringKey | null) => {
       leavingForGoogle.current = false;
       forgetSignInReturn();
       signingIn.current = false;
-      setBusy(false);
+      if (leavingBusy.current === owner) leavingBusy.current = null;
+      dropBusy(owner);
       setNotice(why);
     };
     // Signed in meanwhile (another tab or window of this browser): nowhere to go. The cookie is asked, never the hint (Codex H2)
@@ -621,7 +681,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       stay(error instanceof SignInError ? FAILURE_NOTICE[error.reason] : 'web.signInFailed');
       return false;
     }
-  }, [core, signInWith, source]);
+  }, [core, dropBusy, holdBusy, signInWith, source]);
   useEffect(() => {
     const shown = (event: PageTransitionEvent) => {
       if (!event.persisted || !leavingForGoogle.current) return;
@@ -629,12 +689,13 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       leavingForGoogle.current = false;
       forgetSignInReturn();
       signingIn.current = false;
-      setBusy(false);
+      dropBusy(leavingBusy.current);
+      leavingBusy.current = null;
       setNotice('web.signInCancelled');
     };
     window.addEventListener('pageshow', shown);
     return () => window.removeEventListener('pageshow', shown);
-  }, []);
+  }, [dropBusy]);
   /**
    * The way back from Google (once per page load, StrictMode's second effect run included): the page's address, then
    * Firebase's result → `POST /sessions/web` once, as a press would. Nothing back: the sign-in page again, with one line.
@@ -723,7 +784,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     const name = validDisplayName(displayName);
     if (!idToken || !name) return false;
     if (!isOnline()) { setNotice('offline.login'); return false; }
-    setBusy(true);
+    const owner = holdBusy();
     setNotice(null);
     try {
       const enrolled = await api.enroll({ idToken, termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, displayName: name,
@@ -742,9 +803,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       toast.show(t('web.signup.done'));
       return true;
     } finally {
-      setBusy(false);
+      dropBusy(owner);
     }
-  }, [api, cancelSignup, lang, madeSession, t, toast]);
+  }, [api, cancelSignup, dropBusy, holdBusy, lang, madeSession, t, toast]);
 
   const reauthenticate = useCallback(async () => {
     const current = core.state;
@@ -863,9 +924,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const dismissReplaced = useCallback(() => setReplaced(null), []);
 
   const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity,
-    signup, completeSignup, cancelSignup, sessionGeneration, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped,
-    replaced, dismissReplaced, accessExpired, unreachable }),
-  [state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup,
+    signup, qrSignedIn, qrClaim, qrSuperseded, completeSignup, cancelSignup, sessionGeneration, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion,
+    ringingStopped, replaced, dismissReplaced, accessExpired, unreachable }),
+  [state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, qrSignedIn, qrClaim, qrSuperseded, completeSignup, cancelSignup,
     sessionGeneration, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced, dismissReplaced,
     accessExpired, unreachable]);
 

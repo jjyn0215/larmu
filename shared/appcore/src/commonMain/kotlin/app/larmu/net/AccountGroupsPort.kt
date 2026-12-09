@@ -152,6 +152,18 @@ class AccountGroupsPort(private val network: AppGraph) : GroupsPort {
         }
     }
 
+    override suspend fun delete(groupId: String): GroupResult<Unit> = signedIn {
+        when (val r = api.deleteGroup(groupId, newIdempotencyKey())) {
+            // As after leaving: its alarms go with a snapshot read after this, the list without it.
+            is ApiResult.Ok -> GroupResult.Ok(Unit).also {
+                network.store.session.value?.let { network.fetcher.needSnapshot(it.userId) }
+                refresh()
+                network.sync()
+            }
+            is ApiResult.Failure -> r.result()
+        }
+    }
+
     override suspend fun setSharing(groupId: String, on: Boolean): GroupResult<GroupSummary> = withContext(Dispatchers.IO) { sharing(groupId, on) }
 
     private suspend fun sharing(groupId: String, on: Boolean): GroupResult<GroupSummary> = signedIn {

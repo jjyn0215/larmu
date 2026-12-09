@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
+import { googleStandIn } from './gisStub';
 
 /*
  * W13: the deploy Caddyfile's headers on the built app, served by a real Caddy (`LARMU_CADDY` = path to a caddy binary, the
@@ -32,7 +33,8 @@ const dist = join(web, 'dist');
 const GSI = 'https://accounts.google.com/gsi/';
 /**
  * The build has the landing's Google button: made with `VITE_LANDING_GIS=1` (its markup in the landing) and `VITE_GOOGLE_CLIENT_ID`
- * (the chunk that loads Google's script). Off by default (the privacy policy does not name it yet, docs/legal/README.md).
+ * (the chunk that loads Google's script). The release build has it (deploy/README, user decision 2026-12-09: the privacy policy
+ * names it); the tests for both kinds of build run on whichever was built.
  */
 const withGoogleButton = () => existsSync(join(dist, 'index.html')) && readFileSync(join(dist, 'index.html'), 'utf8').includes('class="lp-gsi"')
   && existsSync(join(dist, 'assets')) && readdirSync(join(dist, 'assets'))
@@ -40,28 +42,6 @@ const withGoogleButton = () => existsSync(join(dist, 'index.html')) && readFileS
 /** The build has a Google client ID (the browser's account chooser on the sign-in page, the landing's button if it is on). */
 const withClientId = () => existsSync(join(dist, 'assets')) && readdirSync(join(dist, 'assets'))
   .some((f) => f.endsWith('.js') && readFileSync(join(dist, 'assets', f), 'utf8').includes('.apps.googleusercontent.com'));
-/**
- * Google, stood in for (no call to Google from a test): its script draws as GIS does — a <style> element and style attributes in
- * the page, its frame under /gsi/, a request to /gsi/ — so the policy is tried against what GIS really writes.
- */
-const GIS_STUB = `(() => {
-  if (!document.getElementById('googleidentityservice_button_styles')) {
-    const st = document.createElement('style'); st.id = 'googleidentityservice_button_styles'; st.textContent = '.nsm7Bb-HzV7m-LgbsSe{display:block}';
-    document.head.appendChild(st);
-  }
-  window.google = { accounts: { id: {
-    initialize(c) { window.__gisConfig = c; },
-    renderButton(el, o) {
-      el.innerHTML = '<div class="nsm7Bb-HzV7m-LgbsSe" style="width:' + o.width + 'px; max-width:400px; min-width:min-content;"><svg viewBox="0 0 48 48"><g style="clip-path: path(\\'M0,0h48v48h-48z\\')"></g></svg></div>';
-      const f = document.createElement('iframe');
-      f.src = 'https://accounts.google.com/gsi/button?client_id=' + encodeURIComponent(window.__gisConfig.client_id);
-      f.title = 'Sign in with Google';
-      f.style.width = o.width + 'px'; f.style.height = '44px'; f.style.border = '0';
-      el.firstChild.appendChild(f);
-      fetch('https://accounts.google.com/gsi/status?client_id=x').catch(() => {});
-    },
-  } } };
-})();`;
 
 /** A GET with the path exactly as given (no URL clean-up on our side), its status, body and headers. */
 function raw(base: string, path: string, headers: Record<string, string> = {}): Promise<{ status: number; body: string }> {
@@ -147,13 +127,8 @@ test.describe('deploy Caddyfile on the built app', () => {
   test.beforeEach(async ({ page }) => {
     toGoogle.length = 0;
     await page.route('https://accounts.google.com/**', (route) => {
-      const url = new URL(route.request().url());
-      toGoogle.push({ url: url.pathname, referer: route.request().headers().referer ?? null });
-      const cors = { 'access-control-allow-origin': '*' };
-      if (url.pathname === '/gsi/client') return route.fulfill({ contentType: 'application/javascript', headers: cors, body: GIS_STUB });
-      if (url.pathname === '/gsi/style') return route.fulfill({ contentType: 'text/css', headers: cors, body: '#credential_picker_container{border:none}' });
-      if (url.pathname === '/gsi/button') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><button>Sign in with Google</button>' });
-      return route.fulfill({ contentType: 'application/json', headers: cors, body: '{}' });
+      toGoogle.push({ url: new URL(route.request().url()).pathname, referer: route.request().headers().referer ?? null });
+      return googleStandIn(route);
     });
   });
   test.afterAll(() => {

@@ -15,6 +15,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          # The default 'tools' package no longer exists in the SDK repository.
+          packages: platform-tools
       - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
       # Shared fixture expectations come from an independent Python reference (zoneinfo/uuid/hashlib).

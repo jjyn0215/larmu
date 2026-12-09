@@ -1,7 +1,7 @@
 <!--
 Privacy policy, English. An equal translation of privacy-ko.md (the original): same sections, ids, tables and order
 (web/src/site/legal.test.ts). Published as /en/privacy (and linked from every other language). The legal basis of each clause is
-in privacy-ko.md's footnotes. {EFFECTIVE_DATE} comes from docs/legal/effective.json; {OPERATOR_EMAIL} from
+in privacy-ko.md's footnotes. {EFFECTIVE_DATE} comes from docs/legal/effective.json ("privacy"); {OPERATOR_EMAIL} from
 web/src/operator.json. Not reviewed by a lawyer (docs/legal/README.md).
 -->
 # Privacy Policy
@@ -13,7 +13,7 @@ Larmu (the “service”) is run by an individual developer (the “operator”)
 - Alarms you use without signing in stay on your device and never reach the operator.
 - When you sign in, we process the name and email of your Google account, the alarms and groups you make, and details of your devices.
 - We never use personal information for ads, sale or profiling, and we never give it to third parties.
-- Sign-in (Google Firebase), app notifications (Google FCM) and connection delivery (Cloudflare) are handled by processors, which moves personal information outside Korea.
+- Sign-in (Google sign-in and Firebase Authentication), app notifications (Google FCM) and connection delivery (Cloudflare) are handled by processors, which moves personal information outside Korea. The Google sign-in button on the public home page connects to Google when the page opens.
 - Visits to the public web pages are counted without cookies.
 - You can export your data and delete your account at any time in the app and on the web.
 
@@ -58,7 +58,8 @@ Others also process some information. The operator either never receives it or r
 
 | Who | Items | Use |
 |---|---|---|
-| Google Firebase Authentication | Google account ID, email, name, the profile photo address Google passes on, IP address and browser details at sign-in | Signing in and preventing abuse. The Larmu server never receives your profile photo |
+| Google sign-in (Firebase Authentication) | Google account ID, email, name, the profile photo address Google passes on, IP address and browser details at sign-in | Signing in and preventing abuse. The Larmu server never receives your profile photo |
+| Google sign-in button (Google Identity Services, the public home page) | When you open the home page: IP address and browser details, the page's origin (https://larmu.app, no path), whether this browser is signed in to Google (Google's cookies) | Showing visitors signed in to Google a “Continue as …” button with their name and photo. Pressing it signs you in as in the Google sign-in row above |
 | Google Firebase Cloud Messaging (FCM) | Firebase installation ID, notification content (alarm changes and remote dismiss and snooze commands) | Delivering notifications to the app |
 | Cloudflare | IP address, requested address, browser details, time, what is sent to and from the server | Carrying every connection of the web and the apps to the server, blocking attacks |
 | Cloudflare Web Analytics | Path of the public page visited, previous page address, browser, operating system and device type, country (estimated from the IP address, which is then not stored), page load performance | Visit counts for the public web pages (no cookies) |
@@ -74,7 +75,7 @@ The value that recognises a reinstall on the same phone is made on the phone fro
 | Basis | Processing |
 |---|---|
 | Performing our contract with you (Korean PIPA Art. 15(1)4, GDPR Art. 6(1)(b)) | Account, devices, alarms and groups, ringing and responses, notifications, PC sign-in, export and deletion, support |
-| Legitimate interests (Korean PIPA Art. 15(1)6, GDPR Art. 6(1)(f)) | Security records, request limits, backups, visit counts for the public web pages |
+| Legitimate interests (Korean PIPA Art. 15(1)6, GDPR Art. 6(1)(f)) | Security records, request limits, backups, visit counts for the public web pages, the Google sign-in button on the public home page |
 | Your choice (consent, GDPR Art. 6(1)(a)) | Group response sharing, allowing remote dismiss and snooze. Off by default, and you can turn them off at any time |
 
 We rely on legitimate interests only as far as running the service safely needs, never above your rights. You can object to this processing ([8. Your rights and how to use them](#rights)).
@@ -134,7 +135,7 @@ We have these processors handle personal information for the service. Their data
 
 | Processor | Task | Where |
 |---|---|---|
-| Google LLC (Firebase Authentication) | Google sign-in and managing sign-in accounts | United States |
+| Google LLC (Google sign-in and Firebase Authentication) | Google sign-in and managing sign-in accounts | United States |
 | Google LLC (Firebase Cloud Messaging) | Delivering app notifications | The United States and other countries where Google has facilities |
 | Cloudflare, Inc. | Carrying web and app connections (HTTPS), blocking attacks, visit counts for the public web pages | The Cloudflare data center nearest you; records mainly in the United States and the European Economic Area (EEA) |
 | Oracle (Oracle Cloud Infrastructure) | Servers, database and backups | Republic of Korea (Chuncheon region) |
@@ -145,7 +146,7 @@ If a processor or task changes, this policy will say so.
 
 ## 7. Transfers outside Korea {#transfer}
 
-The processing we leave to Google and Cloudflare moves personal information outside Korea. The transfers in the tables below are processing and storage needed to perform our contract with you, so we disclose them in this policy and transfer them on that basis. Visit counts and support emails rest on other grounds and are described separately.
+The processing we leave to Google and Cloudflare moves personal information outside Korea. The transfers in the tables below are processing and storage needed to perform our contract with you, so we disclose them in this policy and transfer them on that basis. Visit counts, the Google sign-in button on the home page and support emails rest on other grounds and are described separately.
 
 ### Google LLC
 
@@ -153,11 +154,11 @@ The processing we leave to Google and Cloudflare moves personal information outs
 |---|---|
 | Recipient | Google LLC (1600 Amphitheatre Parkway, Mountain View, CA 94043, USA) |
 | Contact | [Firebase privacy contact](https://firebase.google.com/support/privacy/dpo) |
-| Countries | Firebase Authentication: the United States. FCM: the United States and other countries where Google has facilities |
-| Items | Firebase Authentication: Google account ID, email, name, profile photo address, IP address and browser details at sign-in. FCM: Firebase installation ID, notification content (alarm changes and remote dismiss and snooze commands) |
+| Countries | Google sign-in (Firebase Authentication): the United States. FCM: the United States and other countries where Google has facilities |
+| Items | Google sign-in (Firebase Authentication): Google account ID, email, name, profile photo address, IP address and browser details at sign-in. FCM: Firebase installation ID, notification content (alarm changes and remote dismiss and snooze commands) |
 | When and how | Each time you sign in with Google or a notification is delivered, over an encrypted network (TLS) |
 | Purpose | Signing in and confirming accounts, delivering app notifications |
-| Kept | Firebase Authentication data until you delete your Larmu account (Google then removes it from backups within 180 days; sign-in IP addresses for a few weeks). The Firebase installation ID is used for notifications while you are signed in and unregistered when you sign out; Google keeps it under Firebase's retention policy (removed from backups within 180 days of a deletion request). Notification content until it is delivered or its delivery time runs out |
+| Kept | Google sign-in (Firebase Authentication) data until you delete your Larmu account (Google then removes it from backups within 180 days; sign-in IP addresses for a few weeks). The Firebase installation ID is used for notifications while you are signed in and unregistered when you sign out; Google keeps it under Firebase's retention policy (removed from backups within 180 days of a deletion request). Notification content until it is delivered or its delivery time runs out |
 
 ### Cloudflare, Inc.
 
@@ -175,6 +176,10 @@ The processing we leave to Google and Cloudflare moves personal information outs
 
 Visit counts for the public web pages are not needed to provide the service; they rest on the operator's legitimate interest (knowing which pages are read, to improve them). They are made on the same Cloudflare connection as above, with no cookies or device identifiers, and the IP address is not stored after estimating the country. The operator sees only totals that tell nobody who you are (visits per page, countries, browser types, load performance). You can block this at any time in the ways below, without any effect on the service.
 
+### The Google sign-in button on the home page
+
+To show visitors signed in to Google its sign-in button, the public home page (larmu.app) loads that button from Google LLC (United States) when it opens. This is not needed to provide the service; it rests on the operator's legitimate interest (making sign-up and sign-in easy). Google receives your IP address, browser details, the page's origin (no path) and, through its cookies, whether you are signed in to Google, and handles them under Google's privacy policy. The operator does not receive them. Nothing signs you in and no account details are passed on until you press the button. To avoid these requests, go straight to the sign-in page (/login) instead of the home page, or block scripts from accounts.google.com in your browser or an extension. Your browser's cookie or sign-in settings alone do not stop them.
+
 ### Support emails
 
 Support emails are messages you send yourself to the operator's Gmail address. They are kept in Gmail, run by Google LLC, under Google's terms of service and privacy policy (in the United States and other countries where Google has facilities), and the operator deletes them 1 year after the request is closed. What is kept is your email address, the name shown in the email and what you wrote; if you do not email us, nothing goes to Gmail.
@@ -185,6 +190,7 @@ Support emails are messages you send yourself to the operator's Gmail address. T
 - App notifications stop, and the notification address is deleted, when you sign out or remove the device. Without notifications, changes from other devices and remote actions arrive later.
 - Cloudflare carries every connection of the service, so it cannot be refused on its own. To avoid it, use only alarms on your device without signing in, or delete your account.
 - Visit counts can be blocked with your browser's tracking protection or a content blocker.
+- The home page's Google sign-in button makes no request if you go straight to the sign-in page (/login) or block scripts from accounts.google.com. Your browser's cookie or sign-in settings alone do not stop the request.
 
 ## 8. Your rights and how to use them {#rights}
 
@@ -211,6 +217,8 @@ Under the GDPR and the UK GDPR you have the rights of access, rectification, era
 
 The Republic of Korea has an EU adequacy decision. Transfers to Google and Cloudflare follow the EU-U.S. Data Privacy Framework and each company's standard contractual clauses.
 
+The Google sign-in button on the public home page and the visit counts do not ask for consent; they rest on the operator's legitimate interests (GDPR Art. 6(1)(f)). The operator receives nothing from them that tells who you are, and you can object at any time. Opening the home page sends a request for Google's script, which passes your IP address, browser details and the origin to Google. To avoid it, go straight to the sign-in page (/login) instead of the home page or block scripts from accounts.google.com; your browser's cookie or sign-in settings alone do not stop it. Visit counts can be blocked with tracking protection or a content blocker. The service works the same either way.
+
 ### California residents
 
 Section 2 of this policy lists the categories of personal information we collect (identifiers, internet activity, information you enter) and their sources, and section 1 the purposes. We do not sell personal information or share it for targeted advertising. You have the right to know, to delete and to correct, and we will not discriminate against you for using them. We answer requests within 45 days.
@@ -226,9 +234,12 @@ The web uses only the storage the service needs. No advertising or tracking cook
 | Browser storage (IndexedDB) | Alarm rounds to ring in this browser (one store per account) | Ringing while the tab is open, even when the connection drops | When you sign out, details such as alarm names are removed and the rest goes when the round ends; signing in as another account deletes it at once |
 | Browser storage (IndexedDB, Firebase) | `firebase-heartbeat-database`: the dates the Firebase library was used and its version | Added by Firebase to Google sign-in requests to count how its library is used | Deleted when you sign out |
 | Session storage (sessionStorage) | Where to return after sign-in (with the invite token if you came from an invite link), a mark that the browser's Google account chooser did not sign you in on this tab (`larmu:fedcmSkip`, one value) | Returning to the page you were on after signing in, sending this tab's next sign-in straight to Google's sign-in page | Deleted as soon as you return from sign-in, or when you close the tab (a value older than 15 minutes is not used); the chooser mark is deleted when you sign in on this tab or close it |
+| Session storage (sessionStorage) | The result of a sign-in with the home page's Google button (`larmu:landingSignIn`: the account's internal number, the names and number of browsers this sign-in signed out, whether one of them was set to ring alarms, whether it made the account, the time it was written) | Telling the app page that opens next (the signed-out browsers and that their ringing stopped, the account made notice). The time is used only to drop a record that is old (1 minute) or whose time does not fit | Read once by the app within 1 minute and deleted at once, or deleted when you close the tab (a value older than 1 minute is not used) |
 | Session storage (Firebase Authentication) | Progress of a Google sign-in | Handling Google sign-in | Until the sign-in finishes or you close the tab |
 
 Cloudflare Web Analytics uses no cookies or browser storage, and counts visits only on the public web pages. It is blocked from running on the app's pages (sign-in, managing alarms, invites). Cloudflare may set a security cookie while checking a suspicious connection.
+
+The Google sign-in button on the home page lets Google read its own cookies (accounts.google.com) to know whether you are signed in. The operator neither sets nor reads them.
 
 To refuse cookies, block larmu.app or clear its stored data in your browser's cookies and site data settings. Blocking the sign-in cookie stops you from signing in on the web; the Android and PC apps are not affected.
 
@@ -286,4 +297,4 @@ For advice or to settle a dispute about personal information, you can contact th
 We post any change on this page 7 days before it applies. Changes important to your rights, such as new items or purposes, or giving information to third parties, are posted 30 days before they apply and also announced in the app, on the web or by email.
 
 - Effective: {EFFECTIVE_DATE}
-- Previous version: effective December 2, 2026
+- Previous versions: effective December 4, 2026 and December 2, 2026

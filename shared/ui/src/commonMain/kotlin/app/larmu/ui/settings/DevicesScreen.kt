@@ -103,7 +103,7 @@ import org.jetbrains.compose.resources.stringResource
  * scheduled or still on their way, an off not sent yet — nothing when all is well. Same-named phones (one phone with an
  * earlier installation, or two apps) also say since when each is on the account; browsers are assistants, not alarm devices —
  * their ringer can be turned off.
- * M10: PC에서 로그인 ([onPcSignIn]) where this device approves a PC's QR sign-in.
+ * M10: 웹이나 PC에서 로그인 ([onPcSignIn]) where this device approves a PC's or a web browser's QR sign-in (web-qr).
  */
 @Composable
 fun DevicesScreen(onBack: () -> Unit, onPcSignIn: () -> Unit = {}) {

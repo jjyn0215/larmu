@@ -127,6 +127,27 @@ describe('public site pages', () => {
     }
   });
 
+  it("support has the public account deletion section Play links to (/support/#delete): the app's path, the web page, email", () => {
+    const paths = { ko: '설정 &gt; 내 데이터 &gt; 계정 삭제', en: 'Settings &gt; My data &gt; Delete account', ja: '設定 &gt; 自分のデータ &gt; アカウントを削除' };
+    for (const lang of SITE_LANGS as Lang[]) {
+      const support: string = renderSitePage('support', lang);
+      const section = /<section id="delete" aria-labelledby="delete-title"><h2 id="delete-title">([^<]*Larmu[^<]*)<\/h2>(.*?)<\/section>/.exec(support);
+      expect(section, lang).not.toBeNull();
+      const body = section![2];
+      if (lang in paths) expect(body).toContain(`<dd>${paths[lang as keyof typeof paths]}</dd>`);
+      expect(body).toContain('<a href="/account">larmu.app/account</a> &gt; ');
+      expect(body).toMatch(/<a href="mailto:[^"@]+@[^"]+">/);
+      // Two ways, two timings: the app or web at once and within 7 days; email within 10 days after checking who asks (policy 8).
+      const items = [...body.matchAll(/<li>([^<]*)<\/li>/g)].map((m) => m[1]);
+      expect(items, lang).toHaveLength(3);
+      expect(items[0]).toMatch(/7/);
+      expect(items[0]).not.toMatch(/10/);
+      expect(items[1]).toMatch(/10/);
+      expect(items[1]).not.toMatch(/7/);
+      expect(body).not.toMatch(/·/);
+    }
+  });
+
   it('support names the operator and the contact (published on purpose, user decision 2026-12-01); the terms in a table', () => {
     for (const lang of ['ko', 'en'] as const) {
       const support: string = renderSitePage('support', lang);
@@ -175,8 +196,8 @@ describe('public site pages', () => {
 });
 
 /*
- * Google's sign-in button on the landing (user decision 2026-12-09), only in a build with VITE_LANDING_GIS=1 (off by default until
- * the privacy policy names it): hidden until the script shows it, the free plan's limit right before it (FR-031), the words it
+ * Google's sign-in button on the landing (user decision 2026-12-09), only in a build with VITE_LANDING_GIS=1 (the release build
+ * has it since the privacy policy names it, deploy/README): hidden until the script shows it, the free plan's limit right before it (FR-031), the words it
  * may need and the sign-up dialog built with the page; the landing alone then hands Google its origin (strict-origin). Without
  * it the landing is as before — no button, no referrer — and so is every other page either way.
  */

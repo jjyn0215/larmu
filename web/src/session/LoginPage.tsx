@@ -8,6 +8,7 @@ import { inAppBrowser } from '../platform/inAppBrowser';
 import { FREE_PLAN } from './plan';
 import { useSession } from './SessionProvider';
 import { policyBase } from '../i18n/languages';
+import { QrSignInArea } from './QrSignInPanel';
 
 /** Messages that report a problem (alert); others are notes (status). */
 const PROBLEMS = new Set(['web.signInFailed', 'web.popupBlocked', 'web.deletionPending', 'web.signInUnavailable', 'offline.login', 'web.signup.expired']);
@@ -15,7 +16,7 @@ const PROBLEMS = new Set(['web.signInFailed', 'web.popupBlocked', 'web.deletionP
 /**
  * W1 sign-in (design web.js loginView) and web sign-up (user decision 2026-10-23): Google, with no age check (PRD rev 9, user
  * decision 2026-11-29 — who may use the service is in the terms). A Google account without a Larmu account gets the sign-up step
- * instead of an error.
+ * instead of an error. Below it, the QR a signed-in phone approves (web-qr, QrSignInPanel.tsx).
  */
 export function LoginPage() {
   const t = useT();
@@ -27,6 +28,8 @@ export function LoginPage() {
         <section className="login-panel" aria-labelledby="login-title">
           <h1 id="login-title" tabIndex={-1}>{t('web.login.title')}</h1>
           <SignInForm />
+          {/* A browser's QR sign-in (web-qr, user decision 2026-12-09): after Google's button, as the PC signs in. */}
+          <QrSignInArea />
         </section>
       )}
     </div>
