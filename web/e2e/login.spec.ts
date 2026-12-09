@@ -147,3 +147,38 @@ test('[FR-031] a sign-in that signed another browser out: its band is required, 
     await context.setOffline(false);
   }
 });
+
+/*
+ * web-qr (user decision 2026-12-09): the sign-in page shows a QR and its code under Google's button; a signed-in phone approves it
+ * (mocked: `&qr=approve` scans it after 1.5 s and approves it 1.5 s later) and this page is signed in — one completion, no Google.
+ */
+const qr = (page: Page) => page.evaluate(() => (window as unknown as { __larmuQr?: { made: number; polls: number; completed: number; cancelled: number } }).__larmuQr!);
+test('QR: approved on the phone, this browser is signed in on this page', async ({ page }) => {
+  await page.goto('/login?mock=out&qr=approve');
+  await expect(page.getByRole('heading', { name: '휴대폰으로 로그인' })).toBeVisible();
+  await expect(page.getByText('37', { exact: true })).toBeVisible();
+  await expect(page.locator('.qr-img path')).toHaveCount(1);
+  await expect(page.getByRole('navigation', { name: '관리 메뉴' })).toBeVisible({ timeout: 15_000 });
+  expect(await qr(page)).toMatchObject({ made: 1, completed: 1 });
+  expect(await signIns(page)).toBe(0);
+});
+
+/** The page's visibility as the browser would report it (a tab put away, brought back). */
+const setHidden = (page: Page, hidden: boolean) => page.evaluate((h) => {
+  Object.defineProperty(document, 'visibilityState', { value: h ? 'hidden' : 'visible', configurable: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+}, hidden);
+
+test('QR: a tab put away asks nothing until it is back, on the same QR', async ({ page }) => {
+  await page.goto('/login?mock=out');
+  await expect(page.getByText('휴대폰 Larmu에서 스캔하세요')).toBeVisible();
+  await expect.poll(async () => (await qr(page)).polls).toBeGreaterThan(0);
+  await setHidden(page, true);
+  await page.waitForTimeout(1_500); // a poll already out may still answer
+  const asked = (await qr(page)).polls;
+  await page.waitForTimeout(5_000);
+  expect((await qr(page)).polls).toBe(asked);
+  await setHidden(page, false);
+  await expect.poll(async () => (await qr(page)).polls).toBeGreaterThan(asked);
+  expect((await qr(page)).made).toBe(1);
+});

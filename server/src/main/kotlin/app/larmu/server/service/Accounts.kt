@@ -151,6 +151,9 @@ class DeviceLogin private constructor(
 }
 
 /** Unicode general categories a device name may not contain (G3, S1-d3 review): Cc, Cf, Zl, Zp and unpaired surrogates (Cs). */
+/** A web device row's installation ID: random, one per browser sign-in (a browser has no installation of its own). */
+fun newWebInstallationId(): String = "web-" + Crypto.token(12)
+
 private val REFUSED_IN_NAMES = setOf(Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR, Character.SURROGATE)
 
 class Accounts(private val app: App) {
@@ -374,29 +377,37 @@ class Accounts(private val app: App) {
         limitIp(ip, "login")
         val identity = app.verifier.verify(idToken)
         requireGoogle(identity)
+        return app.db.tx { loginWeb(activeUserBySubject(identity.subject), deviceName, requestId) }
+    }
+
+    /**
+     * The web side of every browser sign-in (`POST /sessions/web`, a browser's QR completion — web-qr): a new WEB device row
+     * named [deviceName] (G3, dropped when it breaks it) under [installationId], its cookie session, the plan's web sessions
+     * kept (FR-031, [replaceOldWebSessions]) and the devices screens told. [user] is the account row, locked by the caller.
+     * Returns the answer and the session token (the cookie's value, never in the body). [via] is the WEB_LOGIN audit result.
+     */
+    fun Transaction.loginWeb(user: ResultRow, deviceName: String?, requestId: String, installationId: String = newWebInstallationId(),
+                             via: String = "OK"): Pair<WebSessionResponse, String> {
         val now = clock.now()
-        return app.db.tx {
-            val user = activeUserBySubject(identity.subject)
-            val userId = user[Users.id]
-            // Browsers whose sessions expired or ended are retired so WEB rows do not pile up (review M-3).
-            sqlUpdate(
-                "UPDATE devices SET revoked_at = ?, ringer_enabled_at = NULL, updated_at = ? WHERE user_id = ? AND platform = 'WEB' AND revoked_at IS NULL AND NOT EXISTS " +
-                    "(SELECT 1 FROM sessions s WHERE s.device_id = devices.id AND s.revoked_at IS NULL AND s.expires_at > ?)", now, now, userId, now)
-            val deviceId = UUID.randomUUID()
-            Devices.insert {
-                it[id] = deviceId; it[Devices.userId] = userId; it[installationId] = "web-" + Crypto.token(12); it[platform] = Platform.WEB.name
-                it[alarmEnabled] = false; it[capabilities] = "[]"; it[sessionEpoch] = 1; it[lastSeenAt] = now; it[createdAt] = now; it[updatedAt] = now
-                // S1-d3: the browser's own name for this row only. A previous browser row's name is not carried over: a web row is
-                // one sign-in, and the server cannot tell whether this is the same browser (docs/s1-verification.md 14.9).
-                it[displayName] = deviceName?.let { n -> deviceNameOrNull(n) }
-            }
-            val (sessionId, token) = newSession(userId, deviceId, SessionKind.WEB, 1, user[Users.accountEpoch], now)
-            val replaced = replaceOldWebSessions(userId, deviceId, now, requestId)
-            notifyUserDevices(userId)
-            audit(app, requestId, "WEB_LOGIN", userId, null, null, "OK")
-            WebSessionResponse(userId.toString(), deviceId.toString(), csrfToken(sessionId), 1, now + SessionPolicy.WEB_TTL,
-                replacedWebSessions = replaced.size.takeIf { it > 0 }, replaced = replaced.takeIf { it.isNotEmpty() }) to token
+        val userId = user[Users.id]
+        // Browsers whose sessions expired or ended are retired so WEB rows do not pile up (review M-3).
+        sqlUpdate(
+            "UPDATE devices SET revoked_at = ?, ringer_enabled_at = NULL, updated_at = ? WHERE user_id = ? AND platform = 'WEB' AND revoked_at IS NULL AND NOT EXISTS " +
+                "(SELECT 1 FROM sessions s WHERE s.device_id = devices.id AND s.revoked_at IS NULL AND s.expires_at > ?)", now, now, userId, now)
+        val deviceId = UUID.randomUUID()
+        Devices.insert {
+            it[id] = deviceId; it[Devices.userId] = userId; it[Devices.installationId] = installationId; it[platform] = Platform.WEB.name
+            it[alarmEnabled] = false; it[capabilities] = "[]"; it[sessionEpoch] = 1; it[lastSeenAt] = now; it[createdAt] = now; it[updatedAt] = now
+            // S1-d3: the browser's own name for this row only. A previous browser row's name is not carried over: a web row is
+            // one sign-in, and the server cannot tell whether this is the same browser (docs/s1-verification.md 14.9).
+            it[displayName] = deviceName?.let { n -> deviceNameOrNull(n) }
         }
+        val (sessionId, token) = newSession(userId, deviceId, SessionKind.WEB, 1, user[Users.accountEpoch], now)
+        val replaced = replaceOldWebSessions(userId, deviceId, now, requestId)
+        notifyUserDevices(userId)
+        audit(app, requestId, "WEB_LOGIN", userId, null, null, via)
+        return WebSessionResponse(userId.toString(), deviceId.toString(), csrfToken(sessionId), 1, now + SessionPolicy.WEB_TTL,
+            replacedWebSessions = replaced.size.takeIf { it > 0 }, replaced = replaced.takeIf { it.isNotEmpty() }) to token
     }
 
     /**

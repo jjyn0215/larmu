@@ -60,9 +60,10 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * M10 Q2 PC에서 로그인 (docs/m10-linux-plan.md 5.1, U12/U13): from 기기, the camera reads the PC's QR, the approval shows who
- * asks and warns of another network, approving needs the PC's number (one of three), the plan's limit offers signing in
- * without alarms, and a wrong number, an unknown QR, a refused camera and a signed-out phone each say what to do.
+ * M10 Q2 웹이나 PC에서 로그인 (docs/m10-linux-plan.md 5.1, U12/U13): from 기기, the camera reads the PC's QR, the approval shows
+ * who asks and warns of another network, approving needs the PC's number (one of three), the plan's limit offers signing in
+ * without alarms, and a wrong number, an unknown QR, a refused camera and a signed-out phone each say what to do. A web
+ * browser's request (web-qr) is a browser's: its title and name, no alarm switch, approved without alarms.
  */
 @OptIn(ExperimentalTestApi::class)
 class PcSignInUiTest {
@@ -140,8 +141,8 @@ class PcSignInUiTest {
         val nav = devices()
         app(pairing, FakeCamera(PairingLink.url(token)), nav) {
             assertTrue(has("office-pc"), "a PC in the device list")
-            tap("PC에서 로그인")
-            assertTrue(has("PC 화면의 QR을 비춰 주세요"))
+            tap("웹이나 PC에서 로그인")
+            assertTrue(has("화면의 QR을 비춰 주세요"))
             tap("fake-scan")
             val top = nav.backStack.last().route
             assertTrue(top is Route.PcSignIn && top.ref != null && PairingTokens.token(top.ref!!) == token && token !in top.key, "$top")
@@ -159,6 +160,24 @@ class PcSignInUiTest {
             assertEquals(listOf(Route.Settings, Route.Devices), nav.backStack.map { it.route }.drop(1))
             assertTrue(has("PC에 로그인했어요"))
             assertNull(PairingTokens.token((top as Route.PcSignIn).ref!!), "the token is let go")
+        }
+    }
+
+    @Test fun aBrowserAsksAsABrowserAndNeverReceives() = withLocale("ko") {
+        val browser = PcRequest("p-2", "Chrome (Windows)", null, now - 5.seconds, now + 100.seconds, otherNetwork = false, listOf("12", "34", "56"), browser = true)
+        val pairing = FakePairing(PcLookup.Found(browser), mutableListOf(PcApproval.Done))
+        app(pairing, FakeCamera(""), devices().apply { push(Route.PcSignIn(PairingTokens.hold(token))) }) {
+            assertTrue(has("이 브라우저에 로그인할까요?") && has("Chrome (Windows)"))
+            assertFalse(has("이 PC에 로그인할까요?"))
+            assertFalse(has("이 PC에서도 알람 받기"), "a browser never receives: no switch")
+            code("34")
+            tap("로그인 허용")
+            assertEquals(listOf(Triple(token, "34", false)), pairing.approvals)
+            assertTrue(has("브라우저에 로그인했어요"))
+        }
+        val unnamed = FakePairing(PcLookup.Found(browser.copy(name = null)), mutableListOf())
+        app(unnamed, FakeCamera(""), devices().apply { push(Route.PcSignIn(PairingTokens.hold(token))) }) {
+            assertTrue(has("이름 없는 브라우저"))
         }
     }
 
@@ -181,7 +200,7 @@ class PcSignInUiTest {
         val nav = devices().apply { push(Route.PcSignIn(PairingTokens.hold(token))) }
         app(pairing, FakeCamera("https://example.com/hello"), nav) {
             code("41"); tap("로그인 허용")
-            assertTrue(has("숫자가 달라요. PC에서 새 QR로 다시 해 주세요."))
+            assertTrue(has("숫자가 달라요. 새 QR로 다시 해 주세요."))
             tap("다시 스캔")
             assertEquals(Route.PcSignIn(), nav.backStack.last().route)
             tap("fake-scan")
@@ -202,7 +221,7 @@ class PcSignInUiTest {
         }
         // A reference restored after the process ended: the QR is gone with it.
         app(FakePairing(PcLookup.Expired, mutableListOf()), FakeCamera(""), devices().apply { push(Route.PcSignIn("p0-1")) }) {
-            assertTrue(has("시간이 지났어요. PC에서 새 QR로 다시 해 주세요."))
+            assertTrue(has("시간이 지났어요. 새 QR로 다시 해 주세요."))
         }
         app(FakePairing(PcLookup.Failed, mutableListOf()), FakeCamera("", granted = false), devices().apply { push(Route.PcSignIn()) }) {
             assertTrue(has("시스템 카메라로 찍어도 돼요"))
@@ -218,7 +237,7 @@ class PcSignInUiTest {
         val camera = FakeCamera(PairingLink.url(token))
         val nav = devices()
         app(FakePairing(PcLookup.Found(request()), mutableListOf()), camera, nav) {
-            tap("PC에서 로그인")
+            tap("웹이나 PC에서 로그인")
             assertEquals(Route.PcSignIn(), nav.backStack.last().route)
             nav.back()
             waitForIdle()
@@ -241,19 +260,19 @@ class PcSignInUiTest {
             mainClock.autoAdvance = true
             waitForIdle()
             assertFalse(has("이 PC는 알람 없이 로그인할 수 있어요."), "the offer is gone")
-            assertTrue(has("시간이 지났어요. PC에서 새 QR로 다시 해 주세요."))
+            assertTrue(has("시간이 지났어요. 새 QR로 다시 해 주세요."))
         }
     }
 
     @Test fun theRequestRunsOutOnScreen() = withLocale("en") {
         val pairing = FakePairing(PcLookup.Found(request().copy(expiresAt = now + 2.seconds)), mutableListOf())
         app(pairing, FakeCamera(""), devices().apply { push(Route.PcSignIn(PairingTokens.hold(token))) }) {
-            assertTrue(has("Sign in on this PC?") && has("Pick the number shown on the PC"))
+            assertTrue(has("Sign in on this PC?") && has("Pick the number shown on the screen"))
             mainClock.autoAdvance = false
             mainClock.advanceTimeBy(3_000) // a short request: each virtual frame is drawn, a minute of them outlasts the timeout
             mainClock.autoAdvance = true
             waitForIdle()
-            assertTrue(has("This QR has expired. Start again with a new one on the PC."), "past its two minutes")
+            assertTrue(has("This QR has expired. Start again with a new one."), "past its two minutes")
         }
     }
 }

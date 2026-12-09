@@ -3,6 +3,8 @@ package app.larmu.net
 import app.larmu.client.ApiResult
 import app.larmu.client.newIdempotencyKey
 import app.larmu.shared.protocol.PairingApprove
+import app.larmu.shared.protocol.PairingPreview
+import app.larmu.shared.protocol.Platform
 import app.larmu.ui.platform.PairingPort
 import app.larmu.ui.platform.PcApproval
 import app.larmu.ui.platform.PcLookup
@@ -12,8 +14,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * M10 QR sign-in on this phone (docs/m10-linux-plan.md 5.1): the PC's request looked up, approved or declined with this
- * account's session over [app.larmu.client.LarmuApi]. The token is the QR's; it is sent to this app's own API only.
+ * M10 QR sign-in on this phone (docs/m10-linux-plan.md 5.1): the PC's (or a web browser's, web-qr) request looked up, approved
+ * or declined with this account's session over [app.larmu.client.LarmuApi]. The token is the QR's; it is sent to this app's own API only.
  */
 class AndroidPairingPort(private val network: AndroidNetwork.Graph) : PairingPort {
     private val api get() = network.api
@@ -21,9 +23,7 @@ class AndroidPairingPort(private val network: AndroidNetwork.Graph) : PairingPor
     override suspend fun preview(qrToken: String): PcLookup = withContext(Dispatchers.IO) {
         if (network.store.session.value == null) return@withContext PcLookup.SignedOut
         when (val r = api.previewPairing(qrToken)) {
-            is ApiResult.Ok -> PcLookup.Found(r.value.let {
-                PcRequest(it.pairingId, it.displayName, it.osVersion, it.requestedAt, it.expiresAt, otherNetwork = !it.sameNetwork, codes = it.codeChoices)
-            })
+            is ApiResult.Ok -> PcLookup.Found(requestOf(r.value))
             is ApiResult.Failure -> lookupOf(r)
         }
     }
@@ -44,6 +44,10 @@ class AndroidPairingPort(private val network: AndroidNetwork.Graph) : PairingPor
     }
 
     companion object {
+        /** Who asks, for the approval screen: a web browser (web-qr) is told apart from a PC. */
+        internal fun requestOf(p: PairingPreview) = PcRequest(p.pairingId, p.displayName, p.osVersion, p.requestedAt, p.expiresAt,
+            otherNetwork = !p.sameNetwork, codes = p.codeChoices, browser = p.platform == Platform.WEB)
+
         internal fun lookupOf(f: ApiResult.Failure): PcLookup = when {
             f.revokedSession -> PcLookup.SignedOut
             f.status == null -> PcLookup.NeedsConnection

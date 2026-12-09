@@ -1,0 +1,15 @@
+/* A browser's QR sign-in (web-qr) under Google's button on the sign-in page: a thin rule, a small heading, the QR on a white
+   square (a QR needs its light background and quiet zone in both themes; the empty square before it, or with its “new QR”
+   button, is the page's), the code large, the time left as a bar, one line. */
+.login-qr { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; padding-top: 24px; border-top: 1px solid var(--w-line); }
+.login-panel .login-qr h2, .pub .login-panel .login-qr h2 { margin: 0; font-size: 1.0625rem; font-weight: var(--w-fw-head); letter-spacing: 0; line-height: 1.4; }
+.qr-signin { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.qr-box { display: grid; place-items: center; width: 200px; height: 200px; border-radius: var(--w-r-box); border: 1px solid var(--w-line); }
+.qr-box[data-qr] { background: #FFFFFF; }
+.qr-img { display: block; width: 100%; height: 100%; }
+.qr-img path { fill: #000000; }
+.qr-code { margin: 4px 0 0; font-size: 2.25rem; font-weight: 550; letter-spacing: .3em; padding-inline-start: .3em; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.qr-time { width: 200px; height: 4px; border-radius: 2px; background: var(--w-line); overflow: hidden; }
+.qr-time span { display: block; height: 100%; background: var(--w-control); transform-origin: left center; transition: transform 1s linear; }
+.qr-status { min-height: 1.5em; text-align: center; }
+@media (prefers-reduced-motion: reduce) { .qr-time span { transition: none; } }

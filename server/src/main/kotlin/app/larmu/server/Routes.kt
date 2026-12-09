@@ -9,6 +9,7 @@ import app.larmu.shared.protocol.PairingApprove
 import app.larmu.shared.protocol.PairingCreate
 import app.larmu.shared.protocol.PairingState
 import app.larmu.shared.protocol.PairingToken
+import app.larmu.shared.protocol.WebPairingCreate
 import app.larmu.server.http.decodeStrict
 import app.larmu.server.http.encode
 import app.larmu.server.http.forbidden
@@ -154,6 +155,12 @@ fun networkOf(address: String): String {
 fun ApplicationCall.requireWebOrigin(app: App) {
     val origin = request.headers[HttpHeaders.Origin] ?: forbidden("ORIGIN_REQUIRED")
     if (origin !in app.config.webOrigins) forbidden("ORIGIN_DENIED")
+}
+
+/** The browser's session cookie (HttpOnly, SameSite=Strict, 7 days): `POST /sessions/web` and a browser's QR completion. */
+private fun ApplicationCall.setWebSessionCookie(api: Api, token: String) {
+    response.cookies.append(Cookie(api.cookieName, token, CookieEncoding.RAW, maxAge = 7 * 24 * 3600, path = "/",
+        secure = api.app.config.webCookieSecure, httpOnly = true, extensions = mapOf("SameSite" to "Strict")))
 }
 
 fun ApplicationCall.cachedPrincipal(): Principal? = attributes.getOrNull(PrincipalKey)
@@ -316,8 +323,7 @@ private fun Route.deviceRoutes(api: Api) {
         call.requireWebOrigin(app)
         val req = decodeStrict<WebSessionRequest>(call.receiveBody())
         val (response, token) = api.accounts.webSession(req.idToken, req.deviceName, call.clientRef(app), call.requestId)
-        call.response.cookies.append(Cookie(api.cookieName, token, CookieEncoding.RAW, maxAge = 7 * 24 * 3600, path = "/",
-            secure = app.config.webCookieSecure, httpOnly = true, extensions = mapOf("SameSite" to "Strict")))
+        call.setWebSessionCookie(api, token)
         call.respondJson(response, HttpStatusCode.Created)
     }
     get("/sessions/csrf") {
@@ -516,12 +522,21 @@ private fun ApplicationCall.pairingSecret(): String? =
  * M10 QR sign-in (docs/m10-linux-plan.md 5.1): the PC's calls carry no session (its poll secret instead), the phone's its native
  * session. Not cookie routes: no CSRF/Origin for the PC; a web session reaching the phone's routes is refused by the service
  * (U16), after the usual web CSRF check. Every committed change wakes the PC's long-poll.
+ *
+ * A browser's QR sign-in (web-qr): `POST /pairings/web` and the completion of a WEB pairing need an allowed Origin, as
+ * `POST /sessions/web` does (they lead to the session cookie: no other site may start or finish one in this browser); the
+ * completion then sets that cookie. Polling and cancelling are the poll secret's, as for a PC.
  */
 private fun Route.pairingRoutes(api: Api) {
     val app = api.app
     post("/pairings") {
         val req = decodeStrict<PairingCreate>(call.receiveBody())
         call.respondJson(api.pairings.create(req, call.clientRef(app), call.clientNetworkRef(app), call.requestId), HttpStatusCode.Created)
+    }
+    post("/pairings/web") {
+        call.requireWebOrigin(app)
+        val req = decodeStrict<WebPairingCreate>(call.receiveBody().ifBlank { "{}" })
+        call.respondJson(api.pairings.createWeb(req, call.clientRef(app), call.clientNetworkRef(app), call.requestId), HttpStatusCode.Created)
     }
     get("/pairings/{id}") {
         val pairingId = id()
@@ -550,7 +565,13 @@ private fun Route.pairingRoutes(api: Api) {
     }
     post("/pairings/{id}/complete") {
         val pairingId = id()
-        call.respondJson(api.pairings.complete(pairingId, call.pairingSecret(), call.clientNetworkRef(app), call.requestId), HttpStatusCode.Created)
+        when (val done = api.pairings.complete(pairingId, call.pairingSecret(), call.clientNetworkRef(app), call.requestId) { call.requireWebOrigin(app) }) {
+            is Pairings.Completion.Device -> call.respondJson(done.login, HttpStatusCode.Created)
+            is Pairings.Completion.Web -> {
+                call.setWebSessionCookie(api, done.token)
+                call.respondJson(done.session, HttpStatusCode.Created)
+            }
+        }
     }
     post("/pairings/{id}/cancel") {
         val pairingId = id()
