@@ -122,6 +122,10 @@ class LarmuApiTest {
         val del = MockServer { respond("", io.ktor.http.HttpStatusCode.NoContent) }
         assertIs<ApiResult.Ok<Unit>>(del.api().leaveGroup(GROUP, "leave-key-1", archive = true))
         assertEquals(Triple("DELETE", "/groups/$GROUP/members/me", mapOf("archive" to "true")), del.seen.single().let { Triple(it.method, it.path, it.query) })
+        // PRD rev 13: the Owner alone deletes the group.
+        val gone = MockServer { respond("", io.ktor.http.HttpStatusCode.NoContent) }
+        assertIs<ApiResult.Ok<Unit>>(gone.api().deleteGroup(GROUP, "delete-key-1"))
+        assertEquals(Triple("DELETE", "/groups/$GROUP", "delete-key-1"), gone.seen.single().let { Triple(it.method, it.path, it.headers["Idempotency-Key"]) })
     }
 
     /** A8 (plan rev 8): a web row's 이 브라우저에서 울리기 is turned off from the app — `PUT /devices/{id}/ringer {enabled:false}`. */

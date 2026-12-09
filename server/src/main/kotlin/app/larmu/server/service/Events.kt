@@ -241,8 +241,12 @@ fun Transaction.alarmUpsertFor(alarm: AlarmRecord, userId: UUID, now: Instant): 
     effects = validEffects(alarm.id, userId, now),
 )
 
-/** ALARM_UPSERT (or ALARM_DELETE) to every user who can read the alarm, each with their own projection. */
-fun Transaction.emitAlarmChanged(app: App, alarm: AlarmRecord, recipients: List<UUID> = alarmAudience(alarm), excludeDevice: UUID? = null) {
+/**
+ * ALARM_UPSERT (or ALARM_DELETE) to every user who can read the alarm, each with their own projection. [closesMembership]: sent
+ * as the last message of the recipient's membership period (a deleted group, PRD rev 13), delivered after that period ended.
+ */
+fun Transaction.emitAlarmChanged(app: App, alarm: AlarmRecord, recipients: List<UUID> = alarmAudience(alarm), excludeDevice: UUID? = null,
+                                 closesMembership: Boolean = false) {
     val now = app.clock.now()
     for (user in recipients) {
         val epoch = alarm.groupId?.let { activeMembership(it, user)?.epoch }
@@ -250,10 +254,12 @@ fun Transaction.emitAlarmChanged(app: App, alarm: AlarmRecord, recipients: List<
         val spec = if (alarm.deletedAt != null) EventSpec(
             MessageType.ALARM_DELETE, alarm.id, alarm.revision,
             AlarmDelete(alarm.id.toString(), alarm.revision, alarm.deletedAt!!, alarm.deletedAt!!),
-            groupId = alarm.groupId, membershipEpoch = epoch, effectiveAt = alarm.deletedAt, excludeDevice = excludeDevice,
+            groupId = alarm.groupId, membershipEpoch = epoch, closesMembership = closesMembership, effectiveAt = alarm.deletedAt,
+            excludeDevice = excludeDevice,
         ) else EventSpec(
             MessageType.ALARM_UPSERT, alarm.id, alarm.revision, alarmUpsertFor(alarm, user, now),
-            groupId = alarm.groupId, membershipEpoch = epoch, effectiveAt = alarm.current.effectiveAt, excludeDevice = excludeDevice,
+            groupId = alarm.groupId, membershipEpoch = epoch, closesMembership = closesMembership, effectiveAt = alarm.current.effectiveAt,
+            excludeDevice = excludeDevice,
         )
         emit(app, user, spec)
     }
