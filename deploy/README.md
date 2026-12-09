@@ -787,7 +787,7 @@ docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.e
 ### 릴리스 (새 데스크톱 버전마다)
 
 1. `desktopApp/build.gradle.kts` `appVersion`을 올리고 `larmu-heavy ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:packageChecksums`.
-   rpm 도구가 시스템에 없으면 `-Prpmbuild=<경로>`(이 LXC는 `sudo apt install rpm createrepo-c` 전까지 `~/.local/opt/larmu-rpm-tools/bin`).
+   rpm 도구는 시스템 것(`/usr/bin/rpmbuild`·`createrepo_c`, 이 LXC는 2026-12-09 `apt install rpm createrepo-c`)을 쓴다. 다른 곳에 있을 때만 `-Prpmbuild=<경로>`.
 2. `deploy/linux-repo/publish.sh ~/larmu-linux-repo <deb> <rpm>`: rpm 서명, apt·rpm 색인과 서명, `updates/linux.json`, 최근 3개, 공개 키로 검증 뒤 교체.
    서명 키는 `~/.larmu-signing/`(LXC에만). 실패하면 폴더는 그대로다.
 3. 위 `rsync` 한 줄로 VM에 올린다. Caddy 재시작은 필요 없다.

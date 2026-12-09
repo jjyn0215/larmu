@@ -18,7 +18,8 @@ plugins {
 kotlin { jvmToolchain(17) }
 
 // The package version; -PlarmuDesktopVersion builds another one (the repository's upgrade check in docs/m10-linux-verification.md).
-val appVersion: String = providers.gradleProperty("larmuDesktopVersion").getOrElse("0.1.0")
+// A published version is never reused (deploy/README “Linux 저장소”): 0.1.0 was the first .deb (0.2.3), 0.1.1 the first repository release.
+val appVersion: String = providers.gradleProperty("larmuDesktopVersion").getOrElse("0.1.1")
 
 // Build-time configuration, like Android's BuildConfig: where the API is and the desktop OAuth client (W1) and Firebase web
 // API key (W2) for Google sign-in. Values come from Gradle properties or the gitignored desktopApp/local.properties; none is
@@ -340,8 +341,8 @@ tasks.matching { it.name == "packageDeb" }.configureEach { finalizedBy(fixDebDep
 /**
  * The .rpm (plan §6.1): rpmbuild over the finished .deb's tree (fixDebDepends), so both carry the same files, without DEBIAN and
  * the apt keyring and with the dnf key (/etc/pki/rpm-gpg/RPM-GPG-KEY-larmu). Its system dependencies are the ELF files' own
- * sonames (rpm's generator), never the bundled runtime's libraries; packaging/rpm/larmu.spec has the rest. Needs rpmbuild
- * (`apt install rpm`, or -Prpmbuild=<path>). Unsigned here: the repository script signs it (deploy/linux-repo).
+ * sonames (rpm's generator), never the bundled runtime's libraries; packaging/rpm/larmu.spec has the rest. Needs rpmbuild on
+ * PATH (`apt install rpm`; -Prpmbuild=<path> only for one elsewhere). Unsigned here: the repository script signs it (deploy/linux-repo).
  */
 val packageRpm by tasks.registering {
     group = "compose desktop"
