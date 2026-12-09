@@ -27,7 +27,7 @@ export function Dialog(props: DialogProps) {
   useEffect(() => {
     if (!props.open) return;
     const el = document.createElement('div');
-    el.className = 'dlg-host';
+    el.className = 'b2-dlg-host';
     document.body.append(el);
     setHost(el);
     return () => { el.remove(); setHost(null); };

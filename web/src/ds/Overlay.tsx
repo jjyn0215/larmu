@@ -35,8 +35,22 @@ export function useOverlay(anchor: RefObject<HTMLElement | null>) {
   return { open, mode, show, close };
 }
 
-/** The layer root at the end of <body> (`#pop-root`, ds.css), made on first use. */
-export function popRoot(doc: Document = document): HTMLElement {
+/**
+ * Where a picker's layer goes: the layer root at the end of <body> (`#pop-root`, ds.css), made on first use — or, for a button
+ * inside a modal dialog, a root of its own inside that dialog's layer: the dialog makes everything outside it inert (a11y/
+ * useModal), so a list or sheet in the page's root could not take a press or focus, and focus would leave the dialog.
+ */
+export function popRoot(doc: Document = document, anchor?: Element | null): HTMLElement {
+  const modal = anchor?.closest('.dlg-layer, .sheet-layer, .drawer-layer');
+  if (modal) {
+    let inner = modal.querySelector<HTMLElement>(':scope > .pop-root');
+    if (!inner) {
+      inner = doc.createElement('div');
+      inner.className = 'pop-root';
+      modal.append(inner);
+    }
+    return inner;
+  }
   let root = doc.getElementById('pop-root');
   if (!root) {
     root = doc.createElement('div');
@@ -69,7 +83,7 @@ export interface OverlayProps {
 
 export function Overlay(props: OverlayProps) {
   if (!props.open) return null;
-  const root = popRoot(props.anchor.current?.ownerDocument ?? document);
+  const root = popRoot(props.anchor.current?.ownerDocument ?? document, props.anchor.current);
   return createPortal(props.mode === 'sheet' ? <Sheet {...props} /> : <Popover {...props} />, root);
 }
 
@@ -157,7 +171,7 @@ function Popover({ onClose, anchor, title, children, foot, trap, initialFocus, d
   }, [anchor, close, first, place]);
   useLayoutEffect(() => {
     const el = ref.current;
-    return () => leave(el, el?.ownerDocument.getElementById('pop-root'));
+    return () => leave(el, el?.parentElement);
   }, []);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -191,7 +205,7 @@ function Sheet({ onClose, anchor, title, children, foot, initialFocus, id }: Ove
   useModal(sheet, true, { onEscape: () => onClose(true), layer, initialFocus: initialFocus ?? 'first', fallbackFocus: () => anchor.current });
   useLayoutEffect(() => {
     const el = layer.current;
-    return () => leave(el, el?.ownerDocument.getElementById('pop-root'));
+    return () => leave(el, el?.parentElement);
   }, []);
   return (
     <div ref={layer} className="sheet-layer">

@@ -23,10 +23,14 @@ function useIndicator(box: RefObject<HTMLElement | null>, selector: string, key:
       mark.style.transform = `translateX(${on.offsetLeft}px)`;
     };
     place();
-    if (typeof ResizeObserver === 'undefined') return;
+    // Again when the box or any item changes size — the web font arriving changes the items, not always the box.
+    let live = true;
+    void host.ownerDocument.fonts?.ready.then(() => { if (live) place(); });
+    if (typeof ResizeObserver === 'undefined') return () => { live = false; };
     const watch = new ResizeObserver(place);
     watch.observe(host);
-    return () => watch.disconnect();
+    for (const item of host.children) if (item !== mark) watch.observe(item);
+    return () => { live = false; watch.disconnect(); };
   }, [box, selector, key]);
   return ind;
 }
