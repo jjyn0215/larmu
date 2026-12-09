@@ -2,6 +2,7 @@ import { forgetInviteToken } from '../groups/inviteToken';
 import { resetRingEvents } from '../ringing/ringBus';
 import { setRingOn } from '../ringing/settings';
 import { clearRingPrefs } from '../schedules/ringPrefs';
+import { removeKeys } from './welcomeAccount';
 
 /*
  * What a browser keeps of an account after its session ends (W13, web-ringing-plan W13).
@@ -29,18 +30,6 @@ export function forgetAccountNow(userId: string, ending: SessionEnding): void {
   removeKeys((key) => key.startsWith(`larmu.ownerSeen.${userId}.`));
 }
 
-/** Removes this browser's localStorage keys that [doomed] picks; storage refused means nothing was kept either. */
-function removeKeys(doomed: (key: string) => boolean): void {
-  try {
-    const keys: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i) ?? '';
-      if (doomed(key)) keys.push(key);
-    }
-    keys.forEach((key) => localStorage.removeItem(key));
-  } catch { /* storage refused: nothing kept either */ }
-}
-
 /** Settings and memory now, the databases next. */
 export function forgetAccount(userId: string, ending: SessionEnding): Promise<void> {
   forgetAccountNow(userId, ending);
@@ -48,11 +37,4 @@ export function forgetAccount(userId: string, ending: SessionEnding): Promise<vo
   return import('./accountCleanup').then((m) => m.forgetAccountStorage(userId, ending));
 }
 
-/** Signing in as [userId]: other accounts' settings here (ringing, seen owner notices) go now, their round ledgers next (W13). */
-export function welcomeAccount(userId: string): Promise<void> {
-  removeKeys((key) => {
-    const m = /^larmu\.ring\.(?:on|off)\.(.+)$/.exec(key) ?? /^larmu\.ownerSeen\.([^.]+)\./.exec(key);
-    return m !== null && m[1] !== userId;
-  });
-  return import('./accountCleanup').then((m) => m.keepOnlyAccount(userId));
-}
+export { welcomeAccount } from './welcomeAccount';

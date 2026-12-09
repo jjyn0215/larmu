@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../test/dom';
-import { googleIdentityServices, nonceOf } from './gis';
+import { googleIdentityServices, LOAD_TIMEOUT_MS, nonceOf } from './gis';
 
 /*
  * Google Identity Services on the landing (user decision 2026-12-09): Google's button with the browser's own account chooser
@@ -28,7 +28,12 @@ function fakeGoogle(o: { sized?: boolean } = {}) {
   return calls;
 }
 
-afterEach(() => { delete (window as { google?: unknown }).google; document.body.replaceChildren(); });
+afterEach(() => {
+  vi.useRealTimers();
+  delete (window as { google?: unknown }).google;
+  document.body.replaceChildren();
+  document.head.querySelectorAll('script').forEach((el) => el.remove());
+});
 
 describe('Google’s button on the landing', () => {
   it('starts with the FedCM button flow, a fresh nonce, no automatic sign-in and no One Tap', async () => {
@@ -56,7 +61,7 @@ describe('Google’s button on the landing', () => {
     expect(await refused.renderButton(document.body.appendChild(document.createElement('div')), { theme: 'outline', lang: 'en', width: 300 })).toBe(false);
   });
 
-  it('a credential counts once, only with this button’s nonce; a new nonce is drawn (and the button redrawn) at once', async () => {
+  it('a credential counts once, only with this button’s nonce; taken, the button stays as it is until the sign-in ends here', async () => {
     const calls = fakeGoogle();
     const gis = googleIdentityServices('client-1', { renderTimeoutMs: 50 })!;
     await gis.start(() => {});
@@ -66,15 +71,101 @@ describe('Google’s button on the landing', () => {
     const credential = jwt({ nonce: first });
     expect(nonceOf(credential)).toBe(first);
     expect(gis.takeNonce(credential)).toBe(true);
+    // On its way to the app or the sign-up step: not redrawn (no new frame, no new request to Google).
+    expect(calls.init).toHaveLength(1);
+    expect(calls.rendered).toHaveLength(1);
+    expect(gis.takeNonce(credential)).toBe(false); // the same credential again: refused, and the button gets a new nonce
     expect(calls.init).toHaveLength(2);
     expect(calls.init[1].nonce).not.toBe(first);
     expect(calls.rendered).toHaveLength(2);
-    expect(gis.takeNonce(credential)).toBe(false); // the same credential again
+    gis.renew(); // a nonce not taken yet: nothing to renew
+    expect(calls.init).toHaveLength(2);
     expect(gis.takeNonce(jwt({ nonce: 'other' }))).toBe(false);
     expect(gis.takeNonce('not-a-jwt')).toBe(false);
+    expect(calls.init).toHaveLength(4);
+  });
+
+  it('the sign-in ended on this page after a taken credential: a new nonce, the button redrawn; the old credential still refused', async () => {
+    const calls = fakeGoogle();
+    const gis = googleIdentityServices('client-1', { renderTimeoutMs: 50 })!;
+    await gis.start(() => {});
+    await gis.renderButton(document.body.appendChild(document.createElement('div')), { theme: 'outline', lang: 'ko', width: 300 });
+    const credential = jwt({ nonce: calls.init[0].nonce });
+    expect(gis.takeNonce(credential)).toBe(true);
+    gis.renew();
+    expect(calls.init).toHaveLength(2);
+    expect(calls.rendered).toHaveLength(2);
+    expect(gis.takeNonce(credential)).toBe(false);
+    expect(gis.takeNonce(jwt({ nonce: calls.init[2].nonce }))).toBe(true);
   });
 
   it('nothing without a client ID', () => {
     expect(googleIdentityServices('')).toBeNull();
+  });
+});
+
+/*
+ * Google's script: added once and shared while it loads; a failure (blocked, offline) or no answer in 8 s gives up for now — the
+ * element goes, and a later start adds a fresh one.
+ */
+describe('loading Google’s script', () => {
+  const scripts = () => [...document.head.querySelectorAll<HTMLScriptElement>('script')];
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it('one script from Google, shared by callers meanwhile; GIS starts once it loaded', async () => {
+    const a = googleIdentityServices('client-1')!;
+    const b = googleIdentityServices('client-1')!;
+    const started = [a.start(() => {}), b.start(() => {})];
+    await settle();
+    expect(scripts().map((el) => [el.src, el.async])).toEqual([['https://accounts.google.com/gsi/client', true]]);
+    const calls = fakeGoogle();
+    scripts()[0].dispatchEvent(new Event('load'));
+    expect(await Promise.all(started)).toEqual([true, true]);
+    expect(calls.init).toHaveLength(2);
+  });
+
+  it('a script that fails to load: not started, the element gone; the next start tries again and works', async () => {
+    const gis = googleIdentityServices('client-1')!;
+    const first = gis.start(() => {});
+    await settle();
+    scripts()[0].dispatchEvent(new Event('error'));
+    expect(await first).toBe(false);
+    expect(scripts()).toHaveLength(0);
+    const again = gis.start(() => {});
+    await settle();
+    expect(scripts()).toHaveLength(1);
+    fakeGoogle();
+    scripts()[0].dispatchEvent(new Event('load'));
+    expect(await again).toBe(true);
+  });
+
+  it('loaded, but no GIS in it: not started; the next start tries again', async () => {
+    const gis = googleIdentityServices('client-1')!;
+    const first = gis.start(() => {});
+    await settle();
+    scripts()[0].dispatchEvent(new Event('load'));
+    expect(await first).toBe(false);
+    const again = gis.start(() => {});
+    await settle();
+    expect(scripts()).toHaveLength(2); // a fresh one
+    scripts()[1].dispatchEvent(new Event('error'));
+    expect(await again).toBe(false);
+  });
+
+  it('no answer in 8 s: given up (the element gone); the next start tries again', async () => {
+    vi.useFakeTimers();
+    const gis = googleIdentityServices('client-1')!;
+    const first = gis.start(() => {});
+    await vi.advanceTimersByTimeAsync(LOAD_TIMEOUT_MS - 1);
+    expect(scripts()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await first).toBe(false);
+    expect(scripts()).toHaveLength(0);
+    const again = gis.start(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(scripts()).toHaveLength(1);
+    fakeGoogle();
+    scripts()[0].dispatchEvent(new Event('load'));
+    expect(await again).toBe(true);
   });
 });

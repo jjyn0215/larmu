@@ -14,7 +14,10 @@
 import type { FirebaseOptions } from 'firebase/app';
 import { fedCmBroken, FedCmError, googleFedCm, type FedCmFailure, type FedCmPort } from './fedcm';
 
-/** `noChooser`: the browser showed no account chooser (FedCM): Google's page instead, at once and without a word. */
+/**
+ * `noChooser`: the browser's account chooser (FedCM) gave nothing to sign in with — none shown, closed, refused, or an answer
+ * that does not work, which the browser does not tell apart (fedcm.ts): Google's page instead, at once and without a word.
+ */
 export type SignInFailure = 'cancelled' | 'popupBlocked' | 'network' | 'unavailable' | 'failed' | 'noChooser';
 
 export class SignInError extends Error {
@@ -48,7 +51,7 @@ export interface IdTokenSource {
   canFedCm?(): boolean;
   /**
    * The browser's account chooser (FedCM), opened inside the press — nothing is awaited before it: the account picked, made a
-   * Firebase sign-in. Throws [SignInError]: `noChooser` (none was shown), `cancelled` (closed), or another reason.
+   * Firebase sign-in. Throws [SignInError]: `noChooser` (Google's page now), `cancelled` (aborted), `network`, or another reason.
    */
   fedCm?(): Promise<GoogleAccount>;
   /** A Google ID token from Google's own button (GIS, the landing) made a Firebase sign-in, or throws [SignInError]. */
@@ -80,7 +83,7 @@ const FAILURES: Record<string, SignInFailure> = {
 
 /** Firebase refusing the token the chooser gave: Google's answer is not what this page expects (fedcm.ts gives up on it). */
 const REFUSED_TOKEN = new Set(['auth/invalid-credential', 'auth/invalid-idp-response', 'auth/missing-or-invalid-nonce']);
-const FEDCM_FAILURE: Record<FedCmFailure, SignInFailure> = { unavailable: 'noChooser', cancelled: 'cancelled', failed: 'failed' };
+const FEDCM_FAILURE: Record<FedCmFailure, SignInFailure> = { broken: 'noChooser', cancelled: 'cancelled', network: 'network' };
 
 export function signInFailureOf(error: unknown): SignInFailure {
   const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code: unknown }).code) : '';
@@ -186,7 +189,11 @@ export function firebaseIdTokenSource(config: FirebaseOptions | null = firebaseC
       try {
         return await fromGoogle(googleIdToken);
       } catch (error) {
-        if (error instanceof SignInError && REFUSED_TOKEN.has(String((error.cause as { code?: unknown } | undefined)?.code))) fedCmBroken();
+        // Firebase refused the token: the chooser does not work here — a week without it, and Google's page in this press.
+        if (error instanceof SignInError && REFUSED_TOKEN.has(String((error.cause as { code?: unknown } | undefined)?.code))) {
+          fedCmBroken();
+          throw new SignInError('noChooser', error);
+        }
         throw error;
       }
     },

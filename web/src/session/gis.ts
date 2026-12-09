@@ -10,7 +10,8 @@
  * it on the public site's pages only, with the inline styles it writes) and loads only when the landing shows the button.
  *
  * Nonce: each button gets a random one; Google writes it into the ID token, and a credential is taken only when that claim is
- * this page's — and only once (a new one is drawn at once). Firebase's Google credential does not check it, so the web does.
+ * this page's — and only once (a new one is drawn when the sign-in ends on this page). Firebase's Google credential does not
+ * check it, so the web does.
  */
 import type { Lang } from '../i18n/languages';
 
@@ -31,12 +32,19 @@ export interface GisPort {
    * blocked frame leaves it empty, and the landing then shows no button (its sign-in links stay).
    */
   renderButton(el: HTMLElement, options: GisButtonOptions): Promise<boolean>;
-  /** The credential carries this button's nonce, unused so far; the nonce is spent at once, whatever the answer. */
+  /**
+   * The credential carries this button's nonce, unused so far; the nonce is spent at once, whatever the answer. A refused one
+   * gets the button a new nonce at once (redrawn); a taken one does not — the page is on its way to the app or the sign-up step,
+   * and [renew] gives the button a new one should the sign-in end here instead.
+   */
   takeNonce(credential: string): boolean;
+  /** After a sign-in that did not leave the page: a new nonce for the button (redrawn) once the last one was taken. */
+  renew(): void;
 }
 
 const SCRIPT = 'https://accounts.google.com/gsi/client';
-const LOAD_TIMEOUT_MS = 8_000;
+/** How long Google's script may take to load before the landing gives up on it (a later call tries again). */
+export const LOAD_TIMEOUT_MS = 8_000;
 /** How long Google's button may take to size its frame before the landing gives up on it. */
 const RENDER_TIMEOUT_MS = 5_000;
 
@@ -65,6 +73,7 @@ export function nonceOf(credential: string): string | null {
   }
 }
 
+/** Google's script being loaded: one at a time, shared by the callers meanwhile; once settled, a later call starts afresh. */
 let loading: Promise<GoogleIdApi | null> | null = null;
 function loadScript(doc: Document = document): Promise<GoogleIdApi | null> {
   const ready = () => (window as unknown as WithGoogle).google?.accounts?.id ?? null;
@@ -73,14 +82,13 @@ function loadScript(doc: Document = document): Promise<GoogleIdApi | null> {
     const script = doc.createElement('script');
     script.src = SCRIPT;
     script.async = true;
-    const timer = setTimeout(() => resolve(null), LOAD_TIMEOUT_MS);
+    // Blocked, offline or too slow: null, and the element goes (a later call adds its own).
+    const failed = () => { clearTimeout(timer); script.remove(); resolve(null); };
+    const timer = setTimeout(failed, LOAD_TIMEOUT_MS);
     script.onload = () => { clearTimeout(timer); resolve(ready()); };
-    script.onerror = () => { clearTimeout(timer); resolve(null); };
+    script.onerror = failed;
     doc.head.append(script);
-  }).then((api) => {
-    if (!api) loading = null; // blocked or offline: a later page may try again
-    return api;
-  });
+  }).finally(() => { loading = null; });
   return loading;
 }
 
@@ -152,8 +160,11 @@ export function googleIdentityServices(clientId: string | undefined = import.met
     takeNonce(credential) {
       const ok = nonce !== '' && nonceOf(credential) === nonce;
       nonce = ''; // spent before anything else can run: a second credential never matches
-      if (api) { configure(); draw(); }
+      if (!ok && api) { configure(); draw(); }
       return ok;
+    },
+    renew() {
+      if (nonce === '' && api) { configure(); draw(); }
     },
   };
 }

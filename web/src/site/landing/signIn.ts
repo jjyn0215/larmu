@@ -13,9 +13,11 @@ import { shownScheme } from '../../theme/schemeCore';
  * personalised “Continue as …” where Google knows the person — and hands over a Google ID token. Here it becomes a Firebase ID
  * token (in memory, signed out at once: googleSignIn.ts) and `POST /sessions/web`, as on the sign-in page; then the app opens.
  * A Google account without a Larmu account gets the sign-up step in a dialog on this page (the app's fields and words), and
- * the token waits in this page's memory for it only. Nothing is stored but what the app is told (webSignIn.ts handOverSignIn:
- * the browsers this sign-in signed out, whether it made the account) and the session hint every sign-in writes. The API client
- * and its schemas load when Google hands over a credential, not with the button.
+ * the token waits in this page's memory for it only; the button rests until the dialog closes. Nothing is stored but what the
+ * app is told (webSignIn.ts handOverSignIn: the browsers this sign-in signed out, whether it made the account) and the session
+ * hint every sign-in writes. As the tab that made the sign-in, this page also drops what other accounts left in this browser
+ * (welcomeAccount, W13) before the app opens — whether or not the app gets the hand-over. The API client and its schemas load
+ * when Google hands over a credential, not with the button.
  */
 export interface LandingSignInDeps {
   gis: GisPort | null;
@@ -43,10 +45,15 @@ const online = () => typeof navigator === 'undefined' || navigator.onLine !== fa
 const defaultChannel = () => (typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('larmu:session'));
 
 /** What making the session needs, loaded on the first credential. */
-type Exchange = { api: ApiClient; web: typeof import('../../session/webSignIn'); deviceName: string | null };
+type Exchange = { api: ApiClient; web: typeof import('../../session/webSignIn'); deviceName: string | null;
+  welcome: (userId: string) => Promise<void> };
 const loadExchange = (fetcher: typeof fetch | undefined): Promise<Exchange> =>
-  Promise.all([import('../../api'), import('../../app/config'), import('../../session/webSignIn'), import('../../platform/browserName')])
-    .then(([api, config, web, browser]) => ({ api: new api.ApiClient({ baseUrl: config.apiBaseUrl, fetch: fetcher }), web, deviceName: browser.browserDeviceName() }));
+  Promise.all([import('../../api'), import('../../app/config'), import('../../session/webSignIn'), import('../../platform/browserName'),
+    import('../../session/welcomeAccount')])
+    .then(([api, config, web, browser, welcome]) => ({ api: new api.ApiClient({ baseUrl: config.apiBaseUrl, fetch: fetcher }), web,
+      deviceName: browser.browserDeviceName(), welcome: welcome.welcomeAccount }));
+/** How long the app waits for other accounts' round ledgers to go (their settings go at once); the app repeats it if cut short. */
+const WELCOME_WAIT_MS = 1_500;
 
 /**
  * Shows Google's button in [root] (the landing's `.lp-gsi`) once GIS starts and Google drew it; resolves whether it shows.
@@ -78,14 +85,16 @@ export async function startGoogleButton(root: HTMLElement, lang: Lang, deps: Lan
     }
     if (old) old.replaceWith(note); else root.append(note);
   };
+  /** Busy while a sign-in runs here (one at a time); resting again, the button gets a new nonce if the last one was taken. */
   const rest = (on: boolean) => {
     busy = on;
     root.toggleAttribute('data-busy', on);
     slot.toggleAttribute('inert', on);
+    if (!on) gis.renew();
   };
 
-  /** Signed in: every tab told, the app told what only this answer knows, then the app. */
-  const signedIn = ({ web }: Exchange, session: WebSession, signedUp: boolean) => {
+  /** Signed in: every tab told, other accounts' data here dropped, the app told what only this answer knows, then the app. */
+  const signedIn = async ({ web, welcome }: Exchange, session: WebSession, signedUp: boolean) => {
     setSessionHint('in');
     try {
       const channel = (deps.channel ?? defaultChannel)();
@@ -93,13 +102,14 @@ export async function startGoogleButton(root: HTMLElement, lang: Lang, deps: Lan
       channel?.close();
     } catch { /* the other tabs ask the cookie when they next need it */ }
     web.handOverSignIn({ userId: session.userId, replaced: web.replacedOf(session), signedUp });
+    await Promise.race([welcome(session.userId).catch(() => {}), new Promise((r) => setTimeout(r, WELCOME_WAIT_MS))]);
     deps.go(APP_HOME);
   };
 
   const onCredential = async (credential: string) => {
     if (busy) return; // one sign-in at a time (a second press while this one is answered)
     if (!gis.takeNonce(credential)) { say('web.signInFailed'); return; }
-    if (!online()) { say('offline.login'); return; }
+    if (!online()) { gis.renew(); say('offline.login'); return; }
     rest(true);
     say('web.signingIn');
     let account: GoogleAccount;
@@ -112,20 +122,26 @@ export async function startGoogleButton(root: HTMLElement, lang: Lang, deps: Lan
       say(reason && reason in FAILURE ? FAILURE[reason] : 'web.signInFailed');
       return;
     }
-    // Signed in meanwhile (another tab): that session — a new one would sign it out (free plan: one web sign-in).
-    if ((await deps.probe()) === 'in') { deps.go(APP_HOME); return; }
-    const session = await made.api.signIn(account.idToken, made.deviceName);
-    if (session.ok) { signedIn(made, session.value, false); return; }
-    rest(false);
-    if (session.code === 'ENROLLMENT_REQUIRED') { say(null); signUp(made, account); return; }
-    say(made.web.signInNotice(session.code));
+    try {
+      // Signed in meanwhile (another tab): that session — a new one would sign it out (free plan: one web sign-in).
+      if ((await deps.probe()) === 'in') { deps.go(APP_HOME); return; }
+      const session = await made.api.signIn(account.idToken, made.deviceName);
+      if (session.ok) { await signedIn(made, session.value, false); return; }
+      // No Larmu account yet: the sign-up dialog, the button resting until it closes.
+      if (session.code === 'ENROLLMENT_REQUIRED') { say(null); signUp(made, account); return; }
+      rest(false);
+      say(made.web.signInNotice(session.code));
+    } catch {
+      rest(false);
+      say('web.signInFailed');
+    }
   };
 
   /** The sign-up step (PRD FR-026): the name, then the account and the session with the same token. Cancel forgets the token. */
   const signUp = (made: Exchange, account: GoogleAccount) => {
     const { api, web } = made;
     const dialog = root.querySelector<HTMLTemplateElement>('.lp-gsi-signup')?.content.firstElementChild?.cloneNode(true) as HTMLDialogElement | undefined;
-    if (!dialog) { say('web.signInFailed'); return; }
+    if (!dialog) { rest(false); say('web.signInFailed'); return; }
     let idToken: string | null = account.idToken;
     const form = dialog.querySelector('form')!;
     const field = dialog.querySelector<HTMLInputElement>('input')!;
@@ -133,21 +149,25 @@ export async function startGoogleButton(root: HTMLElement, lang: Lang, deps: Lan
     const create = dialog.querySelector<HTMLButtonElement>('.lp-signup-create')!;
     const cancel = dialog.querySelector<HTMLButtonElement>('.lp-signup-cancel')!;
     field.value = suggestedDisplayName(account.displayName);
+    /** ARIA's true or nothing (a bare attribute is not `true` for aria-invalid and aria-busy). */
+    const flag = (el: HTMLElement, name: string, on: boolean) => { if (on) el.setAttribute(name, 'true'); else el.removeAttribute(name); };
     const shout = (key: StringKey | null) => {
       error.hidden = key === null;
       error.textContent = key ? word(key) : '';
-      field.toggleAttribute('aria-invalid', key !== null);
+      flag(field, 'aria-invalid', key !== null);
     };
     const working = (on: boolean) => {
       create.disabled = on;
       cancel.disabled = on;
-      create.toggleAttribute('aria-busy', on);
+      flag(create, 'aria-busy', on);
       create.textContent = word(on ? 'web.signup.creating' : 'web.signup.create');
     };
+    /** The dialog goes with the token; the button is free again. */
     const close = (after: StringKey | null) => {
       idToken = null;
       if (dialog.open && typeof dialog.close === 'function') dialog.close();
       dialog.remove();
+      rest(false);
       say(after);
     };
     field.addEventListener('input', () => shout(null));
@@ -163,17 +183,22 @@ export async function startGoogleButton(root: HTMLElement, lang: Lang, deps: Lan
         if (!online()) { shout('offline.login'); return; }
         shout(null);
         working(true);
-        const enrolled = await api.enroll({ idToken, termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, displayName: name, ...web.browserPreferences(lang) });
-        if (!enrolled.ok) {
+        try {
+          const enrolled = await api.enroll({ idToken, termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, displayName: name, ...web.browserPreferences(lang) });
+          if (!enrolled.ok) {
+            working(false);
+            const why = web.enrollNotice(enrolled);
+            if (why === 'web.signup.nameRule') { shout(why); field.focus(); } else close(why);
+            return;
+          }
+          const session = await api.signIn(idToken, made.deviceName);
+          if (!session.ok) { working(false); close(web.signInNotice(session.code)); return; }
+          idToken = null;
+          await signedIn(made, session.value, true);
+        } catch {
           working(false);
-          const why = web.enrollNotice(enrolled);
-          if (why === 'web.signup.nameRule') { shout(why); field.focus(); } else close(why);
-          return;
+          close('web.signInFailed');
         }
-        const session = await api.signIn(idToken, made.deviceName);
-        if (!session.ok) { working(false); close(web.signInNotice(session.code)); return; }
-        idToken = null;
-        signedIn(made, session.value, true);
       })();
     });
     dialog.dataset.theme = shownScheme(); // the page's light or dark (the dialog sits outside the sections' themes)

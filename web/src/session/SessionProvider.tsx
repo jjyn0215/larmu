@@ -157,7 +157,7 @@ const FAILURE_NOTICE: Record<SignInError['reason'], StringKey | null> = {
 };
 /** Back from Google without an account (the person went back or said no): the page says so in one line. */
 const RETURN_NOTICE: Record<SignInError['reason'], StringKey | null> = { ...FAILURE_NOTICE, cancelled: 'web.signInCancelled' };
-/** The browser's account chooser closed (or nothing shown: no line, Google's page follows at once). */
+/** The browser's account chooser aborted (gave nothing — none shown, closed, broken — has no line: Google's page follows at once). */
 const CHOOSER_NOTICE: Record<SignInError['reason'], StringKey | null> = { ...FAILURE_NOTICE, cancelled: 'web.signInCancelled' };
 
 export interface SessionProviderProps {
@@ -447,7 +447,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       const fromLanding = landed.current;
       landed.current = null;
       if (fromLanding?.userId === userId) {
-        void welcomeAccount(userId); // other accounts' settings and ledgers here go, as after a sign-in on this page (W13)
+        // The landing dropped other accounts' data before it opened the app (with or without this record); again here, in case
+        // the page change cut its database part short (idempotent).
+        void welcomeAccount(userId);
         setReplaced(fromLanding.replaced);
         if (fromLanding.signedUp) sayRef.current.toast.show(sayRef.current.t('web.signup.done'));
       }
@@ -557,29 +559,31 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   }, [exchange]);
   /** On the way to Google (whole page): the browser's back button may bring this very page back from its cache. */
   const leavingForGoogle = useRef(false);
-  /** The browser's account chooser was closed here, or gave nothing that signs in: Google's page from the next press on. */
+  /** The browser's account chooser was tried here and did not sign in: Google's page from then on. */
   const chooserDone = useRef(false);
   const signIn = useCallback(async () => {
     if (core.state.status === 'signedIn') return true;
     // The browser's own Google account chooser first (FedCM, user decision 2026-12-09), opened in this very press — nothing is
     // awaited before it. The account picked makes the session as the popup's does (signed in meanwhile elsewhere: that session).
-    // Closed: one line, and the next press goes to Google's page. None shown (FedCM off here): Google's page now.
+    // Nothing to sign in with (none shown, closed, broken: the browser does not tell them apart, fedcm.ts): Google's page in this
+    // same press (and Firebase refusing its token too). Aborted, or another failure: one line, and the next press goes to
+    // Google's page. Offline: said, and the chooser is asked again.
     const fedCm = source.fedCm;
     if (fedCm && !chooserDone.current && source.canFedCm?.()) {
       if (signingIn.current) return false;
       if (!isOnline()) { setNotice('offline.login'); return false; }
-      let shown = true;
+      let toGoogle = false;
       const done = await signInWith(async () => {
         try {
           return await fedCm();
         } catch (error) {
           const reason = error instanceof SignInError ? error.reason : 'failed';
-          if (reason === 'noChooser') shown = false;
+          if (reason === 'noChooser') toGoogle = true;
           else if (reason !== 'network') chooserDone.current = true;
           throw error;
         }
       }, CHOOSER_NOTICE);
-      if (shown) return done;
+      if (!toGoogle) return done;
       chooserDone.current = true;
     }
     // The popup where the page cannot leave and come back (it opens inside this click: nothing is awaited before it).

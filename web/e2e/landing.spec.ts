@@ -333,6 +333,35 @@ test('Google not drawing its button: none shows, the page’s sign-in links stay
   await expect(page.locator('.lp-hero').getByRole('link', { name: '웹에서 일정 관리' })).toBeVisible();
 });
 
+/*
+ * The landing's Google button is off unless the build turns it on (VITE_LANDING_GIS=1; the privacy policy does not name it yet,
+ * docs/legal/README.md “대기 중 개정”). Off — this dev server, with a client ID — opening the landing asks Google for nothing: no
+ * script, no frame, no FedCM account lookup. (A release build without the flag: e2e/caddy.spec.ts.)
+ */
+test('the Google button off (the default): the landing asks Google for nothing — no script, frame or FedCM lookup', async ({ page }) => {
+  const away: string[] = [];
+  const ours: string[] = [];
+  page.on('request', (r) => { const url = new URL(r.url()); if (url.host !== '127.0.0.1:5199') away.push(url.href); else ours.push(url.pathname); });
+  await page.route(/^https:\/\/([a-z0-9-]+\.)*(google|gstatic|googleapis)\.com\//, (route) => route.abort());
+  await page.addInitScript(() => {
+    const asked = { credentials: 0 };
+    (window as unknown as { __asked: typeof asked }).__asked = asked;
+    const get = navigator.credentials?.get?.bind(navigator.credentials);
+    if (get) Object.defineProperty(navigator.credentials, 'get', { value: (o: unknown) => { asked.credentials++; return get(o as CredentialRequestOptions); } });
+  });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(1_000); // the signed-in check has answered: a button would have been started by now
+  expect(away).toEqual([]);
+  expect(ours.filter((p) => /\/src\/site\/landing\/signIn\.ts|\/src\/session\/(gis|fedcm|googleSignIn)\.ts/.test(p))).toEqual([]); // not even its code
+  expect(await page.evaluate(() => (window as unknown as { __asked: { credentials: number } }).__asked.credentials)).toBe(0);
+  await expect(page.locator('iframe')).toHaveCount(0);
+  await expect(page.locator('.lp-gsi')).toBeHidden();
+  await expect(page.locator('script[src*="accounts.google.com"]')).toHaveCount(0);
+  await expect(page.locator('.lp-hero').getByRole('link', { name: '웹에서 일정 관리' })).toBeVisible();
+});
+
 test('the landing loads its own script only: no app entry, React, Firebase or ring worker', async ({ page }) => {
   const seen: string[] = [];
   page.on('request', (r) => seen.push(new URL(r.url()).pathname));

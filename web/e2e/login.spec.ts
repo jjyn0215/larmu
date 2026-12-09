@@ -70,8 +70,8 @@ test('back without an account: the sign-in page again with one line, no session 
 
 /*
  * The browser's own Google account chooser first (FedCM, user decision 2026-12-09), mocked (`?fedcm=`, dev/mockApi.ts): the
- * account picked signs in on this very page; closed → one line, and the next press goes to Google's page; no chooser shown →
- * Google's page at once. The button keeps its look.
+ * account picked signs in on this very page; nothing to sign in with (none shown, closed or broken: the browser does not tell
+ * them apart) → Google's page at once; aborted → one line, and the next press goes to Google's page. The button keeps its look.
  */
 const chooser = (page: Page) => page.evaluate(() => (window as unknown as { __larmuFedCm?: { asked: number } }).__larmuFedCm?.asked ?? 0);
 test('the browser’s account chooser: signed in on this page (it never leaves), one session request', async ({ page }) => {
@@ -84,8 +84,8 @@ test('the browser’s account chooser: signed in on this page (it never leaves),
   expect(await signIns(page)).toBe(1);
 });
 
-test('the chooser closed: one line, no request; the next press goes to Google and back', async ({ page }) => {
-  await page.goto('/login?mock=out&fedcm=cancel');
+test('the chooser aborted: one line, no request; the next press goes to Google and back', async ({ page }) => {
+  await page.goto('/login?mock=out&fedcm=abort');
   await page.getByRole('button', { name: 'Google로 계속하기' }).click();
   await expect(page.getByText('로그인을 마치지 않았어요.')).toBeVisible();
   expect(await signIns(page)).toBe(0);
@@ -94,7 +94,7 @@ test('the chooser closed: one line, no request; the next press goes to Google an
   expect(await signIns(page)).toBe(1);
 });
 
-test('no chooser shown (FedCM off in this browser): to Google at once, without a line', async ({ page }) => {
+test('nothing from the chooser (none shown, closed or broken): to Google at once, without a line', async ({ page }) => {
   await page.goto('/login?mock=out&fedcm=none');
   await Promise.all([page.waitForEvent('framenavigated'), page.getByRole('button', { name: 'Google로 계속하기' }).click()]);
   await expect(page.getByRole('navigation', { name: '관리 메뉴' })).toBeVisible();

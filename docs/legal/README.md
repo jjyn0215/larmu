@@ -84,6 +84,47 @@
 - Cloudflare: cloudflare.com/privacypolicy(Cloudflare, Inc., 101 Townsend St., privacyquestions@cloudflare.com, 주로 미국과 EEA 저장, DPF), Web Analytics FAQ와 “Data origin and collection”(쿠키 없음, IP 미저장, 프록시된 사이트는 같은 도메인 `/cdn-cgi/rum`으로 보고).
 - 웹 분석 적용 범위: 공개 페이지만(`deploy/Caddyfile` `site_headers`). 앱 화면은 초대와 PC 로그인 토큰이 주소의 `#` 뒤에 있어 제외했다(deploy/README).
 
+## 대기 중 개정(초안, 게시 전)
+
+브랜치 `web-fedcm`(2026-12-09, 배포 전)에서 생긴 차이다. 방침 파일(`privacy-*.md`)은 아직 고치지 않았다. 사용자가 개정 여부를 정하면 아래 문장을 ko, en 파일에 넣고, 의미가 바뀌므로 위 “고칠 때” 절차(시행일, `## 15`의 이전 버전 줄, 정책 버전)를 따른다.
+
+### A. 지금 방침에도 빠진 것: `larmu.fedcm` (9절 표)
+
+로그인 화면의 “Google로 계속하기”가 브라우저의 Google 계정 선택 창(FedCM)을 먼저 연다. 이 기능은 기본으로 켜진다(웹 빌드에 `VITE_GOOGLE_CLIENT_ID`가 있으면). 선택 창으로 로그인하지 못하면 이 브라우저는 7일 동안 선택 창을 쓰지 않는다. 그 표시가 localStorage `larmu.fedcm`(`off:<시각>`, 시각 하나, 계정과 무관)이다. 9절 표에 이 항목이 없다. 이 브랜치를 배포하면 **지금 방침에도 해당하는 누락**이다.
+
+- 2절과 7절은 그대로 둬도 된다. 선택 창은 버튼을 누를 때만 Google(accounts.google.com)에 접속한다. 그래서 지금 쓰는 “로그인 때의 IP 주소와 브라우저 정보”(2절 Firebase 인증 행, 7절 이전 항목)의 범위 안이다. 다만 받는 곳이 Firebase만이 아니라 Google 계정 로그인 자체이므로, 개정하는 김에 2절과 6절, 7절의 “Google Firebase 인증”을 “Google 로그인(Firebase 인증)”으로 넓혀 쓰는 것을 제안한다.
+- 9절 localStorage 행의 “이름 또는 내용” 끝에 덧붙인다.
+  - ko: `, Google 계정 선택 창을 쉬는 표시(`larmu.fedcm`, 시각 하나)`
+  - en: `, a mark that the browser's Google account chooser is resting (`larmu.fedcm`, one time value)`
+- 같은 행 “목적”에 덧붙인다.
+  - ko: `, 계정 선택 창으로 로그인하지 못한 브라우저에서 7일 동안 Google 로그인 페이지로 바로 보내기`
+  - en: `, sending a browser where the account chooser did not sign you in straight to Google's sign-in page for 7 days`
+- 같은 행 “보관 기간”에 덧붙인다.
+  - ko: `, 선택 창을 쉬는 표시는 7일이 지나면 쓰지 않고 이용자가 지울 때까지 남음`
+  - en: `; the chooser mark is no longer used after 7 days and stays until you clear it`
+
+### B. 랜딩의 Google 버튼을 켤 때 (`VITE_LANDING_GIS=1`, 기본 꺼짐)
+
+랜딩 위젯을 켜면 공개 첫 페이지를 **열기만 해도** Google(accounts.google.com)에 요청이 간다. GIS 스크립트, 버튼 프레임, 브라우저의 FedCM 계정 조회가 그렇다. 이때 IP 주소, 브라우저 정보, Referer(출처만, `strict-origin`), 이 브라우저의 Google 로그인 상태(Google 쿠키)가 간다. 지금 방침은 Google에 가는 정보를 “로그인 때”로만 적으므로 아래 개정 없이는 켜지 않는다. 꺼져 있으면 첫 페이지는 Google에 아무 요청도 하지 않는다(Caddy e2e, landing e2e로 확인).
+
+- 2절 “다른 사람이 함께 처리하는 정보” 표에 행을 더한다(Firebase 인증 행 다음).
+  - ko: `| Google 로그인 버튼(Google Identity Services, 공개 첫 페이지) | 첫 페이지를 열 때의 IP 주소와 브라우저 정보, 첫 페이지의 출처(https://larmu.app, 경로 없음), 이 브라우저의 Google 로그인 여부(Google 쿠키) | Google에 로그인한 방문자에게 이름과 사진이 든 “OO(으)로 계속” 버튼을 보여 주기. 누르면 위 Firebase 인증 행대로 로그인 |`
+  - en: `| Google sign-in button (Google Identity Services, the public home page) | When you open the home page: IP address and browser details, the page's origin (https://larmu.app, no path), whether this browser is signed in to Google (Google's cookies) | Showing visitors signed in to Google a “Continue as …” button with their name and photo. Pressing it signs you in as in the Firebase Authentication row above |`
+- 한눈에 보기 넷째 줄에 덧붙인다.
+  - ko: `공개 첫 페이지의 Google 로그인 버튼은 페이지를 열 때 Google에 접속합니다.`
+  - en: `The Google sign-in button on the public home page connects to Google when the page opens.`
+- 7절에는 “방문 통계”처럼 소절을 따로 둔다. 로그인 전 방문자에게도 일어나므로 계약 이행 근거가 아니기 때문이다.
+  - ko 제목 `### 첫 페이지의 Google 로그인 버튼`, 본문: `공개 첫 페이지(larmu.app)는 Google에 로그인한 방문자에게 Google의 로그인 버튼을 보여 주려고, 페이지를 열 때 Google LLC(미국)의 버튼을 불러옵니다. 이 처리는 서비스 제공에 꼭 필요한 처리가 아니라 운영자의 정당한 이익(가입과 로그인을 쉽게 하기)을 근거로 합니다. 이때 Google은 IP 주소, 브라우저 정보, 페이지의 출처(경로 없음), Google 쿠키로 아는 로그인 여부를 받고, Google의 개인정보처리방침에 따라 처리합니다. 운영자는 이 정보를 받지 않습니다. 버튼을 누르기 전에는 로그인하지 않고 계정 정보도 넘어오지 않습니다. 첫 페이지를 거치지 않고 로그인 페이지(/login)로 들어오거나 브라우저에서 서드파티 쿠키와 서드파티 로그인을 막으면 이 요청이 없거나 줄어듭니다.`
+  - en 제목 `### The Google sign-in button on the home page`, 본문: `To show visitors signed in to Google its sign-in button, the public home page (larmu.app) loads that button from Google LLC (United States) when it opens. This is not needed to provide the service; it rests on the operator's legitimate interest (making sign-up and sign-in easy). Google receives your IP address, browser details, the page's origin (no path) and, through its cookies, whether you are signed in to Google, and handles them under Google's privacy policy. The operator does not receive them. Nothing signs you in and no account details are passed on until you press the button. Going straight to the sign-in page (/login) instead of the home page, or blocking third-party cookies and third-party sign-in in your browser, avoids or reduces these requests.`
+  - “이전을 거부하려면”에 한 줄: ko `- 첫 페이지의 Google 로그인 버튼 요청은 로그인 페이지(/login)로 바로 들어오면 일어나지 않습니다.` / en `- The home page's Google sign-in button makes no request if you go straight to the sign-in page (/login).`
+- 9절 표에 행을 더한다(세션 저장소 행 다음).
+  - ko: `| 세션 저장소(sessionStorage) | 첫 페이지의 Google 버튼으로 로그인한 결과(`larmu:landingSignIn`: 계정 내부 번호, 이 로그인으로 로그아웃된 브라우저의 이름과 수, 계정을 새로 만들었는지) | 로그인 뒤 열리는 앱 화면에 알리기(로그아웃된 브라우저 안내, 가입 완료 안내) | 앱이 1분 안에 한 번 읽고 바로 삭제, 탭을 닫으면 삭제(1분이 지난 값은 쓰지 않음) |`
+  - en: `| Session storage (sessionStorage) | The result of a sign-in with the home page's Google button (`larmu:landingSignIn`: the account's internal number, the names and number of browsers this sign-in signed out, whether it made the account) | Telling the app page that opens next (the signed-out browsers notice, the account made notice) | Read once by the app within 1 minute and deleted at once, or deleted when you close the tab (a value older than 1 minute is not used) |`
+- 9절 표 아래 문단에 덧붙인다.
+  - ko: `첫 페이지의 Google 로그인 버튼은 Google이 자기 쿠키(accounts.google.com)를 읽어 로그인 여부를 확인합니다. 운영자는 그 쿠키를 두거나 읽지 않습니다.`
+  - en: `The Google sign-in button on the home page lets Google read its own cookies (accounts.google.com) to know whether you are signed in. The operator neither sets nor reads them.`
+- 사용자 결정이 더 필요한 점: Google 쿠키를 읽는 위젯이라 EU ePrivacy(단말 정보 접근)를 엄격히 보면 위 결정 9(Cloudflare)보다 동의 요구 해석이 강하다. EEA, 영국, 스위스 방문자에게는 끄거나 동의를 받을지 정해야 한다(지금 코드는 지역을 가리지 않는다).
+
 ## 알려진 차이와 후속
 
 - 앱 정책 링크(2026-12-03 연결): 설정의 문의, 이용약관, 개인정보 처리방침 행과 계정으로 시작 버튼 아래의 짧은 동의 문장과 두 링크. 알람 편집 화면의 작은 “계정으로 시작” 글자 버튼 아래에는 넣지 않았다(같은 경로의 다른 입구에서 보임).

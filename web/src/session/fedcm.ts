@@ -10,17 +10,25 @@ import { newNonce, nonceOf } from './gis';
  * (or the bare token). Chromium 131+ only, as GIS (`mode: 'active'`); Firefox and Safari have no FedCM.
  *
  * This is not an API Google documents for pages of their own: whatever does not work falls back to Google's own page
- * (SessionProvider.signIn). An answer that cannot be used (no token, not this request's nonce) or that Firebase refuses stops this
- * browser asking for a week ([fedCmBroken]) — the person picked an account for nothing once, not at every sign-in.
+ * (SessionProvider.signIn) in the same press, and this browser stops asking for a week ([fedCmBroken]) — a broken or changed API
+ * costs one detour to Google's page a week, never a failed press on every page.
+ *
+ * Telling a closed chooser from a broken one is not possible: the browser rejects both with the same `NetworkError` (the FedCM
+ * spec does not tell the page why, so a page cannot learn whether the person has a Google session; the web-platform tests expect
+ * `NetworkError` after the dialog is cancelled and when Google lists no account), and the rejection's timing says nothing either
+ * (a failure may be answered late on purpose). Google's own error, shown in the chooser, comes as `IdentityCredentialError`. So
+ * every refusal but an abort is taken as “this does not work here”: Google's page now and a week without the chooser — for a
+ * person who closed it on purpose that is the sign-in the site had before (redirect), never a dead end. Offline at the time is
+ * the network, not the API: said, and the chooser stays.
  */
 export const FEDCM_ACTIVE_CONFIG = 'https://accounts.google.com/gsi/fedcm/config/active.json';
 
 /**
- * `unavailable`: no chooser was shown (FedCM off in the browser's settings, embargoed, blocked) — go to Google's page at once.
- * `cancelled`: the person closed the chooser (or it ended without an account) — say so; the next press goes to Google's page.
- * `failed`: an answer came that does not sign in.
+ * `broken`: no chooser, closed, refused, or an answer that cannot be used (see above) — Google's page now, no chooser for a week.
+ * `cancelled`: the request was aborted before an answer — said as a sign-in not finished; the next press goes to Google's page.
+ * `network`: offline when it failed — said; the chooser is asked again next time.
  */
-export type FedCmFailure = 'unavailable' | 'cancelled' | 'failed';
+export type FedCmFailure = 'broken' | 'cancelled' | 'network';
 
 export class FedCmError extends Error {
   constructor(readonly reason: FedCmFailure, cause?: unknown) {
@@ -34,21 +42,19 @@ export interface FedCmPort {
   available(): boolean;
   /**
    * The chooser, opened inside the press (nothing is awaited before the browser is asked): Google's ID token for the account
-   * picked, with this request's nonce. Throws [FedCmError].
+   * picked, with this request's nonce. Throws [FedCmError]; a `broken` one has already stopped the asking ([fedCmBroken]).
    */
   request(): Promise<string>;
 }
 
-/** A refusal this soon after asking came without a chooser on screen: nobody closes it within a second. */
-export const NO_CHOOSER_MS = 1_000;
 /** The first Chromium GIS asks for `mode: 'active'` (earlier ones called it `button`, an origin trial). */
 export const MIN_CHROMIUM = 131;
-/** How long this browser stops asking after an answer that did not sign in. */
+/** How long this browser stops asking after the chooser did not sign in. */
 export const BROKEN_FOR_MS = 7 * 24 * 60 * 60_000;
 const PREF = 'fedcm';
 
 type NavigatorLike = Pick<Navigator, 'userAgent'> & { userAgentData?: { brands?: { brand: string; version: string }[] };
-  credentials?: { get?: (options: unknown) => Promise<unknown> } };
+  credentials?: { get?: (options: unknown) => Promise<unknown> }; onLine?: boolean };
 type WindowLike = { isSecureContext: boolean; IdentityCredential?: unknown; location: { origin: string } };
 
 /** The Chromium major version (client hints first, then the user agent string), or null when this is not Chromium. */
@@ -59,14 +65,17 @@ export function chromiumMajor(nav: NavigatorLike): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** This browser gave up on the chooser (until when, ms), or 0. */
+/**
+ * This browser gave up on the chooser (until when, ms), or 0. Never longer than [BROKEN_FOR_MS] from now: a mark further out (a
+ * clock set back, an edited value) is not believed, so nothing stops the chooser for good.
+ */
 export function fedCmOffUntil(now = Date.now()): number {
   const m = /^off:(\d{1,16})$/.exec(readPref(PREF) ?? '');
   const until = m ? Number(m[1]) : 0;
-  return until > now ? until : 0;
+  return until > now && until - now <= BROKEN_FOR_MS ? until : 0;
 }
 
-/** An answer from Google that did not sign in: no chooser here for a week (Google's page instead). */
+/** The chooser did not sign in (see the top): no chooser here for a week (Google's page instead). */
 export function fedCmBroken(now = Date.now()): void {
   writePref(PREF, `off:${now + BROKEN_FOR_MS}`);
 }
@@ -83,13 +92,20 @@ export function idTokenOf(credential: unknown): string | null {
   }
 }
 
+/** What a refusal of the browser's request means here (see the top). */
+export function fedCmFailureOf(error: unknown, online: boolean): FedCmFailure {
+  if ((error as { name?: unknown } | null)?.name === 'AbortError') return 'cancelled';
+  if (!online) return 'network';
+  return 'broken';
+}
+
 /** The real chooser, or null without a client ID (the build's `VITE_GOOGLE_CLIENT_ID`). */
 export function googleFedCm(clientId: string | undefined = import.meta.env.VITE_GOOGLE_CLIENT_ID,
-  env: { win?: WindowLike; nav?: NavigatorLike; now?: () => number } = {}): FedCmPort | null {
+  env: { win?: WindowLike; nav?: NavigatorLike } = {}): FedCmPort | null {
   if (!clientId) return null;
   const win = env.win ?? (window as unknown as WindowLike);
   const nav = env.nav ?? (navigator as unknown as NavigatorLike);
-  const now = env.now ?? (() => performance.now());
+  const broken = (cause?: unknown) => { fedCmBroken(); return new FedCmError('broken', cause); };
   return {
     available() {
       return win.isSecureContext && typeof win.IdentityCredential === 'function' && typeof nav.credentials?.get === 'function'
@@ -102,22 +118,17 @@ export function googleFedCm(clientId: string | undefined = import.meta.env.VITE_
         params: { response_type: 'id_token', scope: 'email profile openid', ss_domain: win.location.origin, nonce },
         fields: ['name', 'email', 'picture'],
       };
-      const asked = now();
       let credential: unknown;
       try {
         // Called before anything is awaited: active mode needs the press's user activation.
         credential = await nav.credentials!.get!({ identity: { context: 'signin', mode: 'active', providers: [provider] }, mediation: 'required' });
       } catch (error) {
-        if (now() - asked < NO_CHOOSER_MS) throw new FedCmError('unavailable', error);
-        // Google answered with an error of its own (shown in the chooser): not the person's choice.
-        throw new FedCmError((error as { name?: string } | null)?.name === 'IdentityCredentialError' ? 'failed' : 'cancelled', error);
+        const reason = fedCmFailureOf(error, nav.onLine !== false);
+        throw reason === 'broken' ? broken(error) : new FedCmError(reason, error);
       }
-      if (credential === null) throw new FedCmError('cancelled');
+      // No answer, no ID token, or not this request's: Google's answer is not what this page reads.
       const idToken = idTokenOf(credential);
-      if (!idToken || nonceOf(idToken) !== nonce) {
-        fedCmBroken();
-        throw new FedCmError('failed');
-      }
+      if (!idToken || nonceOf(idToken) !== nonce) throw broken();
       return idToken;
     },
   };

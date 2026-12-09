@@ -149,20 +149,22 @@ describe('Google ID tokens from the chooser and Google’s button', () => {
     expect(calls.at(-1)).toBe('signOut');
   });
 
-  it('no chooser shown → noChooser; closed → cancelled; Google’s error → failed; nothing reaches Firebase', async () => {
-    for (const [reason, expected] of [['unavailable', 'noChooser'], ['cancelled', 'cancelled'], ['failed', 'failed']] as const) {
+  it('broken (none shown, closed, refused) → noChooser; aborted → cancelled; offline → network; nothing reaches Firebase', async () => {
+    for (const [reason, expected] of [['broken', 'noChooser'], ['cancelled', 'cancelled'], ['network', 'network']] as const) {
       const source = firebaseIdTokenSource(config, chooser(async () => { throw new FedCmError(reason); }));
       await expect(source.fedCm!()).rejects.toMatchObject({ reason: expected });
     }
     expect(calls.filter((c) => c.startsWith('signInWithCredential'))).toEqual([]);
   });
 
-  it('Firebase refusing the chooser’s token: failed, and this browser stops asking for a week; a network failure does not', async () => {
+  it('Firebase refusing the chooser’s token: Google’s page now (noChooser), and this browser stops asking for a week; a network failure or another refusal does not', async () => {
     withCredential = async () => { throw Object.assign(new Error('x'), { code: 'auth/network-request-failed' }); };
     await expect(firebaseIdTokenSource(config, chooser(async () => 't')).fedCm!()).rejects.toMatchObject({ reason: 'network' });
+    withCredential = async () => { throw Object.assign(new Error('x'), { code: 'auth/user-disabled' }); };
+    await expect(firebaseIdTokenSource(config, chooser(async () => 't')).fedCm!()).rejects.toMatchObject({ reason: 'failed' });
     expect(fedCmOffUntil()).toBe(0);
     withCredential = async () => { throw Object.assign(new Error('x'), { code: 'auth/invalid-credential' }); };
-    await expect(firebaseIdTokenSource(config, chooser(async () => 't')).fedCm!()).rejects.toMatchObject({ reason: 'failed' });
+    await expect(firebaseIdTokenSource(config, chooser(async () => 't')).fedCm!()).rejects.toMatchObject({ reason: 'noChooser' });
     expect(fedCmOffUntil()).toBeGreaterThan(Date.now());
     expect(calls.at(-1)).toBe('signOut');
   });

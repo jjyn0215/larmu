@@ -37,14 +37,19 @@ startSite({ onSchemeChange: () => { syncMoon(); bar(); }, onLandingStays: google
 
 /*
  * Google's sign-in button under the hero's title (user decision 2026-12-09), once this browser is known not to be signed in (a
- * signed-in visitor goes to the app, as before). Only with the build's client ID, in a secure context (Google refuses others) and
- * outside an app's web view (Google refuses its sign-in there; the sign-in page explains). Its code and Google's script load
- * only then; the button shows only when Google drew it.
+ * signed-in visitor goes to the app, as before). Only in a build with `VITE_LANDING_GIS=1` — off by default: opening the landing
+ * would send Google this browser's address and details, which the privacy policy does not name yet (docs/legal/README.md “대기
+ * 중 개정”); off, the landing asks Google for nothing (no script, frame or account lookup) and the build leaves the button's code
+ * out. Then only with the build's client ID, in a secure context (Google refuses others) and outside an app's web view (Google
+ * refuses its sign-in there; the sign-in page explains). Its code and Google's script load only then; the button shows only when
+ * Google drew it. The dev server's mock (`?mock=`) stands in for Google and needs none of it.
  */
+const LANDING_GIS = import.meta.env.VITE_LANDING_GIS === '1';
 function googleButton(): void {
-  const root = document.querySelector<HTMLElement>('.lp-gsi');
   const mock = import.meta.env.DEV ? new URLSearchParams(location.search).get('mock') : null;
-  if (!root || (!mock && (!import.meta.env.VITE_GOOGLE_CLIENT_ID || !window.isSecureContext))) return;
+  if (mock === null && !(LANDING_GIS && import.meta.env.VITE_GOOGLE_CLIENT_ID && window.isSecureContext)) return;
+  const root = document.querySelector<HTMLElement>('.lp-gsi');
+  if (!root) return;
   const lang = document.documentElement.lang as Lang;
   void (async () => {
     const [{ startGoogleButton }, { inAppBrowser }] = await Promise.all([import('./signIn'), import('../../platform/inAppBrowser')]);

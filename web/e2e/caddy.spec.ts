@@ -30,9 +30,16 @@ const web = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(web, 'dist');
 /** Google's sources the public site's pages add for Google's sign-in button there (user decision 2026-12-09, Caddyfile site_headers). */
 const GSI = 'https://accounts.google.com/gsi/';
-/** The build has the landing's Google button (made with `VITE_GOOGLE_CLIENT_ID`): the chunk that loads Google's script. */
-const withGoogleButton = () => existsSync(join(dist, 'assets')) && readdirSync(join(dist, 'assets'))
+/**
+ * The build has the landing's Google button: made with `VITE_LANDING_GIS=1` (its markup in the landing) and `VITE_GOOGLE_CLIENT_ID`
+ * (the chunk that loads Google's script). Off by default (the privacy policy does not name it yet, docs/legal/README.md).
+ */
+const withGoogleButton = () => existsSync(join(dist, 'index.html')) && readFileSync(join(dist, 'index.html'), 'utf8').includes('class="lp-gsi"')
+  && existsSync(join(dist, 'assets')) && readdirSync(join(dist, 'assets'))
   .some((f) => f.startsWith('gis-') && readFileSync(join(dist, 'assets', f), 'utf8').includes('accounts.google.com/gsi/client'));
+/** The build has a Google client ID (the browser's account chooser on the sign-in page, the landing's button if it is on). */
+const withClientId = () => existsSync(join(dist, 'assets')) && readdirSync(join(dist, 'assets'))
+  .some((f) => f.endsWith('.js') && readFileSync(join(dist, 'assets', f), 'utf8').includes('.apps.googleusercontent.com'));
 /**
  * Google, stood in for (no call to Google from a test): its script draws as GIS does — a <style> element and style attributes in
  * the page, its frame under /gsi/, a request to /gsi/ — so the policy is tried against what GIS really writes.
@@ -463,8 +470,39 @@ test.describe('deploy Caddyfile on the built app', () => {
     expect(await echo(BASE, spoofed)).toEqual({ xff: '127.0.0.1', cf: null }); // :80 believes neither header
   });
 
+  test('the landing’s Google button off (a build without VITE_LANDING_GIS=1): the landing asks Google for nothing and sends no referrer', async ({ page }) => {
+    test.skip(withGoogleButton(), 'a build with the landing’s Google button');
+    test.skip(!withClientId(), 'needs a build with VITE_GOOGLE_CLIENT_ID (otherwise nothing could reach Google anyway)');
+    const ours: string[] = [];
+    const away: string[] = [];
+    page.on('request', (r) => { if (r.url().startsWith(BASE)) ours.push(new URL(r.url()).pathname); else away.push(r.url()); });
+    await page.addInitScript(() => {
+      const asked = { credentials: 0 };
+      (window as unknown as { __asked: typeof asked }).__asked = asked;
+      const get = navigator.credentials?.get?.bind(navigator.credentials);
+      if (get) Object.defineProperty(navigator.credentials, 'get', { value: (o: unknown) => { asked.credentials++; return get(o as CredentialRequestOptions); } });
+    });
+    for (const path of ['/', '/en/', '/ja/']) {
+      toGoogle.length = 0;
+      await page.goto(BASE + path);
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await page.waitForLoadState('networkidle');
+      await page.waitForTimeout(800); // the signed-in check has answered (the stub's 502: the landing stays)
+      expect(toGoogle, path).toEqual([]); // no script, frame or FedCM config from Google
+      expect(await page.evaluate(() => (window as unknown as { __asked: { credentials: number } }).__asked.credentials), path).toBe(0);
+      await expect(page.locator('iframe')).toHaveCount(0);
+      await expect(page.locator('.lp-gsi')).toHaveCount(0); // not built
+      expect(await page.locator('meta[name="referrer"]').getAttribute('content'), path).toBe('no-referrer');
+    }
+    expect(away).toEqual([]); // nothing to another site at all
+    expect(ours.filter((p) => /^\/assets\/(signIn|gis|inAppBrowser)-/.test(p))).toEqual([]); // not even its code
+    // Nor is it in the landing's script: the build leaves the button out.
+    const landingJs = readdirSync(join(dist, 'assets')).filter((f) => /^landing-[\w-]+\.js$/.test(f)).map((f) => readFileSync(join(dist, 'assets', f), 'utf8')).join('');
+    expect(landingJs).not.toMatch(/signIn-[\w-]+\.js|gsi\/client/);
+  });
+
   test('Google’s button on the landing runs under its CSP: GIS’s style element, style attributes and frame are admitted; Google sees the origin only', async ({ page }) => {
-    test.skip(!withGoogleButton(), 'needs a build with VITE_GOOGLE_CLIENT_ID');
+    test.skip(!withGoogleButton(), 'needs a build with VITE_LANDING_GIS=1 and VITE_GOOGLE_CLIENT_ID');
     await page.addInitScript(() => {
       const found: string[] = [];
       (window as unknown as { __csp: string[] }).__csp = found;
@@ -496,7 +534,7 @@ test.describe('deploy Caddyfile on the built app', () => {
   // Opt-in (`LARMU_REAL_GIS=1`, network): Google's real script on the landing, under the real policy — what it writes into the page
   // (its <style>, style attributes, frames) raises no violation. The build's client ID need not exist: Google still draws.
   test('Google’s real GIS script draws on the landing with no CSP violation (LARMU_REAL_GIS=1)', async ({ page }) => {
-    test.skip(!process.env.LARMU_REAL_GIS || !withGoogleButton(), 'needs LARMU_REAL_GIS=1 and a build with VITE_GOOGLE_CLIENT_ID');
+    test.skip(!process.env.LARMU_REAL_GIS || !withGoogleButton(), 'needs LARMU_REAL_GIS=1 and a build with VITE_LANDING_GIS=1 and VITE_GOOGLE_CLIENT_ID');
     await page.unroute('https://accounts.google.com/**');
     const errors: string[] = [];
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });

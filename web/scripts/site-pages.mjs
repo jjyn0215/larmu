@@ -103,14 +103,15 @@ export const DOWNLOADS = { play: null, deb: null, appimage: null };
 export const FREE_ALARM_DEVICES = 3;
 export const FREE_WEB_RINGERS = 1;
 
-function head(t, lang, page, title, description, assets) {
+function head(t, lang, page, title, description, assets, landingGis = false) {
   const url = SITE_URL + pathFor(page, lang);
   // x-default: en, for a visitor in a language the site does not have (user decision 2026-12-02); ko stays the root.
   const alternates = pageLangs(page).map((l) => `<link rel="alternate" hreflang="${l}" href="${SITE_URL}${pathFor(page, l)}">`).join('') +
     `<link rel="alternate" hreflang="x-default" href="${SITE_URL}${pathFor(page, 'en')}">`;
-  // The landing hands Google its origin, never a path (strict-origin): Google's sign-in button there checks the page's origin
-  // from the referrer and refuses without it (gis.ts). The other pages send nothing (Caddy's no-referrer).
-  const referrer = page === 'landing' ? 'strict-origin' : 'no-referrer';
+  // With Google's sign-in button (a build with VITE_LANDING_GIS=1) the landing hands Google its origin, never a path
+  // (strict-origin): the button checks the page's origin from the referrer and refuses without it (gis.ts). Otherwise, and on
+  // the other pages, nothing is sent (Caddy's no-referrer).
+  const referrer = page === 'landing' && landingGis ? 'strict-origin' : 'no-referrer';
   return `<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><script src="${SCHEME_SCRIPT}"></script>` +
     `<meta name="referrer" content="${referrer}"><title>${title}</title><meta name="description" content="${description}">` +
     `<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=${ICON_VERSION}">` +
@@ -164,11 +165,13 @@ const GSI_WORDS = ['web.signingIn', 'web.signInFailed', 'offline.login', 'web.de
   'web.signup.expired', 'web.signup.nameRule', 'inv.needName', 'web.signup.create', 'web.signup.creating'];
 
 /**
- * Google's sign-in button on the landing (user decision 2026-12-09), under the hero's title: hidden until the script knows this
- * browser is not signed in and Google drew its button (site/landing/signIn.ts, session/gis.ts) — without a client ID, a script,
- * or Google's answer it never shows, and the page's sign-in links stay as they are. The free plan's sign-in limit comes right
- * before the button, as on the sign-in page (FR-031). A Google account without a Larmu account gets the sign-up step here, in a
- * dialog (the same fields and words as the app's, web.signup.*).
+ * Google's sign-in button on the landing (user decision 2026-12-09), under the hero's title — only in a build with
+ * `VITE_LANDING_GIS=1` (off by default until the privacy policy names what Google receives then: docs/legal/README.md “대기 중
+ * 개정”; the dev server always has it, for the mock). Hidden until the script knows this browser is not signed in and Google drew
+ * its button (site/landing/signIn.ts, session/gis.ts) — without a client ID, a script, or Google's answer it never shows, and the
+ * page's sign-in links stay as they are. The free plan's sign-in limit comes right before the button, as on the sign-in page
+ * (FR-031). A Google account without a Larmu account gets the sign-up step here, in a dialog (the same fields and words as the
+ * app's, web.signup.*).
  */
 function gsi(t, lang) {
   const doc = (page) => pathFor(page, lang);
@@ -194,10 +197,10 @@ function gsi(t, lang) {
  * Each section names its sky stage and text theme (`data-sky`, `data-theme`, the app's tokens); without 3D a section shows its
  * still (`lp-still`) beside the text. Download buttons wait for their addresses (DOWNLOADS).
  */
-function landing(t, lang) {
+function landing(t, lang, landingGis) {
   const home = pathFor('landing', lang);
   const login = `/login?lang=${lang}`;
-  const head_ = head(t, lang, 'landing', t('web.site.meta.title'), t('web.site.meta.description'), LANDING_ASSETS);
+  const head_ = head(t, lang, 'landing', t('web.site.meta.title'), t('web.site.meta.description'), LANDING_ASSETS, landingGis);
   const still = (n) => `<img class="lp-still" src="${L}/posters/${n}.webp" alt="" loading="lazy" decoding="async">`;
   const sr = (key) => `<p class="lp-sr">${t(key)}</p>`;
   const chapter = (id, sky, theme, title, body, extra = '') =>
@@ -215,7 +218,7 @@ function landing(t, lang) {
     `<picture class="lp-hero-still"><source media="(max-aspect-ratio: 11/10)" srcset="${L}/posters/hero-narrow.webp">` +
     `<img src="${L}/posters/hero-wide.webp" alt="" fetchpriority="high" decoding="async"></picture></div>` +
     `<div class="lp-copy"><h1 id="hero-title">${t('web.site.hero.title')}</h1><div class="lp-hero-side"><p class="lp-lead">${t('web.landing.hero.lead')}</p>` +
-    `<div class="lp-actions">${play(t, lang)}<a class="lp-text-link" href="${login}">${t('web.site.start')}</a></div></div>${gsi(t, lang)}` +
+    `<div class="lp-actions">${play(t, lang)}<a class="lp-text-link" href="${login}">${t('web.site.start')}</a></div></div>${landingGis ? gsi(t, lang) : ''}` +
     `${sr('web.landing.alt.hero')}</div></section>`;
   const steps = `<ol class="lp-steps">${[1, 2, 3].map((n) => `<li><strong>${t(`web.landing.steps.s${n}`)}</strong><span>${t(`web.landing.steps.s${n}Body`)}</span></li>`).join('')}</ol>`;
   const scene = (key, time) => `<li><p class="lp-time">${time}</p><h3>${t(`web.landing.scenes.${key}`)}</h3>` +
@@ -272,10 +275,13 @@ function doc(t, lang, name) {
     `<p><a href="${pathFor('landing', lang)}">${t('web.site.doc.home')}</a></p></main>`);
 }
 
-/** The HTML of [page] in [lang] (exported for tests). */
-export function renderSitePage(page, lang) {
+/**
+ * The HTML of [page] in [lang] (exported for tests). [landingGis]: the landing has Google's sign-in button (its markup and the
+ * strict-origin referrer it needs); off unless the build turns it on (VITE_LANDING_GIS=1, [sitePages]).
+ */
+export function renderSitePage(page, lang, { landingGis = false } = {}) {
   const t = translator(lang);
-  return page === 'landing' ? landing(t, lang) : doc(t, lang, page);
+  return page === 'landing' ? landing(t, lang, landingGis) : doc(t, lang, page);
 }
 
 /** Vite plugin: fills the site's entry files, and in the dev server sends every non-site page address to the app (app.html). */
@@ -292,8 +298,13 @@ export function sitePages() {
     }
     next();
   };
+  /** Google's button on the landing: a build with VITE_LANDING_GIS=1 (shell or .env files), and always in the dev server (mock). */
+  let landingGis = false;
   return {
     name: 'larmu-site-pages',
+    configResolved(config) {
+      landingGis = config.env.VITE_LANDING_GIS === '1' || config.command === 'serve';
+    },
     // A release build (deploy) never publishes a policy with a decision still open (scripts/legal.mjs placeholders).
     buildStart() {
       if (process.env.LARMU_RELEASE !== '1') return;
@@ -304,7 +315,7 @@ export function sitePages() {
       order: 'pre',
       handler(html) {
         const marker = /<!--site:(\w+):([A-Za-z-]+)-->/.exec(html);
-        return marker ? renderSitePage(marker[1], marker[2]) : html;
+        return marker ? renderSitePage(marker[1], marker[2], { landingGis }) : html;
       },
     },
     configureServer(server) { server.middlewares.use(route); },

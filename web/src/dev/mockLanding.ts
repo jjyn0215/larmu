@@ -34,6 +34,7 @@ export function mockLanding(mode: string): LandingSignInDeps {
       return Promise.resolve(true);
     },
     takeNonce: () => true,
+    renew() {},
   };
   return {
     gis,

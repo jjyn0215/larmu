@@ -10,8 +10,9 @@ import { handOverSignIn, resetLandingSignIn } from './webSignIn';
 
 /*
  * “Google로 계속하기” asks the browser's own Google account chooser first (FedCM, user decision 2026-12-09), inside the press:
- * the account picked signs in on this page (no leaving); closed → one line, and the next press goes to Google's page; no chooser
- * shown → Google's page at once. The button keeps its look.
+ * the account picked signs in on this page (no leaving); nothing to sign in with (none shown, closed or broken: the browser does
+ * not tell them apart) → Google's page at once; aborted → one line, and the next press goes to Google's page. The button keeps
+ * its look.
  */
 const ACCOUNT: GoogleAccount = { idToken: 'chooser-firebase-token', displayName: '김지민' };
 
@@ -63,7 +64,7 @@ describe('the browser’s account chooser behind our button', () => {
     expect(source.calls).toBe(0); // no popup
   });
 
-  it('closed: one line, no request; the next press goes to Google’s page (the chooser is not asked again)', async () => {
+  it('aborted: one line, no request; the next press goes to Google’s page (the chooser is not asked again)', async () => {
     const source = google(async () => { throw new SignInError('cancelled'); });
     const b = load('/login', source);
     await press();
@@ -74,7 +75,7 @@ describe('the browser’s account chooser behind our button', () => {
     expect(source.left).toBe(1);
   });
 
-  it('no chooser shown (FedCM off here): Google’s page in the same press, without a word', async () => {
+  it('nothing to sign in with (none shown, closed, broken): Google’s page in the same press, without a word', async () => {
     const source = google(async () => { throw new SignInError('noChooser'); });
     load('/login', source);
     await press();
@@ -83,7 +84,7 @@ describe('the browser’s account chooser behind our button', () => {
     expect(screen.queryByText('로그인을 마치지 않았어요.')).toBeNull();
   });
 
-  it('an answer that does not sign in: said, and Google’s page next; a network failure keeps the chooser', async () => {
+  it('another failure: said, and Google’s page next; a network failure keeps the chooser', async () => {
     const failed = google(async () => { throw new SignInError('failed'); });
     load('/login', failed);
     await press();

@@ -27,6 +27,8 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 60_000,
     // e2e/plain-http.spec.ts asks for it as http://larmu.test (a plain-HTTP origin, mapped to loopback in its browser).
-    env: { __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: 'larmu.test' },
+    // A Google client ID (made up: nothing reaches Google) with the landing's Google button off, as a release build is by default:
+    // e2e/landing.spec.ts checks the landing then asks Google for nothing. The mocks (`?mock=`) stand in for Google either way.
+    env: { __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: 'larmu.test', VITE_GOOGLE_CLIENT_ID: 'e2e-client.apps.googleusercontent.com', VITE_LANDING_GIS: '' },
   },
 });
