@@ -107,6 +107,8 @@ export function backend(o: BackendOptions = {}) {
     /** Which session the cookie holds (counted from 1). */
     get session() { return session; },
     reauthed: false, devices: o.deviceList ?? defaultDevices(), enrolled: o.enrolled ?? true, name: '지민',
+    /** Groups I am in: leaving or deleting one takes it off (PRD rev 13). */
+    groups: [...(o.groups ?? [])] as Record<string, unknown>[],
   };
   const { fetcher, seen } = fakeFetch((s) => {
     const custom = o.handle?.(s);
@@ -136,7 +138,7 @@ export function backend(o: BackendOptions = {}) {
       return { body: o.invitePreview ?? { groupName: '우리 가족', inviterDisplayName: '민아', memberCount: 3, expiresAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), alreadyMember: false } };
     }
     if (s.path === '/invites/accept') return { body: group('MEMBER') };
-    if (s.path === '/groups') return { body: { groups: o.groups ?? [], groupLimit: 10 } };
+    if (s.path === '/groups') return { body: { groups: state.groups, groupLimit: 10 } };
     if (s.path === '/alarms' && s.method === 'GET') return { body: { alarms: o.alarms ?? [] } };
     if (s.path === '/plan') return { body: { displayZoneId: 'Asia/Seoul', formatLocale: 'ko-KR', hourCycle: 'H23', from: '2026-10-20T00:00:00Z', to: '2026-10-27T00:00:00Z',
       items: o.plan?.(s) ?? [], generatedAt: '2026-10-20T00:00:00Z', truncated: false } };
@@ -147,9 +149,21 @@ export function backend(o: BackendOptions = {}) {
     }
     const gm = /^\/groups\/([^/]+)(\/occurrences|\/invites|\/members\/([^/]+)|\/members\/me\/sharing)?$/.exec(s.path);
     if (gm) {
-      const g = (o.groups ?? []).find((x) => (x as { groupId: string }).groupId === gm[1]) as Record<string, unknown> | undefined;
+      const g = state.groups.find((x) => x.groupId === gm[1]);
       if (!g) return { status: 404, body: errorBody('NOT_FOUND') };
       const members = (o.members ?? []) as { userId: string; role: string }[];
+      const gone = () => { state.groups = state.groups.filter((x) => x.groupId !== gm[1]); return { status: 204 }; };
+      // PRD rev 13: the Owner alone deletes; an Owner with someone who can take over (the preview names them) does not close it.
+      if (!gm[2] && s.method === 'DELETE') {
+        if (g.role !== 'OWNER') return { status: 403, body: errorBody('OWNER_REQUIRED') };
+        return members.some((x) => x.userId !== USER_ID) ? { status: 422, body: errorBody('GROUP_NOT_EMPTY') } : gone();
+      }
+      if (gm[3] === 'me' && s.method === 'DELETE') {
+        const preview = o.preview?.(gm[1]) as { outcome?: string } | undefined;
+        const someone = preview ? preview.outcome === 'TRANSFER' : members.some((x) => x.userId !== USER_ID);
+        if (s.query.archive === 'true' && g.role === 'OWNER' && someone) return { status: 422, body: errorBody('ARCHIVE_NOT_ALLOWED') };
+        return gone();
+      }
       if (!gm[2]) return { body: { group: g, members } };
       if (gm[2] === '/occurrences') return { body: { items: o.occurrences ?? [] } };
       if (gm[2] === '/invites' && s.method === 'GET') return { body: { invites: o.invites ?? [] } };
