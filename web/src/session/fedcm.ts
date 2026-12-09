@@ -20,13 +20,17 @@ import { newNonce, nonceOf } from './gis';
  * So (orchestrator decision 2026-12-09) `NetworkError` and `NotAllowedError` are “closed or failed”: one line, no Google page, and
  * only this tab sends the next press to Google's page ([skipChooserHere], sessionStorage) — no week. The week is for what is
  * certainly broken: an answer that cannot be used (none, not a token, another request's nonce), a request the browser no longer
- * takes (`TypeError`), Firebase refusing the token (googleSignIn.ts), or the chooser failing twice in a row in this browser
- * without being seen ([QUICK_MS], [MISS_WINDOW_MS]). Whether the chooser was seen is not told to the page; the page losing focus
- * while asking (the chooser, or Google's sign-in window, took it) says it was, else a refusal sooner than a person can close
- * it ([QUICK_MS]) is taken as not seen. Chrome may answer a failure late on purpose, so a failure can pass for a closing — the
- * safe side: a line and Google's page next press, as for a closing. Google's own error, shown in the chooser
- * (`IdentityCredentialError`), and any other refusal are a failure: said, Google's page next press in this tab. Offline at the
- * time is the network, not the API: said, and the chooser stays.
+ * takes (`TypeError`), Firebase refusing the token (googleSignIn.ts), or — on a desktop only ([missesCounted]) — the chooser
+ * failing twice in a row in this browser without being seen ([QUICK_MS], [MISS_WINDOW_MS]). Whether the chooser was seen is not
+ * told to the page; the page losing focus while asking (the chooser, or Google's sign-in window, took it) says it was, else a
+ * refusal sooner than a person can close it ([QUICK_MS], on a monotonic clock) is taken as not seen. Chrome may answer a failure
+ * late on purpose, so a failure can pass for a closing — the safe side: a line and Google's page next press, as for a closing.
+ * Google's own error, shown in the chooser (`IdentityCredentialError`), and any other refusal are a failure: said, Google's page
+ * next press in this tab. Offline at the time is the network, not the API: said, and the chooser stays.
+ *
+ * The chain of refusals not seen: a chooser seen breaks it — a sign-in through it, a refusal while the page lost focus (of any
+ * kind), Google's own error (it is shown in the chooser), or a closing refusal that took [QUICK_MS] or longer. An abort, being
+ * offline and another refusal without focus lost leave it as it is. A week already marked is never overwritten by a note.
  */
 export const FEDCM_ACTIVE_CONFIG = 'https://accounts.google.com/gsi/fedcm/config/active.json';
 
@@ -73,13 +77,30 @@ export const MISS_WINDOW_MS = 24 * 60 * 60_000;
  * from a broken one afterwards, so it is not read (and goes when this browser next writes the key).
  */
 const PREF = 'fedcm';
-/** sessionStorage: this tab's chooser did not sign in, its next press goes to Google's page. */
+/** sessionStorage: this tab's chooser did not sign in, its next press goes to Google's page (gone once a session is made). */
 const SKIP_HERE = 'larmu:fedcmSkip';
 
-type NavigatorLike = Pick<Navigator, 'userAgent'> & { userAgentData?: { brands?: { brand: string; version: string }[] };
+type NavigatorLike = Pick<Navigator, 'userAgent'> & { userAgentData?: { brands?: { brand: string; version: string }[]; mobile?: boolean };
   credentials?: { get?: (options: unknown) => Promise<unknown> }; onLine?: boolean };
 type WindowLike = { isSecureContext: boolean; IdentityCredential?: unknown; location: { origin: string };
-  addEventListener?: (type: 'blur', listener: () => void) => void; removeEventListener?: (type: 'blur', listener: () => void) => void };
+  addEventListener?: (type: 'blur', listener: () => void) => void; removeEventListener?: (type: 'blur', listener: () => void) => void;
+  matchMedia?: (query: string) => { matches: boolean } };
+
+/**
+ * Whether refusals not seen are counted toward the week here (orchestrator decision 2026-12-09): a desktop only — not a mobile
+ * client (client hints), and the primary input a fine pointer that hovers (`(hover: hover) and (pointer: fine)`). Why: on a
+ * desktop the chooser is a dialog over the page that takes its focus (the `blur` this reads) and a person needs a moment to
+ * reach it; on a phone or tablet it is a sheet in the same window, focus is not certainly told, and a slow device or a quick
+ * thumb blurs the one-second guess. There a closed or failed chooser is a line and this tab's next press on Google's page only.
+ */
+export function missesCounted(win: WindowLike, nav: NavigatorLike): boolean {
+  if (nav.userAgentData?.mobile === true) return false;
+  try {
+    return win.matchMedia?.('(hover: hover) and (pointer: fine)').matches === true;
+  } catch {
+    return false;
+  }
+}
 
 /** The Chromium major version (client hints first, then the user agent string), or null when this is not Chromium. */
 export function chromiumMajor(nav: NavigatorLike): number | null {
@@ -115,9 +136,9 @@ export function fedCmMissedRecently(now = Date.now()): boolean {
   return at > 0 && at <= now && now - at <= MISS_WINDOW_MS;
 }
 
-/** One refusal not seen: noted, the second in a row is certainly broken ([fedCmBroken]). */
+/** One refusal not seen: noted, the second in a row is certainly broken ([fedCmBroken]). A week already marked stays. */
 export function fedCmMissed(now = Date.now()): void {
-  writePref(PREF, `miss2:${now}`);
+  if (fedCmOffUntil(now) === 0) writePref(PREF, `miss2:${now}`);
 }
 
 /** The chain of refusals not seen is broken (a sign-in, a chooser seen): the note goes; a week's mark stays. */
@@ -140,6 +161,15 @@ export function skipChooserHere(): void {
     globalThis.sessionStorage?.setItem(SKIP_HERE, '1');
   } catch {
     // The caller keeps it in memory too.
+  }
+}
+
+/** A session was made in this tab: the skip was for the next press only, the chooser is asked again after a sign-out. */
+export function forgetChooserSkip(): void {
+  try {
+    globalThis.sessionStorage?.removeItem(SKIP_HERE);
+  } catch {
+    // Nothing kept.
   }
 }
 
@@ -168,18 +198,22 @@ export function fedCmFailureOf(error: unknown, online: boolean): FedCmFailure {
   return 'failed';
 }
 
-/** The real chooser, or null without a client ID (the build's `VITE_GOOGLE_CLIENT_ID`). */
+/**
+ * The real chooser, or null without a client ID (the build's `VITE_GOOGLE_CLIENT_ID`). `now` is the wall clock of the marks
+ * kept ([fedCmBroken], [fedCmMissed]); `elapsed` the monotonic clock of [QUICK_MS] (a wall clock set meanwhile does not count).
+ */
 export function googleFedCm(clientId: string | undefined = import.meta.env.VITE_GOOGLE_CLIENT_ID,
-  env: { win?: WindowLike; nav?: NavigatorLike; now?: () => number } = {}): FedCmPort | null {
+  env: { win?: WindowLike; nav?: NavigatorLike; now?: () => number; elapsed?: () => number } = {}): FedCmPort | null {
   if (!clientId) return null;
   const win = env.win ?? (window as unknown as WindowLike);
   const nav = env.nav ?? (navigator as unknown as NavigatorLike);
   const now = env.now ?? Date.now;
-  const broken = (cause?: unknown) => { fedCmBroken(); return new FedCmError('broken', cause); };
+  const elapsed = env.elapsed ?? (() => performance.now());
+  const broken = (cause?: unknown) => { fedCmBroken(now()); return new FedCmError('broken', cause); };
   return {
     available() {
       return win.isSecureContext && typeof win.IdentityCredential === 'function' && typeof nav.credentials?.get === 'function'
-        && (chromiumMajor(nav) ?? 0) >= MIN_CHROMIUM && fedCmOffUntil() === 0;
+        && (chromiumMajor(nav) ?? 0) >= MIN_CHROMIUM && fedCmOffUntil(now()) === 0;
     },
     async request() {
       const nonce = newNonce();
@@ -189,7 +223,7 @@ export function googleFedCm(clientId: string | undefined = import.meta.env.VITE_
         fields: ['name', 'email', 'picture'],
       };
       let credential: unknown;
-      const asked = now();
+      const asked = elapsed();
       let seen = false; // the page lost focus while asking: the chooser (or Google's sign-in window) was shown
       const blurred = () => { seen = true; };
       try {
@@ -201,11 +235,14 @@ export function googleFedCm(clientId: string | undefined = import.meta.env.VITE_
         const reason = fedCmFailureOf(error, nav.onLine !== false);
         if (reason === 'broken') throw broken(error);
         const name = (error as { name?: unknown } | null)?.name;
-        if (reason === 'closed' && typeof name === 'string' && CLOSED.has(name)) {
-          const at = now();
-          if (seen || at - asked >= QUICK_MS) fedCmSeen(); // closed by the person, or a failure answered late: no chain
-          else if (fedCmMissedRecently(at)) throw broken(error); // not shown, twice in a row
-          else fedCmMissed(at);
+        if (seen || name === 'IdentityCredentialError') fedCmSeen(); // the chooser was shown: no chain
+        else if (reason === 'closed' && typeof name === 'string' && CLOSED.has(name)) {
+          if (elapsed() - asked >= QUICK_MS) fedCmSeen(); // closed by the person, or a failure answered late: no chain
+          else if (missesCounted(win, nav)) {
+            const at = now();
+            if (fedCmMissedRecently(at)) throw broken(error); // not shown, twice in a row
+            fedCmMissed(at);
+          }
         }
         throw new FedCmError(reason, error);
       } finally {

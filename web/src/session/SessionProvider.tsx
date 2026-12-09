@@ -13,7 +13,7 @@ import { ringOn } from '../ringing/settings';
 import { forgetAccount, welcomeAccount, type SessionEnding } from './forgetAccount';
 import { isOnline } from '../platform/online';
 import { suggestedDisplayName, validDisplayName } from './displayName';
-import { chooserSkippedHere, skipChooserHere } from './fedcm';
+import { chooserSkippedHere, forgetChooserSkip, skipChooserHere } from './fedcm';
 import { firebaseIdTokenSource, SignInError, type GoogleAccount, type IdTokenSource } from './googleSignIn';
 import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
 import { FREE_PLAN } from './plan';
@@ -562,6 +562,12 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const leavingForGoogle = useRef(false);
   /** The browser's account chooser was tried in this tab and did not sign in: Google's page from then on (fedcm.ts, sessionStorage). */
   const chooserDone = useRef(false);
+  useEffect(() => {
+    // A session made in this tab (the chooser, Google's page, the popup, or one found): the skip was for the next press only.
+    if (state.status !== 'signedIn') return;
+    chooserDone.current = false;
+    forgetChooserSkip();
+  }, [state.status]);
   const signIn = useCallback(async () => {
     if (core.state.status === 'signedIn') return true;
     // The browser's own Google account chooser first (FedCM, user decision 2026-12-09), opened in this very press — nothing is
