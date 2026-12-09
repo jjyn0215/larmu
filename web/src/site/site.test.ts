@@ -121,7 +121,13 @@ describe('public site pages', () => {
       if (lang in paths) expect(body).toContain(`<dd>${paths[lang as keyof typeof paths]}</dd>`);
       expect(body).toContain('<a href="/account">larmu.app/account</a> &gt; ');
       expect(body).toMatch(/<a href="mailto:[^"@]+@[^"]+">/);
-      expect(body).toMatch(/7/);
+      // Two ways, two timings: the app or web at once and within 7 days; email within 10 days after checking who asks (policy 8).
+      const items = [...body.matchAll(/<li>([^<]*)<\/li>/g)].map((m) => m[1]);
+      expect(items, lang).toHaveLength(3);
+      expect(items[0]).toMatch(/7/);
+      expect(items[0]).not.toMatch(/10/);
+      expect(items[1]).toMatch(/10/);
+      expect(items[1]).not.toMatch(/7/);
       expect(body).not.toMatch(/·/);
     }
   });

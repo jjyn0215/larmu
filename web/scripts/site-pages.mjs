@@ -266,7 +266,8 @@ const operatorFacts = (t) => `<dl class="site-facts"><div><dt>${t('web.site.op.l
 /**
  * How to delete the account without the app (Play's account deletion URL: `/support/#delete`, docs/play/data-safety.md 4):
  * the app's path in its own words (set.title > data.title > data.deleteAccount), the web's account page, an email when neither
- * signs in, then what happens and what stays (privacy policy 4, "계정을 삭제하면").
+ * signs in, then when each way takes effect (the app or web at once and within 7 days, email within 10 days after checking it is
+ * the person: privacy policy 4 "계정을 삭제하면" and 8) and what stays.
  */
 const accountDeletion = (t) => {
   const path = (...steps) => steps.join(' &gt; ');
@@ -274,7 +275,7 @@ const accountDeletion = (t) => {
     `<dl class="site-facts"><div><dt>${t('web.site.support.delete.app')}</dt><dd>${path(t('set.title'), t('data.title'), t('data.deleteAccount'))}</dd></div>` +
     `<div><dt>${t('web.site.support.delete.web')}</dt><dd>${path('<a href="/account">larmu.app/account</a>', t('data.deleteAccount'))}</dd></div>` +
     `<div><dt>${t('web.site.support.delete.mail')}</dt><dd>${t('web.site.support.delete.mailBody')} ${mailto}</dd></div></dl>` +
-    `<ul><li>${t('web.site.support.delete.now')}</li><li>${t('web.site.support.delete.days')}</li><li>${t('web.site.support.delete.kept')}</li></ul></section>`;
+    `<ul><li>${t('web.site.support.delete.now')}</li><li>${t('web.site.support.delete.mailDays')}</li><li>${t('web.site.support.delete.kept')}</li></ul></section>`;
 };
 
 /**

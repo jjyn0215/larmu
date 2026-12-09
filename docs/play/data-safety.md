@@ -137,7 +137,7 @@ Play 요건: 앱 안에서 삭제하는 경로와, 앱 없이 삭제를 요청�
 - Larmu 서버 요청은 모두 세션이 있을 때만이다: `sync()`, `flush()`, 울림 보고(`RingReports`), 대기열(`ActionSend`), FCM 주소 올리기(`PushRegistration.upload`)가 세션이 없으면 바로 돌아간다. 시작 때 도는 `account.align()`은 기기 안 원장만 맞춘다.
 - 앱이 연 외부 링크(방침, 지원)는 이용자가 눌러 브라우저가 여는 것이라 앱의 수집이 아니다.
 
-회귀 방지: `checkDebugApkBoundary`, `checkReleaseApkBoundary`가 병합 매니페스트에서 `firebase_messaging_auto_init_enabled=false`를 확인한다(빠지면 빌드 실패).
+회귀 방지: `check<Variant>PlayManifest`(`assemble<Variant>`, `bundle<Variant>` 뒤에 돎, Play에 올리는 `bundleRelease` 포함)가 병합 매니페스트를 XML로 읽어 `firebase_messaging_auto_init_enabled=false`와 생체 권한 없음을 확인한다(어긋나면 빌드 실패).
 
 ### 7.3 실측 방법(사용자 실기기, 또는 redroid)
 

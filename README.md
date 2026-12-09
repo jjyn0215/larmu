@@ -743,8 +743,8 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
   - **웹에 나가기가 생겼다**: 지금까지 웹에는 그룹 나가기가 없었다(“그룹 만들기·나가기는 앱”). 이번 결정이 웹에도 걸려 있어 멤버와 권한 탭 끝에 그룹 나가기(혼자인 소유자는 그룹 삭제)를 넣었다. 소유자는 확인 대화상자의 “새 소유자” 선택(미리보기의 사람이 먼저, 아무도 없으면 “넘기지 않음” = 그룹 닫고 나가기)으로 고른다. 그룹 만들기는 여전히 앱만이다.
   - **개인정보처리방침**: 지금 문장과 어긋나지는 않는다(삭제는 보유 기간보다 빨리 파기하는 쪽). 그룹 삭제를 적어 두는 보완 초안만 [docs/legal/README.md](docs/legal/README.md) “대기 중 개정 C”에 두었다.
 - **Play 제출 전 정리(브랜치 `play-fixes`, 2026-12-09, docs/play)**:
-  - **로그인 전 네트워크 없음(D1)**: 코드와 SDK 바이트코드로 확인했다(data-safety.md 7절). 시작 때 만들어지는 Firebase 구성요소는 `FirebaseMessaging`뿐이고 자동 초기화가 꺼져 있어 FID 발급도 토큰 동기화도 하지 않는다. APK 검사(`check<Variant>ApkBoundary`)가 병합 매니페스트의 `firebase_messaging_auto_init_enabled=false`를 확인한다. 실기기 실측은 사용자 몫(7.3).
-  - **생체 권한 제거(P1)**: androidx.credentials 1.6.0이 끌어오는 androidx.biometric 1.1.0의 `USE_BIOMETRIC`, `USE_FINGERPRINT`를 메인 매니페스트에서 `tools:node="remove"`로 뺐다. 같은 APK 검사가 다시 생기면 실패한다.
+  - **로그인 전 네트워크 없음(D1)**: 코드와 SDK 바이트코드로 확인했다(data-safety.md 7절). 시작 때 만들어지는 Firebase 구성요소는 `FirebaseMessaging`뿐이고 자동 초기화가 꺼져 있어 FID 발급도 토큰 동기화도 하지 않는다. 매니페스트 검사(`check<Variant>PlayManifest`, `assemble`과 `bundle` 뒤)가 병합 매니페스트의 `firebase_messaging_auto_init_enabled=false`를 확인한다. 실기기 실측은 사용자 몫(7.3).
+  - **생체 권한 제거(P1)**: androidx.credentials 1.6.0이 끌어오는 androidx.biometric 1.1.0의 `USE_BIOMETRIC`, `USE_FINGERPRINT`를 메인 매니페스트에서 `tools:node="remove"`로 뺐다. 같은 매니페스트 검사가 다시 생기면 실패한다.
   - **운영 로그 문구(D3, PRD 6절 표와 다름)**: PRD는 “운영 로그 14일”을 설계로 적었지만 운영 Compose는 기간이 아니라 크기로 로그를 돌린다(`json-file` 10MB × 3). 14일을 지키는 장치가 없으므로 앱 문구 `data.retention`에서 14일을 빼고 방침과 같은 사실(“운영 로그에는 개인정보를 남기지 않아요”)로 바꿨다(ko, en, ja, 시안 스냅숏). 14일을 실제로 지키려면 로그 수집 방식을 바꿔야 한다(결정 필요).
   - **공개 계정 삭제 안내(D2)**: 지원 페이지에 `#delete` 절(ko, en, ja). 앱 경로는 계약 문구(`set.title` > `data.title` > `data.deleteAccount`)로 만들어 화면 이름이 바뀌면 같이 바뀐다. Play 콘솔 URL은 `https://larmu.app/en/support/#delete`.
 
