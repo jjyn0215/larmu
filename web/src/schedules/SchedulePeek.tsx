@@ -1,6 +1,5 @@
-import { useEffect, useId, useMemo, useState } from 'react';
-import type { z } from 'zod';
-import type { Alarm, ApiClient, Group, schemas, ViewQuery } from '../api';
+import { useEffect, useId, useState } from 'react';
+import type { Alarm, ApiClient, Group, ViewQuery } from '../api';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { LoadProblem } from '../components/LoadProblem';
@@ -10,19 +9,18 @@ import { Table } from '../components/Table';
 import { useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { useToast } from '../layout/Toaster';
-import { dayBit, hasDay, sameContent, validContent, type Content } from './content';
+import { dayBit, hasDay, type Content } from './content';
 import { shownOn } from './once';
-import { APPLY_KIND, useLoad, type AlarmDeviceList } from './data';
+import { APPLY_KIND } from './data';
 import type { Formats } from './format';
 import { deviceName } from '../devices/deviceName';
-import { useResync } from '../devices/useResync';
 import { participationOf } from '../participation/participation';
 import { BUNDLED_SOUNDS, playPreview, SOUND_DEFAULT, stopPreview, SYSTEM_DEFAULT } from '../ringing/sound';
 import { useRingHere } from './ringPrefs';
 import { armed, isPersonal } from './ScheduleTable';
 import { StatusLine } from './StatusLine';
 import { TimeFields } from './TimeFields';
-import { useZonePlaces } from './zoneNames';
+import { useAlarmEditor } from './useAlarmEditor';
 
 /**
  * The peek's working copy: [base] is what it was opened (or last saved/rebased) from, compared on 409 — the server's own
@@ -71,28 +69,6 @@ export interface SchedulePeekProps {
   returnFallback?: () => HTMLElement | null;
 }
 
-let zoneList: string[] | null = null;
-function zones(): string[] {
-  zoneList ??= (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return []; } })();
-  return zoneList;
-}
-
-/** Offset east of UTC in minutes now, for the picker's order. */
-function offsetMinutes(zone: string, at: number): number {
-  const name = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' }).formatToParts(at).find((p) => p.type === 'timeZoneName')?.value ?? '';
-  const m = /GMT([+-])(\d{2}):(\d{2})/.exec(name);
-  return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
-}
-
-/** The time zone picker's options: west to east, then by place (as the app's zone sheet), named `뉴욕 (UTC−5)`. */
-function zoneOptionsOf(current: string, f: Formats): { id: string; label: string }[] {
-  const at = Date.now();
-  const ids = zones().includes(current) ? zones() : [current, ...zones()];
-  return ids.map((id) => ({ id, offset: offsetMinutes(id, at), label: f.zoneLabel(id, at), place: f.zoneName(id) }))
-    .sort((a, b) => a.offset - b.offset || a.place.localeCompare(b.place, f.locale))
-    .map(({ id, label }) => ({ id, label }));
-}
-
 /** Days that have a name (매일, 평일, 주말, or none: 한 번) say it under the buttons; any other set is the buttons themselves. */
 const NAMED_DAYS = new Set([0, 31, 96, 127]);
 
@@ -101,26 +77,13 @@ export function SchedulePeek(props: SchedulePeekProps) {
   const { api, userId, alarm, group, edit, f, view, online, saving, ringHere, onDraft, onReset, onSave, onToggleEnabled, onJoin, onRevoke, onSound, partBusy, onRingSetup, onClose, returnFallback, now, onDelete } = props;
   const t = useT();
   const toast = useToast();
-  const d = edit.draft;
-  const canEdit = alarm ? alarm.canEdit : true;
-  const dirty = !sameContent(d, edit.start);
-  const valid = validContent({ ...d, title: d.title.trim() || t('alarm.default') });
+  const { d, canEdit, dirty, valid, zoneOptions, set, plan, devices, resync, resyncing, failed } = useAlarmEditor({ api, alarm, edit, f, view, onDraft });
   const nameId = useId();
-  const places = useZonePlaces(f.lang);
-  const zoneOptions = useMemo(() => zoneOptionsOf(d.zoneId, f), [d.zoneId, f, places]);
-  const set = (patch: Partial<Content>) => onDraft({ ...d, ...patch });
-
-  const plan = useLoad<z.infer<typeof schemas.AlarmPlanProjection> | null>(async () => (alarm ? api.alarmPlan(alarm.definition.alarmId, view) : { ok: true as const, status: 200, replayed: false, value: null }),
-    [alarm?.definition.alarmId, alarm?.definition.revision, view.displayZoneId, view.formatLocale, view.hourCycle, view.uiLanguage]);
-  const devices = useLoad<AlarmDeviceList | null>(async () => (alarm ? api.alarmDevices(alarm.definition.alarmId) : { ok: true as const, status: 200, replayed: false, value: null }),
-    [alarm?.definition.alarmId, alarm?.definition.revision]);
-  const { resync, busy: resyncing } = useResync(api);
   /*
    * “Next rings and devices” is folded, but opens by itself when a device could not schedule the alarm (its resend must not
    * hide). Once open it stays until the person folds it — also after a resend succeeds, so focus never ends in a folded box.
    */
   const alarmKey = alarm?.definition.alarmId ?? null;
-  const failed = devices.status === 'ok' && !!devices.value?.devices.some((x) => x.applyState === 'FAILED');
   const [more, setMore] = useState({ key: alarmKey, open: false, chosen: false });
   if (more.key !== alarmKey) setMore({ key: alarmKey, open: false, chosen: false });
   else if (failed && !more.open && !more.chosen) setMore({ ...more, open: true });

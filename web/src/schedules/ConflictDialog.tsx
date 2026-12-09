@@ -60,7 +60,12 @@ export function ConflictDialog({ conflict, f, online, saving, onApply, onKeepLat
   );
 }
 
-function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onReedit }: ConflictDialogProps & { conflict: Conflict }) {
+/**
+ * What the comparison shows and picks (web v4 plan 3.1: the old dialog's and the v4 one's): the three-way merge of base, mine
+ * and latest (shared DefinitionMerge), who saved first and when, each changed field's values, the picks (latest by default)
+ * and what they make (null: not a valid alarm).
+ */
+export function useConflictView(conflict: Conflict, f: Formats) {
   const t = useT();
   useZonePlaces(f.lang);
   const latest = useMemo(() => contentOf(conflict.latest), [conflict]);
@@ -84,34 +89,48 @@ function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onRe
       case 'ENABLED': return t(c.enabled ? 'web.cf.on' : 'badge.off');
     }
   };
-  const rows = merge.fields.filter((x) => x.mineChanged || x.latestChanged);
+  /** Who saved first and when; revisions and the 409 stay in the diagnostics (copy-diet §3). */
+  const said = mine ? t('web.cf.savedElsewhere', { ago }) : name ? t('web.cf.savedBy', { name, ago }) : t('web.cf.savedAnon', { ago });
+  const rows = merge.fields.filter((x) => x.mineChanged || x.latestChanged).map((row) => ({
+    ...row,
+    label: t(LABEL[row.field]),
+    choose: merge.needsChoice.includes(row.field),
+    picked: choices[row.field] ?? (row.defaultSide === 'MINE' ? 'MINE' as const : 'LATEST' as const),
+    latestSide: mine ? t('web.cf.elsewhere') : name ? t('web.cf.theirs', { name }) : t('web.cf.theirsAnon'),
+    /** A field only one side changed (or both alike): its value, and who changed it. */
+    one: { value: show(row.field, row.latestChanged ? latest : conflict.mine),
+      who: row.latestChanged && row.mineChanged ? t('cf.same') : row.latestChanged ? (mine ? t('web.cf.onlyElsewhere') : t('web.cf.onlyTheirs', { name: byName })) : t('web.cf.onlyMine') },
+  }));
+  const pick = (field: Field, side: Side) => setChoices((c) => ({ ...c, [field]: side }));
+  return { latest, resolved, said, rows, pick, show };
+}
+
+function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onReedit }: ConflictDialogProps & { conflict: Conflict }) {
+  const t = useT();
+  const { latest, resolved, said, rows, pick, show } = useConflictView(conflict, f);
   return (
     <>
       {/* Who saved first and when; revisions and the 409 stay in the diagnostics (copy-diet §3). */}
-      <p>{mine ? t('web.cf.savedElsewhere', { ago }) : name ? t('web.cf.savedBy', { name, ago }) : t('web.cf.savedAnon', { ago })}</p>
+      <p>{said}</p>
       <div className="cf-list">
-        {rows.map((row) => {
-          const choose = merge.needsChoice.includes(row.field);
-          const label = t(LABEL[row.field]);
-          return (
-            <div key={row.field} className={choose ? 'cf-row glass both' : 'cf-row glass'}>
-              <div className="cf-lbl"><span>{label}</span><span className="muted small">{t('cf.base', { v: show(row.field, conflict.base) })}</span></div>
-              {choose ? (
-                <RadioCards label={label} value={choices[row.field] ?? (row.defaultSide === 'MINE' ? 'MINE' : 'LATEST')}
-                  onChange={(side) => setChoices((c) => ({ ...c, [row.field]: side }))}
-                  options={[
-                    { value: 'LATEST', label: mine ? t('web.cf.elsewhere') : name ? t('web.cf.theirs', { name }) : t('web.cf.theirsAnon'), detail: show(row.field, latest), thin: row.field === 'TIME' },
-                    { value: 'MINE', label: t('cf.useMine'), detail: show(row.field, conflict.mine), thin: row.field === 'TIME' },
-                  ]} />
-              ) : (
-                <div className="cf-one">
-                  <span className={row.field === 'TIME' ? 'cf-o-v thin' : 'cf-o-v'}>{show(row.field, row.latestChanged ? latest : conflict.mine)}</span>
-                  <span className="muted small">{row.latestChanged && row.mineChanged ? t('cf.same') : row.latestChanged ? (mine ? t('web.cf.onlyElsewhere') : t('web.cf.onlyTheirs', { name: byName })) : t('web.cf.onlyMine')}</span>
-                </div>
-              )}
-            </div>
-          );
-        })}
+        {rows.map((row) => (
+          <div key={row.field} className={row.choose ? 'cf-row glass both' : 'cf-row glass'}>
+            <div className="cf-lbl"><span>{row.label}</span><span className="muted small">{t('cf.base', { v: show(row.field, conflict.base) })}</span></div>
+            {row.choose ? (
+              <RadioCards label={row.label} value={row.picked}
+                onChange={(side) => pick(row.field, side)}
+                options={[
+                  { value: 'LATEST', label: row.latestSide, detail: show(row.field, latest), thin: row.field === 'TIME' },
+                  { value: 'MINE', label: t('cf.useMine'), detail: show(row.field, conflict.mine), thin: row.field === 'TIME' },
+                ]} />
+            ) : (
+              <div className="cf-one">
+                <span className={row.field === 'TIME' ? 'cf-o-v thin' : 'cf-o-v'}>{row.one.value}</span>
+                <span className="muted small">{row.one.who}</span>
+              </div>
+            )}
+          </div>
+        ))}
       </div>
       {resolved === null ? <p className="notice-line problem" role="alert">{t('web.cf.invalid')}</p> : null}
       {!online ? <p className="notice-line" role="status">{t('save.needConnection')}</p> : null}
