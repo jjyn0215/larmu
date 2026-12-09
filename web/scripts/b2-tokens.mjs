@@ -6,7 +6,7 @@
 //
 // The public site reads a subset (src/generated/b2-site.css, web v4 V1): only the tokens its stylesheets and scripts name
 // (src/site/**, src/ds/b2-base.css, the landing's generated sky) and those they refer to, so the landing's first stylesheet
-// does not carry the app's ringing, group and skeleton colours (about 1.3 KB gzip less).
+// does not carry the app's ringing, group and skeleton colours (about 1.1 KB gzip less per page, measured on the V1 build).
 //
 // Light on :root, dark where the page is pinned dark (`data-scheme`, public/scheme.js and theme/schemeCore.ts) and for the
 // system's dark with nothing pinned; Japanese and Chinese set text in the system's fonts; reduced motion from the system
