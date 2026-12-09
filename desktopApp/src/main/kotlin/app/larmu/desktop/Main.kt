@@ -2,7 +2,6 @@ package app.larmu.desktop
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -21,9 +20,6 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.toAwtImage
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -31,6 +27,8 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.WindowState
 import app.larmu.desktop.auth.SignInWindow
+import app.larmu.desktop.linux.StatusNotifierTray
+import app.larmu.desktop.linux.X11Activation
 import app.larmu.desktop.ring.LarmuMark
 import app.larmu.desktop.ring.RingWindows
 import app.larmu.desktop.ring.contractString
@@ -45,7 +43,12 @@ import app.larmu.ui.text.ProvideAppLanguage
 import app.larmu.ui.theme.ThemeMode
 import java.awt.Dimension
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
 import kotlin.system.exitProcess
 
 /** Command line (plan §2, §6): `--background` starts with the window hidden (autostart), `--self-check` checks the install. */
@@ -74,7 +77,7 @@ fun main(args: Array<String>) {
     applyLanguage(graph.settings.prefs.value.language)
     graph.start()
     val raise = WindowRaise()
-    instance.listen { raise.request() }
+    instance.listen { startupId -> raise.request(startupId) }
     application(exitProcessOnExit = false) {
         var visible by remember { mutableStateOf(!options.background) }
         val raised by raise.requests.collectAsState()
@@ -113,11 +116,13 @@ fun main(args: Array<String>) {
             },
         ) {
             LaunchedEffect(Unit) { window.minimumSize = mainMinimum(area) }
-            // Shown, or asked again while shown (behind other windows, minimized): to the front.
+            // Shown, or asked again while shown (behind other windows, minimized): to the front — and, asked by a later start
+            // or 열기, activated as the window manager allows it (GNOME only flags a window that raises itself).
             LaunchedEffect(raised) {
                 windowState.isMinimized = false
                 window.toFront()
                 window.requestFocus()
+                if (raised > 0) activate(window, raise.takeStartupId())
                 graph.sync.poke()
             }
             DesktopAppContent(graph, shown)
@@ -137,32 +142,42 @@ fun main(args: Array<String>) {
 }
 
 /**
- * The tray icon with 열기 and Larmu 종료 (an AWT tray icon, so a tray that refuses it — none running, a broken one — only means no
- * icon: review 2-10), its menu in the app's language [language] (again when it changes). True while it is shown.
+ * The tray icon with 열기 and Larmu 종료: a StatusNotifierItem while the session has a host (GNOME's AppIndicator extension,
+ * KDE; asked off the EDT), else AWT's tray icon, else none — switched as a host comes or goes ([keepTray]). Its menu is in the
+ * app's language [language] (again when it changes, and on the tray put up in its place). True while one is shown.
  */
 @Composable
 private fun trayIcon(language: Locale, onOpen: () -> Unit, onQuit: () -> Unit, log: (String) -> Unit): Boolean {
-    var menu by remember { mutableStateOf<Pair<java.awt.MenuItem, java.awt.MenuItem>?>(null) }
-    DisposableEffect(Unit) {
-        var items: Pair<java.awt.MenuItem, java.awt.MenuItem>? = null
-        val icon = runCatching {
-            check(java.awt.SystemTray.isSupported()) { "no tray" }
-            val open = java.awt.MenuItem(contractString { getString(Res.string.app_desk_open) }).apply { addActionListener { onOpen() } }
-            val quit = java.awt.MenuItem(contractString { getString(Res.string.app_desk_quit) }).apply { addActionListener { onQuit() } }
-            val image = LarmuMark.painter().toAwtImage(Density(1f), LayoutDirection.Ltr, Size(64f, 64f))
-            val popup = java.awt.PopupMenu().apply { add(open); add(quit) }
-            java.awt.TrayIcon(image, "Larmu", popup).apply { isImageAutoSize = true; addActionListener { onOpen() } }
-                .also { java.awt.SystemTray.getSystemTray().add(it); items = open to quit }
-        }.onFailure { log("TRAY_UNAVAILABLE") }.getOrNull()
-        menu = items
-        onDispose { icon?.let { runCatching { java.awt.SystemTray.getSystemTray().remove(it) } } }
+    var tray by remember { mutableStateOf<TrayMenu?>(null) }
+    LaunchedEffect(Unit) {
+        keepTray(
+            hosts = StatusNotifierTray.hosts(),
+            sni = {
+                val (open, quit) = trayLabels()
+                withContext(Dispatchers.IO) { StatusNotifierTray.open(open, quit, onOpen, onQuit, icons = { markPixmaps() }) }
+            },
+            awt = { trayLabels().let { (open, quit) -> awtTray(open, quit, onOpen, onQuit) } },
+            shown = { menu, kind -> log(kind.event); tray = menu },
+        )
     }
-    LaunchedEffect(language, menu) {
-        val (open, quit) = menu ?: return@LaunchedEffect
-        open.label = getString(Res.string.app_desk_open)
-        quit.label = getString(Res.string.app_desk_quit)
+    LaunchedEffect(language, tray) {
+        trayLabels().let { (open, quit) -> tray?.relabel(open, quit) }
     }
-    return menu != null
+    return tray != null
+}
+
+private suspend fun trayLabels(): Pair<String, String> = getString(Res.string.app_desk_open) to getString(Res.string.app_desk_quit)
+
+/**
+ * [X11Activation] for [window], with [startupId] the later start's launch. A window just shown (it was hidden to the tray or
+ * started with --background) is first left a moment to be mapped and managed: a request about an unmanaged window is dropped.
+ */
+private suspend fun activate(window: java.awt.Window, startupId: String?) {
+    if (!window.isShowing) {
+        withTimeoutOrNull(2.seconds) { while (!window.isShowing) delay(20) } ?: return
+        delay(200)
+    }
+    X11Activation.activate(window, startupId)
 }
 
 /** A window's content in the app's language [shown] (lang-flicker's [ProvideAppLanguage]; each window is its own composition). */

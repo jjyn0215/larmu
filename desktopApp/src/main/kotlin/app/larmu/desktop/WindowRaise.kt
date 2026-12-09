@@ -18,8 +18,16 @@ class WindowRaise {
     @Volatile internal var lastOnEdt = false
         private set
 
-    fun request() = SwingUtilities.invokeLater {
+    /** The launch of the start that asked last, until the window takes it ([takeStartupId]). EDT only. */
+    private var startupId: String? = null
+
+    /** [startupId]: a later start's launch (its startup ID), which lets the window manager bring the window forward. */
+    fun request(startupId: String? = null) = SwingUtilities.invokeLater {
         lastOnEdt = SwingUtilities.isEventDispatchThread()
+        this.startupId = startupId
         count.value++
     }
+
+    /** The last request's startup ID, once (the launch is ended with it). On the EDT. */
+    fun takeStartupId(): String? = startupId.also { startupId = null }
 }

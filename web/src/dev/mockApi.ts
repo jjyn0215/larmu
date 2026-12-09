@@ -133,6 +133,7 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
   let reauthUntil = 0;
   let enrolled = mode !== 'new';
   let exportReadyAt = 0;
+  let pairingMadeAt = 0;
   // `&h12=1`: the account shows 12-hour times (captures of the 12-hour pickers).
   const h12 = new URLSearchParams(window.location.search).get('h12') === '1';
   const profile = { userId: USER, displayName: '지민', email: 'jimin@example.com', uiLanguage: 'ko', formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul', hourCycle: h12 ? 'H12' : 'H23',
@@ -159,6 +160,34 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
       const replaced = new URLSearchParams(window.location.search).get('replaced');
       signedIn = true; return json(201, { userId: USER, deviceId: 'web-1', csrfToken: 'mock-csrf', sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z',
         ...(replaced ? { replaced: [{ deviceName: 'Chrome (Windows)', lastSeenAt: new Date(Date.now() - 3_600_000).toISOString(), wasRinging: replaced === 'ringing' }] } : {}) });
+    }
+    // web-qr: a browser's QR sign-in. `&qr=approve`: a phone scans it 1.5 s after it is made and approves it 1.5 s later (each
+    // new QR again); otherwise nobody scans. `window.__larmuQr` counts pairings made, polls, completions and cancels (browser tests).
+    const qrLog = (window as unknown as { __larmuQr?: { made: number; polls: number; completed: number; cancelled: number } });
+    qrLog.__larmuQr ??= { made: 0, polls: 0, completed: 0, cancelled: 0 };
+    if (path === '/pairings/web' && method === 'POST') {
+      qrLog.__larmuQr.made++;
+      pairingMadeAt = Date.now();
+      return json(201, { pairingId: `qr-${qrLog.__larmuQr.made}`, qrToken: 'q'.repeat(42) + String(qrLog.__larmuQr.made % 10), pollSecret: 'mock-poll-secret-0123456789',
+        code: '37', expiresAt: new Date(Date.now() + 120_000).toISOString() });
+    }
+    const pairing = /^\/pairings\/(qr-\d+)(\/(complete|cancel))?$/.exec(path);
+    if (pairing) {
+      const since = Date.now() - pairingMadeAt;
+      const approving = new URLSearchParams(window.location.search).get('qr') === 'approve';
+      const state = since > 120_000 ? 'EXPIRED' : !approving || since < 1500 ? 'PENDING' : since < 3000 ? 'SCANNED' : 'APPROVED';
+      if (pairing[3] === 'cancel') { qrLog.__larmuQr.cancelled++; return json(204); }
+      if (pairing[3] === 'complete') {
+        if (state !== 'APPROVED') return error(409, 'PAIRING_NOT_APPROVED');
+        qrLog.__larmuQr.completed++;
+        signedIn = true;
+        return json(201, { userId: USER, deviceId: 'web-qr', csrfToken: 'mock-csrf', sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z' });
+      }
+      // A short wait stands in for the long-poll: the answer comes when the state moves or after a second.
+      qrLog.__larmuQr.polls++;
+      const seen = url.searchParams.get('seen') ?? 'PENDING';
+      if (state === seen) await new Promise((r) => setTimeout(r, 1000));
+      return json(200, { status: state, expiresAt: new Date(pairingMadeAt + 120_000).toISOString() });
     }
     if (path === '/account/deletion/del-1') return json(200, { jobId: 'del-1', status: 'PENDING', requestedAt: new Date().toISOString(), steps: ['REVOKED'] });
     if (!signedIn) return error(401, 'UNAUTHENTICATED');
@@ -212,6 +241,18 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     if (sp) return json(200, { groupId: sp[1], outcome: 'TRANSFER', successorUserId: 'm1' });
     if (gm && g) {
       const list = members[g.groupId] ?? [{ userId: USER, displayName: '지민', role: g.role, joinedAt: '2026-09-01T00:00:00Z' }];
+      // PRD rev 13: the owner alone deletes; the preview here always names m1, so an owner never closes a group with others.
+      if (!gm[2] && method === 'DELETE') {
+        if (g.role !== 'OWNER') return error(403, 'OWNER_REQUIRED');
+        if (list.some((m) => m.userId !== USER)) return error(422, 'GROUP_NOT_EMPTY');
+        groups.splice(groups.indexOf(g), 1);
+        return json(204);
+      }
+      if (gm[3] === 'me' && method === 'DELETE') {
+        if (g.role === 'OWNER' && url.searchParams.get('archive') === 'true' && list.some((m) => m.userId !== USER)) return error(422, 'ARCHIVE_NOT_ALLOWED');
+        groups.splice(groups.indexOf(g), 1);
+        return json(204);
+      }
       if (!gm[2]) return json(200, { group: groupDto(g), members: list });
       if (gm[2] === '/occurrences') {
         const now = Date.now();

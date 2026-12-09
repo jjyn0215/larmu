@@ -35,6 +35,14 @@ class AuthTest {
 
     private fun json(body: String, status: HttpStatusCode = HttpStatusCode.OK) = MockEngine { respond(body, status, headersOf(HttpHeaders.ContentType, "application/json")) }
 
+    /** ubuntu-vm 0.1.1: a build without Google's OAuth client still showed "Google로 로그인", which could only fail. */
+    @Test fun googleSignInIsOfferedOnlyWhenTheBuildHasIt() {
+        assertFalse(app.larmu.desktop.net.DesktopNetwork.googleConfigured("", ""))
+        assertFalse(app.larmu.desktop.net.DesktopNetwork.googleConfigured("client", ""))
+        assertFalse(app.larmu.desktop.net.DesktopNetwork.googleConfigured("", "key"))
+        assertTrue(app.larmu.desktop.net.DesktopNetwork.googleConfigured("client", "key"))
+    }
+
     @Test fun pkceIsRfc7636S256() {
         assertEquals("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", Pkce.challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"))
         val v = Pkce.verifier()

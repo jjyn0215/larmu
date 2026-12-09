@@ -86,6 +86,9 @@ import app.larmu.ui.resources.app_pc_signIn
 import app.larmu.ui.resources.app_pc_signedOut
 import app.larmu.ui.resources.app_pc_title
 import app.larmu.ui.resources.app_pc_unnamed
+import app.larmu.ui.resources.app_pc_webDone
+import app.larmu.ui.resources.app_pc_webTitle
+import app.larmu.ui.resources.app_pc_webUnnamed
 import app.larmu.ui.resources.common_cancel
 import app.larmu.ui.resources.common_ok
 import app.larmu.ui.resources.offline_write
@@ -105,11 +108,13 @@ import org.jetbrains.compose.resources.rememberResourceEnvironment
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * PC에서 로그인 (M10 QR sign-in, docs/m10-linux-plan.md 5.1, U12/U13): [ref] null is the camera — a QR that is a pairing link
- * goes on as [onScanned] with its token held in [PairingTokens]; [ref] set (scanned, or a `https://larmu.app/pair#…` link) is
- * the approval: who asks (PC name, OS, when), “다른 네트워크에서 요청했어요” when it asked from another network, the PC's
- * number to pick among three (U12, no approval without it), “이 PC에서도 알람 받기”, then 로그인 허용 or 거절. At the plan's
- * alarm devices it offers to sign in without alarms. [onDone] closes with what happened; [onScanAgain] back to the camera.
+ * 웹이나 PC에서 로그인 (M10 QR sign-in, docs/m10-linux-plan.md 5.1, U12/U13; web-qr 2026-12-09): [ref] null is the camera — a QR
+ * that is a pairing link goes on as [onScanned] with its token held in [PairingTokens]; [ref] set (scanned, or a
+ * `https://larmu.app/pair#…` link) is the approval: who asks (PC name, OS, when), “다른 네트워크에서 요청했어요” when it asked
+ * from another network, the number on the screen to pick among three (U12, no approval without it), “이 PC에서도 알람 받기”,
+ * then 로그인 허용 or 거절. At the plan's alarm devices it offers to sign in without alarms. A web browser asks the same way
+ * (“이 브라우저에 로그인할까요?”, its name, no OS line) and never receives alarms: no switch, approved without them. [onDone]
+ * closes with what happened; [onScanAgain] back to the camera.
  */
 @Composable
 fun PcSignInScreen(ref: String?, onClose: () -> Unit, onStartAccount: () -> Unit, onScanned: (String) -> Unit, onScanAgain: () -> Unit, onDone: (UiText) -> Unit) {
@@ -203,8 +208,9 @@ private fun Approval(ref: String, token: String, onScanAgain: () -> Unit, onClos
         if (busy || !guard.requireOnline()) return
         busy = true
         scope.launch {
-            when (ports.pairing.approve(token, chosen, withAlarms)) {
-                PcApproval.Done -> finish(UiText.of(Res.string.app_pc_done))
+            val browser = (stage as? Stage.Ready)?.request?.browser == true
+            when (ports.pairing.approve(token, chosen, withAlarms && !browser)) {
+                PcApproval.Done -> finish(UiText.of(if (browser) Res.string.app_pc_webDone else Res.string.app_pc_done))
                 PcApproval.LimitReached -> limit = true
                 PcApproval.CodeMismatch -> stage = Stage.Over(Res.string.app_pc_mismatch, again = true)
                 PcApproval.Expired -> stage = Stage.Over(Res.string.app_pc_expired, again = true)
@@ -254,11 +260,12 @@ private fun Request(
     val format = rememberTimeFormat()
     val zone = LocalWallClock.current.value.zone
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(LarmuIcons.desktop, contentDescription = null, size = 44.dp)
-        AppText(stringResource(Res.string.app_pc_title), Modifier.padding(top = 14.dp).semantics { heading() }, style = type.titleM, textAlign = TextAlign.Center)
-        // The PC's own name and OS are what it sent (user input of that PC): shown as text, never formatted.
-        AppText(request.name ?: stringResource(Res.string.app_pc_unnamed), Modifier.padding(top = 10.dp), style = type.body.copy(fontWeight = FontWeight(600)),
-            textAlign = TextAlign.Center)
+        Icon(if (request.browser) LarmuIcons.globe else LarmuIcons.desktop, contentDescription = null, size = 44.dp)
+        AppText(stringResource(if (request.browser) Res.string.app_pc_webTitle else Res.string.app_pc_title), Modifier.padding(top = 14.dp).semantics { heading() },
+            style = type.titleM, textAlign = TextAlign.Center)
+        // The PC's (browser's) own name and OS are what it sent (user input of that PC): shown as text, never formatted.
+        AppText(request.name ?: stringResource(if (request.browser) Res.string.app_pc_webUnnamed else Res.string.app_pc_unnamed), Modifier.padding(top = 10.dp),
+            style = type.body.copy(fontWeight = FontWeight(600)), textAlign = TextAlign.Center)
         request.os?.let { AppText(it, style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center) }
         AppText(LarmuText.app_pc_requested(time = format.text(request.requestedAt.toLocalDateTime(zone).time)).resolve(), style = type.bodyS, color = live.ink2,
             textAlign = TextAlign.Center)
@@ -273,12 +280,15 @@ private fun Request(
     Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         request.codes.forEach { n -> CodeTile(n, n == code, Modifier.weight(1f)) { onCode(n) } }
     }
-    val shape = RoundedCornerShape(Dimens.radiusCard)
-    Row(Modifier.padding(top = Dimens.section).fillMaxWidth().clip(shape).glass(Dimens.backdrop.glass, shape)
-        .toggleable(alarms, role = Role.Switch, onValueChange = onAlarms).padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        AppText(stringResource(Res.string.app_pc_alarms), Modifier.weight(1f), style = type.body)
-        LarmuSwitch(alarms, null)
+    // A browser never receives alarms (FR-029): no switch for it.
+    if (!request.browser) {
+        val shape = RoundedCornerShape(Dimens.radiusCard)
+        Row(Modifier.padding(top = Dimens.section).fillMaxWidth().clip(shape).glass(Dimens.backdrop.glass, shape)
+            .toggleable(alarms, role = Role.Switch, onValueChange = onAlarms).padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            AppText(stringResource(Res.string.app_pc_alarms), Modifier.weight(1f), style = type.body)
+            LarmuSwitch(alarms, null)
+        }
     }
     LarmuButton(stringResource(Res.string.app_pc_approve), onApprove, Modifier.padding(top = Dimens.section).fillMaxWidth(), size = ButtonSize.LARGE,
         enabled = code != null && !busy)

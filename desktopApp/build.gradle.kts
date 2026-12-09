@@ -87,8 +87,13 @@ afterEvaluate {
 }
 sourceSets.test { runtimeClasspath += dev.output; compileClasspath += dev.output }
 
+// The launcher's opened AWT internals (compose.desktop below); the tests run with them too, so X11Activation's binding is
+// checked as the installed app uses it (Gemini review H1).
+val awtOpens = listOf("--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED", "--add-opens=java.desktop/sun.awt=ALL-UNNAMED")
+
 tasks.test {
     maxHeapSize = "1g"
+    jvmArgs(awtOpens)
     systemProperty("larmu.shots", layout.buildDirectory.dir("shots").get().asFile.absolutePath)
     systemProperty("java.awt.headless", "true")
     timeout.set(Duration.ofMinutes(20))
@@ -116,7 +121,8 @@ compose.desktop {
     application {
         mainClass = "app.larmu.desktop.MainKt"
         // The X11 toolkit's WM_CLASS is set to the desktop ID (app.larmu) at start: its field is opened for that (review 2-5).
-        jvmArgs += listOf("-Xmx384m", "-XX:+UseSerialGC", "-Dawt.useSystemAAFontSettings=on", "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
+        // A later start brings the window forward through AWT's X11 calls (linux/X11Activation): sun.awt for the window's peer.
+        jvmArgs += listOf("-Xmx384m", "-XX:+UseSerialGC", "-Dawt.useSystemAAFontSettings=on") + awtOpens
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.AppImage)
             packageName = "larmu"
@@ -126,8 +132,10 @@ compose.desktop {
             licenseFile.set(rootProject.file("shared/ui/src/commonMain/composeResources/files/licenses/Pretendard-OFL.txt"))
             // jlink runtime (plan §6): what the app, Skiko, SQLite, OkHttp, dbus-java (SASL EXTERNAL reads the uid) and the
             // sign-in's loopback server use; checked by --self-check on the unpacked package.
+            // jdk.localedata: month and weekday names, 12/24 h and first weekday in the app's languages (without it java.time
+            // knew English only: "Dec 9일 Wed" in Korean on ubuntu-vm 0.1.1), cut to those languages below.
             modules("java.desktop", "java.logging", "java.sql", "java.naming", "java.net.http", "jdk.httpserver", "jdk.unsupported",
-                "jdk.crypto.ec", "jdk.security.auth", "java.management", "jdk.zipfs")
+                "jdk.crypto.ec", "jdk.security.auth", "java.management", "jdk.zipfs", "jdk.localedata")
             linux {
                 iconFile.set(iconDir.map { it.file("larmu-512.png") })
                 shortcut = true
@@ -142,6 +150,15 @@ compose.desktop {
 afterEvaluate {
     tasks.matching { it.name.startsWith("package") || it.name == "createDistributable" || it.name.startsWith("createRelease") }
         .configureEach { dependsOn(renderIcons) }
+}
+
+// The locale data the runtime keeps: the languages of ui-contract/i18n/languages.json (their language subtag, so zh keeps both
+// scripts and every region), checked by --self-check on the package.
+val appLanguages: List<String> = (groovy.json.JsonSlurper().parse(rootProject.file("ui-contract/i18n/languages.json")) as List<*>)
+    .map { (it as Map<*, *>)["id"].toString().substringBefore('-') }.distinct()
+tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask>().configureEach {
+    inputs.property("appLanguages", appLanguages)
+    freeArgs.add("--include-locales=" + appLanguages.joinToString(","))
 }
 
 // The .deb as jpackage leaves it, finished (D11, review 2-5/2-7):

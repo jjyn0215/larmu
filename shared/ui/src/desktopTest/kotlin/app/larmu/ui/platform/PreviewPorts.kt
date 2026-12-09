@@ -354,6 +354,11 @@ class PreviewGroups(
         views[groupId] = GroupView(v.group.copy(memberCount = v.members.size - 1), v.members.filter { it.userId != userId })
     }
 
+    fun serverAdd(groupId: String, member: GroupMember) {
+        val v = views.getValue(groupId)
+        views[groupId] = GroupView(v.group.copy(memberCount = v.members.size + 1), v.members + member)
+    }
+
     fun serverSetRole(groupId: String, userId: String, role: GroupRole) {
         val v = views.getValue(groupId)
         val members = v.members.map { if (it.userId == userId) it.copy(role = role) else it }
@@ -434,13 +439,31 @@ class PreviewGroups(
     }
 
     override suspend fun successor(groupId: String) = gate(write = false) {
-        GroupResult.Ok(if (groupId in successors) successors[groupId] else views[groupId]?.members?.firstOrNull { !it.me && it.role == GroupRole.ADMIN }?.userId
-            ?: views[groupId]?.members?.firstOrNull { !it.me }?.userId)
+        GroupResult.Ok(if (groupId in successors) successors[groupId] else autoSuccessor(groupId))
     }
+
+    private fun autoSuccessor(groupId: String): String? = views[groupId]?.members?.firstOrNull { !it.me && it.role == GroupRole.ADMIN }?.userId
+        ?: views[groupId]?.members?.firstOrNull { !it.me }?.userId
 
     override suspend fun leave(groupId: String, successorUserId: String?, archive: Boolean) = gate {
         if (successorUserId != null && successorUserId in gone) return@gate GroupResult.SuccessorGone
+        // PRD rev 13: closing (archive) only while the preview names nobody.
+        val named = if (groupId in successors) successors[groupId] else autoSuccessor(groupId)
+        if (archive && views[groupId]?.group?.role == GroupRole.OWNER && named != null)
+            return@gate GroupResult.Failed("ARCHIVE_NOT_ALLOWED")
         left += Triple(groupId, successorUserId, archive)
+        views.remove(groupId)
+        GroupResult.Ok(Unit)
+    }
+
+    /** Deleted groups (PRD rev 13: the Owner alone). */
+    val deleted = mutableListOf<String>()
+
+    override suspend fun delete(groupId: String) = gate {
+        val v = views[groupId] ?: return@gate GroupResult.Failed("NOT_FOUND")
+        if (v.group.role != GroupRole.OWNER) return@gate GroupResult.Failed("OWNER_REQUIRED")
+        if (v.members.any { !it.me }) return@gate GroupResult.Failed("GROUP_NOT_EMPTY")
+        deleted += groupId
         views.remove(groupId)
         GroupResult.Ok(Unit)
     }

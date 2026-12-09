@@ -263,6 +263,8 @@ describe('ApiClient', () => {
     expect(groups.ok && 'futureField' in groups.value).toBe(false);
     expect(await api.leaveGroup('g-1', 'leave-key-1', { archive: true })).toMatchObject({ ok: true, status: 204 });
     expect(seen.at(-1)).toMatchObject({ method: 'DELETE', path: '/groups/g-1/members/me', query: { archive: 'true' } });
+    expect(await api.deleteGroup('g-1', 'delete-key-1')).toMatchObject({ ok: true, status: 204 });
+    expect(seen.at(-1)).toMatchObject({ method: 'DELETE', path: '/groups/g-1', headers: { 'Idempotency-Key': 'delete-key-1' } });
   });
 
   it('W5: a rights 401 (REAUTH_REQUIRED, REAUTH_STALE) is answered by a recent sign-in, never news of the session', async () => {
@@ -402,6 +404,73 @@ describe('asking the cookie (Codex H2, 4th round)', () => {
       answer = other;
       expect(await api.csrfAnswer()).toEqual({ session: 'unknown' });
       expect(await api.csrfSession()).toBe('unknown');
+    }
+  });
+});
+
+describe('web-qr: a browser’s QR sign-in', () => {
+  const pairing = { pairingId: 'p-1', qrToken: 'Q'.repeat(43), pollSecret: 'poll-secret-0123456789abcdef', code: '37', expiresAt: '2026-12-09T00:02:00Z' };
+  const port = (): SessionPort & { unauthorized: ReturnType<typeof vi.fn> } => ({
+    now: () => ({ generation: 1, csrf: null }), unauthorized: vi.fn(async () => true), refused: async () => false,
+  });
+
+  it('no session: no CSRF token fetched or sent; the poll secret as `Authorization: Pairing`; a 401 is the answer, not news of a session', async () => {
+    const { fetcher, seen } = fakeFetch((r) => {
+      if (r.path === '/pairings/web') return { status: 201, body: pairing };
+      if (r.path === '/pairings/p-1') return { status: 401, body: error('PAIRING_UNAUTHORIZED') };
+      if (r.path === '/pairings/p-1/complete') return { status: 201, body: { userId: USER, deviceId: 'd-1', csrfToken: 'c-1', sessionEpoch: '1', expiresAt: '2026-12-16T00:00:00Z' } };
+      return { status: 204 };
+    });
+    const session = port();
+    const api = new ApiClient({ fetch: fetcher, session });
+    expect(await api.createPairing('Chrome (Windows)')).toMatchObject({ ok: true, value: pairing });
+    expect(await api.pairingStatus('p-1', pairing.pollSecret, 'PENDING', 20)).toMatchObject({ ok: false, status: 401, code: 'PAIRING_UNAUTHORIZED' });
+    expect(session.unauthorized).not.toHaveBeenCalled();
+    expect(await api.completePairing('p-1', pairing.pollSecret)).toMatchObject({ ok: true, value: { csrfToken: 'c-1' } });
+    expect(await api.cancelPairing('p-1', pairing.pollSecret)).toMatchObject({ ok: true });
+    expect(seen.map((r) => `${r.method} ${r.path}`)).toEqual(['POST /pairings/web', 'GET /pairings/p-1', 'POST /pairings/p-1/complete', 'POST /pairings/p-1/cancel']);
+    expect(seen[0].body).toEqual({ deviceName: 'Chrome (Windows)' });
+    expect(seen[1].query).toEqual({ wait: '20', seen: 'PENDING' });
+    for (const r of seen) expect(r.headers['X-CSRF-Token']).toBeUndefined();
+    for (const r of seen.slice(1)) expect(r.headers.Authorization).toBe(`Pairing ${pairing.pollSecret}`);
+    // A client on its own does not ask for a token either.
+    const alone = fakeFetch(() => ({ status: 201, body: pairing }));
+    await new ApiClient({ fetch: alone.fetcher }).createPairing(null);
+    expect(alone.seen.map((r) => r.path)).toEqual(['/pairings/web']);
+    expect(alone.seen[0].body).toEqual({});
+  });
+
+  it('only its own writes skip the CSRF token and 401 handling: a signed-in phone’s preview and approve keep both (review L2)', async () => {
+    const { fetcher, seen } = fakeFetch(() => ({ status: 401, body: error('UNAUTHENTICATED') }));
+    const { told, session } = pageSession({ csrf: 'c-9' });
+    const api = new ApiClient({ fetch: fetcher, session });
+    const write = (path: string) => api.request('POST', path, { body: {}, schema: null });
+    for (const path of ['/pairings/preview', '/pairings/approve', '/pairings/p-1/other', '/pairings/p-1/complete/x', '/pairings/web/x']) await write(path);
+    expect(seen.map((r) => r.headers['X-CSRF-Token'])).toEqual(['c-9', 'c-9', 'c-9', 'c-9', 'c-9']);
+    expect(told.unauthorized).toHaveLength(5); // a 401 there is news of the session
+    seen.length = 0;
+    told.unauthorized.length = 0;
+    for (const path of ['/pairings/web', '/pairings/p-1/complete', '/pairings/p-1/cancel']) await write(path);
+    expect(seen.map((r) => r.headers['X-CSRF-Token'])).toEqual([undefined, undefined, undefined]);
+    expect(told.unauthorized).toHaveLength(0);
+  });
+
+  it('a long-poll waits longer than its wait, and is dropped when its signal aborts (NO_ANSWER)', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = ((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      })) as typeof fetch;
+      const api = new ApiClient({ fetch: fetcher });
+      const drop = new AbortController();
+      let settled = false;
+      const poll = api.pairingStatus('p-1', 's'.repeat(43), 'PENDING', 25, drop.signal).then((r) => { settled = true; return r; });
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1_000);
+      expect(settled).toBe(false); // 25 s of waiting + 10 s: more than the default 30 s
+      drop.abort();
+      expect(await poll).toMatchObject({ ok: false, status: null, code: NO_ANSWER });
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

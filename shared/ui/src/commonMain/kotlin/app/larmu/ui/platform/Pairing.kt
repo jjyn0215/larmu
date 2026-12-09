@@ -5,8 +5,8 @@ import androidx.compose.ui.Modifier
 import kotlinx.datetime.Instant
 
 /**
- * M10 QR sign-in, the phone side (docs/m10-linux-plan.md 5.1, U12~U16): a PC shows a QR (`https://larmu.app/pair#<token>`) and
- * a two-digit number; this signed-in phone looks the request up ([preview]), the person picks the PC's number among three and
+ * M10 QR sign-in, the phone side (docs/m10-linux-plan.md 5.1, U12~U16): a PC — or a web browser (web-qr) — shows a QR
+ * (`https://larmu.app/pair#<token>`) and a two-digit number; this signed-in phone looks the request up ([preview]), the person picks the PC's number among three and
  * approves ([approve]) or declines ([decline]). The PC then signs itself in. Android implements it over the API; [None]
  * elsewhere (a PC or the previews do not approve today, U16).
  */
@@ -27,7 +27,8 @@ interface PairingPort {
 
 /**
  * Who asks: the PC's name (null: it gave none) and OS, when it asked, until when, whether it asked from another network than
- * this phone's now (never the address), and the three numbers to choose from.
+ * this phone's now (never the address), and the three numbers to choose from. [browser]: a web browser asks (web-qr), [name]
+ * is then the browser's (“Chrome (Windows)”), it has no OS line and never receives alarms.
  */
 data class PcRequest(
     val pairingId: String,
@@ -37,6 +38,7 @@ data class PcRequest(
     val expiresAt: Instant,
     val otherNetwork: Boolean,
     val codes: List<String>,
+    val browser: Boolean = false,
 )
 
 sealed interface PcLookup {

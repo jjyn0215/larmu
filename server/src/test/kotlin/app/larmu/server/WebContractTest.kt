@@ -8,6 +8,7 @@ import io.ktor.http.HttpStatusCode.Companion.Accepted
 import io.ktor.http.HttpStatusCode.Companion.Conflict
 import io.ktor.http.HttpStatusCode.Companion.Created
 import io.ktor.http.HttpStatusCode.Companion.Forbidden
+import io.ktor.http.HttpStatusCode.Companion.Gone
 import io.ktor.http.HttpStatusCode.Companion.NoContent
 import io.ktor.http.HttpStatusCode.Companion.OK
 import io.ktor.http.HttpStatusCode.Companion.Unauthorized
@@ -57,6 +58,19 @@ class WebContractTest {
             val profile = web.get("/account/profile").expect(OK).golden("ProfileDto")
             web.patch("/account/preferences", """{"hourCycle":"H12","baseRevision":"${profile.str("profileRevision")}"}""").expect(OK).golden("ProfileDto.preferences")
             web.get("/devices").expect(OK).golden("DeviceList")
+            // web-qr: a browser signs in by QR (bob's phone approves); the completion answers as `POST /sessions/web` (cookie).
+            val pairing = call(HttpMethod.Post, "/pairings/web", """{"deviceName":"Edge (Windows)"}""", idem = null, origin = WEB_ORIGIN)
+                .expect(Created).golden("PairingCreated")
+            val pairingAuth = mapOf("Authorization" to "Pairing ${pairing.str("pollSecret")}")
+            val pairingPath = "/pairings/${pairing.str("pairingId")}"
+            call(HttpMethod.Get, "$pairingPath?wait=0", extra = pairingAuth).expect(OK).golden("PairingStatus")
+            bob.call(HttpMethod.Post, "/pairings/preview", """{"qrToken":"${pairing.str("qrToken")}"}""", idem = null).expect(OK)
+            bob.post("/pairings/approve", """{"qrToken":"${pairing.str("qrToken")}","code":"${pairing.str("code")}","alarmEnabled":false}""").expect(OK)
+            call(HttpMethod.Get, "$pairingPath?wait=0&seen=SCANNED", extra = pairingAuth).expect(OK).golden("PairingStatus.approved")
+            call(HttpMethod.Post, "$pairingPath/complete", "", idem = null, origin = WEB_ORIGIN, extra = pairingAuth).expect(Created)
+                .golden("WebSessionResponse.pairing")
+            call(HttpMethod.Post, "$pairingPath/complete", "", idem = null, origin = WEB_ORIGIN, extra = pairingAuth).expect(Gone, "PAIRING_EXPIRED")
+                .golden("ApiError.pairingExpired")
 
             // Groups and invites, as the web manages them.
             val g = web.post("/groups", """{"name":"Family","color":2}""").expect(Created).golden("GroupDto").str("groupId")
@@ -79,6 +93,11 @@ class WebContractTest {
             val detail = web.get("/groups/$g").expect(OK).golden("GroupDetail")
             web.get("/groups/$g/invites").expect(OK).golden("InviteList")
             web.get("/groups/$g/succession-preview").expect(OK).golden("SuccessionPreview")
+            // PRD rev 13: an Owner whose group someone can take over neither closes (archives) nor deletes it; alone, it goes.
+            web.delete("/groups/$g/members/me?archive=true").expect(UnprocessableEntity, "ARCHIVE_NOT_ALLOWED").golden("ApiError.archiveNotAllowed")
+            web.delete("/groups/$g").expect(UnprocessableEntity, "GROUP_NOT_EMPTY").golden("ApiError.groupNotEmpty")
+            val solo = web.post("/groups", """{"name":"Solo","color":1}""").expect(Created).str("groupId")
+            web.delete("/groups/$solo").expect(NoContent)
 
             // Alarms: a group alarm both take part in (consent is granted on the phone, D9) and a personal one.
             val a = web.post("/alarms", """{"scope":"GROUP","groupId":"$g","title":"Wake up","schedule":$DAILY_0700}""").expect(Created).golden("AlarmDto")

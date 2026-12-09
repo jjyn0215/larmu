@@ -37,6 +37,13 @@ const NO_RELOGIN = new Set(['/sessions/web', '/sessions/revoke', '/account/enrol
 /** Unauthenticated writes: no session yet, so no CSRF token (the server checks the ID token). */
 const NO_CSRF = new Set(['/sessions/web', '/account/enroll']);
 /**
+ * A browser's QR sign-in (web-qr): no session yet — the poll secret is the proof (`Authorization: Pairing`), so no CSRF token
+ * and a 401 is the answer (PAIRING_UNAUTHORIZED), never news of a session. Its writes only: the create and a pairing's complete
+ * and cancel (the status is a GET, `relogin: false`); a signed-in phone's `/pairings/preview` and `/pairings/approve` keep both.
+ */
+const PAIRING_PATH = /^\/pairings\/(web|[^/]+\/(complete|cancel))$/;
+const noCsrf = (path: string) => NO_CSRF.has(path) || PAIRING_PATH.test(path);
+/**
  * 401s of a live session that a new session would not fix: the rights API wants a recent Google sign-in (D8,
  * `POST /sessions/reauth`), which `/sessions/web` does not give. The caller asks for it (W5).
  */
@@ -49,7 +56,7 @@ const KEY_SHAPE = /^[A-Za-z0-9._:-]{8,128}$/;
  * gone (UNAUTHENTICATED; its REAUTH_STALE or a bad ID token is the answer, W5 review L2).
  */
 function mayRelogin(path: string, code: string | undefined): boolean {
-  if (NO_RELOGIN.has(path) || RECENT_SIGN_IN_CODES.has(code ?? '') || /^\/account\/deletion\/[^/]+$/.test(path)) return false;
+  if (NO_RELOGIN.has(path) || PAIRING_PATH.test(path) || RECENT_SIGN_IN_CODES.has(code ?? '') || /^\/account\/deletion\/[^/]+$/.test(path)) return false;
   // S1-d 14.4: SESSION_REVOKED (replaced by a newer web sign-in) ends the session as well; the session hook shows its reason.
   return path !== '/sessions/reauth' || code === 'UNAUTHENTICATED' || code === 'SESSION_REVOKED';
 }
@@ -78,6 +85,10 @@ export interface RequestOptions<T> {
    * signed in after this page last asked).
    */
   expectUser?: string;
+  /** Sent even as the page goes away (`fetch` keepalive): a QR sign-in's cancel when the tab closes. */
+  keepalive?: true;
+  /** Dropped when this aborts (a QR sign-in's long-poll as its tab is hidden): the answer is then NO_ANSWER. */
+  signal?: AbortSignal;
 }
 
 /** For the account a request names in `expectUser`, the browser's session is now another account's (409, Codex H1). */
@@ -184,14 +195,18 @@ export class ApiClient {
     return answer;
   }
 
-  /** fetch with this client's deadline: aborted when it passes, the body read included. */
-  private async within<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  /** fetch with this client's deadline: aborted when it passes (or [dropped] aborts), the body read included. */
+  private async within<T>(ms: number, run: (signal: AbortSignal) => Promise<T>, dropped?: AbortSignal): Promise<T> {
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(), ms);
+    const drop = () => deadline.abort();
+    if (dropped?.aborted) deadline.abort();
+    dropped?.addEventListener('abort', drop);
     try {
       return await run(deadline.signal);
     } finally {
       clearTimeout(timer);
+      dropped?.removeEventListener('abort', drop);
     }
   }
 
@@ -200,7 +215,7 @@ export class ApiClient {
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
     if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
     if (options.expectUser) headers['X-Expected-User'] = options.expectUser;
-    const needsToken = UNSAFE.has(method) && !NO_CSRF.has(path);
+    const needsToken = UNSAFE.has(method) && !noCsrf(path);
     if (needsToken && !this.session && this.csrfToken === null) await this.refreshCsrf();
     // As the request goes out: the session it is made in, and that session's token — never another's.
     const session = this.session?.now();
@@ -211,7 +226,7 @@ export class ApiClient {
       return await this.within(options.timeoutMs ?? REQUEST_TIMEOUT_MS, async (signal) => {
         const response = await this.fetcher(this.baseUrl + path + queryString(options.query), {
           method, headers, credentials: 'same-origin', body: options.body === undefined ? undefined : JSON.stringify(options.body), signal,
-          redirect: 'manual',
+          redirect: 'manual', ...(options.keepalive ? { keepalive: true } : {}),
         });
         if (response.type === 'opaqueredirect') {
           this.onAccessLogin?.();
@@ -219,7 +234,7 @@ export class ApiClient {
         }
         const text = await response.text();
         return { status: response.status, text, headers: response.headers, error: errorBody(response.status, text), sent };
-      });
+      }, options.signal);
     } catch {
       return { status: null, text: '', headers: null, error: undefined, sent };
     }
@@ -316,6 +331,27 @@ export class ApiClient {
   enroll(body: S.EnrollRequest) { return this.request('POST', '/account/enroll', { body, schema: S.ProfileDto }); }
   /** Recent Google sign-in for the rights API (D8). */
   reauth(idToken: string) { return this.request('POST', '/sessions/reauth', { body: { idToken }, schema: S.ReauthResponse }); }
+  /**
+   * A browser's QR sign-in (web-qr, shared `Pairing.kt`): a pairing for this browser ([deviceName]: its name, as at a Google
+   * sign-in), its state (a long-poll of up to [wait] seconds that answers at once when the state is not [seen]), the completion
+   * once a phone approved it (the server sets the session cookie, as `POST /sessions/web`) and its cancel. [secret] is the
+   * pairing's poll secret, kept in the page's memory only.
+   */
+  createPairing(deviceName?: string | null) {
+    return this.request('POST', '/pairings/web', { body: deviceName ? { deviceName } : {}, schema: S.PairingCreated, relogin: false });
+  }
+  pairingStatus(pairingId: string, secret: string, seen: S.PairingStateName, wait: number, signal?: AbortSignal) {
+    return this.request('GET', `/pairings/${seg(pairingId)}`, { query: { wait, seen }, headers: { Authorization: `Pairing ${secret}` },
+      schema: S.PairingStatus, relogin: false, timeoutMs: (wait + 10) * 1000, signal });
+  }
+  completePairing(pairingId: string, secret: string) {
+    return this.request('POST', `/pairings/${seg(pairingId)}/complete`, { headers: { Authorization: `Pairing ${secret}` },
+      schema: S.WebSessionResponse, relogin: false });
+  }
+  cancelPairing(pairingId: string, secret: string, options: { keepalive?: true } = {}) {
+    return this.request('POST', `/pairings/${seg(pairingId)}/cancel`, { headers: { Authorization: `Pairing ${secret}` }, schema: null,
+      relogin: false, keepalive: options.keepalive });
+  }
   /** [relogin] false: while signing in (its 401 is the answer, R1). */
   profile(options: { relogin?: false } = {}) { return this.request('GET', '/account/profile', { schema: S.ProfileDto, relogin: options.relogin }); }
   updatePreferences(body: S.PreferencesUpdate, key: string) { return this.request('PATCH', '/account/preferences', { body, idempotencyKey: key, schema: S.ProfileDto }); }
@@ -366,6 +402,8 @@ export class ApiClient {
   group(groupId: string) { return this.request('GET', `/groups/${seg(groupId)}`, { schema: S.GroupDetail }); }
   createGroup(body: S.GroupCreate, key: string) { return this.request('POST', '/groups', { body, idempotencyKey: key, schema: S.GroupDto }); }
   updateGroup(groupId: string, body: S.GroupUpdate, key: string) { return this.request('PATCH', `/groups/${seg(groupId)}`, { body, idempotencyKey: key, schema: S.GroupDto }); }
+  /** The Owner alone deletes the group (PRD rev 13): 204; 422 GROUP_NOT_EMPTY while anyone else is in it. */
+  deleteGroup(groupId: string, key: string) { return this.request('DELETE', `/groups/${seg(groupId)}`, { idempotencyKey: key, schema: null }); }
   createInvite(groupId: string, body: S.InviteCreate, key: string) {
     return this.request('POST', `/groups/${seg(groupId)}/invites`, { body, idempotencyKey: key, schema: S.InviteCreated });
   }
@@ -378,6 +416,7 @@ export class ApiClient {
   updateMemberRole(groupId: string, userId: string, role: 'OWNER' | 'ADMIN' | 'MEMBER', key: string) {
     return this.request('PATCH', `/groups/${seg(groupId)}/members/${seg(userId)}`, { body: { role }, idempotencyKey: key, schema: S.GroupDetail });
   }
+  /** An Owner names the successor shown, or closes it (`archive`, 422 ARCHIVE_NOT_ALLOWED while the preview names someone). */
   leaveGroup(groupId: string, key: string, choice: { successorUserId?: string; archive?: boolean } = {}) {
     return this.request('DELETE', `/groups/${seg(groupId)}/members/me`, {
       idempotencyKey: key, schema: null, query: { successorUserId: choice.successorUserId, archive: choice.archive ? 'true' : undefined },
