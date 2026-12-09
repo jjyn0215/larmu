@@ -158,23 +158,44 @@ class SettingsUiTest {
     private fun settings() = Navigator.start().apply { push(Route.Settings) }
 
     /** M10 review 2-8/2-9: the desktop shows no volume-key choice (a phone's) and says when the sign-in is kept in a file. */
+    private fun desk(file: Boolean = false, version: String? = null) = object : app.larmu.ui.platform.DesktopSettings {
+        override val keepRunning = MutableStateFlow(true)
+        override fun setKeepRunning(on: Boolean) = Unit
+        override val autostart = MutableStateFlow(true)
+        override val autostartAvailable = true
+        override fun setAutostart(on: Boolean) = true
+        override fun quit() = Unit
+        override val secretsInFile = file
+        override val newVersion = MutableStateFlow(version)
+    }
+
     @Test fun theDesktopsSettings() = withLocale("ko") {
-        fun desk(file: Boolean) = object : app.larmu.ui.platform.DesktopSettings {
-            override val keepRunning = MutableStateFlow(true)
-            override fun setKeepRunning(on: Boolean) = Unit
-            override val autostart = MutableStateFlow(true)
-            override val autostartAvailable = true
-            override fun setAutostart(on: Boolean) = true
-            override fun quit() = Unit
-            override val secretsInFile = file
-        }
         app(Rig(signedIn = false, desktop = desk(file = true)), settings()) {
             assertFalse(has("울릴 때 볼륨 키"), "a PC has no volume keys on the ring")
             assertTrue(has("키링 없음, 파일에 저장"))
             assertTrue(has("Larmu 종료"))
+            assertFalse(has("새 버전이 있어요"), "no newer version, no row")
         }
         app(Rig(signedIn = false, desktop = desk(file = false)), settings()) { assertFalse(has("키링 없음, 파일에 저장")) }
         app(Rig(signedIn = false), settings()) { assertTrue(has("울릴 때 볼륨 키"), "a phone keeps it") }
+    }
+
+    /** M10 plan §6.1: a newer version in the Linux repository — one line on 오늘 that opens settings, which says how. */
+    @Test fun aNewerDesktopVersionIsSaidOnTodayAndInSettings() = withLocale("ko") {
+        val desktop = desk(version = "0.1.1")
+        app(Rig(signedIn = false, desktop = desktop), Navigator.start()) {
+            assertTrue(has("새 버전이 있어요"))
+            assertFalse(has("0.1.1", substring = true), "no version number on 오늘")
+            assertFalse(has("시스템 업데이트로 설치하세요"), "how is settings'")
+            tap("새 버전이 있어요")
+            assertTrue(has("새 버전이 있어요"))
+            assertTrue(has("시스템 업데이트로 설치하세요"))
+            desktop.newVersion.value = null // updated: the row goes
+            waitForIdle()
+            assertFalse(has("새 버전이 있어요"))
+        }
+        app(Rig(signedIn = false, desktop = desk()), Navigator.start()) { assertFalse(has("새 버전이 있어요")) }
+        app(Rig(signedIn = false), Navigator.start()) { assertFalse(has("새 버전이 있어요"), "never on a phone") }
     }
 
     /** css `.row .seg { max-width: 240px }`: the choice takes what it needs, not the row. */

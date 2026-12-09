@@ -62,6 +62,8 @@
   "app.desk.secretsFile": { "t": "キーリングなし、ファイルに保存", "src": "7b83bf55" },
   "app.desk.signedInAs": { "t": "{name}さんのアカウントでログインしました", "src": "599a82d9" },
   "app.desk.sleepNote": { "t": "PCがスリープ中か電源オフのときは鳴りません", "src": "762f3b8d" },
+  "app.desk.update": { "t": "新しいバージョンがあります", "src": "e848cbed" },
+  "app.desk.updateHow": { "t": "システム更新でインストールしてください", "src": "40f9c61d" },
   "app.dev.failedN": { "t": "アラーム{n}件を設定できませんでした", "src": "d4120a59" },
   "app.dev.onToast": { "t": "{name}にアラームを送信中", "src": "be1db92b" },
   "app.dev.pendingN": { "t": "アラーム{n}件を送信中", "src": "f15b4162" },

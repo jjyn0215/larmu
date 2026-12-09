@@ -62,6 +62,8 @@
   "app.desk.secretsFile": { "ko": "키링 없음, 파일에 저장", "en": "No keyring, saved to a file" },
   "app.desk.signedInAs": { "ko": "{name} 계정으로 로그인했어요", "en": "Signed in as {name}" },
   "app.desk.sleepNote": { "ko": "PC가 잠자거나 꺼지면 울리지 않아요", "en": "Won’t ring while the PC sleeps or is off" },
+  "app.desk.update": { "ko": "새 버전이 있어요", "en": "A new version is available" },
+  "app.desk.updateHow": { "ko": "시스템 업데이트로 설치하세요", "en": "Install it from system updates" },
   "app.dev.failedN": { "ko": "알람 {n}개를 예약하지 못했어요", "en": "Couldn’t schedule {n} alarms" },
   "app.dev.failedN.one": { "ko": "알람 {n}개를 예약하지 못했어요", "en": "Couldn’t schedule {n} alarm" },
   "app.dev.onToast": { "ko": "{name}에 예약을 보내는 중", "en": "Sending alarms to {name}" },
