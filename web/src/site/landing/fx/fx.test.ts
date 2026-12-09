@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error — a plain ES module of the build (scripts/), typed by use here
 import { MORNING as MORNING_ANY, mix as mixAny, parse as parseAny } from '../../../../scripts/landing-sky.mjs';
@@ -17,7 +18,7 @@ const LIGHT = LIGHT_ANY as Record<string, string>, DARK = DARK_ANY as Record<str
 /* The landing's text effects experiment (fx/): the switches, the pieces each effect computes, and its colours' contrast. */
 describe('fx switches', () => {
   it('?fx= names the effects in FX’s order; all, none, unknown names', () => {
-    expect(FX.map((f) => f.name)).toEqual(['fill', 'lines', 'roll']);
+    expect(FX.map((f) => f.name)).toEqual(['ink', 'fill', 'lines', 'roll']);
     expect(parseFx(null)).toEqual([]);
     expect(parseFx('')).toEqual([]);
     expect(parseFx('roll,lines,nope')).toEqual(['lines', 'roll']);
@@ -75,6 +76,15 @@ const minOver = (ink: string, stage: Stage) => Math.min(...Array.from({ length: 
 const NIGHT: Stage = { s1: '#060A1E', s2: '#0C1435', s3: '#151E48', s4: '#212A5A', glow: 'rgba(132, 120, 220, .20)' };
 
 describe('fx colours are AA on the sky as drawn', () => {
+  it('ink: each stage’s ink on its whole morning sky (the values ink.css writes)', () => {
+    const css = readFileSync(new URL('./ink.css', import.meta.url), 'utf8');
+    const INK = { dawn: '#4A2448', 'first-light': '#26306A', day: '#133A6B', night: '#3B2559' } as const;
+    for (const [stage, ink] of Object.entries(INK)) {
+      expect(css).toContain(`[data-sky='${stage}']`);
+      expect(css).toContain(ink);
+      expect(minOver(ink, MORNING[stage as keyof typeof MORNING]), stage).toBeGreaterThanOrEqual(4.5);
+    }
+  });
   it('fill: B2’s dim and full text, both AA on every morning sky and the night', () => {
     for (const stage of Object.values(MORNING)) for (const k of ['text-3', 'text'] as const) expect(minOver(LIGHT[k], stage)).toBeGreaterThanOrEqual(4.5);
     for (const k of ['text-3', 'text'] as const) expect(minOver(DARK[k], NIGHT)).toBeGreaterThanOrEqual(4.5);
