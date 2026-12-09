@@ -4,15 +4,14 @@ import app.larmu.desktop.TrayMenu
 import app.larmu.desktop.auth.Two
 import org.freedesktop.dbus.DBusPath
 import org.freedesktop.dbus.Struct
-import org.freedesktop.dbus.annotations.DBusBoundProperty
 import org.freedesktop.dbus.annotations.DBusInterfaceName
-import org.freedesktop.dbus.annotations.DBusProperty.Access
 import org.freedesktop.dbus.annotations.Position
 import org.freedesktop.dbus.connections.impl.DBusConnection
 import org.freedesktop.dbus.connections.impl.DBusConnectionBuilder
 import org.freedesktop.dbus.interfaces.DBus
 import org.freedesktop.dbus.interfaces.DBusInterface
 import org.freedesktop.dbus.interfaces.DBusSigHandler
+import org.freedesktop.dbus.interfaces.Properties
 import org.freedesktop.dbus.messages.DBusSignal
 import org.freedesktop.dbus.types.UInt32
 import org.freedesktop.dbus.types.Variant
@@ -53,7 +52,11 @@ class MenuEvent(
     @field:Position(3) @JvmField val timestamp: UInt32,
 ) : Struct()
 
-/** The StatusNotifierItem interface (freedesktop's draft, KDE's name), all of it a host reads. */
+/**
+ * The StatusNotifierItem interface (freedesktop's draft, KDE's name): its methods. Its properties are answered by the item's own
+ * `org.freedesktop.DBus.Properties` ([StatusNotifierTray]): dbus-java 5.2.2's bound properties answer `Get` with the bare value
+ * instead of a variant, which GDBus (GNOME's extension re-reads a property that way) and busctl refuse.
+ */
 @Suppress("FunctionName")
 @JvmSuppressWildcards
 @DBusInterfaceName("org.kde.StatusNotifierItem")
@@ -62,26 +65,9 @@ interface StatusNotifierItemApi : DBusInterface {
     fun SecondaryActivate(x: Int, y: Int)
     fun ContextMenu(x: Int, y: Int)
     fun Scroll(delta: Int, orientation: String)
-
-    @DBusBoundProperty(name = "Category", access = Access.READ) fun getCategory(): String
-    @DBusBoundProperty(name = "Id", access = Access.READ) fun getId(): String
-    @DBusBoundProperty(name = "Title", access = Access.READ) fun getTitle(): String
-    @DBusBoundProperty(name = "Status", access = Access.READ) fun getStatus(): String
-    @DBusBoundProperty(name = "WindowId", access = Access.READ) fun getWindowId(): Int
-    @DBusBoundProperty(name = "IconThemePath", access = Access.READ) fun getIconThemePath(): String
-    @DBusBoundProperty(name = "IconName", access = Access.READ) fun getIconName(): String
-    @DBusBoundProperty(name = "IconPixmap", access = Access.READ) fun getIconPixmap(): List<Pixmap>
-    @DBusBoundProperty(name = "OverlayIconName", access = Access.READ) fun getOverlayIconName(): String
-    @DBusBoundProperty(name = "OverlayIconPixmap", access = Access.READ) fun getOverlayIconPixmap(): List<Pixmap>
-    @DBusBoundProperty(name = "AttentionIconName", access = Access.READ) fun getAttentionIconName(): String
-    @DBusBoundProperty(name = "AttentionIconPixmap", access = Access.READ) fun getAttentionIconPixmap(): List<Pixmap>
-    @DBusBoundProperty(name = "AttentionMovieName", access = Access.READ) fun getAttentionMovieName(): String
-    @DBusBoundProperty(name = "ToolTip", access = Access.READ) fun getToolTip(): ToolTip
-    @DBusBoundProperty(name = "ItemIsMenu", access = Access.READ) fun getItemIsMenu(): Boolean
-    @DBusBoundProperty(name = "Menu", access = Access.READ) fun getMenu(): DBusPath
 }
 
-/** com.canonical.dbusmenu, the menu a StatusNotifierItem host draws itself (version 3). */
+/** com.canonical.dbusmenu, the menu a StatusNotifierItem host draws itself (version 3): its methods and signal; properties as above. */
 @Suppress("FunctionName")
 @JvmSuppressWildcards
 @DBusInterfaceName("com.canonical.dbusmenu")
@@ -93,11 +79,6 @@ interface DBusMenuApi : DBusInterface {
     fun EventGroup(events: List<MenuEvent>): List<Int>
     fun AboutToShow(id: Int): Boolean
     fun AboutToShowGroup(ids: List<Int>): Two<List<Int>, List<Int>>
-
-    @DBusBoundProperty(name = "Version", access = Access.READ) fun getVersion(): UInt32
-    @DBusBoundProperty(name = "TextDirection", access = Access.READ) fun getTextDirection(): String
-    @DBusBoundProperty(name = "Status", access = Access.READ) fun getStatus(): String
-    @DBusBoundProperty(name = "IconThemePath", access = Access.READ) fun getIconThemePath(): List<String>
 
     class LayoutUpdated(path: String, val revision: UInt32, val parent: Int) : DBusSignal(path, revision, parent)
 }
@@ -134,31 +115,42 @@ class StatusNotifierTray private constructor(
         if (s.name == WATCHER && s.newOwner.isNotEmpty()) registrar.execute { runCatching { register() } }
     }
 
-    private val item = object : StatusNotifierItemApi {
+    private val itemProperties: Map<String, Variant<*>> = mapOf(
+        "Category" to Variant("ApplicationStatus"),
+        "Id" to Variant(ID),
+        "Title" to Variant(TITLE),
+        "Status" to Variant("Active"),
+        "WindowId" to Variant(0),
+        "IconThemePath" to Variant(""),
+        "IconName" to Variant(iconName),
+        "IconPixmap" to Variant(icons, PIXMAPS),
+        "OverlayIconName" to Variant(""),
+        "OverlayIconPixmap" to Variant(emptyList<Pixmap>(), PIXMAPS),
+        "AttentionIconName" to Variant(""),
+        "AttentionIconPixmap" to Variant(emptyList<Pixmap>(), PIXMAPS),
+        "AttentionMovieName" to Variant(""),
+        "ToolTip" to Variant(ToolTip("", emptyList(), TITLE, ""), "(sa(iiay)ss)"),
+        "ItemIsMenu" to Variant(false),
+        "Menu" to Variant(DBusPath(MENU_PATH)),
+    )
+
+    private val menuProperties: Map<String, Variant<*>> = mapOf(
+        "Version" to Variant(UInt32(3)),
+        "TextDirection" to Variant("ltr"),
+        "Status" to Variant("normal"),
+        "IconThemePath" to Variant(emptyList<String>(), "as"),
+    )
+
+    private val item = object : StatusNotifierItemApi, Properties by ReadOnlyProperties(ITEM_INTERFACE, itemProperties) {
         override fun Activate(x: Int, y: Int) = onEdt(onOpen)
         override fun SecondaryActivate(x: Int, y: Int) = onEdt(onOpen)
         override fun ContextMenu(x: Int, y: Int) = Unit // the host draws the menu from dbusmenu
         override fun Scroll(delta: Int, orientation: String) = Unit
-        override fun getCategory() = "ApplicationStatus"
-        override fun getId() = ID
-        override fun getTitle() = TITLE
-        override fun getStatus() = "Active"
-        override fun getWindowId() = 0
-        override fun getIconThemePath() = ""
-        override fun getIconName() = iconName
-        override fun getIconPixmap() = icons
-        override fun getOverlayIconName() = ""
-        override fun getOverlayIconPixmap() = emptyList<Pixmap>()
-        override fun getAttentionIconName() = ""
-        override fun getAttentionIconPixmap() = emptyList<Pixmap>()
-        override fun getAttentionMovieName() = ""
-        override fun getToolTip() = ToolTip("", emptyList(), TITLE, "")
-        override fun getItemIsMenu() = false
-        override fun getMenu() = DBusPath(MENU_PATH)
         override fun getObjectPath() = ITEM_PATH
+        override fun isRemote() = false
     }
 
-    private val menu = object : DBusMenuApi {
+    private val menu = object : DBusMenuApi, Properties by ReadOnlyProperties(MENU_INTERFACE, menuProperties) {
         override fun GetLayout(parentId: Int, recursionDepth: Int, propertyNames: List<String>): Two<UInt32, MenuLayout> =
             Two(UInt32(revision), layout(parentId, recursionDepth, propertyNames))
 
@@ -183,11 +175,8 @@ class StatusNotifierTray private constructor(
 
         override fun AboutToShow(id: Int) = false
         override fun AboutToShowGroup(ids: List<Int>) = Two(emptyList<Int>(), ids.filter { it !in ITEMS })
-        override fun getVersion() = UInt32(3)
-        override fun getTextDirection() = "ltr"
-        override fun getStatus() = "normal"
-        override fun getIconThemePath() = emptyList<String>()
         override fun getObjectPath() = MENU_PATH
+        override fun isRemote() = false
     }
 
     private fun properties(id: Int, names: List<String>): Map<String, Variant<*>> {
@@ -238,6 +227,9 @@ class StatusNotifierTray private constructor(
         const val MENU_PATH = "/MenuBar"
         const val WATCHER = "org.kde.StatusNotifierWatcher"
         const val WATCHER_PATH = "/StatusNotifierWatcher"
+        const val ITEM_INTERFACE = "org.kde.StatusNotifierItem"
+        const val MENU_INTERFACE = "com.canonical.dbusmenu"
+        private const val PIXMAPS = "a(iiay)"
         const val ROOT = 0
         const val OPEN = 1
         const val QUIT = 2
@@ -278,4 +270,22 @@ class StatusNotifierTray private constructor(
 
         private fun onEdt(block: () -> Unit) = SwingUtilities.invokeLater(block)
     }
+}
+
+/**
+ * `org.freedesktop.DBus.Properties` for one interface's fixed [values], each a variant with its signature spelled out: `Get`
+ * answers a variant, `GetAll` an `a{sv}`, `Set` refuses (all read-only), and another interface has none.
+ */
+private class ReadOnlyProperties(private val iface: String, private val values: Map<String, Variant<*>>) : Properties {
+    @Suppress("UNCHECKED_CAST")
+    override fun <A : Any?> Get(interfaceName: String, propertyName: String): A =
+        values[propertyName]?.takeIf { interfaceName == iface || interfaceName.isEmpty() } as A?
+            ?: throw org.freedesktop.dbus.exceptions.DBusExecutionException("No property $interfaceName.$propertyName")
+
+    override fun <A : Any?> Set(interfaceName: String, propertyName: String, value: A): Unit =
+        throw org.freedesktop.dbus.exceptions.DBusExecutionException("$interfaceName.$propertyName is read-only")
+
+    override fun GetAll(interfaceName: String): Map<String, Variant<*>> = if (interfaceName == iface || interfaceName.isEmpty()) values else emptyMap()
+
+    override fun getObjectPath(): String = ""
 }

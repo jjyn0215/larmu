@@ -26,7 +26,8 @@ class StatusNotifierTest {
     private val busctl: Boolean by lazy { runCatching { ProcessBuilder("busctl", "--version").start().waitFor() == 0 }.getOrDefault(false) }
 
     private fun busctl(address: String, vararg args: String): String {
-        val p = ProcessBuilder(listOf("busctl", "--address=$address") + args).redirectErrorStream(true).start()
+        // "--": the arguments after it are the call's, so -1 is a number, not an option.
+        val p = ProcessBuilder(listOf("busctl", "--address=$address", "--") + args).redirectErrorStream(true).start()
         val out = p.inputStream.bufferedReader().readText()
         p.waitFor(10, TimeUnit.SECONDS)
         return out.trim()
@@ -69,8 +70,10 @@ class StatusNotifierTest {
                     val layout = busctl(bus.address, "call", name, StatusNotifierTray.MENU_PATH, "com.canonical.dbusmenu", "GetLayout", "iias", "0", "-1", "0")
                     assertTrue(layout.startsWith("u(ia{sv}av) 1 0 1 \"children-display\" s \"submenu\" 2 (ia{sv}av) 1 3 \"label\" s \"Open\""), layout)
                     assertContains(layout, "(ia{sv}av) 2 3 \"label\" s \"Quit__now\"", message = "an underscore is not a mnemonic")
-                    val props = busctl(bus.address, "get-property", name, StatusNotifierTray.MENU_PATH, "com.canonical.dbusmenu", "Version")
-                    assertEquals("u 3", props)
+                    // One property at a time, as GNOME's extension re-reads one after a signal: a variant, as Get answers.
+                    assertEquals("u 3", busctl(bus.address, "get-property", name, StatusNotifierTray.MENU_PATH, "com.canonical.dbusmenu", "Version"))
+                    assertEquals("a(iiay) 1 1 1 4 255 1 2 3", busctl(bus.address, "get-property", name, StatusNotifierTray.ITEM_PATH, "org.kde.StatusNotifierItem", "IconPixmap"))
+                    assertEquals("o \"/MenuBar\"", busctl(bus.address, "get-property", name, StatusNotifierTray.ITEM_PATH, "org.kde.StatusNotifierItem", "Menu"))
 
                     busctl(bus.address, "call", name, StatusNotifierTray.ITEM_PATH, "org.kde.StatusNotifierItem", "Activate", "ii", "0", "0")
                     assertTrue(opened.await(5, TimeUnit.SECONDS), "a left click opens the window")
