@@ -24,6 +24,7 @@ export type FxModule = { start: (ctx: FxContext) => void | Promise<void> };
 /** In the order they start: the still ones first (they change what the moving ones measure), then the moving ones. */
 export const FX: { name: FxName; label: string; load: () => Promise<FxModule> }[] = [
   { name: 'lines', label: '제목 줄 떠오르기', load: () => import('./lines') },
+  { name: 'roll', label: '07:00 숫자 롤링', load: () => import('./roll') },
 ];
 
 export function parseFx(asked: string | null): FxName[] {
