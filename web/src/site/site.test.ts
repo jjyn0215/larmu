@@ -111,6 +111,21 @@ describe('public site pages', () => {
     }
   });
 
+  it("support has the public account deletion section Play links to (/support/#delete): the app's path, the web page, email", () => {
+    const paths = { ko: '설정 &gt; 내 데이터 &gt; 계정 삭제', en: 'Settings &gt; My data &gt; Delete account', ja: '設定 &gt; 自分のデータ &gt; アカウントを削除' };
+    for (const lang of SITE_LANGS as Lang[]) {
+      const support: string = renderSitePage('support', lang);
+      const section = /<section id="delete" aria-labelledby="delete-title"><h2 id="delete-title">([^<]*Larmu[^<]*)<\/h2>(.*?)<\/section>/.exec(support);
+      expect(section, lang).not.toBeNull();
+      const body = section![2];
+      if (lang in paths) expect(body).toContain(`<dd>${paths[lang as keyof typeof paths]}</dd>`);
+      expect(body).toContain('<a href="/account">larmu.app/account</a> &gt; ');
+      expect(body).toMatch(/<a href="mailto:[^"@]+@[^"]+">/);
+      expect(body).toMatch(/7/);
+      expect(body).not.toMatch(/·/);
+    }
+  });
+
   it('support names the operator and the contact (published on purpose, user decision 2026-12-01); the terms in a table', () => {
     for (const lang of ['ko', 'en'] as const) {
       const support: string = renderSitePage('support', lang);

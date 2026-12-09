@@ -68,6 +68,7 @@ main:focus { outline: none; }
 .site-doc h1 { margin-bottom: 16px; font-size: var(--w-fs-section); line-height: var(--w-lh-section); }
 .site-doc p, .site-doc li { color: var(--w-text-2); }
 .site-doc section { margin-top: 28px; }
+.site-doc section[id] { scroll-margin-top: 80px; } /* /support/#delete (Play's account deletion link) below the sticky header */
 .site-doc h2 { margin: 0 0 8px; font-size: 1.125rem; line-height: 1.35; }
 .site-doc ul { margin: 0; padding-inline-start: 1.25em; display: grid; gap: 6px; }
 /* The terms and the privacy policy (docs/legal through scripts/legal.mjs): a contents box, numbered sections, sub-headings,

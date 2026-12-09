@@ -264,13 +264,27 @@ const operatorFacts = (t) => `<dl class="site-facts"><div><dt>${t('web.site.op.l
   `<div><dt>${t('web.site.op.contact')}</dt><dd>${mailto}</dd></div></dl>`;
 
 /**
+ * How to delete the account without the app (Play's account deletion URL: `/support/#delete`, docs/play/data-safety.md 4):
+ * the app's path in its own words (set.title > data.title > data.deleteAccount), the web's account page, an email when neither
+ * signs in, then what happens and what stays (privacy policy 4, "계정을 삭제하면").
+ */
+const accountDeletion = (t) => {
+  const path = (...steps) => steps.join(' &gt; ');
+  return `<section id="delete" aria-labelledby="delete-title"><h2 id="delete-title">${t('web.site.support.delete.title')}</h2>` +
+    `<dl class="site-facts"><div><dt>${t('web.site.support.delete.app')}</dt><dd>${path(t('set.title'), t('data.title'), t('data.deleteAccount'))}</dd></div>` +
+    `<div><dt>${t('web.site.support.delete.web')}</dt><dd>${path('<a href="/account">larmu.app/account</a>', t('data.deleteAccount'))}</dd></div>` +
+    `<div><dt>${t('web.site.support.delete.mail')}</dt><dd>${t('web.site.support.delete.mailBody')} ${mailto}</dd></div></dl>` +
+    `<ul><li>${t('web.site.support.delete.now')}</li><li>${t('web.site.support.delete.days')}</li><li>${t('web.site.support.delete.kept')}</li></ul></section>`;
+};
+
+/**
  * A policy page or the support page. The terms and the privacy policy are docs/legal's Markdown (scripts/legal.mjs: the
  * reviewed text as published, ko and en only); support is the UI contract's strings.
  */
 function doc(t, lang, name) {
   const legal = POLICY_PAGES.includes(name) ? legalPage(name, lang) : null;
   const title = legal ? legal.title : t(`web.site.${name}.title`);
-  const body = legal ? legal.html : `<p>${t('web.site.support.body')}</p>${operatorFacts(t)}`;
+  const body = legal ? legal.html : `<p>${t('web.site.support.body')}</p>${operatorFacts(t)}${accountDeletion(t)}`;
   return page(t, lang, name, `${title} - Larmu`, title, `<main id="main" tabindex="-1" class="site-doc${legal ? ' site-legal' : ''}"><h1>${title}</h1>${body}` +
     `<p><a href="${pathFor('landing', lang)}">${t('web.site.doc.home')}</a></p></main>`);
 }
