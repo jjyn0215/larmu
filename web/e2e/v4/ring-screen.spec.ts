@@ -137,3 +137,31 @@ test('[V6 review P1-2] a ring over an open dialog: the ring screen is on top, th
   await expect(input).toBeFocused();
   await expect(input).toHaveValue('회사 노트북');
 });
+
+test('[V6 re-review] the fallback (the v4 ring module cannot be had): the old ring screen too is over an open B2 dialog; focus back in it after', async ({ page }) => {
+  await ringing(page.context());
+  await page.route(/\/src\/v4\/Ringing\.tsx/, (route) => route.abort()); // the groups screen does not need it
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/groups?g=00000000-0000-4000-8000-000000000001&mock=e2e&ringAt=${Date.now() + 6_000}&ui=v4`);
+  await page.getByRole('button', { name: '우리 가족 더 보기' }).click();
+  await page.getByRole('menuitem', { name: '그룹 나가기' }).click();
+  const ask = page.getByRole('alertdialog', { name: '소유자로 나가기' });
+  const cancel = ask.getByRole('button', { name: '취소' });
+  await expect(cancel).toBeFocused();
+  const old = page.getByRole('alertdialog', { name: /^출근 준비/ });
+  await expect(old).toBeVisible({ timeout: 15_000 });
+  await expect(old).toHaveClass(/wring/); // the old screen
+  const box = (await page.locator('.dlg').boundingBox())!;
+  expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.dlg-layer')?.querySelector('.wring'),
+    [box.x + box.width / 2, box.y + box.height / 2])).toBe(true);
+  await expect(ask).toBeAttached(); // not closed
+  for (let i = 0; i < 12; i++) {
+    if (await page.evaluate(() => document.activeElement?.classList.contains('wr-stop'))) break;
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => !!document.activeElement?.closest('.wring'))).toBe(true);
+  }
+  await page.keyboard.press('Enter');
+  await expect(old).toHaveCount(0);
+  await expect(ask).toBeVisible();
+  await expect(cancel).toBeFocused();
+});

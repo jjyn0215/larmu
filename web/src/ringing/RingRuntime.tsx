@@ -72,6 +72,7 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
   const env = useRingingEnv();
   const { sessionEnded, sessionGeneration } = useSession();
   const mobile = useIsMobileBrowser();
+  const uiV4 = useUiV4();
   const v4 = useV4Ringing();
   /**
    * What the old screens are showing while web v4's module was not there in time (V6 review P2): that round's screen, and the
@@ -347,12 +348,14 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
   if (!v4.waiting && !v4.mod) oldShown.current = { round, setup: refused !== null };
   if (oldShown.current.round !== round) oldShown.current.round = null;
   if (!refused) oldShown.current.setup = false;
-  const Screen = v4.mod && round !== oldShown.current.round ? v4.mod.RingScreenV4 : RingScreen;
+  const ScreenV4 = v4.mod && round !== oldShown.current.round ? v4.mod.RingScreenV4 : null;
   const Setup = v4.mod && !oldShown.current.setup ? v4.mod.RingSetupV4 : RingSetupDialog;
   return (
     <>
       <RingBands api={api} view={view} audio={env.audio} soundOutput={env.output} run={run} />
-      {view.ringing.length && !v4.waiting ? <Screen api={api} rounds={view.ringing} clockOffsetMs={view.clockOffsetMs} audio={env.audio} soundOutput={env.output} run={run} /> : null}
+      {!view.ringing.length || v4.waiting ? null : ScreenV4
+        ? <ScreenV4 api={api} rounds={view.ringing} clockOffsetMs={view.clockOffsetMs} audio={env.audio} soundOutput={env.output} run={run} />
+        : <RingScreen api={api} rounds={view.ringing} clockOffsetMs={view.clockOffsetMs} audio={env.audio} soundOutput={env.output} run={run} top={uiV4} />}
       {refused && !v4.waiting ? (
         <Setup env={env} registration={registration} start="limit" refused={refused}
           onClose={() => { setRefused(null); setOn(null); }}

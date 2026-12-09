@@ -13,6 +13,8 @@ export { outcomeProblem, usePhoneApplied } from './useRingRound';
 /** The lengths −/+ step through and what fits (ledger.ts: the leader checks the same rule again when it carries a snooze out). */
 export { SNOOZE_STEPS, snoozeFit } from './ledger';
 
+const TOP_LAYER = { zIndex: 'var(--layer-ring)' } as const;
+
 /**
  * The web ring screen, after the app's 울림 화면 D (user decision 2026-12-03; design/ring-ux, PRD 4 울림 화면 원칙): the name
  * small, the planned time in one big line (web-check bug 1: never the server's whole `localLabel` with its date), the date
@@ -24,7 +26,7 @@ export { SNOOZE_STEPS, snoozeFit } from './ledger';
  * buttons end (no Esc, no scrim), focus first on the title. Every tab of the browser shows it; the leader carries out presses.
  * Last, small: a backup alarm that rings only while the tab, browser and PC are awake (PRD 11, the status bar's `web.top.on`).
  */
-export function RingScreen({ api, rounds, clockOffsetMs = 0, audio, soundOutput, run }: {
+export function RingScreen({ api, rounds, clockOffsetMs = 0, audio, soundOutput, run, top = false }: {
   api: ApiClient;
   rounds: RingingRound[];
   /** Server time minus this PC's clock (the leader's view): the lengths that fit are counted on the server's time (Codex M4). */
@@ -33,6 +35,8 @@ export function RingScreen({ api, rounds, clockOffsetMs = 0, audio, soundOutput,
   /** Sound is played (W9 flag); otherwise the page's sound state is not this screen's concern. */
   soundOutput: boolean;
   run(command: RingCommand): Promise<CommandOutcome>;
+  /** Shown in web v4's frame (its module not there in time): on the top layer, over B2's dialogs (ds/layers.css). */
+  top?: boolean;
 }) {
   const { t } = useI18n();
   const round = useRingRound({ api, rounds, clockOffsetMs, audio, run });
@@ -41,7 +45,7 @@ export function RingScreen({ api, rounds, clockOffsetMs = 0, audio, soundOutput,
   const ap = time.ap ? <span className="wr-ap">{time.ap}</span> : null;
 
   return (
-    <Dialog open role="alertdialog" dismissible={false} initialFocus="title" className="wring"
+    <Dialog open role="alertdialog" dismissible={false} initialFocus="title" className="wring" layerStyle={top ? TOP_LAYER : undefined}
       title={<>
         <span className="wr-name">{title}</span>
         {group ? <span className="wr-group">{group.name}</span> : null}
