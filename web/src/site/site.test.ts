@@ -56,7 +56,7 @@ describe('public site pages', () => {
       expect(html).not.toContain('data-theme'); // the page's light or dark is one for every section
       for (const page of ['terms', 'privacy', 'support']) expect(html).toContain(`<a href="${pages.find((q) => q.page === page && q.lang === lang)!.path}">`);
       expect(html).toContain(`<a href="/third-party-notices.txt" type="text/plain">${lang === 'ko' ? '오픈소스 라이선스' : 'Open source licenses'}</a>`);
-      expect(html).toContain(lang === 'ko' ? '그룹 알람 시간을 함께 정하세요' : 'Set a shared alarm time');
+      expect(html.replace(/<\/?span[^>]*>/g, '')).toContain(lang === 'ko' ? '그룹 알람 시간을 함께 정하세요' : 'Set a shared alarm time'); // the key word in its span
       expect(html).toContain(lang === 'ko' ? '웹에서 일정 관리' : 'Manage schedules');
       expect(html).toContain(`<title>${lang === 'ko' ? 'Larmu - 그룹 알람' : 'Larmu - Group alarms'}</title>`);
       expect(html).not.toMatch(/·|비공개 테스트|closed testing|Coming soon|준비 중/);
@@ -175,10 +175,14 @@ describe('public site pages', () => {
     }
   });
 
-  it('the landing’s text effects experiment: its pre-paint script only on the landing of a build that has it (dev, VITE_LANDING_FX=1)', () => {
-    expect(renderSitePage('landing', 'ko')).not.toContain('fx-pre');
-    expect(renderSitePage('landing', 'ja', { landingFx: true })).toContain('<script src="/scheme.js?v=1"></script><script src="/fx-pre.js?v=1"></script>');
-    expect(renderSitePage('support', 'ko', { landingFx: true })).not.toContain('fx-pre');
+  it('the hero title’s key word wrapped as written for its two inks; a page’s other titles plain', () => {
+    for (const [lang, word] of [['ko', '함께'], ['en', 'shared'], ['ja', '一緒に']] as const) {
+      const html: string = renderSitePage('landing', lang);
+      expect(html).toMatch(new RegExp(`<h1 id="hero-title">[^<]*<span class="lp-em">${word}</span>[^<]*</h1>`));
+      expect(html.match(/class="lp-em"/g)).toHaveLength(1);
+    }
+    // The giant clock keeps 07:00 in the page (no script); the script shows this device's time.
+    expect(renderSitePage('landing', 'ko')).toContain('<p class="lp-giant"><span>07</span><span>:</span><span>00</span></p>');
   });
 
   it('the limits on the public pages are the free plan’s', () => {

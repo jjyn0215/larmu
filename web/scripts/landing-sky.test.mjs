@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { landingSkyCss, mix, MORNING, MORNING_ROOT, parse, STAGES, TOKENS_PATH, writeLandingSkyCss } from './landing-sky.mjs';
+import { EMPHASIS, landingSkyCss, mix, MORNING, MORNING_INK, MORNING_ROOT, parse, STAGES, TOKENS_PATH, writeLandingSkyCss } from './landing-sky.mjs';
 import { DARK, LIGHT, LIGHT_OVERRIDES, SHARED, siteB2Css, writeSiteB2Css } from './site-b2.mjs';
 
 const tokens = JSON.parse(readFileSync(TOKENS_PATH, 'utf8'));
@@ -38,18 +38,19 @@ test('light: each stage is the morning sky (no stars), in the order the page sho
   assert.deepEqual(STAGES, ['dawn', 'first-light', 'day', 'night']);
   for (const name of STAGES) {
     const m = MORNING[name];
-    assert.ok(out.includes(`.lp [data-sky='${name}'] { --s1: ${m.s1}; --s2: ${m.s2}; --s3: ${m.s3}; --s4: ${m.s4}; --glow: ${m.glow}; --stars: 0; }`), name);
+    assert.ok(out.includes(`.lp [data-sky='${name}'] { --s1: ${m.s1}; --s2: ${m.s2}; --s3: ${m.s3}; --s4: ${m.s4}; --glow: ${m.glow}; --stars: 0; --lp-ink: ${MORNING_INK[name]}; }`), name);
   }
   const night = tokens.sky.stages.night;
   for (const scope of [":root[data-scheme='dark'] .lp", ":root:not([data-scheme='light']) .lp"]) {
     assert.ok(out.includes(`${scope} [data-sky] { --s1: ${night.s1}; --s2: ${night.s2}; --s3: ${night.s3}; --s4: ${night.s4}; --glow: ${night.glow}; --stars: ${night.stars};`), scope);
   }
   assert.match(out, /@media \(prefers-color-scheme: dark\) \{ :root:not\(\[data-scheme='light'\]\) \.lp \[data-sky\]/);
-  assert.ok(out.includes(`:root { --lp-root: ${MORNING_ROOT}; }`));
+  assert.ok(out.includes(`:root { --lp-root: ${MORNING_ROOT}; --lp-em-a: ${EMPHASIS.light[0]}; --lp-em-b: ${EMPHASIS.light[1]}; }`));
   // The sky's properties registered here (the landing does not load the app's tokens.css).
   for (const k of ['s1', 's2', 's3', 's4', 'glow']) assert.ok(out.includes(`@property --${k} { syntax: '<color>'; inherits: true;`), k);
   assert.ok(out.includes("@property --stars { syntax: '<number>'; inherits: true; initial-value: 0; }"));
-  assert.ok(out.includes(`:root[data-scheme='dark'] { --lp-root: ${night.s1}; }`));
+  assert.ok(out.includes(`:root[data-scheme='dark'] { --lp-root: ${night.s1}; --lp-em-a: ${EMPHASIS.dark[0]}; --lp-em-b: ${EMPHASIS.dark[1]}; }`));
+  assert.ok(out.includes("--stars: 0.9; --lp-ink: var(--b2-text); }")); // dark: B2's text
   // Bright: every stop of every stage lighter than the app's day sky overhead.
   for (const name of STAGES) for (const k of ['s1', 's2', 's3', 's4']) assert.ok(luminance(parse(MORNING[name][k])) > luminance(parse(tokens.sky.stages.day.s1)), `${name} ${k}`);
 });
@@ -86,6 +87,18 @@ test('dark: B2’s text and links are AA down the night sky, the focus ring 3:1'
     check(`focus at ${i} %`, parse(DARK.focus), bg, 3);
   }
   check('on-accent', parse(DARK['on-accent']), parse(DARK['accent-a']));
+});
+
+test('the titles’ ink is AA on each whole morning sky; the key word’s two inks and their middle on first light (light) and the night (dark)', () => {
+  for (const name of STAGES) {
+    const s = parsed(MORNING[name]);
+    for (let i = 0; i <= 100; i++) check(`ink on ${name} at ${i} %`, parse(MORNING_INK[name]), skyAt(s, i / 100));
+  }
+  const night = parsed(tokens.sky.stages.night);
+  for (const [scheme, sky] of [['light', parsed(MORNING.dawn)], ['dark', night]]) {
+    const [a, b] = EMPHASIS[scheme].map(parse);
+    for (const ink of [a, b, mix(a, b, 0.5)]) for (let i = 0; i <= 100; i++) check(`${scheme} key word at ${i} %`, ink, skyAt(sky, i / 100));
+  }
 });
 
 test('site-b2: B2’s values under --b2-, light on :root, dark when pinned and for the system’s dark; reduced motion', () => {

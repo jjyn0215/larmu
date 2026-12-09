@@ -1,4 +1,0 @@
-/* fx `lines` (lines.ts): each measured line of the hero's title is a block that clips its own rise; nowrap keeps the measured
-   breaks (the line already fitted). The mask reaches a little past the line box so descenders are not cut. */
-.fx-line { display: block; white-space: nowrap; clip-path: inset(-.1em -.2em -.2em -.2em); }
-.fx-line-in { display: block; }

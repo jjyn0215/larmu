@@ -1,6 +1,0 @@
-/* fx `grad` (grad.ts): the hero title's key word in a gradient of two inks, both AA on the hero's sky as drawn (fx.test.ts):
-   light #A8411A (B2's link) to #7A2E6E (plum), dark #FFB48A (B2's link) to #C9B6FF (lavender). Forced colours: plain text. */
-.fx-em { background: linear-gradient(90deg, #A8411A, #7A2E6E); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-:root[data-scheme='dark'] .fx-em { background-image: linear-gradient(90deg, #FFB48A, #C9B6FF); }
-@media (prefers-color-scheme: dark) { :root:not([data-scheme='light']) .fx-em { background-image: linear-gradient(90deg, #FFB48A, #C9B6FF); } }
-@media (forced-colors: active) { .fx-em { background: none; color: inherit; } }

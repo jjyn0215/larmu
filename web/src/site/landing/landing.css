@@ -104,6 +104,11 @@ html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-t
 .lp-section { position: relative; min-height: 100svh; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center;
   padding: calc(var(--lp-head) + 28px) max(var(--lp-pad), (100% - var(--lp-max)) / 2) 56px; }
 .lp-copy { position: relative; z-index: 2; max-width: 480px; }
+/* Titles and big numerals in their sky stage's ink (light; dark: B2's text): landing-sky.mjs MORNING_INK, AA on each sky. */
+.lp-section :is(h1, h2, h3):not(dialog *), .lp-time, .lp-steps li::before { color: var(--lp-ink, var(--b2-text)); }
+/* The hero title's key word (site-pages.mjs KEY_WORD) in two inks, AA at both ends and between (landing-sky.mjs EMPHASIS). */
+.lp-em { background: linear-gradient(90deg, var(--lp-em-a), var(--lp-em-b)); -webkit-background-clip: text; background-clip: text; color: transparent;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .lp-section h2 { font-size: clamp(2.5rem, 1.25rem + 3.6vw, 4.75rem); line-height: 1.06; }
 .lp-copy > p { margin-top: var(--b2-sp-3); color: var(--b2-text-2); font-size: clamp(1.0625rem, 1rem + .3vw, 1.25rem); }
 .lp-copy > p.lp-note { margin-top: var(--b2-sp-1h); font-size: var(--b2-fs-base); }
@@ -119,7 +124,7 @@ html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-t
 .lp-giant { position: absolute; z-index: 0; top: calc(var(--lp-head) + 1svh);
   left: max(var(--lp-pad), (100% - var(--lp-max)) / 2); right: max(var(--lp-pad), (100% - var(--lp-max)) / 2);
   display: flex; justify-content: space-between; font-family: var(--w-font-num); font-weight: 100; font-size: min(28vw, 54svh); line-height: .8;
-  letter-spacing: -.05em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--b2-text); user-select: none; }
+  letter-spacing: -.05em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--lp-ink, var(--b2-text)); user-select: none; }
 .lp-hero-still { position: absolute; z-index: 1; left: calc(var(--px, .32) * 100%); top: calc(var(--py, .17) * 100%); width: calc(var(--pw, .37) * 100%);
   height: calc(var(--ph, .81) * 100%); transition: opacity .3s linear; }
 .lp-hero-still img { width: 100%; height: 100%; object-fit: contain; }
@@ -279,10 +284,19 @@ html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-t
   .lp-faq .lp-copy { grid-template-columns: minmax(0, 1fr); }
   .static .lp-chapter:not(.lp-hero) { gap: 28px; }
 }
-/* The text effects experiment (fx/, dev server and VITE_LANDING_FX builds only, `?fx=`): a text an effect starts hidden stays
-   hidden until the effect has prepared it (`fx-go-*`), and shows by itself after 3 s should the effect never come. */
-:root.fx-lines:not(.fx-go-lines) #hero-title, :root.fx-roll:not(.fx-go-roll) .lp-giant { visibility: hidden; animation: fx-show 0s 3s forwards; }
-@keyframes fx-show { to { visibility: visible; } }
+/* The hero's text in motion (heroText.ts): with script the giant clock waits hidden for this device's time (no-script pages
+   keep 07:00), with motion the title waits for its rise; each shows by itself after 4 s should the script never come. The
+   title's measured lines rise in masks that reach a little past the line (descenders), nowrap keeps the measured breaks; the
+   clock's digit windows are one line of the giant numeral at the top of its line, so nothing moves around them. */
+@media (scripting: enabled) { :root:not(.lp-go-roll) .lp-giant { visibility: hidden; animation: lp-show 0s 4s forwards; } }
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) { :root:not(.lp-go-lines) #hero-title { visibility: hidden; animation: lp-show 0s 4s forwards; } }
+@keyframes lp-show { to { visibility: visible; } }
+.lp-line { display: block; white-space: nowrap; clip-path: inset(-.1em -.2em -.2em -.2em); }
+.lp-line-in { display: block; }
+.lp-roll { display: inline-block; vertical-align: top; height: .8em; overflow: hidden; }
+.lp-reel { display: block; }
+.lp-reel > span { display: block; height: .8em; line-height: .8; }
 @media (max-height: 560px) { .lp-bar { position: absolute; } }
 @media (prefers-reduced-motion: reduce) { .lp *, .lp *::before, .lp *::after { transition: none !important; } }
+@media (forced-colors: active) { .lp-em { background: none; color: inherit; } }
 @media (forced-colors: active) { .lp-bar-in { border-color: CanvasText; } .lp-stage, .lp-hero-still, .lp-still { display: none; } .lp-stage + .lp-section { margin-top: 0; } }

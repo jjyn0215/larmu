@@ -1,3 +1,0 @@
-/* fx `fill` (fill.ts): B2's dim text, a word turning B2's text as the sentence comes up; both are AA on every sky. */
-.fx-fill-on .fx-w { color: var(--b2-text-3); transition: color var(--b2-dur) var(--b2-ease-std); }
-.fx-fill-on .fx-w.on { color: var(--b2-text); }

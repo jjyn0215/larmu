@@ -190,9 +190,12 @@ const luminance = (c: string) => {
   const [r, g, b] = (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
+/** The titles' ink per morning sky stage (landing-sky.mjs MORNING_INK). */
+const INK: Record<string, string> = { dawn: 'rgb(74, 36, 72)', 'first-light': 'rgb(38, 48, 106)', day: 'rgb(19, 58, 107)', night: 'rgb(59, 37, 89)' };
 const skies = (page: Page) => page.locator('.lp-section[data-sky]').evaluateAll((els) => els.map((el) => {
   const h = el.querySelector('h1, h2');
-  return { s1: getComputedStyle(el).getPropertyValue('--s1').trim(), s4: getComputedStyle(el).getPropertyValue('--s4').trim(), ink: h ? getComputedStyle(h).color : null };
+  return { s1: getComputedStyle(el).getPropertyValue('--s1').trim(), s4: getComputedStyle(el).getPropertyValue('--s4').trim(), ink: h ? getComputedStyle(h).color : null,
+    sky: (el as HTMLElement).dataset.sky ?? '' };
 }));
 
 test('light is the morning sky from the hero to the footer with B2’s dark text; dark is the night sky everywhere with its light text', async ({ browser }) => {
@@ -207,7 +210,8 @@ test('light is the morning sky from the hero to the footer with B2’s dark text
         expect(luminance(s.s1), `section ${i} overhead`).toBeGreaterThan(0.6);
         expect(luminance(s.s4), `section ${i} horizon`).toBeGreaterThan(0.6);
       } else expect(s.s1, `section ${i}`).toBe(NIGHT_S1);
-      if (s.ink) expect(s.ink, `section ${i} title`).toBe(scheme === 'light' ? 'rgb(27, 23, 51)' : 'rgb(244, 241, 251)');
+      // Titles: light, the ink of the section's sky stage (landing-sky.mjs MORNING_INK); dark, B2's text.
+      if (s.ink) expect(s.ink, `section ${i} title`).toBe(scheme === 'light' ? INK[s.sky] : 'rgb(244, 241, 251)');
     }
     await context.close();
   }
@@ -695,8 +699,8 @@ test('on a phone the bar keeps the brand, the moon, the language and sign-in ins
 });
 
 /*
- * The text effects experiment (src/site/landing/fx, user request 2026-12-09): in the dev server (and builds with
- * VITE_LANDING_FX=1) only when the address asks for it, effect by effect; nothing of it otherwise.
+ * The hero's text (heroText.ts, user decisions 2026-12-09): the title rises line by line, then the giant clock rolls to this
+ * device's time (24-hour) and turns on the minute; titles in their morning sky's ink, the title's key word in two inks.
  */
 const layoutShift = (page: Page) => page.evaluate(() => new Promise<number>((done) => {
   let sum = 0;
@@ -706,63 +710,73 @@ const layoutShift = (page: Page) => page.evaluate(() => new Promise<number>((don
   setTimeout(() => done(sum), 3500);
 }));
 
-test('text effects (experiment): none without ?fx — no effect code, no panel, no marks', async ({ page }) => {
-  const seen: string[] = [];
-  page.on('request', (r) => seen.push(new URL(r.url()).pathname));
-  await page.goto('/?mock=out');
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await page.waitForLoadState('networkidle');
-  expect(seen.filter((p) => /\/landing\/fx\//.test(p))).toEqual([]);
-  await expect(page.locator('.fx-panel')).toHaveCount(0);
-  expect(await page.locator('html').getAttribute('class')).not.toMatch(/\bfx-/);
-});
-
-test('text effects: ?fx=all marks every effect, the folded panel turns one off (the page reloads), no layout shift, the texts as written', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/?mock=out');
-  const base = await layoutShift(page);
-  await page.goto('/?mock=out&fx=all');
-  const shift = await layoutShift(page);
-  expect(shift).toBeLessThanOrEqual(base + 0.001);
-  for (const n of ['ink', 'grad', 'glow', 'fill', 'lines', 'roll']) await expect(page.locator('html')).toHaveClass(new RegExp(`\\bfx-${n}\\b`));
-  await expect(page.locator('html')).toHaveClass(/\bfx-go-lines\b/);
-  await expect(page.locator('html')).toHaveClass(/\bfx-go-roll\b/);
-  // After the moves: the title and the time are text again, exactly as written (the key word in its gradient span).
-  await expect(page.locator('#hero-title .fx-line')).toHaveCount(0);
-  await expect(page.locator('.lp-giant .fx-roll')).toHaveCount(0);
-  await expect(page.getByRole('heading', { level: 1, name: '그룹 알람 시간을 함께 정하세요' })).toBeVisible();
-  await expect(page.locator('#hero-title .fx-em')).toHaveText('함께');
-  await expect(page.locator('.lp-giant')).toHaveText('07:00');
-  const panel = page.locator('details.fx-panel');
-  await expect(panel).not.toHaveAttribute('open', '');
-  await panel.locator('summary').click();
-  await panel.getByRole('checkbox', { name: /roll/ }).click(); // the change reloads the page at once
-  await expect(page).toHaveURL(/fx=ink,grad,glow,fill,lines$/);
-  await expect(page.locator('html')).not.toHaveClass(/\bfx-roll\b/);
-});
-
-test('text effects: the sentence fills word by word as it comes up; the chapter’s title holds still', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/ja/?mock=out&fx=fill');
-  const sentence = page.locator('#features .lp-copy > p.fx-fill-on');
-  await expect.poll(() => sentence.locator('.fx-w').count()).toBeGreaterThan(8);
-  await expect(sentence).toHaveText(/^グループアラームは.+鳴ります。$/); // the sentence as written
-  expect(await sentence.locator('.fx-w.on').count()).toBe(0);
-  await expect(page.locator('#same-title')).toHaveClass(/\bin\b/);
-  await page.locator('#features').scrollIntoViewIfNeeded();
-  await page.evaluate(() => window.scrollBy(0, 200));
-  await expect.poll(() => sentence.locator('.fx-w.on').count()).toBeGreaterThan(0);
-});
-
-test('text effects with reduced motion: the moving ones keep their texts still and shown; the still ones apply', async ({ browser }) => {
-  const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+test('the hero clock: this device’s time after the title has risen, turning on the minute; the texts as written, no layout shift', async ({ browser }) => {
+  const context = await browser.newContext({ locale: 'ko-KR', timezoneId: 'Asia/Seoul', viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
-  await page.goto('/?mock=out&fx=lines,roll,fill,grad');
-  await expect(page.locator('html')).toHaveClass(/\bfx-grad\b/);
-  await expect(page.locator('#hero-title .fx-em')).toHaveText('함께');
-  await expect(page.locator('#hero-title')).toHaveCSS('visibility', 'visible');
-  await expect(page.locator('.lp-giant')).toHaveCSS('visibility', 'visible');
-  await page.waitForTimeout(500);
-  await expect(page.locator('#hero-title .fx-line, .lp-giant .fx-roll, .fx-w')).toHaveCount(0);
+  await page.clock.install({ time: new Date('2026-12-10T14:23:30+09:00') });
+  await page.goto('/'); // signed out by the dev server's missing API: no Google button stand-in moving the hero
+  const clock = page.locator('.lp-giant');
+  expect(await layoutShift(page)).toBeLessThan(0.01);
+  await expect(clock).toHaveText('14:23');
+  await expect(page.locator('.lp-giant .lp-roll')).toHaveCount(0); // text again after the roll
+  await expect(page.locator('#hero-title .lp-line')).toHaveCount(0); // the title too, after its rise
+  await expect(page.getByRole('heading', { level: 1, name: '그룹 알람 시간을 함께 정하세요' })).toBeVisible();
+  await expect(clock).toHaveCSS('font-variant-numeric', 'tabular-nums');
+  const width = (await clock.boundingBox())!.width;
+  await page.clock.fastForward('00:31'); // past the minute
+  await expect(clock).toHaveText('14:24');
+  await expect(page.locator('.lp-giant .lp-roll')).toHaveCount(0);
+  expect((await clock.boundingBox())!.width).toBe(width);
+  // Back from a hidden tab (its timers asleep): set at once.
+  await page.clock.setSystemTime(new Date('2026-12-10T21:07:10+09:00'));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(clock).toHaveText('21:07');
+  await expect(page.locator('.lp-frame')).toHaveAttribute('aria-hidden', 'true'); // decoration: never announced
+  expect(await page.locator('[aria-live]').evaluateAll((els) => els.filter((e) => e.closest('.lp-frame')).length)).toBe(0);
   await context.close();
+});
+
+test('the hero clock with reduced motion: the time at once and on the minute, nothing hidden, nothing rising', async ({ browser }) => {
+  const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'ja-JP', timezoneId: 'Asia/Tokyo', viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await page.clock.install({ time: new Date('2026-12-10T05:59:50+09:00') });
+  await page.goto('/ja/?mock=out');
+  await expect(page.locator('.lp-giant')).toHaveText('05:59');
+  await expect(page.locator('#hero-title')).toHaveCSS('visibility', 'visible');
+  await page.clock.fastForward('00:11');
+  await expect(page.locator('.lp-giant')).toHaveText('06:00');
+  await expect(page.locator('.lp-giant .lp-roll, #hero-title .lp-line')).toHaveCount(0);
+  await context.close();
+});
+
+test('without script the hero keeps the page’s 07:00 and its title, shown', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, locale: 'ko-KR' });
+  const page = await context.newPage();
+  await page.goto('/');
+  await expect(page.locator('.lp-giant')).toHaveText('07:00');
+  await expect(page.locator('.lp-giant')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await context.close();
+});
+
+test('titles in their morning sky’s ink (light) and B2’s text (dark); the title’s key word in two inks, in every language', async ({ browser }) => {
+  for (const scheme of ['light', 'dark'] as const) {
+    const context = await browser.newContext({ colorScheme: scheme, locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    await page.goto('/?mock=out');
+    const ink = (sel: string) => page.locator(sel).evaluate((el) => getComputedStyle(el).color);
+    if (scheme === 'light') {
+      expect(await ink('#steps-title')).toBe('rgb(19, 58, 107)'); // day
+      expect(await ink('#same-title')).toBe('rgb(74, 36, 72)'); // dawn
+      expect(await ink('#faq-title')).toBe('rgb(59, 37, 89)'); // the web app's sky
+    } else for (const sel of ['#steps-title', '#same-title', '#faq-title']) expect(await ink(sel)).toBe('rgb(244, 241, 251)');
+    for (const [path, word] of [['/', '함께'], ['/en/', 'shared'], ['/ja/', '一緒に']]) {
+      await page.goto(`${path}?mock=out`);
+      const em = page.locator('#hero-title .lp-em');
+      await expect(page.locator('#hero-title .lp-line')).toHaveCount(0); // the title is text again after its rise
+      await expect(em).toHaveText(word);
+      expect(await em.evaluate((el) => getComputedStyle(el).backgroundImage)).toMatch(/linear-gradient/);
+    }
+    await context.close();
+  }
 });

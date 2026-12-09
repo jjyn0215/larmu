@@ -34,12 +34,6 @@ const logo = (size) => `<svg class="logo-mark" viewBox="${MARK.viewBox}" width="
   `<path class="lm-hands" d="${MARK.hands}" fill="none" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 /** This browser's light/dark choice before the first paint (public/scheme.js; the CSP allows no inline script). */
 export const SCHEME_SCRIPT = '/scheme.js?v=1';
-/**
- * The landing's text effects experiment (design/landing-text-fx, user request 2026-12-09): a blocking script that marks the
- * effects asked for in `?fx=` before the first paint (public/fx-pre.js), so an effect that starts hidden never shows its text
- * first. Only in the dev server and in a build with VITE_LANDING_FX=1; other builds have neither the tag nor the effects.
- */
-export const FX_PRE_SCRIPT = '/fx-pre.js?v=1';
 
 /** The free plan's web sign-ins (web/src/session/plan.ts FREE_PLAN.webSessions; a unit test keeps them equal). */
 export const FREE_WEB_SESSIONS = 1;
@@ -118,7 +112,7 @@ export const DOWNLOADS = { play: null, deb: null, appimage: null };
 export const FREE_ALARM_DEVICES = 3;
 export const FREE_WEB_RINGERS = 1;
 
-function head(t, lang, page, title, description, assets, landingGis = false, landingFx = false) {
+function head(t, lang, page, title, description, assets, landingGis = false) {
   const url = SITE_URL + pathFor(page, lang);
   // x-default: en, for a visitor in a language the site does not have (user decision 2026-12-02); ko stays the root.
   const alternates = pageLangs(page).map((l) => `<link rel="alternate" hreflang="${l}" href="${SITE_URL}${pathFor(page, l)}">`).join('') +
@@ -128,7 +122,6 @@ function head(t, lang, page, title, description, assets, landingGis = false, lan
   // the other pages, nothing is sent (Caddy's no-referrer).
   const referrer = page === 'landing' && landingGis ? 'strict-origin' : 'no-referrer';
   return `<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><script src="${SCHEME_SCRIPT}"></script>` +
-    (page === 'landing' && landingFx ? `<script src="${FX_PRE_SCRIPT}"></script>` : '') +
     `<meta name="referrer" content="${referrer}"><title>${title}</title><meta name="description" content="${description}">` +
     `<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=${ICON_VERSION}">` +
     `<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg?v=${ICON_VERSION}">` +
@@ -177,6 +170,13 @@ const L = '/src/site/landing';
 const play = (t, lang) => download('lp-play', DOWNLOADS.play,
   `<img src="${L}/badges/google-play-${badgeLang(lang)}.png" width="646" height="250" alt="${t('web.landing.play')}">`);
 
+/**
+ * The hero title's key word in each language (user decision 2026-12-09, design/landing-text-fx `grad`): wrapped as written (the
+ * text does not change) for its two-ink gradient (landing.css .lp-em). A language without its word here shows the title plain.
+ */
+export const KEY_WORD = { ko: '함께', en: 'shared', ja: '一緒に' };
+const emphasize = (title, lang) => (KEY_WORD[lang] && title.includes(KEY_WORD[lang]) ? title.replace(KEY_WORD[lang], `<span class="lp-em">${KEY_WORD[lang]}</span>`) : title);
+
 /** The words the landing's Google button may need after the page is built (site/landing/signIn.ts reads them by key). */
 const GSI_WORDS = ['web.signingIn', 'web.signInFailed', 'offline.login', 'web.deletionPending', 'web.signInUnavailable', 'web.popupBlocked',
   'web.signup.expired', 'web.signup.nameRule', 'inv.needName', 'web.signup.create', 'web.signup.creating'];
@@ -216,10 +216,10 @@ function gsi(t, lang) {
  * Without 3D a section shows its still (`lp-still`) beside the text, the one for light or dark (`<picture>`, landing.ts follows
  * a pinned choice). Download buttons wait for their addresses (DOWNLOADS).
  */
-function landing(t, lang, landingGis, landingFx) {
+function landing(t, lang, landingGis) {
   const home = pathFor('landing', lang);
   const login = `/login?lang=${lang}`;
-  const head_ = head(t, lang, 'landing', t('web.site.meta.title'), t('web.site.meta.description'), LANDING_ASSETS, landingGis, landingFx);
+  const head_ = head(t, lang, 'landing', t('web.site.meta.title'), t('web.site.meta.description'), LANDING_ASSETS, landingGis);
   // A still: light by default, dark under the system's dark (landing.ts rewrites the source's media for a pinned choice). The
   // last chapter's is the phone's back: the same in both.
   const still = (n, both = true) => both
@@ -244,7 +244,7 @@ function landing(t, lang, landingGis, landingFx) {
     `<picture class="lp-hero-still"><source media="${NARROW} and ${DARK}" srcset="${L}/posters/hero-narrow.webp" data-scheme="dark" data-media="${NARROW}">` +
     `<source media="${NARROW}" srcset="${L}/posters/hero-narrow-light.webp"><source media="${DARK}" srcset="${L}/posters/hero-wide.webp" data-scheme="dark">` +
     `<img src="${L}/posters/hero-wide-light.webp" alt="" fetchpriority="high" decoding="async"></picture></div>` +
-    `<div class="lp-copy"><h1 id="hero-title">${t('web.site.hero.title')}</h1><div class="lp-hero-side"><p class="lp-lead">${t('web.landing.hero.lead')}</p>` +
+    `<div class="lp-copy"><h1 id="hero-title">${emphasize(t('web.site.hero.title'), lang)}</h1><div class="lp-hero-side"><p class="lp-lead">${t('web.landing.hero.lead')}</p>` +
     `<div class="lp-actions">${play(t, lang)}<a class="btn text lp-text-link" href="${login}">${t('web.site.start')}${NEXT_ICON}</a></div></div>${landingGis ? gsi(t, lang) : ''}` +
     `${sr('web.landing.alt.hero')}</div></section>`;
   const steps = `<ol class="lp-steps">${[1, 2, 3].map((n) => `<li><strong>${t(`web.landing.steps.s${n}`)}</strong><span>${t(`web.landing.steps.s${n}Body`)}</span></li>`).join('')}</ol>`;
@@ -322,9 +322,9 @@ function doc(t, lang, name) {
  * The HTML of [page] in [lang] (exported for tests). [landingGis]: the landing has Google's sign-in button (its markup and the
  * strict-origin referrer it needs); off unless the build turns it on (VITE_LANDING_GIS=1, [sitePages]).
  */
-export function renderSitePage(page, lang, { landingGis = false, landingFx = false } = {}) {
+export function renderSitePage(page, lang, { landingGis = false } = {}) {
   const t = translator(lang);
-  return page === 'landing' ? landing(t, lang, landingGis, landingFx) : doc(t, lang, page);
+  return page === 'landing' ? landing(t, lang, landingGis) : doc(t, lang, page);
 }
 
 /** Vite plugin: fills the site's entry files, and in the dev server sends every non-site page address to the app (app.html). */
@@ -343,13 +343,10 @@ export function sitePages() {
   };
   /** Google's button on the landing: a build with VITE_LANDING_GIS=1 (shell or .env files), and always in the dev server (mock). */
   let landingGis = false;
-  /** The text effects experiment's pre-paint script: the dev server, and a build with VITE_LANDING_FX=1. */
-  let landingFx = false;
   return {
     name: 'larmu-site-pages',
     configResolved(config) {
       landingGis = config.env.VITE_LANDING_GIS === '1' || config.command === 'serve';
-      landingFx = config.env.VITE_LANDING_FX === '1' || config.command === 'serve';
     },
     // A release build (deploy) never publishes a policy with a decision still open (scripts/legal.mjs placeholders).
     buildStart() {
@@ -361,7 +358,7 @@ export function sitePages() {
       order: 'pre',
       handler(html) {
         const marker = /<!--site:(\w+):([A-Za-z-]+)-->/.exec(html);
-        return marker ? renderSitePage(marker[1], marker[2], { landingGis, landingFx }) : html;
+        return marker ? renderSitePage(marker[1], marker[2], { landingGis }) : html;
       },
     },
     configureServer(server) { server.middlewares.use(route); },

@@ -1,5 +1,0 @@
-/* fx `roll` (roll.ts): a digit's window is one line of the giant numeral (.lp-giant: line-height .8), at the top of the line so
-   the line box keeps its height; the reel's digits are one line each, so the digit at rest sits where the text digit sat. */
-.fx-roll { display: inline-block; vertical-align: top; height: .8em; overflow: hidden; }
-.fx-reel { display: block; }
-.fx-reel > span { display: block; height: .8em; line-height: .8; }
