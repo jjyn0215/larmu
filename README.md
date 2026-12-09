@@ -1022,7 +1022,7 @@ M3에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
 ## M10 Linux 데스크톱(2026-12-01, docs/m10-linux-plan.md)
 
 Compose Desktop 앱, Linux x86_64. **실행 중이고 PC가 깨어 있을 때만 최선 노력으로 울린다**(종료·절전 중에는 울리지 않음, 깨어나면 6.3-9 지연 규칙: 10분 안 한 번 늦게 울림, 그 뒤 누락). 정시 SLI 밖(NFR-002).
-U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결정은 계획서 13절(D1~D22).
+U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결정은 계획서 13절(D1~D26).
 
 - 구조: 엔진·계정·동기화는 `:shared:engine`, 화면 모델과 서버 포트는 `:shared:appcore`로 옮겨 Android와 같은 코드를 쓴다(복제 없음). 데스크톱 고유는 예약(`WallTimer` 30초 UTC 재판정 + 시계 점프 감지 + logind `PrepareForSleep`), 울림(창·소리·D-Bus critical 알림), 인증, 상주.
 - 원장: `$XDG_DATA_HOME/larmu/larmu.db`(SQLDelight JVM, 스키마 v15 `IN_PROCESS` 예약 — sound의 v14 다음, `14.sqm`). 설정 `$XDG_CONFIG_HOME/larmu/settings.properties`, 로그 `$XDG_STATE_HOME/larmu/engine.log`(PII 없음).
@@ -1046,6 +1046,12 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   - ja가 공개라 데스크톱 전용 키 20개(`app.desk.*`, 준비 상태 `ready.autostart`·`background`·`sleep`과 이유)를 `l10n/ja.json`에 번역했다. 다른 모델 교차 검토가 필요하다.
   - 알림의 다시 버튼은 1분 테스트에 없다(ring-fixes DI-02, 창과 같게). DI-01 헤즈업과 DI-09 진동 재시작은 Android 전용이다.
   - 버전: 데스크톱 패키지는 Android와 따로 센다. 0.2.3 릴리스(2026-12-04)에 처음 내놓은 deb는 0.1.0, 첫 저장소 릴리스(2026-12-09)는 0.1.1이다(한 번 낸 버전은 다시 쓰지 않음).
+- ubuntu-vm 0.1.1 실기 결함 수정(2026-12-09, 브랜치 `desktop-fixes`, 계획 D23~D26):
+  - QR 로그인 창: 남은 시간 막대가 2초 단계로 움직이고 다시 그리기만 한다(250ms마다 창 전체를 그려 소프트웨어 렌더에서 CPU 약 18%였음). 하늘은 한 번만 그린다.
+  - 다시 실행하면 창이 앞으로 온다: 두 번째 실행이 시작 ID를 넘기고 첫 프로세스가 X11 활성화(`_NET_STARTUP_ID`, `_NET_ACTIVE_WINDOW`)를 요청한다. AWT 내부 X11 호출이라 런처에 `--add-opens java.desktop/sun.awt`가 하나 더 있다.
+  - 트레이는 StatusNotifierItem(GNOME AppIndicator 확장, KDE)이고 호스트가 없을 때만 AWT 트레이다. 아이콘과 메뉴를 호스트가 그려 잘림과 메뉴 위치 문제가 없다. 엔진 로그 `TRAY_SNI`·`TRAY_XEMBED`·`TRAY_UNAVAILABLE`.
+  - 날짜: 패키지 런타임에 `jdk.localedata`(앱 언어만)를 넣어 월·요일이 앱 언어로 나온다(전에는 "Dec 9일 Wed"). `--self-check`가 확인한다.
+  - Google 로그인 설정(`larmuDesktopClientId`, `larmuFirebaseApiKey`)이 없는 빌드는 "Google로 로그인"을 숨긴다. `larmu.db`는 600(기존 파일도).
 - 동기화: `GET /events`(SSE)는 깨우는 신호, 적용은 공용 `SyncFetcher`(REST, 커서·ACK 규칙 동일). 15분 백업, 절전 복귀·창 열기 때 즉시. 410은 스냅숏, 429는 5분 폴링.
 - 상주: 창을 닫아도 실행(설정에서 끔), 트레이(있을 때) 열기/종료, 없으면 첫 닫기 때 안내 1회. 설치본은 첫 시작에 XDG autostart를 켠다(`--background`).
   메인 창(최대 480×800, 최소 360×480)과 울림 창(최대 440×760)은 포인터가 있는 화면의 작업 영역 안에 맞춘다(1366×768·150%도 화면 안).
