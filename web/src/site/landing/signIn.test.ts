@@ -9,7 +9,7 @@ import { sessionHint } from '../../session/sessionHint';
 import { resetLandingSignIn, takeLandingSignIn } from '../../session/webSignIn';
 import { backend, USER_ID, type BackendOptions } from '../../test/backend';
 import '../../test/dom';
-import { APP_HOME, startGoogleButton, type LandingSignInDeps } from './signIn';
+import { APP_HOME, startGoogleButton, WELCOME_WAIT_MS, type LandingSignInDeps } from './signIn';
 
 /*
  * The landing's Google button (user decision 2026-12-09): Google's credential → Firebase → `POST /sessions/web` → the app, the
@@ -166,6 +166,18 @@ describe('the landing’s Google button: one sign-in at a time, and the tab that
     await t.gis.credential();
     await opened(t.went);
     expect(t.gis.seen.renewed).toBe(0);
+  });
+
+  it('the wait for the welcome step is cleared once it ends first (no timer left behind)', async () => {
+    const set = vi.spyOn(globalThis, 'setTimeout');
+    const clear = vi.spyOn(globalThis, 'clearTimeout');
+    const s = setUp();
+    await s.start();
+    await s.gis.credential();
+    await opened(s.went);
+    const wait = set.mock.calls.findIndex(([, ms]) => ms === WELCOME_WAIT_MS);
+    expect(wait).toBeGreaterThanOrEqual(0);
+    expect(clear).toHaveBeenCalledWith(set.mock.results[wait].value);
   });
 
   it('other accounts’ data here goes before the app opens — also when the app cannot be told (session storage refused)', async () => {

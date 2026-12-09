@@ -84,24 +84,19 @@
 - Cloudflare: cloudflare.com/privacypolicy(Cloudflare, Inc., 101 Townsend St., privacyquestions@cloudflare.com, 주로 미국과 EEA 저장, DPF), Web Analytics FAQ와 “Data origin and collection”(쿠키 없음, IP 미저장, 프록시된 사이트는 같은 도메인 `/cdn-cgi/rum`으로 보고).
 - 웹 분석 적용 범위: 공개 페이지만(`deploy/Caddyfile` `site_headers`). 앱 화면은 초대와 PC 로그인 토큰이 주소의 `#` 뒤에 있어 제외했다(deploy/README).
 
+## 반영된 보완
+
+### A. `larmu.fedcm` (9절 표, 2026-12-09 반영)
+
+로그인 화면의 “Google로 계속하기”가 브라우저의 Google 계정 선택 창(FedCM)을 먼저 연다(웹 빌드에 `VITE_GOOGLE_CLIENT_ID`가 있으면 기본으로 켜짐, 브랜치 `web-fedcm`). 선택 창으로 로그인하지 못하면 이 브라우저는 7일 동안 선택 창을 쓰지 않는다. 그 표시가 localStorage `larmu.fedcm`(`off:<시각>`, 시각 하나, 계정과 무관)이다.
+
+- 사용자 결정(2026-12-09): 실제 저장 항목을 빠짐없이 적는 **사소한 보완**으로 바로 반영한다. 공지 기간을 두지 않고 시행일(`effective.json` `2026-12-04`), `## 15`의 이전 버전 줄, 정책 버전(`PolicyVersions`, `web/src/session/policy.ts`)은 그대로다. 방침에는 최종 수정일 표기가 따로 없어 더하지 않았다. 이 항목을 쓰는 코드는 같은 브랜치에 있어, 배포하면 방침과 기능이 함께 나간다.
+- 9절 localStorage 행의 “이름 또는 내용”, “목적”, “보관 기간” 끝에 ko와 en을 같은 뜻으로 덧붙였다(`privacy-ko.md`, `privacy-en.md`).
+- 2절과 7절은 고치지 않았다. 선택 창은 버튼을 누를 때만 Google(accounts.google.com)에 접속해 지금 쓰는 “로그인 때의 IP 주소와 브라우저 정보”(2절 Firebase 인증 행, 7절 이전 항목) 범위 안이다. 2절과 6절, 7절의 “Google Firebase 인증”을 “Google 로그인(Firebase 인증)”으로 넓혀 쓰는 것은 다음 개정 때 함께 본다(아래 B와 같이).
+
 ## 대기 중 개정(초안, 게시 전)
 
-브랜치 `web-fedcm`(2026-12-09, 배포 전)에서 생긴 차이다. 방침 파일(`privacy-*.md`)은 아직 고치지 않았다. 사용자가 개정 여부를 정하면 아래 문장을 ko, en 파일에 넣고, 의미가 바뀌므로 위 “고칠 때” 절차(시행일, `## 15`의 이전 버전 줄, 정책 버전)를 따른다.
-
-### A. 지금 방침에도 빠진 것: `larmu.fedcm` (9절 표)
-
-로그인 화면의 “Google로 계속하기”가 브라우저의 Google 계정 선택 창(FedCM)을 먼저 연다. 이 기능은 기본으로 켜진다(웹 빌드에 `VITE_GOOGLE_CLIENT_ID`가 있으면). 선택 창으로 로그인하지 못하면 이 브라우저는 7일 동안 선택 창을 쓰지 않는다. 그 표시가 localStorage `larmu.fedcm`(`off:<시각>`, 시각 하나, 계정과 무관)이다. 9절 표에 이 항목이 없다. 이 브랜치를 배포하면 **지금 방침에도 해당하는 누락**이다.
-
-- 2절과 7절은 그대로 둬도 된다. 선택 창은 버튼을 누를 때만 Google(accounts.google.com)에 접속한다. 그래서 지금 쓰는 “로그인 때의 IP 주소와 브라우저 정보”(2절 Firebase 인증 행, 7절 이전 항목)의 범위 안이다. 다만 받는 곳이 Firebase만이 아니라 Google 계정 로그인 자체이므로, 개정하는 김에 2절과 6절, 7절의 “Google Firebase 인증”을 “Google 로그인(Firebase 인증)”으로 넓혀 쓰는 것을 제안한다.
-- 9절 localStorage 행의 “이름 또는 내용” 끝에 덧붙인다.
-  - ko: `, Google 계정 선택 창을 쉬는 표시(`larmu.fedcm`, 시각 하나)`
-  - en: `, a mark that the browser's Google account chooser is resting (`larmu.fedcm`, one time value)`
-- 같은 행 “목적”에 덧붙인다.
-  - ko: `, 계정 선택 창으로 로그인하지 못한 브라우저에서 7일 동안 Google 로그인 페이지로 바로 보내기`
-  - en: `, sending a browser where the account chooser did not sign you in straight to Google's sign-in page for 7 days`
-- 같은 행 “보관 기간”에 덧붙인다.
-  - ko: `, 선택 창을 쉬는 표시는 7일이 지나면 쓰지 않고 이용자가 지울 때까지 남음`
-  - en: `; the chooser mark is no longer used after 7 days and stays until you clear it`
+브랜치 `web-fedcm`(2026-12-09, 배포 전)에서 생긴 차이다. 방침 파일(`privacy-*.md`)은 이 항목으로 아직 고치지 않았다. 사용자가 개정 여부를 정하면 아래 문장을 ko, en 파일에 넣고, 의미가 바뀌므로 위 “고칠 때” 절차(시행일, `## 15`의 이전 버전 줄, 정책 버전)를 따른다.
 
 ### B. 랜딩의 Google 버튼을 켤 때 (`VITE_LANDING_GIS=1`, 기본 꺼짐)
 

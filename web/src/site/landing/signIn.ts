@@ -53,7 +53,7 @@ const loadExchange = (fetcher: typeof fetch | undefined): Promise<Exchange> =>
     .then(([api, config, web, browser, welcome]) => ({ api: new api.ApiClient({ baseUrl: config.apiBaseUrl, fetch: fetcher }), web,
       deviceName: browser.browserDeviceName(), welcome: welcome.welcomeAccount }));
 /** How long the app waits for other accounts' round ledgers to go (their settings go at once); the app repeats it if cut short. */
-const WELCOME_WAIT_MS = 1_500;
+export const WELCOME_WAIT_MS = 1_500;
 
 /**
  * Shows Google's button in [root] (the landing's `.lp-gsi`) once GIS starts and Google drew it; resolves whether it shows.
@@ -102,7 +102,9 @@ export async function startGoogleButton(root: HTMLElement, lang: Lang, deps: Lan
       channel?.close();
     } catch { /* the other tabs ask the cookie when they next need it */ }
     web.handOverSignIn({ userId: session.userId, replaced: web.replacedOf(session), signedUp });
-    await Promise.race([welcome(session.userId).catch(() => {}), new Promise((r) => setTimeout(r, WELCOME_WAIT_MS))]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([welcome(session.userId).catch(() => {}), new Promise((r) => { timer = setTimeout(r, WELCOME_WAIT_MS); })]);
+    clearTimeout(timer);
     deps.go(APP_HOME);
   };
 

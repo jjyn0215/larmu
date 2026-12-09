@@ -139,16 +139,19 @@ describe('loading Google’s script', () => {
     expect(await again).toBe(true);
   });
 
-  it('loaded, but no GIS in it: not started; the next start tries again', async () => {
+  it('loaded, but no GIS in it: not started, the element gone; the next start tries again', async () => {
+    vi.useFakeTimers();
     const gis = googleIdentityServices('client-1')!;
     const first = gis.start(() => {});
-    await settle();
+    await vi.advanceTimersByTimeAsync(0);
     scripts()[0].dispatchEvent(new Event('load'));
     expect(await first).toBe(false);
+    expect(scripts()).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0); // the 8 s timer cleared too
     const again = gis.start(() => {});
-    await settle();
-    expect(scripts()).toHaveLength(2); // a fresh one
-    scripts()[1].dispatchEvent(new Event('error'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(scripts()).toHaveLength(1); // a fresh one
+    scripts()[0].dispatchEvent(new Event('error'));
     expect(await again).toBe(false);
   });
 

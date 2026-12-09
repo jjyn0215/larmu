@@ -85,7 +85,8 @@ function loadScript(doc: Document = document): Promise<GoogleIdApi | null> {
     // Blocked, offline or too slow: null, and the element goes (a later call adds its own).
     const failed = () => { clearTimeout(timer); script.remove(); resolve(null); };
     const timer = setTimeout(failed, LOAD_TIMEOUT_MS);
-    script.onload = () => { clearTimeout(timer); resolve(ready()); };
+    // Loaded without the API (a page or proxy answered instead): the same as failed, so a later call tries afresh.
+    script.onload = () => { const api = ready(); if (api) { clearTimeout(timer); resolve(api); } else failed(); };
     script.onerror = failed;
     doc.head.append(script);
   }).finally(() => { loading = null; });

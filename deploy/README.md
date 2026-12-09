@@ -894,7 +894,7 @@ LXC의 `~/larmu-linux-repo`를 백업에서 되살려 같은 `rsync`로 올린�
 - **사용자 확인 항목**(배포 전)
   - Google Cloud 콘솔 → 사용자 인증 정보 → Firebase가 만든 Web client의 **승인된 JavaScript 원본에 `https://larmu.app`이 남아 있는지** 확인한다. GIS 버튼과 FedCM 둘 다 필요하다. 2026-12-02에 추가한 기록은 있다(아래 (d)).
   - 실제 Chrome에서 FedCM 직접 호출을 확인한다. 로컬에서는 Google 계정이 없어 확인하지 못했다. 응답 형식은 GIS 코드와 맞췄다. 실패하면 한 번 뒤 7일 동안 리디렉션으로 물러난다.
-  - **개인정보처리방침**: 개정 초안은 docs/legal/README.md “대기 중 개정”에 있다. A는 localStorage `larmu.fedcm`이 9절 표에 없는 문제다. 로그인 화면 FedCM이 기본으로 켜지므로 이 브랜치를 배포하면 지금 방침에도 해당한다. B는 랜딩 버튼을 켤 때의 2절·7절·9절 개정이다(sessionStorage `larmu:landingSignIn` 포함). B 없이 `VITE_LANDING_GIS=1`로 빌드하지 않는다.
+  - **개인정보처리방침**: A(localStorage `larmu.fedcm`, 로그인 화면 FedCM이 기본으로 켜지므로 지금 방침에도 해당)는 9절 표에 사소한 보완으로 반영했다(사용자 결정 2026-12-09, 시행일 그대로, docs/legal/README.md “반영된 보완”). 남은 개정 초안 B는 docs/legal/README.md “대기 중 개정”에 있다. B는 랜딩 버튼을 켤 때의 2절·7절·9절 개정이다(sessionStorage `larmu:landingSignIn` 포함). B 없이 `VITE_LANDING_GIS=1`로 빌드하지 않는다.
 - **개발과 e2e**: 개발 서버 `/?mock=out`·`/?mock=new`의 랜딩 버튼은 목이다(`dev/mockLanding.ts`, “지민(으)로 계속”, 플래그와 무관). `?gis=off`는 Google이 그리지 않는 경우를 흉내 낸다. 로그인 화면은 `?fedcm=on|none|abort|fail`이 선택 창을 흉내 낸다(`none`은 창 없음·닫음·고장, 기본은 선택 창 없음).
   - Playwright 개발 서버는 가짜 클라이언트 ID에 플래그를 끈 채 뜬다. landing e2e는 목 없는 랜딩이 Google에 아무 요청도 하지 않는지 본다(외부 요청, `navigator.credentials.get`, iframe, 버튼 코드 모듈).
   - Caddy e2e는 빌드에 따라 둘 중 하나를 본다. 끈 빌드는 랜딩이 Google 요청, 외부 요청, FedCM 조회, 버튼 청크가 없고 `no-referrer`인지 본다. 켠 빌드는 Google 대역 스크립트로 GIS가 쓰는 style 요소·속성·프레임이 랜딩 CSP를 통과하는지, 앱 CSP는 여전히 인라인 스타일을 막는지 본다. 둘 다 돌리려면 `VITE_GOOGLE_CLIENT_ID=<아무 값>` 빌드를 `VITE_LANDING_GIS` 없이, 있이 각각 한 번씩 한다.
