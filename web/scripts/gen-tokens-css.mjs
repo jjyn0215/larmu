@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeLandingSkyCss } from './landing-sky.mjs';
-import { writeSiteB2Css } from './site-b2.mjs';
+import { writeB2Css } from './b2-tokens.mjs';
 
 export const TOKENS_PATH = fileURLToPath(new URL('../../ui-contract/tokens.json', import.meta.url));
 export const OUTPUT_PATH = fileURLToPath(new URL('../src/generated/tokens.css', import.meta.url));
@@ -92,8 +92,9 @@ export function writeTokensCss(tokensPath = TOKENS_PATH, outputPath = OUTPUT_PAT
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const css = writeTokensCss();
   console.log(`gen-tokens-css: ${css.match(/^\s+--[\w-]+:/gm).length} custom properties → src/generated/tokens.css`);
-  // The public site's B2 tokens (site-b2.mjs) and the landing's sky (the morning sky, dark as night: landing-sky.mjs).
-  writeSiteB2Css();
+  // The web v4 B2 tokens (ui-contract/b2-tokens.json, b2-tokens.mjs: the public site now, the v4 app later) and the landing's
+  // sky (the morning sky, dark as night: landing-sky.mjs).
+  writeB2Css();
   writeLandingSkyCss();
-  console.log('gen-tokens-css: the site\'s B2 tokens and the landing sky → src/generated/site-b2.css, landing-sky.css');
+  console.log('gen-tokens-css: B2 tokens and the landing sky → src/generated/b2.css, landing-sky.css');
 }

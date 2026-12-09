@@ -9,7 +9,7 @@
 | `landing.ts` | 상단바, 달 버튼(어둡게), 장마다 바뀌는 하늘, 제목 떠오르기, Lenis 부드러운 스크롤, 3D 시작(한가할 때 또는 첫 스크롤), 라이트/다크 전환(정지 그림의 `<picture>`, 휴대폰 화면) |
 | `stage.ts`, `phone.ts` | three.js 무대. 시제품 `stage3d.js`, `phone.js`를 TypeScript로 옮겼고 키프레임과 타이밍은 같다(포스터가 시제품에서 렌더되므로). 휴대폰 화면은 지금 라이트/다크의 캡처 묶음만 받는다 |
 | `landing.css` | B2 컴포넌트(`../b2.css`), 랜딩 하늘(`generated/landing-sky.css`, `scripts/landing-sky.mjs`, 하늘 변수 등록 포함. 앱 토큰 `generated/tokens.css`는 더 읽지 않는다), Lenis CSS, 포스터 위치 |
-| `../b2.css`, `../b2ui.ts` | 공개 사이트(랜딩과 정책 페이지)의 B2 컴포넌트와 동작: 버튼, 아이콘 버튼, 언어 선택(listbox, 팝오버/바텀시트), 툴팁, 대화상자, 입력, 포커스 링, 스크롤바. 토큰은 `scripts/site-b2.mjs` → `generated/site-b2.css` |
+| `../b2.css`, `../b2ui.ts` | 공개 사이트(랜딩과 정책 페이지)의 B2 컴포넌트와 동작: 버튼, 아이콘 버튼, 언어 선택(listbox, 팝오버/바텀시트), 툴팁, 대화상자, 입력, 포커스 링, 스크롤바. 토큰은 `ui-contract/b2-tokens.json` → `generated/b2.css`(`scripts/b2-tokens.mjs`) |
 | `screens/` | 3D 휴대폰과 웹 창에 붙는 화면 캡처. `*-light.webp`가 라이트(앱 낮 하늘 화면) |
 | `posters/` | 3D 장면에서 렌더한 정지 그림. 히어로는 첫 페인트(LCP)용, 나머지는 3D가 없을 때(모션 줄이기, WebGL 없음) 글 옆에 보인다. `*-light.webp`가 라이트(`ch8`은 휴대폰 뒷면이라 하나) |
 | `badges/` | Google Play 공식 배지(ko `ko_badge_web_generic`, en `en_badge_web_generic`) 원본 그대로. 파일의 투명 여백과 주변 간격으로 배지 높이의 1/4 이상을 비운다 |
@@ -75,22 +75,21 @@
 
 랜딩과 정책 페이지의 상단 바, 버튼(주, 보조, 텍스트), 언어 선택, 질문 펼침, 푸터, 포커스 링, 스크롤바를 웹 v4 B2와 같게 했다.
 
-- **출처**: `design/web-v4/b2/{tokens.css,components.css,components.js}`(web-v4-design 브랜치 `ce865c5e`). 값은 `web/scripts/site-b2.mjs`에 B2 이름 그대로 옮기고 앞에 `--b2-`를 붙였다(앱 토큰 `--focus`, `--danger`, `--scrim` 등과 부딪히지 않게). 빌드가 `src/generated/site-b2.css`로 쓴다(라이트는 `:root`, 다크는 고정 다크와 고정이 없을 때 시스템 다크).
-- **나중 통합**: 제품 토큰(`ui-contract/tokens.json` → 생성물)은 아직 B2가 아니라서 손대지 않았다(앱 영향). B2가 `tokens.json`에 들어가면 `site-b2.mjs`를 지우고 생성된 토큰을 읽는다. 이름은 B2 그대로라 접두사만 바뀐다. 컴포넌트(`site/b2.css`, `site/b2ui.ts`)는 B2 클래스 이름(`.btn.primary`, `.pick`, `.listbox`, `.opt`, `.pop`, `.bsheet`, `.icon-btn`, `.tip`, `.dlg`, `.input`)을 그대로 써서 웹 v4 구현의 공용 CSS로 바꿀 수 있다.
+- **출처**: `design/web-v4/b2/{tokens.css,components.css,components.js}`(web-v4-design 브랜치 `ce865c5e`, 지금은 master의 같은 경로). 토큰은 웹 v4 V0(2026-12-10)부터 `ui-contract/b2-tokens.json` 하나가 원본이고 빌드가 `src/generated/b2.css`로 쓴다(`scripts/b2-tokens.mjs`, B2 이름 앞에 `--b2-`, 라이트는 `:root`, 다크는 고정 다크와 고정이 없을 때 시스템 다크). 웹 v4 앱도 같은 파일을 읽는다. 전에 값을 옮겨 적던 `scripts/site-b2.mjs`는 지웠다.
+- **공용 CSS**: 컴포넌트(`site/b2.css`, `site/b2ui.ts`)는 B2 클래스 이름(`.btn.primary`, `.pick`, `.listbox`, `.opt`, `.pop`, `.bsheet`, `.icon-btn`, `.tip`, `.dlg`, `.input`)을 그대로 써서 웹 v4 구현의 공용 CSS로 바꿀 수 있다.
 - **언어 선택**: 네이티브 `<details>` 메뉴를 B2 드롭다운(버튼 + `role="listbox"`)으로 바꿨다. 600 이상은 버튼 아래 팝오버, 600 미만은 바텀시트(제목, 닫기)다. 키는 B2와 같다(닫힘 ↑↓ Enter Space, 열림 ↑↓ Home End PageUp PageDown, Enter/Space 고르기, Esc 닫고 버튼으로, Tab 닫고 다음, 글자 이동). 고르면 그 언어 페이지로 가고 앱 언어(`larmu.lang`)로도 저장한다. 스크립트가 없으면 버튼을 숨기고 다른 언어를 링크로 보인다(`<noscript>`).
 - **질문**: B2에는 펼침 요소가 없어서 B2 행(경계선 `--b2-border`, 호버 `--b2-surface-sunken`, 모서리 `--b2-r`)과 B2 아래 화살표(돌아감 `--b2-dur`)로 만들었다.
 
 ### B2와 다르게 한 것
 
+포커스 링(라이트 `#A8411A`), 컨트롤 높이 44, 바텀시트 모달, 떠 있는 바의 불투명 면, 스크롤 막대 평소 색, 글꼴(ja, zh는 시스템 글꼴), 기본 초기화 범위는 처음에 사이트만 B2와 다르게 했다가 웹 v4 결정 U4(2026-12-10)로 B2 원본에 반영됐다(`design/web-v4/README.md` “2026-12-10 원본 수정”). 사이트가 덮어쓰던 값은 없어졌고 랜딩 화면은 그대로다. 지금 남은 차이:
+
 | 무엇 | B2 | 사이트 | 이유 |
 | --- | --- | --- | --- |
-| 라이트 포커스 링 | `--focus` `#FF946E` | `--text-link` `#A8411A` | B2 값은 밝은 하늘과 흰 면 위에서 2.2:1이라 포커스 표시에 필요한 3:1(WCAG 1.4.11)에 못 미친다. 링크 색은 가장 밝은 하늘에서 4.6:1 이상. 다크는 B2 그대로(밤 하늘 위 8:1 이상) |
-| 컨트롤 높이 | `--control-h` 40 | 44 | 저장소 규칙(모든 폭에서 컨트롤 44 이상, `e2e/responsive.spec.ts`). 나머지 크기는 B2 그대로 |
-| 바텀시트(600 미만 언어 선택) | `role="presentation"`, Tab이 닫음 | `role="dialog"` `aria-modal`, 열린 동안 뒤 페이지 `inert`, Tab/Shift+Tab은 목록과 닫기 버튼 사이에서만(포커스 가두기), Esc와 닫기와 바깥 누르기로 닫고 단추로 포커스 | 리뷰 2026-12-09: 화면 읽기 프로그램이 시트 뒤 페이지를 읽고 Tab이 시트를 닫았다. 팝오버(600 이상)는 B2 그대로 Tab이 닫는다 |
-| 떠 있는 상단 바 | 유리 판(`--surface-glass`)은 하늘 위 판에만 쓴다 | B2 휴대폰 탭 바처럼 `--surface-solid` + `--border-glass` + `--shadow-overlay` | 상단 바는 스크롤되는 글 위에 떠 있다. 다크 유리(흰색 6%)로는 아래로 지나가는 흰 제목 위에서 글자가 읽히지 않는다 |
 | 큰 제목, 시각 숫자 | 화면 제목까지만 정의(`--fs-6xl` 56, `--fw-bold`) | 랜딩의 큰 제목(크기, 굵기 650, 자간 -.03em)과 얇은 숫자는 그대로 | B2에는 마케팅용 표시 크기가 없다. B2 굵기(700)와 자간(-.02em)으로 바꾸면 일본어 히어로 제목이 한 줄 늘어 390 폭에서 버튼이 휴대폰과 겹쳤다 |
-| 글꼴 | `--font-sans`(Pretendard, Noto Sans JP) | 랜딩의 `--lp-font`(ja, zh는 시스템 글꼴, `theme/lang.css`) | 다국어 결정(docs/i18n-plan.md)을 따른다 |
-| B2 기본 초기화 | `ul, ol`의 여백과 글머리표 제거 등 | 옮기지 않음 | 정책 페이지의 목록과 표가 그대로여야 한다 |
+| 글꼴 변수 | `--b2-font-sans` | 랜딩의 `--lp-font`(`theme/lang.css`의 언어별 목록) | 목록은 같다. 랜딩은 자기 변수를 계속 쓴다 |
+| 스크롤바 모양 | 평소 4px, 영역에 올리면 6px, 끌면 8px(`--scroll-size`, `--scroll-gap-*`) | 10px 막대에 3px 테두리 하나 | 사이트는 B2 라이브(46936605) 전의 규칙을 쓴다. 색은 같다 |
+| B2 기본 초기화 | `.v4` 안에서만 `ul, ol` 여백 제거 등 | 읽지 않음 | 정책 페이지의 목록과 표가 그대로여야 한다 |
 
 정책 페이지는 바탕과 글자색(웹 토큰 `--w-*`)을 그대로 두고 상단 바의 로그인 버튼, 언어 선택, 포커스 링, 스크롤바만 B2로 바꿨다.
 

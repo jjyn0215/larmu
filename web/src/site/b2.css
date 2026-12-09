@@ -1,8 +1,9 @@
 /* The web v4 B2 design system's components for the public site (design/web-v4/b2/components.css at ce865c5e, user decision
-   2026-12-09): the landing and the policy pages. The rules are B2's, on the --b2- tokens (generated/site-b2.css, site-b2.mjs);
+   2026-12-09): the landing and the policy pages. The rules are B2's, on the --b2- tokens (generated/b2.css from
+   ui-contract/b2-tokens.json, scripts/b2-tokens.mjs; web v4 plan V0);
    only what the site uses is here, and none of B2's base resets (the policy pages keep their own lists and type). Where the
    site differs from B2 it says so (site/landing/README.md “B2 디자인 시스템”). */
-@import '../generated/site-b2.css';
+@import '../generated/b2.css';
 
 /* Focus and scrollbars, everywhere on the page. */
 :focus { outline: none; }
