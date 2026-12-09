@@ -13,6 +13,7 @@ import { ringOn } from '../ringing/settings';
 import { forgetAccount, welcomeAccount, type SessionEnding } from './forgetAccount';
 import { isOnline } from '../platform/online';
 import { suggestedDisplayName, validDisplayName } from './displayName';
+import { chooserSkippedHere, forgetChooserSkip, skipChooserHere } from './fedcm';
 import { firebaseIdTokenSource, SignInError, type GoogleAccount, type IdTokenSource } from './googleSignIn';
 import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
 import { FREE_PLAN } from './plan';
@@ -157,7 +158,7 @@ const FAILURE_NOTICE: Record<SignInError['reason'], StringKey | null> = {
 };
 /** Back from Google without an account (the person went back or said no): the page says so in one line. */
 const RETURN_NOTICE: Record<SignInError['reason'], StringKey | null> = { ...FAILURE_NOTICE, cancelled: 'web.signInCancelled' };
-/** The browser's account chooser aborted (gave nothing — none shown, closed, broken — has no line: Google's page follows at once). */
+/** The browser's account chooser closed or not shown: a sign-in not finished (certainly broken has no line: Google's page follows at once). */
 const CHOOSER_NOTICE: Record<SignInError['reason'], StringKey | null> = { ...FAILURE_NOTICE, cancelled: 'web.signInCancelled' };
 
 export interface SessionProviderProps {
@@ -559,17 +560,24 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   }, [exchange]);
   /** On the way to Google (whole page): the browser's back button may bring this very page back from its cache. */
   const leavingForGoogle = useRef(false);
-  /** The browser's account chooser was tried here and did not sign in: Google's page from then on. */
+  /** The browser's account chooser was tried in this tab and did not sign in: Google's page from then on (fedcm.ts, sessionStorage). */
   const chooserDone = useRef(false);
+  useEffect(() => {
+    // A session made in this tab (the chooser, Google's page, the popup, or one found): the skip was for the next press only.
+    if (state.status !== 'signedIn') return;
+    chooserDone.current = false;
+    forgetChooserSkip();
+  }, [state.status]);
   const signIn = useCallback(async () => {
     if (core.state.status === 'signedIn') return true;
     // The browser's own Google account chooser first (FedCM, user decision 2026-12-09), opened in this very press — nothing is
     // awaited before it. The account picked makes the session as the popup's does (signed in meanwhile elsewhere: that session).
-    // Nothing to sign in with (none shown, closed, broken: the browser does not tell them apart, fedcm.ts): Google's page in this
-    // same press (and Firebase refusing its token too). Aborted, or another failure: one line, and the next press goes to
-    // Google's page. Offline: said, and the chooser is asked again.
+    // Certainly broken (fedcm.ts: an answer that does not work, Firebase refusing its token, not shown twice in a row): Google's
+    // page in this same press. Closed (or not shown: the browser does not tell them apart), or another failure: one line, and the
+    // next press in this tab goes to Google's page — another tab asks the chooser again. Offline: said, and the chooser stays.
     const fedCm = source.fedCm;
-    if (fedCm && !chooserDone.current && source.canFedCm?.()) {
+    const skipChooser = () => { chooserDone.current = true; skipChooserHere(); };
+    if (fedCm && !chooserDone.current && !chooserSkippedHere() && source.canFedCm?.()) {
       if (signingIn.current) return false;
       if (!isOnline()) { setNotice('offline.login'); return false; }
       let toGoogle = false;
@@ -579,12 +587,12 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
         } catch (error) {
           const reason = error instanceof SignInError ? error.reason : 'failed';
           if (reason === 'noChooser') toGoogle = true;
-          else if (reason !== 'network') chooserDone.current = true;
+          else if (reason !== 'network') skipChooser();
           throw error;
         }
       }, CHOOSER_NOTICE);
       if (!toGoogle) return done;
-      chooserDone.current = true;
+      skipChooser();
     }
     // The popup where the page cannot leave and come back (it opens inside this click: nothing is awaited before it).
     if (!source.redirect || !source.canRedirect?.()) return signInWith();

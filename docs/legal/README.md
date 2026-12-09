@@ -90,6 +90,17 @@
 
 로그인 화면의 “Google로 계속하기”가 브라우저의 Google 계정 선택 창(FedCM)을 먼저 연다(웹 빌드에 `VITE_GOOGLE_CLIENT_ID`가 있으면 기본으로 켜짐, 브랜치 `web-fedcm`). 선택 창으로 로그인하지 못하면 이 브라우저는 7일 동안 선택 창을 쓰지 않는다. 그 표시가 localStorage `larmu.fedcm`(`off:<시각>`, 시각 하나, 계정과 무관)이다.
 
+- 2026-12-09 `fedcm-dismiss`(운영 실측 뒤 판정 개정, deploy/README “로그인 방식 2”): 값 형식이 `off2:<시각>`(7일 쉼) 또는 `miss2:<시각>`(창이 안 뜬 것으로 보이는 실패 1회, 24시간 동안 연속 판정에만 씀)으로 바뀌었다. 여전히 시각 하나이고 계정과 무관하며, 7일 쉼은 이제 확실한 고장일 때만 남는다. 그래서 9절 표의 문장(“시각 하나”, “계정 선택 창으로 로그인하지 못한 브라우저에서 7일 동안…”, “7일이 지나면 쓰지 않음”)은 그대로 맞다고 보고 고치지 않았다(판단). 옛 `off:` 값은 읽지 않는다.
+- 같은 브랜치에서 sessionStorage `larmu:fedcmSkip`(값 `1`, 이 탭에서 선택 창이 로그인하지 못했으니 다음 누름은 Google 로그인 페이지로)이 생겼다. 이 탭에서 로그인하면(세션 성립) 지우고, 탭을 닫으면 브라우저가 지운다. 아래 A2로 반영했다.
+
+### A2. `larmu:fedcmSkip` (9절 세션 저장소 행, 2026-12-09 반영)
+
+- 결정: A와 같은 종류(실제 저장 항목을 빠짐없이 적는 보완)라 A의 사용자 결정(2026-12-09, 공지 없이 반영)을 따라 **사소한 보완**으로 넣었다(오케스트레이터 지시 2026-12-09). 시행일(`effective.json`), `## 15`의 이전 버전 줄, 정책 버전은 그대로다.
+- 9절 세션 저장소(sessionStorage) 행의 세 칸 끝에 ko와 en을 같은 뜻으로 덧붙였다.
+  - ko: 이름 또는 내용 “, 이 탭에서 Google 계정 선택 창으로 로그인하지 못한 표시(`larmu:fedcmSkip`, 값 하나)”, 목적 “, 이 탭의 다음 로그인을 Google 로그인 페이지로 바로 보내기”, 보관 기간 “, 선택 창 표시는 이 탭에서 로그인하거나 탭을 닫으면 삭제”.
+  - en: “, a mark that the browser's Google account chooser did not sign you in on this tab (`larmu:fedcmSkip`, one value)”, “, sending this tab's next sign-in straight to Google's sign-in page”, “; the chooser mark is deleted when you sign in on this tab or close it”.
+- 이 항목을 쓰는 코드는 브랜치 `fedcm-dismiss`에 있어, 배포하면 방침과 기능이 함께 나간다.
+
 - 사용자 결정(2026-12-09): 실제 저장 항목을 빠짐없이 적는 **사소한 보완**으로 바로 반영한다. 공지 기간을 두지 않고 시행일(`effective.json` `2026-12-04`), `## 15`의 이전 버전 줄, 정책 버전(`PolicyVersions`, `web/src/session/policy.ts`)은 그대로다. 방침에는 최종 수정일 표기가 따로 없어 더하지 않았다. 이 항목을 쓰는 코드는 같은 브랜치에 있어, 배포하면 방침과 기능이 함께 나간다.
 - 9절 localStorage 행의 “이름 또는 내용”, “목적”, “보관 기간” 끝에 ko와 en을 같은 뜻으로 덧붙였다(`privacy-ko.md`, `privacy-en.md`).
 - 2절과 7절은 고치지 않았다. 선택 창은 버튼을 누를 때만 Google(accounts.google.com)에 접속해 지금 쓰는 “로그인 때의 IP 주소와 브라우저 정보”(2절 Firebase 인증 행, 7절 이전 항목) 범위 안이다. 2절과 6절, 7절의 “Google Firebase 인증”을 “Google 로그인(Firebase 인증)”으로 넓혀 쓰는 것은 다음 개정 때 함께 본다(아래 B와 같이).
