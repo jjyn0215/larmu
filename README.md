@@ -748,6 +748,14 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
   - **생체 권한 제거(P1)**: androidx.credentials 1.6.0이 끌어오는 androidx.biometric 1.1.0의 `USE_BIOMETRIC`, `USE_FINGERPRINT`를 메인 매니페스트에서 `tools:node="remove"`로 뺐다. 같은 매니페스트 검사가 다시 생기면 실패한다.
   - **운영 로그 문구(D3, PRD 6절 표와 다름)**: PRD는 “운영 로그 14일”을 설계로 적었지만 운영 Compose는 기간이 아니라 크기로 로그를 돌린다(`json-file` 10MB × 3). 14일을 지키는 장치가 없으므로 앱 문구 `data.retention`에서 14일을 빼고 방침과 같은 사실(“운영 로그에는 개인정보를 남기지 않아요”)로 바꿨다(ko, en, ja, 시안 스냅숏). 사용자 결정(2026-12-09)으로 크기 기준을 유지하고 PRD를 개정 15에서 실제에 맞췄다(문서와의 차이 없음). 처리방침 4절에도 크기 상한을 적었다.
   - **공개 계정 삭제 안내(D2)**: 지원 페이지에 `#delete` 절(ko, en, ja). 앱 경로는 계약 문구(`set.title` > `data.title` > `data.deleteAccount`)로 만들어 화면 이름이 바뀌면 같이 바뀐다. Play 콘솔 URL은 `https://larmu.app/en/support/#delete`.
+- **웹 v4 V0 토대(브랜치 `web-v4`, 2026-12-10, [docs/web-v4-plan.md](docs/web-v4-plan.md), 사용자 결정 U1~U13 모두 권장안)**: B2 시안(`design/web-v4/b2`, `tools`)을 master로 가져오고, 랜딩이 B2와 다르게 정했던 것을 B2 원본에 고쳤다(U4). 토큰 원본은 `ui-contract/b2-tokens.json`, 웹은 `web/src/generated/b2.css`(`--b2-*`)를 만들고 공개 사이트가 그것을 읽는다(`site-b2.mjs` 삭제). 플래그가 꺼져 있으면 랜딩과 앱 화면은 그대로다. 계획과 다르게 한 것:
+  - **`shared/`도 가져옴**: U6은 B2와 `tools`만이지만 B2 페이지가 `design/web-v4/shared/`(가짜 데이터, 문구, 아이콘, Pretendard 경로)를 읽어서 그것도 가져왔다. A, B, C는 `web-v4-design` 브랜치에만 있다.
+  - **토큰 이름은 B2 그대로**: 계획 1.1의 `sidebar`, `inspector`, `overlay-max` 대신 B2 CSS 이름(`side`, `insp`, `overlay`)을 키로 썼다(원본과 1:1 대조). `glass`는 `effect.glass-blur`와 `behavior.glass-idle-ms`로 나눴다(CSS 변수와 스크립트 값). `--dur-hold`(그룹 보류)는 `omitted`에 이유와 함께 뺐다.
+  - **원본 수정이 계획 표보다 넓다**: 휴대폰 위 막대는 원래 스크롤과 함께 사라지는 막대라서 “뜰 때 불투명”이 의미 없었다. 화면 위에 붙게 하고 내용이 지나가면 불투명 면으로 바꿨다. 포커스 링 3:1 검사(계획 1.1)를 모든 바탕에 걸자 토스트(반전 면)와 울림 화면(어두운 하늘)이 미달이라 그 둘은 각자 바탕에 맞는 색(`--text-inverse-link`, `--ring-ink`)을 쓴다. 그룹 구슬 3:1 검사에서 B2 코랄과 개인 색이 하늘 아래쪽과 눌린 행에서 2.9라 한 단계 진하게 했다(`#E2643F` → `#D85A35`, `#8C88A8` → `#837F9A`).
+  - **작은 컨트롤(U5 (b))**: `--control-h-sm` 36에 `--tap-min` 44를 더하고 작은 버튼, 세그먼트, 탭, 시각 ± 단추에 투명 가상 요소로 누르는 영역 44를 줬다. `responsive.spec.ts`가 누르는 영역을 재게 고치는 일은 그 컨트롤이 앱에 들어오는 V1 이후다.
+  - **그룹 6색(U8)**: 서버 번호 0~5를 코랄, 바이올렛, 틸, 앰버, 로즈, 블루로 두고 새 셋(앰버, 로즈, 블루)을 B2 시스템 페이지 `아바타, 그룹 색 점`에 전시했다. 사용자 확인을 기다린다.
+  - **플래그 틀을 V0에**: 계획은 플래그를 V2에 두었지만 지시대로 판정만 먼저 넣었다(`app/uiFlag.ts`, `uiV4()`, 읽는 곳 없음). 공개 페이지가 `app/config.ts`를 읽으므로 값이 아니라 함수로 두어 랜딩에서는 돌지 않는다.
+  - **사이트의 스크롤바 모양**: 색은 B2와 같지만 모양은 B2 라이브 전 규칙(10px, 3px 테두리)이다. 공용 CSS(`ds/b2-base.css`)로 옮기는 V1에서 하나로 맞춘다.
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 
