@@ -1,0 +1,18 @@
+/* The signed-in app's own stylesheets before web v4, in one cascade layer (web v4 plan V2, U1). With the flag off the page has
+   nothing else, so the layer changes no value: the rules keep their order and specificity among themselves (shown by a before
+   and after comparison of computed styles). With the flag on (ds/v4.css), B2's unlayered rules always win over these where
+   both apply, and v4.css also keeps each set from reaching the other's elements: v4 elements ignore this layer, the old
+   screens still shown in the v4 frame ([data-v3]) ignore B2. generated/tokens.css comes first in the same layer: web.css and
+   others redefine some of its properties, and the order between them must hold. Nothing new goes in here; V9 deletes it. */
+@import '../generated/tokens.css' layer(legacy);
+@import './web.css' layer(legacy);
+@import './base.css' layer(legacy);
+@import '../layout/layout.css' layer(legacy);
+@import '../layout/public.css' layer(legacy);
+@import '../components/components.css' layer(legacy);
+@import '../schedules/schedules.css' layer(legacy);
+@import '../groups/groups.css' layer(legacy);
+@import '../devices/devices.css' layer(legacy);
+@import '../account/account.css' layer(legacy);
+@import '../session/qr.css' layer(legacy);
+@import '../ringing/ringing.css' layer(legacy);

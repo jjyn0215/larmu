@@ -2,18 +2,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App, type AppProps } from './app/App';
 import { startScheme } from './theme/schemeCore';
-import './generated/tokens.css';
-import './theme/web.css';
-import './theme/base.css';
-import './layout/layout.css';
-import './layout/public.css';
-import './components/components.css';
-import './schedules/schedules.css';
-import './groups/groups.css';
-import './devices/devices.css';
-import './account/account.css';
-import './session/qr.css';
-import './ringing/ringing.css';
+// The app's stylesheets (the generated tokens first) in the `legacy` cascade layer (web v4 V2): the v4 screens' B2 rules stay apart from them.
+import './theme/legacy.css';
 
 async function start() {
   // Light or dark: the saved choice again (should /scheme.js not have loaded) and other tabs' changes from now on.
