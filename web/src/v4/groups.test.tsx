@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../ds/testMatchers';
 import { forgetInviteToken } from '../groups/inviteToken';
@@ -219,5 +219,78 @@ describe('v4 invite page (signed in)', () => {
     const b = open({}, '#nope');
     await waitFor(() => expect(screen.getByRole('heading', { name: '이 초대 링크를 쓸 수 없어요' })).toBeInTheDocument());
     expect(b.seen.some((r) => r.path.startsWith('/invites'))).toBe(false);
+  });
+});
+
+describe('V5 review', () => {
+  const G2 = '66666666-6666-4666-8666-666666666666';
+  it('[P2-1] a tab this group does not show (?tab=invites kept from one I manage): the first tab, its status read, the address set right', async () => {
+    for (const other of [group('MEMBER', '새벽 스터디', { groupId: G2 }), group('OWNER', '새벽 스터디', { groupId: G2, archived: true })]) {
+      const b = setup({ groups: [group('ADMIN'), other] }, `/groups?g=${GROUP_ID}&tab=invites`);
+      expect(await screen.findByRole('button', { name: '초대 링크 만들기' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '그룹' }));
+      fireEvent.click(within(await screen.findByRole('list', { name: '그룹' })).getByRole('button', { name: /새벽 스터디/ }));
+      await waitFor(() => expect(tab('현황')).toHaveAttribute('aria-selected', 'true'));
+      expect(screen.queryByRole('tab', { name: '초대 링크' })).toBeNull();
+      await waitFor(() => expect(window.location.search).toBe(`?g=${G2}`));
+      await waitFor(() => expect(b.seen.some((r) => r.path === `/groups/${G2}/occurrences`)).toBe(true));
+      cleanup();
+    }
+  });
+
+  it('[P2-2] only the chosen tab points at its panel, and that panel is there', async () => {
+    setup();
+    await head();
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs.filter((x) => x.hasAttribute('aria-controls'))).toEqual([tab('현황')]);
+    expect(document.getElementById(tab('현황').getAttribute('aria-controls')!)).toBe(screen.getByRole('tabpanel'));
+  });
+
+  it('[P2-2] keyboard: opening a group puts focus on its heading; back puts it on that group’s row', async () => {
+    setup({ groups: [group('OWNER'), group('MEMBER', '새벽 스터디', { groupId: G2 })] }, '/groups');
+    const list = await screen.findByRole('list', { name: '그룹' });
+    const row = within(list).getByRole('button', { name: /새벽 스터디/ });
+    row.focus();
+    fireEvent.click(row);
+    const h1 = await screen.findByRole('heading', { level: 1, name: '새벽 스터디' });
+    await waitFor(() => expect(document.activeElement).toBe(h1));
+    fireEvent.click(screen.getByRole('button', { name: '그룹' }));
+    await waitFor(() => expect(document.activeElement).toBe(within(screen.getByRole('list', { name: '그룹' })).getByRole('button', { name: /새벽 스터디/ })));
+  });
+});
+
+describe('v4 invite page: more cases', () => {
+  const TOKEN = 'tok_ABCDEFGHIJKLMNOPQRSTUV';
+  const PREVIEW = { groupName: '우리 가족', inviterDisplayName: '민아', memberCount: 3, expiresAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), alreadyMember: false };
+  const open = (o: Partial<BackendOptions> = {}) => {
+    forgetInviteToken();
+    const b = backend({ invitePreview: PREVIEW, ...o });
+    window.history.replaceState(null, '', `/invite#${TOKEN}`);
+    renderApp({ fetcher: b.fetcher, tokenSource: tokens(), v4: true });
+    return b;
+  };
+  const realUa = navigator.userAgent;
+  afterEach(() => { Object.defineProperty(navigator, 'userAgent', { value: realUa, configurable: true }); });
+
+  it('already a member: says so and opens the group', async () => {
+    const b = open({ invitePreview: { ...PREVIEW, alreadyMember: true } });
+    fireEvent.click(await screen.findByRole('button', { name: '그룹 열기' }));
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe(`/groups?g=${GROUP_ID}`));
+    expect(b.seen.find((r) => r.path === '/invites/accept')).toBeDefined();
+  });
+
+  it('410: the link cannot be used — why, and ask the person who invited for a new one', async () => {
+    open({ handle: (s) => (s.path === '/invites/preview' ? { status: 410, body: { code: 'INVITE_GONE', messageKey: 'x', requestId: 'r' } } : undefined) });
+    await waitFor(() => expect(screen.getByRole('heading', { name: '이 초대 링크를 쓸 수 없어요' })).toBeInTheDocument());
+    expect(screen.getByRole('alert').textContent).toContain('초대한 사람에게 새 링크를 요청해 주세요.');
+    expect(screen.getByRole('button', { name: '일정으로 돌아가기' })).toBeInTheDocument();
+  });
+
+  it('Android: “앱에서 열기” is the intent with the token, beside joining; nothing sent with it', async () => {
+    Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Linux; Android 14; SM-S926N) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36', configurable: true });
+    open();
+    const link = await screen.findByRole('link', { name: '앱에서 열기' });
+    expect(link.getAttribute('href')).toMatch(new RegExp(`^intent://larmu\\.app/invite#${TOKEN}#Intent;`));
+    expect(await screen.findByRole('button', { name: '가입하기' })).toBeInTheDocument();
   });
 });

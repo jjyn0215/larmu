@@ -81,3 +81,33 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   });
 }
+
+// V5 review.
+test('[P2-2] keyboard: Enter on a group puts focus on its heading; the back button and the browser’s Back put it on that row; tabs point only at the panel shown', async ({ page }) => {
+  await open(page, 1440);
+  const row = page.getByRole('list', { name: '그룹' }).getByRole('button', { name: /새벽 스터디/ });
+  await row.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: '새벽 스터디' })).toBeFocused();
+  const dangling = await page.evaluate(() => [...document.querySelectorAll('[role="tab"][aria-controls]')]
+    .filter((x) => !document.getElementById(x.getAttribute('aria-controls')!)).map((x) => x.textContent));
+  expect(dangling).toEqual([]);
+  expect(await page.locator('[role="tab"][aria-controls]').count()).toBe(1);
+  await page.getByRole('button', { name: '그룹' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(row).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: '새벽 스터디' })).toBeFocused();
+  await page.goBack();
+  await expect(row).toBeFocused();
+});
+
+test('[P2-1] from a group I manage on its invite links to a group I do not: its status shows and the address drops the tab', async ({ page }) => {
+  await open(page, 1440, `/groups?g=${G1}&tab=invites`);
+  await expect(page.getByRole('button', { name: '초대 링크 만들기' })).toBeVisible();
+  await page.getByRole('button', { name: '그룹' }).click();
+  await page.getByRole('list', { name: '그룹' }).getByRole('button', { name: /새벽 스터디/ }).click();
+  await expect(page.getByRole('tab', { name: '현황' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page).not.toHaveURL(/tab=invites/);
+  await expect(page.getByRole('tabpanel')).not.toContainText('불러오는 중');
+});

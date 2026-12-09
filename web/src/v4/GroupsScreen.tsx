@@ -1,4 +1,5 @@
-import { useId, useMemo, useRef } from 'react';
+import { useEffect, useId, useMemo, useRef } from 'react';
+import { focusElement } from '../a11y/focus';
 import type { Alarm, ApiClient, Group } from '../api';
 import type { RouteDef } from '../app/routes';
 import { loadProblemKey } from '../components/LoadProblem';
@@ -16,11 +17,14 @@ import { useToast } from '../layout/Toaster';
 import { joined, participationOf, type ParticipationActions } from '../participation/participation';
 import { applySummary, useAlarmDevices, type ApplyKind } from '../schedules/data';
 import { makeFormats, type Formats } from '../schedules/format';
+import { useSearchParam } from '../router/router';
 import { useProfile, useSession } from '../session/SessionProvider';
 import './groups.css';
 
 const TABS = ['status', 'members', 'invites', 'alarms'] as const;
 type Tab = (typeof TABS)[number];
+/** The invite links: for owners and admins of an open group (the other tabs for every member). */
+const allowed = (tab: Tab, group: Group) => tab !== 'invites' || (group.role !== 'MEMBER' && !group.archived);
 const TAB_LABEL: Record<Tab, StringKey> = { status: 'web.gt.status', members: 'web.gt.members', invites: 'grp.inviteLink', alarms: 'web.gt.alarms' };
 const lower = (r: string) => r.toLowerCase() as GroupRole;
 const TONE: Record<ApplyKind, StatusTone> = { saved: 'info', delivered: 'info', applied: 'ok', failed: 'danger', off: 'off', unknown: 'off' };
@@ -39,7 +43,21 @@ export default function GroupsScreen({ route }: { route: RouteDef }) {
   const f = useMemo(() => makeFormats(t, lang, profile), [t, lang, profile]);
   const view = useMemo(() => ({ displayZoneId: profile.displayZoneId, formatLocale: profile.formatLocale, hourCycle: profile.hourCycle, uiLanguage: apiLanguage(lang) }),
     [profile.displayZoneId, profile.formatLocale, profile.hourCycle, lang]);
-  const g = useGroups(api, view, TABS, { pickFirst: false });
+  const g = useGroups(api, view, TABS, { pickFirst: false, allowed });
+  /*
+   * Focus where the person goes (the button pressed is gone with the view): a group opened — its heading; back to the list —
+   * that group's row. Not on the first render: the page's arrival puts focus on its heading (App.tsx).
+   */
+  const [asked] = useSearchParam('g');
+  const shown = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const was = shown.current;
+    shown.current = asked;
+    if (was === undefined || was === asked) return; // the first render, or no change of group
+    if (asked) { focusElement(document.getElementById('groups-title')); return; }
+    const row = [...document.querySelectorAll<HTMLElement>('[data-group-row]')].find((b) => b.dataset.groupRow === was);
+    focusElement(row ?? document.getElementById('groups-title'));
+  }, [asked]);
 
   if (g.group) return <GroupDetail g={g} group={g.group} api={api} me={profile.userId} f={f} />;
   return (
@@ -52,7 +70,7 @@ export default function GroupsScreen({ route }: { route: RouteDef }) {
           <ul className="li-list g-list" aria-label={t('web.groups')}>
             {g.list.map((x) => (
               <li key={x.groupId} className="li g-row">
-                <button type="button" className="li-link" onClick={() => g.pick(x.groupId, { replace: false })}>
+                <button type="button" className="li-link" data-group-row={x.groupId} onClick={() => g.pick(x.groupId, { replace: false })}>
                   <span className={x.archived ? 'g-orb closed' : 'g-orb'}><Orb color={x.color} groupId={x.groupId} size="big" /></span>
                   <span className="li-t">
                     <strong>{x.name}</strong>
@@ -85,9 +103,7 @@ type GroupsState = ReturnType<typeof useGroups<Tab>>;
 
 function GroupDetail({ g, group, api, me, f }: { g: GroupsState; group: Group; api: ApiClient; me: string; f: Formats }) {
   const { t } = useI18n();
-  const manage = group.role !== 'MEMBER' && !group.archived;
-  const tabs = TABS.filter((x) => x !== 'invites' || manage);
-  const tab: Tab = tabs.includes(g.tab) ? g.tab : 'status';
+  const { tab, tabs } = g;
   const notice = useOwnerNotice(group, me);
   const detail = g.shownDetail;
   return (

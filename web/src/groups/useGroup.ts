@@ -46,7 +46,11 @@ function useKeys() {
  * [pickFirst], as the old page shows), its tab by `?tab=` among [tabs] (replace: Back leaves the page), its detail (members),
  * its occurrences for the status tab, and its alarms. A change the server answered shows at once; a refusal reads again.
  */
-export function useGroups<T extends string>(api: ApiClient, view: ViewQuery, tabs: readonly T[], { pickFirst }: { pickFirst: boolean }) {
+export function useGroups<T extends string>(api: ApiClient, view: ViewQuery, tabs: readonly T[], { pickFirst, allowed }: {
+  pickFirst: boolean;
+  /** Whether [tab] is one this group shows (the v4 invite links: owners and admins of an open group); every tab by default. */
+  allowed?: (tab: T, group: Group) => boolean;
+}) {
   const part = useParticipationActions(api);
   const groups = useLoad(async () => {
     const r = await api.groups();
@@ -56,9 +60,15 @@ export function useGroups<T extends string>(api: ApiClient, view: ViewQuery, tab
   const list = useMemo(() => (groups.status === 'ok' ? groups.value.map((g) => localGroups.get(g.groupId) ?? g) : []), [groups, localGroups]);
   const [gParam, setG] = useSearchParam('g');
   const [tabParam, setTab] = useSearchParam('tab');
-  const tab: T = (tabs as readonly string[]).includes(tabParam ?? '') ? (tabParam as T) : tabs[0];
   const group: Group | undefined = list.find((g) => g.groupId === gParam) ?? (pickFirst ? list[0] : undefined);
   const gid = group?.groupId ?? '';
+  /** The tabs this group shows, and the one shown: the address's if it is one of them, else the first — one value for all. */
+  const shownTabs = useMemo(() => (group && allowed ? tabs.filter((x) => allowed(x, group)) : tabs), [group, allowed, tabs]);
+  const tab: T = (shownTabs as readonly string[]).includes(tabParam ?? '') ? (tabParam as T) : shownTabs[0];
+  useEffect(() => {
+    // A tab this group does not show (?tab=invites kept from a group I manage): the address says the tab shown (replace).
+    if (group && tabParam !== null && !(shownTabs as readonly string[]).includes(tabParam)) setTab(null, { replace: true });
+  }, [group, tabParam, shownTabs, setTab]);
 
   const detail = useLoad(async () => (gid ? api.group(gid) : { ok: false as const, status: null, kind: 'BACKOFF' as const, code: 'NO_GROUP' }), [api, gid]);
   const [localDetail, setLocalDetail] = useState<Detail | null>(null);
@@ -104,7 +114,7 @@ export function useGroups<T extends string>(api: ApiClient, view: ViewQuery, tab
     setLocalDetail(null);
   }, [setG]);
 
-  return { part, groups, list, group, gid, tab, setTab, detail, shownDetail, occ, groupAlarms, alarmsOf, onDetail, onGroup, reloadGroup, onAlarm, onGone, pick };
+  return { part, groups, list, group, gid, tab, tabs: shownTabs, setTab, detail, shownDetail, occ, groupAlarms, alarmsOf, onDetail, onGroup, reloadGroup, onAlarm, onGone, pick };
 }
 
 /**
