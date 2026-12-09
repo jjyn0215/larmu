@@ -1,0 +1,30 @@
+/* The devices in web v4 (docs/web-v4-plan.md V6, design/web-v4/b2/style.css devices). Every value from the B2 tokens
+   (scripts/lint-b2.mjs). */
+
+.mh-end { display: flex; align-items: center; margin-inline-start: auto; }
+.meters { gap: var(--b2-sp-3); }
+.li-ic.big { width: var(--b2-control-h-lg); height: var(--b2-control-h-lg); color: var(--b2-text-link); }
+
+/* this browser */
+.here { display: flex; align-items: center; flex-wrap: wrap; gap: var(--b2-sp-2); padding: var(--b2-sp-2); border-radius: var(--b2-r); background: var(--b2-surface-selected); }
+.here > .li-t { flex: 1 1 160px; min-width: 160px; }
+.here-ring { display: flex; align-items: center; gap: var(--b2-sp-2); flex: 2 1 360px; padding-inline-start: var(--b2-sp-2); border-inline-start: var(--b2-hair) solid var(--b2-border); }
+.here-ring > .li-t { flex: 1 1 160px; }
+.dv-state { display: flex; flex-wrap: wrap; gap: var(--b2-sp-1) var(--b2-sp-2); padding: var(--b2-sp-1h) var(--b2-sp-1) var(--b2-sp-0); }
+
+/* the other devices */
+.dv-list .li-lead { display: inline-flex; flex: none; }
+.dv-list .li-t small { display: flex; flex-wrap: wrap; gap: var(--b2-sp-0) var(--b2-sp-1h); }
+.dv-r { flex-wrap: wrap; justify-content: flex-end; }
+.dv-recv { display: inline-flex; align-items: center; gap: var(--b2-sp-1); color: var(--b2-text-2); font-size: var(--b2-fs-md); }
+.dv-none { display: flex; align-items: center; flex-wrap: wrap; gap: var(--b2-sp-1) var(--b2-sp-2); padding: var(--b2-sp-2) var(--b2-sp-0); color: var(--b2-text-2); font-size: var(--b2-fs-md); }
+.dv-link { display: inline-flex; align-items: center; min-height: var(--b2-tap-min); color: var(--b2-text-link); font-weight: var(--b2-fw-semibold); }
+.dv-sk { grid-template-columns: 44px 1fr; }
+
+@media (max-width: 599px) {
+  .meters { width: 100%; margin-inline-start: var(--b2-sp-0); justify-content: space-between; }
+  .here-ring { flex-basis: 100%; flex-wrap: wrap; row-gap: var(--b2-sp-1); padding-inline-start: var(--b2-sp-0); padding-top: var(--b2-sp-2); border-inline-start: 0; border-top: var(--b2-hair) solid var(--b2-border); }
+  .here-ring > .li-t { flex: 1 1 calc(100% - 72px); }
+  .here-ring .switch { order: 2; }
+  .here-ring .btn { order: 3; }
+}

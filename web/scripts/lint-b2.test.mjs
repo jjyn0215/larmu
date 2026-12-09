@@ -22,6 +22,14 @@ test('tokens, local custom properties and neutral keywords pass', () => {
   `), []);
 });
 
+test('the stacking order: a z-index is a layer of ds/layers.css or a small number inside one component (V6 review P1-2)', () => {
+  assert.deepEqual(lintCss('.a { z-index: var(--layer-dialog); } .b { z-index: 1; } .c { z-index: -1; } .d { z-index: auto; }'), []);
+  assert.deepEqual(kinds('.a { z-index: 90; }'), ['layer']);
+  assert.deepEqual(kinds('.a { z-index: 1000; }'), ['layer']);
+  assert.deepEqual(kinds('.a { z-index: var(--layer-modal); }'), ['unknown layer']);
+  assert.deepEqual(kinds('.a { z-index: var(--z-top); }'), ['foreign token', 'layer']);
+});
+
 test('raw colours, spacing, radii, type and motion are found, and another token set', () => {
   assert.deepEqual(kinds('.a { color: #FF946E; }'), ['colour']);
   assert.deepEqual(kinds('.a { background: rgba(0, 0, 0, .5); }'), ['colour']);

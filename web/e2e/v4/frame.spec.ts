@@ -37,13 +37,16 @@ for (const width of WIDTHS) {
   });
 }
 
-test('a nav link opens its page and moves focus to its heading (sidebar), the old page inside the frame', async ({ page }) => {
-  await open(page, 1440);
+test('a nav link opens its page and moves focus to its heading (sidebar); an old page inside the frame', async ({ page }) => {
+  // Every page of the nav is v4 from V6; the dev-only catalogue of the old components is the old page left in the frame.
+  await open(page, 1440, '/_catalog');
+  const old = page.getByRole('heading', { level: 1, name: /catalogue/ });
+  expect(await old.evaluate((el) => !!el.closest('[data-v3]'))).toBe(true);
   await page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('link', { name: '기기' }).click();
   const h1 = page.getByRole('heading', { level: 1, name: '기기' });
   await expect(h1).toBeFocused();
   await expect(page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('link', { name: '기기' })).toHaveAttribute('aria-current', 'page');
-  expect(await h1.evaluate((el) => !!el.closest('[data-v3]'))).toBe(true); // the devices move in V6
+  expect(await h1.evaluate((el) => !!el.closest('[data-v3]'))).toBe(false); // v4 from V6
   await page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('link', { name: '일정' }).click();
   const schedules = page.getByRole('heading', { level: 1, name: '일정' });
   await expect(schedules).toBeFocused();

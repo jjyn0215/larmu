@@ -2,7 +2,8 @@
    both read this. B2 class names (design/web-v4/b2/components.css); values only from the --b2- tokens (scripts/lint-b2.mjs).
    Nothing here resets elements: the policy pages keep their own lists and type, and the app's resets hold inside .v4 (ds.css).
    Tokens come from the file that imports this one: the site reads the site's subset (generated/b2-site.css), the app all of
-   them (generated/b2.css). */
+   them (generated/b2.css). The stacking order is ds/layers.css. */
+@import './layers.css';
 
 /* Focus everywhere on the page. */
 :focus { outline: none; }
@@ -64,7 +65,7 @@
 .pick[aria-expanded='true'] > .chev { transform: rotate(180deg); }
 
 /* Popover (600 px and up) and bottom sheet (under 600), in one root at the end of the page. */
-#pop-root { position: fixed; inset: 0; z-index: 80; pointer-events: none; }
+#pop-root { position: fixed; inset: 0; z-index: var(--layer-pop); pointer-events: none; }
 #pop-root:empty { display: none; }
 .pop { position: fixed; pointer-events: auto; min-width: 200px; max-width: min(360px, calc(100vw - var(--b2-sp-2))); padding: var(--b2-sp-1h) var(--b2-sp-0) var(--b2-sp-half);
   border: var(--b2-hair) solid var(--b2-border); border-radius: var(--b2-r); background: var(--b2-surface-solid); color: var(--b2-text); box-shadow: var(--b2-shadow-pop);
@@ -95,7 +96,7 @@
 @keyframes b2SheetUp { from { transform: translateY(var(--b2-sp-6)); opacity: 0; } }
 
 /* Tooltip (icon buttons). */
-.tip { position: fixed; z-index: 95; max-width: 240px; padding: var(--b2-sp-half) var(--b2-sp-1); border-radius: var(--b2-r-sm); background: var(--b2-surface-inverse); color: var(--b2-text-inverse);
+.tip { position: fixed; z-index: var(--layer-tip); max-width: 240px; padding: var(--b2-sp-half) var(--b2-sp-1); border-radius: var(--b2-r-sm); background: var(--b2-surface-inverse); color: var(--b2-text-inverse);
   font-size: var(--b2-fs-xs); font-weight: var(--b2-fw-semibold); line-height: var(--b2-lh-snug); box-shadow: var(--b2-shadow-pop); pointer-events: none; animation: b2Fade var(--b2-dur-fast) var(--b2-ease-std); }
 
 .dlg-a { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--b2-sp-1); margin-top: var(--b2-sp-3); }

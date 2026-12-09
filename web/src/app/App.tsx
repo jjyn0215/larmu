@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { focusElement } from '../a11y/focus';
 import { I18nProvider, useI18n } from '../i18n/I18nProvider';
 import type { Lang } from '../i18n/strings';
@@ -21,14 +21,14 @@ import { ReplacedBand } from '../session/ReplacedBand';
 import { SessionProvider, useSession } from '../session/SessionProvider';
 import { uiV4 } from './config';
 import { HOME, LOGIN, matchRoute, nextAfterLogin, ROUTES } from './routes';
+import { UiV4Context } from './uiV4Context';
 
 /** The W8 scheduler loads only for a browser with ringing on (most never turn it on): its own chunk. */
 const RingRuntime = lazy(() => import('../ringing/RingRuntime').then((m) => ({ default: m.RingRuntime })));
 /** The web v4 frame (docs/web-v4-plan.md V2): its own chunk with B2's stylesheets, loaded only with the ui=v4 flag. */
 const V4Shell = lazy(() => import('../v4/Shell'));
 
-/** Whether this page shows web v4 (decided once per page: app/config.ts uiV4, or given by a test or the dev mock). */
-export const UiV4Context = createContext(false);
+export { UiV4Context } from './uiV4Context';
 
 export interface AppProps {
   lang?: Lang;

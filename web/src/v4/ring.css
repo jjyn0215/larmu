@@ -1,0 +1,82 @@
+/* The ring screen and the ringing setup in web v4 (docs/web-v4-plan.md V6, design/web-v4/b2/style.css ring and steps). Every
+   value from the B2 tokens (scripts/lint-b2.mjs). The ring has its own dark sky in both themes, so its ink is the focus ring. */
+
+.ring4 { position: fixed; inset: var(--b2-sp-0); z-index: var(--layer-ring); display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain;
+  color: var(--b2-ring-ink); --b2-focus: var(--b2-ring-ink); }
+.ring4 .ring-sky { position: fixed; inset: var(--b2-sp-0); overflow: hidden;
+  background: linear-gradient(180deg, var(--b2-ring-sky-1) 0%, var(--b2-ring-sky-2) 45%, var(--b2-ring-sky-3) 78%, var(--b2-ring-sky-4) 100%); }
+/* the sky brightens from below and the sun rises (motion reduced: at their end at once, tokens/b2-tokens.json) */
+.ring4 .ring-dawn { position: absolute; inset: var(--b2-sp-0); opacity: 0; animation: ring4Dawn var(--b2-dur-dawn) var(--b2-ease-std) forwards;
+  background: linear-gradient(180deg, transparent 0%, transparent 50%, var(--b2-dawn-2) 80%, var(--b2-dawn-1) 100%); }
+@keyframes ring4Dawn { to { opacity: var(--b2-dawn-max); } }
+.ring4 .ring-sun { position: absolute; left: 50%; bottom: -400px; width: 640px; height: 640px; border-radius: var(--b2-r-round); transform: translateX(-50%);
+  background: radial-gradient(circle, var(--b2-sun-3) 0%, var(--b2-sun-4) 30%, var(--b2-sun-0) 68%); animation: ring4Sun var(--b2-dur-sunrise) var(--b2-ease-out) both; }
+@keyframes ring4Sun { from { transform: translate(-50%, 120px); opacity: .4; } to { transform: translate(-50%, 0); opacity: 1; } }
+
+.ring4 .ring-in { position: relative; display: grid; justify-items: center; gap: var(--b2-sp-3); width: min(480px, 100%); margin: auto; padding: var(--b2-sp-5) var(--b2-sp-3); text-align: center; }
+.ring4 .ring-in:focus { outline: none; }
+.ring4 .ring-plate { display: inline-flex; align-items: center; gap: var(--b2-sp-1); padding: var(--b2-sp-half) var(--b2-sp-1h); border-radius: var(--b2-r-sm);
+  background: var(--b2-ring-plate); font-size: var(--b2-fs-md); font-weight: var(--b2-fw-semibold); }
+.ring4 .ring-head { display: grid; justify-items: center; gap: var(--b2-sp-1); }
+.ring4 .ring-date { font-size: var(--b2-fs-lg); font-weight: var(--b2-fw-semibold); }
+.ring4 .ring-time { display: flex; align-items: baseline; gap: var(--b2-sp-1h); line-height: var(--b2-lh-none); }
+.ring4 .ring-time .num { font-size: var(--b2-fs-ring); font-weight: var(--b2-fw-bold); letter-spacing: var(--b2-ls-tighter); text-shadow: var(--b2-shadow-time); }
+.ring4 .ring-time .ap { font-size: var(--b2-fs-2xl); font-weight: var(--b2-fw-semibold); }
+.ring4 h1 { font-size: var(--b2-fs-3xl); line-height: var(--b2-lh-snug); font-weight: var(--b2-fw-bold); overflow-wrap: anywhere; }
+.ring4 h1:focus { outline: none; } /* focused by the screen for screen readers (as every v4 page heading), never by Tab */
+.ring4 .ring-group { display: flex; align-items: center; gap: var(--b2-sp-1); font-size: var(--b2-fs-md); font-weight: var(--b2-fw-semibold); }
+
+.ring4 .ring-sound { display: inline-flex; align-items: center; gap: var(--b2-sp-1); min-height: var(--b2-tap-min); padding: var(--b2-sp-0) var(--b2-sp-2); border-radius: var(--b2-r);
+  background: var(--b2-ring-plate); box-shadow: inset 0 0 0 var(--b2-hair) var(--b2-ring-plate-line); font-weight: var(--b2-fw-semibold); cursor: pointer; }
+
+/* 끄기: round, it breathes (motion reduced: still) */
+.ring4 .ring-stop { width: 168px; height: 168px; border-radius: var(--b2-r-round); cursor: pointer; font-size: var(--b2-fs-4xl); font-weight: var(--b2-fw-heavy); color: var(--b2-on-accent);
+  background: radial-gradient(circle at 35% 30%, var(--b2-ring-stop-1), var(--b2-ring-stop-2) 45%, var(--b2-ring-stop-3)); box-shadow: var(--b2-shadow-ring);
+  animation: ring4Breathe var(--b2-dur-breathe) var(--b2-ease-breathe) infinite; transition: transform var(--b2-dur-fast) var(--b2-ease-std); }
+.ring4 .ring-stop:active { transform: scale(.96); animation: none; }
+.ring4 .ring-stop:focus-visible { outline: 4px solid var(--b2-ring-ink); outline-offset: var(--b2-sp-1); }
+.ring4 .ring-stop[disabled] { cursor: default; animation: none; }
+@keyframes ring4Breathe { 0%, 100% { transform: scale(1); box-shadow: var(--b2-shadow-ring); } 50% { transform: scale(1.04); box-shadow: 0 0 0 18px var(--b2-ring-halo), 0 24px 56px -16px var(--b2-ring-stop-3); } }
+
+.ring4 .ring-ctl { display: grid; gap: var(--b2-sp-1); width: 100%; }
+.ring4 .ring-sn { display: grid; grid-template-columns: 56px 1fr 56px; border-radius: var(--b2-r); background: var(--b2-ring-plate); box-shadow: inset 0 0 0 var(--b2-hair) var(--b2-ring-plate-line); }
+.ring4 .ring-step { display: grid; place-items: center; width: 56px; height: 56px; border-radius: var(--b2-r); color: var(--b2-ring-ink); cursor: pointer; }
+.ring4 .ring-step[disabled] { opacity: .4; cursor: default; }
+.ring4 .ring-again { min-height: 56px; color: var(--b2-ring-ink); font-size: var(--b2-fs-lg); font-weight: var(--b2-fw-bold); cursor: pointer; border-radius: var(--b2-r); }
+.ring4 .ring-again[disabled] { cursor: default; }
+.ring4 .ring-nomore { justify-self: center; }
+.ring4 .ring-left { font-size: var(--b2-fs-sm); }
+.ring4 .ring-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--b2-sp-1); min-height: var(--b2-control-h); padding: var(--b2-sp-0) var(--b2-sp-1);
+  border-radius: var(--b2-r); background: var(--b2-ring-plate); font-size: var(--b2-fs-md); font-weight: var(--b2-fw-semibold); }
+.ring4 .ring-foot > span { display: inline-flex; align-items: center; gap: var(--b2-sp-1); padding-inline-start: var(--b2-sp-1); }
+.ring4 .ring-link { display: inline-flex; align-items: center; gap: var(--b2-sp-half); min-height: var(--b2-tap-min); padding: var(--b2-sp-0) var(--b2-sp-1); border-radius: var(--b2-r-sm);
+  color: var(--b2-ring-ink); font-weight: var(--b2-fw-semibold); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.ring4 .ring-link .ic { transition: transform var(--b2-dur) var(--b2-ease-std); }
+.ring4 .ring-link[aria-expanded='true'] .ic { transform: rotate(180deg); }
+.ring4 .ring-scope { display: grid; gap: var(--b2-sp-half); padding: var(--b2-sp-half); border-radius: var(--b2-r); background: var(--b2-ring-plate); }
+.ring4 .ring-scope [role='radio'] { display: flex; align-items: center; gap: var(--b2-sp-1); min-height: var(--b2-tap-min); padding: var(--b2-sp-half) var(--b2-sp-1h); border-radius: var(--b2-r-sm);
+  color: var(--b2-ring-ink); text-align: start; cursor: pointer; }
+.ring4 .ring-scope [role='radio'] > span { flex: 1; display: grid; }
+.ring4 .ring-scope [role='radio'] small { font-size: var(--b2-fs-sm); }
+.ring4 .ring-scope [aria-checked='true'] { box-shadow: inset 0 0 0 var(--b2-hair) var(--b2-ring-plate-line); font-weight: var(--b2-fw-semibold); }
+.ring4 .ring-backup { max-width: 360px; font-size: var(--b2-fs-sm); }
+@media (max-width: 599px) { .ring4 .ring-in { gap: var(--b2-sp-2); padding: var(--b2-sp-3) var(--b2-sp-2); } .ring4 .ring-stop { width: 152px; height: 152px; } }
+
+/* ---------- turning on ringing here: three steps under a bar ---------- */
+.rs-steps { display: flex; align-items: center; gap: var(--b2-sp-1); margin-top: var(--b2-sp-1); }
+.rs-steps ol { flex: 1; display: flex; gap: var(--b2-sp-1); }
+.rs-steps li { flex: 1; height: 4px; border-radius: var(--b2-r-track); background: var(--b2-border); transition: background-color var(--b2-dur) var(--b2-ease-std); }
+.rs-steps li.done, .rs-steps li.cur { background: var(--b2-accent-b); }
+.rs-n { color: var(--b2-text-3); font-size: var(--b2-fs-sm); font-weight: var(--b2-fw-semibold); }
+.rs-b { display: flex; align-items: flex-start; gap: var(--b2-sp-2); margin-top: var(--b2-sp-2); }
+.rs-ic { display: grid; place-items: center; flex: none; width: var(--b2-control-h-lg); height: var(--b2-control-h-lg); border-radius: var(--b2-r); background: var(--b2-surface-selected); color: var(--b2-text-link); }
+.rs-t { display: grid; gap: var(--b2-sp-1); min-width: 0; color: var(--b2-text-2); }
+.rs-t:empty { display: none; }
+.rs-more summary { display: inline-flex; align-items: center; gap: var(--b2-sp-half); min-height: var(--b2-tap-min); color: var(--b2-text-link); font-weight: var(--b2-fw-semibold); cursor: pointer; list-style: none; }
+.rs-more summary::-webkit-details-marker { display: none; }
+.rs-more[open] summary .ic { transform: rotate(180deg); }
+.rs-more p { font-size: var(--b2-fs-sm); }
+.rs-fix { display: grid; gap: var(--b2-sp-1); padding-inline-start: var(--b2-sp-2); list-style: disc; }
+.rs-heard { color: var(--b2-text); font-weight: var(--b2-fw-semibold); }
+.rs-notice { margin-top: var(--b2-sp-2); color: var(--b2-text-2); font-size: var(--b2-fs-md); }
+.rs-others { margin-top: var(--b2-sp-1); }

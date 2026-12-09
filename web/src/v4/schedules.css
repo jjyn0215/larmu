@@ -181,11 +181,11 @@
 .ed-dev { flex: 1 1 120px; min-width: 0; font-weight: var(--b2-fw-semibold); }
 
 /* the editor over the page: under 1024, and in a window under 480 high; the whole screen under 600 */
-.insp-host.over > .insp { position: fixed; top: var(--b2-sp-1); right: var(--b2-sp-1); bottom: var(--b2-sp-1); width: min(var(--b2-overlay), calc(100vw - var(--b2-sp-2))); z-index: 30;
+.insp-host.over > .insp { position: fixed; top: var(--b2-sp-1); right: var(--b2-sp-1); bottom: var(--b2-sp-1); width: min(var(--b2-overlay), calc(100vw - var(--b2-sp-2))); z-index: var(--layer-panel);
   background: var(--b2-surface-solid); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: var(--b2-shadow-overlay); }
 /* a picker opened in the editor over the page has its root in the editor's layer (ds/Overlay popRoot): above the panel */
-.insp-host > .pop-root { z-index: 31; }
-.insp-scrim { position: fixed; inset: var(--b2-sp-0); z-index: 29; background: var(--b2-scrim); animation: fade var(--b2-dur-fade) var(--b2-ease-std); }
+.insp-host > .pop-root { z-index: var(--layer-panel-pop); }
+.insp-scrim { position: fixed; inset: var(--b2-sp-0); z-index: var(--layer-panel-scrim); background: var(--b2-scrim); animation: fade var(--b2-dur-fade) var(--b2-ease-std); }
 .insp-host.exit-ghost > .insp { animation: v4InspOut var(--b2-dur) var(--b2-ease-in) forwards; }
 .insp-host.exit-ghost > .insp-scrim { animation: b2FadeOut var(--b2-dur-fade) var(--b2-ease-std) forwards; }
 .insp-host.exit-ghost:not(.over) > .insp { animation: none; }

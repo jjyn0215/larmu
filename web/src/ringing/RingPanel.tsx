@@ -1,22 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
 import type { ApiClient } from '../api';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { Switch } from '../components/Switch';
 import { useT } from '../i18n/I18nProvider';
-import { useToast } from '../layout/Toaster';
-import { useMobileKind } from '../platform/media';
-import { useSearchParam } from '../router/router';
-import { loadAlarms, useLoad } from '../schedules/data';
-import { ringOffSet } from '../schedules/ringPrefs';
-import { armed } from '../schedules/ScheduleTable';
 import { StatusIcon } from '../schedules/StatusLine';
-import { useRingingEnv } from './env';
-import { useNotificationPermission } from './permission';
-import { RingSetupDialog, type SetupStep } from './RingSetupDialog';
-import { useRingOn } from './settings';
-import { useSoundState } from './sound';
-import { openRoundStoreOnce } from './storageOpen';
+import { RingSetupDialog } from './RingSetupDialog';
+import { useRingPanel } from './useRingPanel';
 
 /**
  * “이 브라우저에서 울리기” on the devices page (design webring.js ringPanel, W7): off by default and kept in this browser only.
@@ -34,51 +23,15 @@ export function RingPanel({ api, userId, ringers, onRegistrationChanged }: {
   onRegistrationChanged?(): void;
 }) {
   const t = useT();
-  const toast = useToast();
-  const env = useRingingEnv();
-  const registration = useMemo(() => env.registration(api), [env, api]);
-  /** Turning off reached this browser but not the server (it still counts toward the plan limit): offer a retry. */
-  const [unsent, setUnsent] = useState(false);
-  const mobile = useMobileKind();
-  const [on, setOn] = useRingOn(userId);
-  const permission = useNotificationPermission();
-  const sound = useSoundState(env.audio);
-  const [setup, setSetup] = useState<SetupStep | null>(null);
-  const alarms = useLoad(() => loadAlarms(api), [api]);
-  const count = useMemo(() => {
-    if (alarms.status !== 'ok') return null;
-    const off = ringOffSet(userId);
-    return alarms.value.filter((a) => armed(a) && !off.has(a.definition.alarmId)).length;
-  }, [alarms, userId]);
-
-  // Arrived from “켜기” or “고치는 법” (`?ring=setup|fix`, web-simple): the setup opens by itself, once; the address forgets it.
-  const [ringParam, setRingParam] = useSearchParam('ring');
-  useEffect(() => {
-    if (!ringParam) return;
-    setRingParam(null, { replace: true });
-    if (mobile || !env.supported()) return;
-    if (ringParam === 'fix' || permission === 'denied') setSetup('denied');
-    else if (!on) setSetup('limits');
-  }, [ringParam]); // once per arrival
-
-  if (mobile || !env.supported()) {
-    // Plain HTTP (the Tailscale deployment until HTTPS, I4): no Web Locks, notifications always denied — not the browser's age.
-    const insecure = !mobile && typeof window !== 'undefined' && window.isSecureContext === false;
+  const { env, registration, none, on, denied, sound, count, unsent, setup, setSetup, toggle, turnOff, checkStorage, done } = useRingPanel(api, userId, onRegistrationChanged);
+  if (none) {
     return (
       <section className="wring-panel" aria-labelledby="wrp-h">
         <h3 id="wrp-h">{t('wrp.title')}</h3>
-        <p className="muted small">{t(insecure ? 'web.ring.insecureShort' : mobile ? 'web.ring.mobileShort' : 'web.ring.unsupportedShort')}</p>
+        <p className="muted small">{t(none === 'insecure' ? 'web.ring.insecureShort' : none === 'mobile' ? 'web.ring.mobileShort' : 'web.ring.unsupportedShort')}</p>
       </section>
     );
   }
-  const denied = on && permission === 'denied';
-  /** Stops ringing here at once; then tells the server and waits — without an answer it says so and offers a retry. */
-  const turnOff = async () => {
-    setOn(null);
-    const r = await registration.unregister();
-    setUnsent(!r.ok);
-    if (r.ok) { toast.show(t('wrp.offToast')); onRegistrationChanged?.(); }
-  };
   return (
     <section className="wring-panel" aria-labelledby="wrp-h">
       <div className="opt">
@@ -87,7 +40,7 @@ export function RingPanel({ api, userId, ringers, onRegistrationChanged }: {
           <p className="muted small wrp-sub">{t('web.ring.subShort')}</p>
         </div>
         <Switch checked={on && !denied} labelledBy="wrp-h"
-          onChange={(v) => { if (v) { setUnsent(false); setSetup(permission === 'denied' ? 'denied' : 'limits'); } else void turnOff(); }} />
+          onChange={toggle} />
       </div>
       {unsent ? (
         <div className="note callout" role="alert">
@@ -115,18 +68,7 @@ export function RingPanel({ api, userId, ringers, onRegistrationChanged }: {
         </>
       ) : null}
       {setup ? (
-        <RingSetupDialog env={env} registration={registration} start={setup} onClose={() => setSetup(null)}
-          checkStorage={async () => {
-            const opening = await openRoundStoreOnce(env.openStore, userId);
-            if (opening.ok) { opening.store.close(); return 'ok'; }
-            return opening.refused ? 'refused' : 'failed';
-          }}
-          onDone={(deviceId, from) => {
-            setSetup(null);
-            setOn(deviceId);
-            toast.show(from ? t('wrl.switched', { name: from }) : t('web.wrs.onToast'));
-            onRegistrationChanged?.();
-          }} />
+        <RingSetupDialog env={env} registration={registration} start={setup} onClose={() => setSetup(null)} checkStorage={checkStorage} onDone={done} />
       ) : null}
     </section>
   );

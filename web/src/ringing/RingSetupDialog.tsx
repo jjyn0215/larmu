@@ -1,23 +1,16 @@
-import { useMemo, useState, type ReactNode } from 'react';
-import type { Device } from '../api';
+import { useMemo, type ReactNode } from 'react';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Icon } from '../components/Icon';
 import { deviceName } from '../devices/deviceName';
 import { useI18n } from '../i18n/I18nProvider';
-import type { StringKey } from '../i18n/strings';
-import { currentNotificationPermission } from '../layout/shellStatus';
 import { makeFormats } from '../schedules/format';
 import { useProfile } from '../session/SessionProvider';
-import { requestNotificationPermission } from './permission';
 import type { RingingEnv } from './env';
 import type { RingerRegistration } from './registration';
+import { useRingSetup, type RingerRefusal, type SetupStep, type StoreCheck } from './useRingSetup';
 
-export type SetupStep = 'limits' | 'perm' | 'denied' | 'sound' | 'limit';
-/** `refused`: IndexedDB not allowed here at all; `failed`: it could not be opened now (try again). */
-export type StoreCheck = 'ok' | 'refused' | 'failed';
-/** A refusal by the plan limit (422 `activeRingers`, and the plan's number when the device list said it). */
-export type RingerRefusal = { others: Device[]; limit?: number };
+export type { RingerRefusal, SetupStep, StoreCheck } from './useRingSetup';
 
 /**
  * Turning on “이 브라우저에서 울리기” (design webring.js setupDialog, web-ring-setup 1~3 · web-ring-denied, W7):
@@ -36,67 +29,7 @@ export function RingSetupDialog({ env, registration, start, refused, checkStorag
   const { t, lang } = useI18n();
   const profile = useProfile();
   const f = useMemo(() => makeFormats(t, lang, profile), [t, lang, profile]);
-  const [step, setStep] = useState<SetupStep>(start);
-  /** The browsers ringing now when the plan limit refused this one (422 `activeRingers`). */
-  const [others, setOthers] = useState<Device[]>(refused?.others ?? []);
-  const [limit, setLimit] = useState(refused?.limit);
-  const [notice, setNotice] = useState<StringKey | null>(null);
-  const [played, setPlayed] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const go = (s: SetupStep) => { setNotice(null); setStep(s); };
-
-  const ask = () => {
-    if (currentNotificationPermission() === 'granted') { go('sound'); return; }
-    // Called synchronously in the click: the browser shows its prompt only inside a user gesture.
-    const answer = requestNotificationPermission();
-    setBusy(true);
-    void answer.then((p) => {
-      setBusy(false);
-      if (p === 'granted') go('sound');
-      else if (p === 'denied') go('denied');
-      else setNotice('web.ring.promptClosed');
-    });
-  };
-  const recheck = () => {
-    if (currentNotificationPermission() === 'granted') go('sound');
-    else setNotice('web.wrs.stillDenied');
-  };
-  const play = async () => {
-    setBusy(true);
-    try {
-      const ok = await env.audio.playTest();
-      if (ok) { setPlayed(true); setNotice(null); } else setNotice('web.ring.soundFailed');
-    } finally {
-      setBusy(false);
-    }
-  };
-  const turnOn = async () => {
-    setBusy(true);
-    try {
-      const storage = checkStorage ? await checkStorage() : 'ok';
-      if (storage !== 'ok') { setNotice(storage === 'refused' ? 'web.ring.noStorage' : 'web.ring.storageFailed'); return; }
-      const r = await registration.register();
-      if (r.ok) onDone(r.deviceId);
-      else if (r.reason === 'limit') { setOthers(r.activeRingers); setLimit(r.limit); go('limit'); }
-      else setNotice('web.ring.registerFailed');
-    } finally {
-      setBusy(false);
-    }
-  };
-  /** S1-d: turn the other browser off (PUT ringer false), then register this one again. */
-  const switchHere = async (other: Device) => {
-    setBusy(true);
-    try {
-      const off = await registration.turnOff(other.deviceId);
-      if (!off.ok) { setNotice('web.ring.registerFailed'); return; }
-      const r = await registration.register();
-      if (r.ok) onDone(r.deviceId, deviceName(other, t));
-      else if (r.reason === 'limit') { setOthers(r.activeRingers); setLimit(r.limit); }
-      else setNotice('web.ring.registerFailed');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { step, go, others, limit, notice, played, busy, ask, recheck, play, notHeard, turnOn, switchHere } = useRingSetup({ env, registration, start, refused, checkStorage, onDone });
 
   const cancel = <Button onClick={onClose} disabled={busy}>{t('common.cancel')}</Button>;
   let label: string | null = null;
@@ -126,7 +59,7 @@ export function RingSetupDialog({ env, registration, start, refused, checkStorag
     title = t('wrs.soundT');
     body = played ? <p className="wr-heard">{t('wrs.heardQ')}</p> : null;
     actions = played
-      ? <><Button onClick={() => { setPlayed(false); setNotice('web.wrs.notHeard'); }} disabled={busy}>{t('wrs.no')}</Button>
+      ? <><Button onClick={notHeard} disabled={busy}>{t('wrs.no')}</Button>
         <Button variant="primary" onClick={() => { void turnOn(); }} disabled={busy} aria-busy={busy || undefined}>{t('web.wrs.yes')}</Button></>
       : <>{cancel}<Button variant="primary" icon="volume" onClick={() => { void play(); }} disabled={busy} aria-busy={busy || undefined}>{t('wrs.play')}</Button></>;
   } else {

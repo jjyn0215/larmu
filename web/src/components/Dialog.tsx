@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useModal, type InitialFocus } from '../a11y/useModal';
 import { leaveGhost } from './exitGhost';
@@ -23,6 +23,8 @@ export interface DialogProps {
   className?: string;
   /** Focus target after closing if the opener has disappeared (e.g. a row that was deleted). */
   fallbackFocus?: () => HTMLElement | null;
+  /** The layer's own style (the ring screen in web v4's frame takes the top layer, V6 review). */
+  layerStyle?: CSSProperties;
 }
 
 /**
@@ -50,7 +52,7 @@ export function Dialog(props: DialogProps) {
 }
 
 function DialogLayer({ open, onClose, title, description, children, actions, role = 'dialog', dismissible = true, initialFocus = 'first',
-  size = 'md', className, fallbackFocus }: DialogProps) {
+  size = 'md', className, fallbackFocus, layerStyle }: DialogProps) {
   const layer = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -69,7 +71,7 @@ function DialogLayer({ open, onClose, title, description, children, actions, rol
   }, []);
   return (
     // data-v3: old UI — with web v4 on it keeps to the old stylesheets (v4/v4.css), this layer and the copy it leaves alike.
-    <div ref={layer} className="dlg-layer" data-state="open" data-v3="">
+    <div ref={layer} className="dlg-layer" data-state="open" data-v3="" style={layerStyle}>
       <div className="scrim" aria-hidden="true" onClick={dismissible ? onClose : undefined} />
       <div ref={panel} role={role} aria-modal="true" aria-labelledby={titleId} aria-describedby={description ? descId : undefined} tabIndex={-1}
         className={['wdialog', 'glass', size === 'lg' && 'wdialog-lg', className].filter(Boolean).join(' ')}>

@@ -1,0 +1,17 @@
+/* The stacking order of web v4 and the site's B2 layers (V6 review P1-2): one scale, from the page up. A z-index in the B2
+   stylesheets is one of these, or a small number (-1 to 9) that orders parts inside one component (scripts/lint-b2.mjs).
+   The ring screen is the top layer: an alarm comes whatever is open, and what was open stays under it, as it was. */
+:root {
+  --layer-sticky: 2;        /* the page's head that sticks */
+  --layer-tabbar: 20;       /* the tab bar under 600 px */
+  --layer-topbar: 25;       /* the bar on top under 600 px */
+  --layer-panel-scrim: 29;  /* the editor over the page: its scrim, */
+  --layer-panel: 30;        /* the editor, */
+  --layer-panel-pop: 31;    /* and its pickers */
+  --layer-toast: 70;
+  --layer-pop: 80;          /* popovers and bottom sheets */
+  --layer-dialog: 90;
+  --layer-tip: 95;
+  --layer-skip: 100;        /* the skip link, shown on focus */
+  --layer-ring: 1000;       /* the ring screen: over dialogs, sheets, popovers, tooltips and toasts */
+}

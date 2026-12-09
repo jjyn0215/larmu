@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef } from 'react';
 import { focusElement } from '../a11y/focus';
 import type { Alarm, ApiClient, Group } from '../api';
 import type { RouteDef } from '../app/routes';
@@ -43,20 +43,39 @@ export default function GroupsScreen({ route }: { route: RouteDef }) {
   const f = useMemo(() => makeFormats(t, lang, profile), [t, lang, profile]);
   const view = useMemo(() => ({ displayZoneId: profile.displayZoneId, formatLocale: profile.formatLocale, hourCycle: profile.hourCycle, uiLanguage: apiLanguage(lang) }),
     [profile.displayZoneId, profile.formatLocale, profile.hourCycle, lang]);
-  const g = useGroups(api, view, TABS, { pickFirst: false, allowed });
+  const groups = useGroups(api, view, TABS, { pickFirst: false, allowed });
+  /** The group I left or deleted (or that is gone), and the list's order then: its row is going, focus goes to a neighbour. */
+  const gone = useRef<{ id: string; order: string[] } | null>(null);
+  const { gid, list, onGone: goneNow } = groups;
+  const onGone = useCallback(() => {
+    if (gid) gone.current = { id: gid, order: list.map((x) => x.groupId) };
+    goneNow();
+  }, [gid, list, goneNow]);
+  const g = { ...groups, onGone };
   /*
    * Focus where the person goes (the button pressed is gone with the view): a group opened — its heading; back to the list —
-   * that group's row. Not on the first render: the page's arrival puts focus on its heading (App.tsx).
+   * that group's row; after leaving or deleting it (its row is still listed until the list is read again, then goes) the next
+   * row, the one before when it was last, the list's heading when it was the only one. Not on the first render: the page's
+   * arrival puts focus on its heading (App.tsx).
    */
   const [asked] = useSearchParam('g');
   const shown = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     const was = shown.current;
     shown.current = asked;
+    const left = gone.current;
+    gone.current = null;
     if (was === undefined || was === asked) return; // the first render, or no change of group
     if (asked) { focusElement(document.getElementById('groups-title')); return; }
-    const row = [...document.querySelectorAll<HTMLElement>('[data-group-row]')].find((b) => b.dataset.groupRow === was);
-    focusElement(row ?? document.getElementById('groups-title'));
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-group-row]')];
+    const rowOf = (id: string) => rows.find((b) => b.dataset.groupRow === id);
+    if (left?.id === was) {
+      const at = left.order.indexOf(was);
+      const near = [...left.order.slice(at + 1), ...left.order.slice(0, Math.max(at, 0)).reverse()];
+      focusElement(near.map(rowOf).find(Boolean) ?? document.getElementById('groups-title'));
+      return;
+    }
+    focusElement(rowOf(was ?? '') ?? document.getElementById('groups-title'));
   }, [asked]);
 
   if (g.group) return <GroupDetail g={g} group={g.group} api={api} me={profile.userId} f={f} />;
