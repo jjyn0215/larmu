@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { googleStandIn } from './gisStub';
 
 /*
  * The landing (design/web-v3/landing-motion/claude3, user decision 2026-12-02) in the dev server: the chapters in both
@@ -14,6 +15,15 @@ const NIGHT_S1 = rgb(tokens.sky.stages.night.s1);
 const DAY_S1 = rgb(tokens.sky.stages.day.s1);
 /** A section's sky colour overhead (`--s1`, from the app's sky tokens). */
 const s1 = (page: Page, sel: string) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).getPropertyValue('--s1').trim());
+
+/**
+ * This run's dev server has the landing's Google button on (`VITE_LANDING_GIS=1 pnpm test:e2e`, as the release build): Google's
+ * sources are stood in for on every page (e2e/gisStub.ts), so no test calls Google. A test's own route for them comes first.
+ */
+const LANDING_GIS = process.env.VITE_LANDING_GIS === '1';
+test.beforeEach(async ({ page }) => {
+  if (LANDING_GIS) await page.route('https://accounts.google.com/**', googleStandIn);
+});
 
 test('ko landing: the hero, five features, steps, scenes, getting Larmu, questions, footer; the hero still loads', async ({ page }) => {
   await page.goto('/');
@@ -334,11 +344,13 @@ test('Google not drawing its button: none shows, the page’s sign-in links stay
 });
 
 /*
- * The landing's Google button is off unless the build turns it on (VITE_LANDING_GIS=1; the privacy policy does not name it yet,
- * docs/legal/README.md “대기 중 개정”). Off — this dev server, with a client ID — opening the landing asks Google for nothing: no
- * script, no frame, no FedCM account lookup. (A release build without the flag: e2e/caddy.spec.ts.)
+ * The landing's Google button is off unless the build turns it on (VITE_LANDING_GIS=1: the release build has it since the privacy
+ * policy names it, user decision 2026-12-09, deploy/README; this dev server has it when the run sets it, playwright.config.ts).
+ * Off — with a client ID — opening the landing asks Google for nothing: no script, no frame, no FedCM account lookup. On, without
+ * a mock, it asks Google for its button only, with the page's origin and no path. (A release build either way: e2e/caddy.spec.ts.)
  */
-test('the Google button off (the default): the landing asks Google for nothing — no script, frame or FedCM lookup', async ({ page }) => {
+test('the Google button off: the landing asks Google for nothing — no script, frame or FedCM lookup', async ({ page }) => {
+  test.skip(LANDING_GIS, 'a run with the landing’s Google button on (VITE_LANDING_GIS=1)');
   const away: string[] = [];
   const ours: string[] = [];
   page.on('request', (r) => { const url = new URL(r.url()); if (url.host !== '127.0.0.1:5199') away.push(url.href); else ours.push(url.pathname); });
@@ -360,6 +372,26 @@ test('the Google button off (the default): the landing asks Google for nothing �
   await expect(page.locator('.lp-gsi')).toBeHidden();
   await expect(page.locator('script[src*="accounts.google.com"]')).toHaveCount(0);
   await expect(page.locator('.lp-hero').getByRole('link', { name: '웹에서 일정 관리' })).toBeVisible();
+});
+
+test('the Google button on: Google’s script and button only, sent the origin and no path; the button shows under the title', async ({ page }) => {
+  test.skip(!LANDING_GIS, 'needs a run with the landing’s Google button on (VITE_LANDING_GIS=1)');
+  const away: { url: string; referer: string | null }[] = [];
+  page.on('request', (r) => { const url = new URL(r.url()); if (url.host !== '127.0.0.1:5199') away.push({ url: url.origin + url.pathname, referer: r.headers().referer ?? null }); });
+  await page.goto('/');
+  await expect(page.locator('.lp-gsi')).toBeVisible(); // the dev server has no API: the signed-in check says nothing, the landing stays
+  await expect(page.locator('.lp-gsi-slot iframe')).toHaveAttribute('src', /^https:\/\/accounts\.google\.com\/gsi\/button/);
+  await expect(page.locator('.lp-hero').getByRole('link', { name: '웹에서 일정 관리' })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(away.every((r) => r.url.startsWith('https://accounts.google.com/gsi/')), JSON.stringify(away)).toBe(true);
+  expect(away.find((r) => r.url === 'https://accounts.google.com/gsi/client')?.referer).toBe('http://127.0.0.1:5199/'); // strict-origin
+  const config = await page.evaluate(() => (window as unknown as { __gisConfig: Record<string, unknown> }).__gisConfig);
+  expect(config).toMatchObject({ client_id: 'e2e-client.apps.googleusercontent.com', use_fedcm_for_button: true, auto_select: false });
+  // The policy pages keep no referrer and load nothing of Google.
+  away.length = 0;
+  await page.goto('/privacy/');
+  await page.waitForLoadState('networkidle');
+  expect(away).toEqual([]);
 });
 
 test('the landing loads its own script only: no app entry, React, Firebase or ring worker', async ({ page }) => {
