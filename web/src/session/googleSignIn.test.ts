@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import '../test/dom';
 
 /* The Firebase wrapper with the SDK replaced: in-memory persistence, account chooser, signed out right after the token. */
 const calls: string[] = [];
@@ -7,6 +8,7 @@ let popup: () => Promise<{ user: { getIdToken(): Promise<string>; displayName: s
 type Credential = { user: { getIdToken(): Promise<string>; displayName: string | null } };
 let leave: () => Promise<void> = async () => {};
 let back: () => Promise<Credential | null> = async () => ({ user: { getIdToken: async () => 'back-token', displayName: 'Ji-min Kim' } });
+let withCredential: (googleIdToken: string) => Promise<Credential> = async () => ({ user: { getIdToken: async () => 'firebase-token', displayName: 'Ji-min Kim' } });
 
 vi.mock('firebase/app', () => ({
   getApps: () => [],
@@ -14,6 +16,7 @@ vi.mock('firebase/app', () => ({
 }));
 vi.mock('firebase/auth', () => {
   class GoogleAuthProvider {
+    static credential(idToken: string) { return { googleIdToken: idToken }; }
     params: Record<string, string> = {};
     setCustomParameters(p: Record<string, string>) { this.params = p; calls.push(`params:${JSON.stringify(p)}`); }
   }
@@ -31,6 +34,10 @@ vi.mock('firebase/auth', () => {
       return leave();
     },
     getRedirectResult: async () => { calls.push('getRedirectResult'); return back(); },
+    signInWithCredential: async (_auth: unknown, credential: { googleIdToken: string }) => {
+      calls.push(`signInWithCredential:${credential.googleIdToken}`);
+      return withCredential(credential.googleIdToken);
+    },
     signOut: async () => { calls.push('signOut'); },
   };
 });
@@ -112,5 +119,60 @@ describe('Google sign-in by redirect', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+/*
+ * Google's own ID token — from the browser's account chooser (FedCM, our button) or Google's button on the landing (GIS) — made a
+ * Firebase sign-in (user decision 2026-12-09): the same in-memory Firebase, signed out right after the token.
+ */
+const { FedCmError, fedCmOffUntil } = await import('./fedcm');
+describe('Google ID tokens from the chooser and Google’s button', () => {
+  const chooser = (answer: () => Promise<string>, available = true) => ({ asked: 0, available: () => available,
+    request() { this.asked++; return answer(); } });
+  beforeEach(() => { calls.length = 0; localStorage.clear(); });
+
+  it('fromGoogle: the Google token as a Firebase credential, the Firebase token and name read, then signed out', async () => {
+    const source = firebaseIdTokenSource(config, null);
+    expect(await source.fromGoogle!('google-id-token')).toEqual({ idToken: 'firebase-token', displayName: 'Ji-min Kim' });
+    expect(calls).toEqual(['initializeApp:larmu', 'initializeAuth:IN_MEMORY:POPUP_RESOLVER', 'signInWithCredential:google-id-token', 'signOut']);
+  });
+
+  it('the chooser: asked inside the press, its token made a Firebase sign-in', async () => {
+    const port = chooser(async () => 'chooser-token');
+    const source = firebaseIdTokenSource(config, port);
+    expect(source.canFedCm!()).toBe(true);
+    const pending = source.fedCm!();
+    expect(port.asked).toBe(1); // before anything was awaited (Firebase loads after)
+    expect(await pending).toEqual({ idToken: 'firebase-token', displayName: 'Ji-min Kim' });
+    expect(calls).toContain('signInWithCredential:chooser-token');
+    expect(calls.at(-1)).toBe('signOut');
+  });
+
+  it('broken (none shown, closed, refused) → noChooser; aborted → cancelled; offline → network; nothing reaches Firebase', async () => {
+    for (const [reason, expected] of [['broken', 'noChooser'], ['cancelled', 'cancelled'], ['network', 'network']] as const) {
+      const source = firebaseIdTokenSource(config, chooser(async () => { throw new FedCmError(reason); }));
+      await expect(source.fedCm!()).rejects.toMatchObject({ reason: expected });
+    }
+    expect(calls.filter((c) => c.startsWith('signInWithCredential'))).toEqual([]);
+  });
+
+  it('Firebase refusing the chooser’s token: Google’s page now (noChooser), and this browser stops asking for a week; a network failure or another refusal does not', async () => {
+    withCredential = async () => { throw Object.assign(new Error('x'), { code: 'auth/network-request-failed' }); };
+    await expect(firebaseIdTokenSource(config, chooser(async () => 't')).fedCm!()).rejects.toMatchObject({ reason: 'network' });
+    withCredential = async () => { throw Object.assign(new Error('x'), { code: 'auth/user-disabled' }); };
+    await expect(firebaseIdTokenSource(config, chooser(async () => 't')).fedCm!()).rejects.toMatchObject({ reason: 'failed' });
+    expect(fedCmOffUntil()).toBe(0);
+    withCredential = async () => { throw Object.assign(new Error('x'), { code: 'auth/invalid-credential' }); };
+    await expect(firebaseIdTokenSource(config, chooser(async () => 't')).fedCm!()).rejects.toMatchObject({ reason: 'noChooser' });
+    expect(fedCmOffUntil()).toBeGreaterThan(Date.now());
+    expect(calls.at(-1)).toBe('signOut');
+  });
+
+  it('no chooser without the Firebase config, the client ID, or where the browser has none', async () => {
+    expect(firebaseIdTokenSource(null, chooser(async () => 't')).canFedCm!()).toBe(false);
+    expect(firebaseIdTokenSource(config, null).canFedCm!()).toBe(false);
+    expect(firebaseIdTokenSource(config, chooser(async () => 't', false)).canFedCm!()).toBe(false);
+    await expect(firebaseIdTokenSource(config, null).fedCm!()).rejects.toMatchObject({ reason: 'noChooser' });
   });
 });

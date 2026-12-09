@@ -41,10 +41,11 @@ export async function signedIn(fetcher: typeof fetch, timeoutMs = 5_000): Promis
  * the answer says is kept — but a late “no session” does not undo a sign-in made meanwhile, and an answer that says nothing
  * (no network, a proxy) changes nothing. Another tab signing in while the landing is open (its `in` reaches this one as a storage
  * event) is asked about at once, also while an earlier question is out: only the latest question's answer counts. Returns what
- * stops listening.
+ * stops listening. [onStay]: once, when the first check leaves the landing where it is (signed out, known so, or no answer) —
+ * its Google button then shows (user decision 2026-12-09: a signed-in visitor goes to the app instead, as before).
  */
 export async function startLanding(doc: Document, fetcher: typeof fetch, go: (path: string) => void,
-  win: Pick<Window, 'addEventListener' | 'removeEventListener'> = window): Promise<() => void> {
+  win: Pick<Window, 'addEventListener' | 'removeEventListener'> = window, onStay?: () => void): Promise<() => void> {
   if (doc.documentElement.dataset.site !== 'landing') return () => {};
   let latest = 0;
   let gone = false;
@@ -62,5 +63,6 @@ export async function startLanding(doc: Document, fetcher: typeof fetch, go: (pa
   win.addEventListener('storage', onStorage);
   const stop = () => win.removeEventListener('storage', onStorage);
   if (!knownSignedOut()) await ask();
+  if (!gone) onStay?.();
   return stop;
 }

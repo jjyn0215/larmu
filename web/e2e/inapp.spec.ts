@@ -32,6 +32,19 @@ test('KakaoTalk, an invite: no Google button; its openExternal link carries the 
   await context.close();
 });
 
+test('the landing in an app’s web view: no Google button (Google refuses its sign-in there); the sign-in link stays', async ({ browser }) => {
+  for (const userAgent of [KAKAO, INSTAGRAM]) {
+    const context = await browser.newContext({ userAgent, locale: 'ko-KR' });
+    const page = await context.newPage();
+    await page.goto('/?mock=out');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await page.waitForTimeout(800); // the button would have been drawn by now
+    await expect(page.locator('.lp-gsi')).toBeHidden();
+    await expect(page.locator('.lp-login')).toBeVisible();
+    await context.close();
+  }
+});
+
 test('another Android app: a Chrome intent with the token; nothing opened → the link to copy, the token in it', async ({ browser, baseURL }) => {
   const context = await browser.newContext({ userAgent: INSTAGRAM, locale: 'ko-KR' });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL });

@@ -838,6 +838,67 @@ LXC의 `~/larmu-linux-repo`를 백업에서 되살려 같은 `rsync`로 올린�
 - **웹 빌드**: release worktree에서 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app pnpm -C web build:release`로 빌드한다(배포 빌드, “빌드와 배포”). 셸 환경변수가 `web/.env.local` 값보다 우선한다. 로컬 개발의 `.env.local`은 그대로 둔다.
   - 로컬에서 auth 도메인을 `localhost:<port>`로 시험하려면 `VITE_FIREBASE_AUTH_UPSTREAM`을 함께 준다. 그러면 dev 서버와 preview도 같은 경로를 프록시한다(`web/vite.config.ts`). 그 출처의 `/__/auth/handler`는 승인된 리디렉션 URI에 있어야 한다.
 
+### 로그인 방식 2 — 브라우저의 Google 계정 선택 창(FedCM)과 랜딩의 Google 버튼 (2026-12-09, 브랜치 `web-fedcm`, 배포 전)
+
+사용자 결정(2026-12-09, “다 넣어보죠”)으로 세 가지를 더했다. 서버는 바뀌지 않는다. 받은 Google ID 토큰은 Firebase `signInWithCredential(GoogleAuthProvider.credential(token))`로 Firebase ID 토큰이 되고, 이후는 예전과 같은 `POST /sessions/web`이다. Firebase는 메모리 지속성이고 토큰을 읽은 즉시 로그아웃한다. 웹은 토큰을 저장하지 않는다.
+
+**1. 랜딩 왼쪽의 Google 버튼 (GIS 개인화 버튼) — 빌드 플래그 `VITE_LANDING_GIS=1`일 때만, 기본 꺼짐**
+
+- **기본 꺼짐(2026-12-09 리뷰 반영, 오케스트레이터 결정, 사용자 확인 대기)**: 켜면 첫 페이지를 열기만 해도 Google에 IP·브라우저 정보·출처가 간다. 지금 개인정보처리방침은 Google에 가는 정보를 “로그인 때”로만 적는다. 그래서 방침 개정 초안(docs/legal/README.md “대기 중 개정” B)을 사용자가 정할 때까지 끈다. 꺼진 빌드는 랜딩에 버튼 마크업이 없고, referrer는 예전처럼 `no-referrer`이며, 랜딩 스크립트에 버튼 코드가 들어가지 않는다(빌드에서 빠짐). 그래서 Google에 스크립트·프레임·FedCM 조회를 하나도 하지 않는다(Caddy e2e·landing e2e로 확인). 개발 서버는 목(`?mock=`)을 위해 마크업을 늘 넣지만, 실제 Google 경로는 플래그를 따른다.
+
+- **종류 결정**: One Tap이 아니라 GIS `renderButton`의 개인화 버튼(“OO(으)로 계속”)이다. 근거는 Google 문서다.
+  - FedCM One Tap은 브라우저가 위치를 정한다. [FedCM 이전 가이드](https://developers.google.com/identity/gsi/web/guides/fedcm-migration): “The browser controls the size and position of user prompts, custom positions for One Tap on Desktop are not supported.” 그래서 페이지 왼쪽에 둘 수 없다. `use_fedcm_for_prompt`는 이제 “deprecated and will be ignored”다([JS 참조](https://developers.google.com/identity/gsi/web/reference/js-reference)).
+  - 개인화 버튼은 서드파티 쿠키가 막히면 FedCM 버튼이 켜져 있어야 이름이 보인다([개인화 버튼 가이드](https://developers.google.com/identity/gsi/web/guides/personalized-button): “Third-party cookie is blocked, and FedCM version of button is not enabled”면 안 보임). 그래서 `use_fedcm_for_button: true`(Chrome 데스크톱 125+, Android 128+)로 켰다. 누르면 브라우저 계정 선택 창이 뜬다. 다른 브라우저는 GIS 팝업이다. `button_auto_select`와 `auto_select`는 끈다(누르지 않으면 로그인하지 않음).
+  - 버튼 모양은 Google 흰 알약(`outline`, `pill`, `continue_with`, `large`), 폭은 열 너비(200~400px), 언어는 페이지 언어(zh-Hans·zh-Hant는 `zh_CN`·`zh_TW`)다.
+- **위치**: 넓은 화면은 히어로 왼쪽 열 제목 아래, 좁은 화면은 Play 배지와 “웹에서 일정 관리” 아래다. 로그인 화면처럼 무료 플랜 웹 로그인 한도 문구(`web.login.limit`)가 버튼 바로 앞에 있다(FR-031).
+- **보이는 조건**: 빌드에 `VITE_LANDING_GIS=1`과 `VITE_GOOGLE_CLIENT_ID`가 있고, 보안 컨텍스트이고(Tailscale HTTP 주소는 아님), 인앱 브라우저가 아니고, 랜딩의 로그인 확인이 “로그인 안 됨”(또는 답 없음)일 때다. 로그인돼 있으면 예전처럼 `/schedules`로 간다. Google이 5초 안에 버튼 프레임을 그리지 않으면(출처 거부, 차단) 숨긴다. 페이지의 로그인 링크는 그대로다.
+- **불러오는 것**: 로그인 안 됨이 확인된 뒤에만 랜딩 로그인 코드(작은 청크 셋)와 Google 스크립트를 싣는다. API 클라이언트(zod)와 Firebase는 Google이 자격 증명을 넘긴 뒤에 싣는다. React와 앱 코드는 싣지 않는다.
+- **흐름**: 자격 증명(이 버튼 nonce 확인, 1회) → Firebase → 쿠키 확인(그사이 다른 탭이 로그인했으면 그 세션으로 앱) → `POST /sessions/web` → 세션 힌트 `in`, 다른 탭에 알림(`larmu:session`), 앱으로(`location.replace('/schedules')`).
+  - 앱에 넘기는 것은 이 로그인 응답만 아는 것뿐이다. 로그아웃시킨 이전 브라우저(`replaced[]`, FR-031 띠)와 계정을 새로 만들었는지다. sessionStorage `larmu:landingSignIn`에 두고, 앱이 1분 안에 한 번 읽고 지운다. 쿠키의 계정과 같을 때만 쓴다. 토큰은 없다.
+  - 다른 계정 데이터 정리(`welcomeAccount`, W13)는 로그인한 탭인 랜딩이 앱을 열기 전에 한다. 인계 기록(sessionStorage 차단, 1분 초과)과 무관하다. 설정 키는 바로 지우고, 회차 원장은 최대 1.5초 기다린다. 인계 기록이 있으면 앱이 한 번 더 한다(같은 결과, 페이지 이동으로 끊긴 경우 대비). React 없이 쓰려고 `session/welcomeAccount.ts`로 뺐다.
+  - 가입 대화상자가 열려 있는 동안 버튼은 쉰다(`data-busy`, `inert`, 다른 자격 증명 무시). 대화상자가 닫히면 풀린다. nonce는 자격 증명을 받으면 바로 쓴 것으로 하고, 버튼을 다시 그리지 않는다(앱이나 가입으로 넘어가는 중). 로그인이 이 페이지에서 끝나면(실패, 취소) 새 nonce로 다시 그린다(`renew`). nonce가 맞지 않는 자격 증명은 바로 새 nonce로 다시 그린다.
+  - Google 계정에 Larmu 계정이 없으면(`ENROLLMENT_REQUIRED`) 랜딩에서 가입 대화상자를 연다. 앱 가입 단계와 같은 필드·문구(`web.signup.*`)이고, 약관·방침은 새 탭으로 연다. 토큰은 이 페이지 메모리에만 있고, 취소하면 버린다.
+
+**2. 로그인 화면 “Google로 계속하기” → 브라우저 계정 선택 창 (FedCM 직접 호출)**
+
+- **방법 조사**:
+  - GIS의 `use_fedcm_for_button`은 GIS가 그린 버튼에만 적용된다. GIS에는 우리 버튼에서 FedCM 버튼 흐름을 여는 호출이 없다(JS 참조, 이전 가이드).
+  - `navigator.credentials.get({identity})`로 Google을 직접 부르는 방식은 Google 문서에 없다. Chrome 문서는 “A relying party cannot use FedCM independently. If you are an RP, you can ask your IdP to provide instructions.”([FedCM 개요](https://developer.chrome.com/docs/identity/fedcm/overview))라고 하고, IdP가 SDK로 배포하길 권한다. 금지 문구는 없다.
+- **결정**: 버튼 디자인 유지가 우선이므로 직접 호출한다. 다만 형식은 Google 자체 라이브러리를 따른다. `https://accounts.google.com/gsi/client`(2026-12-09판)의 버튼 흐름이 보내는 요청과 같다.
+  - `configURL`: `https://accounts.google.com/gsi/fedcm/config/active.json`
+  - `params`: `{response_type:'id_token', scope:'email profile openid', ss_domain:<origin>, nonce}`, 공급자 `nonce`, `fields:['name','email','picture']`
+  - `mode:'active'`(GIS와 같이 Chromium 131+), `mediation:'required'`, `context:'signin'`
+  - 응답은 GIS처럼 `JSON.parse(token).id_token`, 아니면 토큰 그대로 읽는다.
+  - 비공식이라 바뀔 수 있다. 그래서 아래 대체 규칙과 7일 멈춤을 뒀다.
+- **대체(판단, 2026-12-09 리뷰 M3 반영: 1초 휴리스틱 제거, 오류 종류로 판정)**:
+  - 미지원이면 바로 리디렉션이다. Chromium 131 미만, `IdentityCredential` 없음(Firefox·Safari·Brave 기본), 비보안 컨텍스트가 해당한다. 인앱 브라우저는 원래처럼 실제 브라우저 안내다.
+  - **한계**: 브라우저는 사용자가 창을 닫은 경우와 창을 못 띄운 경우(설정에서 꺼짐, 쿨다운, Google 설정·계정 조회 실패)를 같은 `NetworkError`로 거절한다. FedCM 명세는 페이지가 Google 로그인 여부를 알 수 없게 이유를 알려 주지 않는다. web-platform-tests도 대화상자 취소(`cancel_fedcm_dialog`) 뒤와 계정이 없을 때 모두 `NetworkError`를 기대한다. 거절 시각도 근거가 못 된다(실패를 일부러 늦게 알릴 수 있다). Google이 창 안에서 낸 오류는 `IdentityCredentialError`다.
+  - **판정**: `AbortError`만 취소(한 줄, 다음 누름은 리디렉션)로 본다. 거절 때 오프라인이면 네트워크(한 줄, 다음에도 창)다. 그 밖의 거절은 모두 “여기선 안 됨”으로 본다. `NetworkError`, `IdentityCredentialError`, `NotAllowedError`, `TypeError` 등이 해당한다. 쓸 수 없는 응답(null, 토큰 없음, 형식 불일치, nonce 불일치)과 Firebase의 토큰 거부(`auth/invalid-credential` 등)도 같다. 이때는 같은 누름에서 바로 리디렉션하고, 이 브라우저는 7일 동안 창을 묻지 않는다(`localStorage larmu.fedcm = off:<ms>`, 토큰 아님).
+  - **근거**: 잘못 판정했을 때의 비용이 다르다. 닫은 사람을 고장으로 보면 Google 로그인 페이지로 한 번 가고(뒤로 가기로 돌아오면 “로그인을 마치지 않았어요.”), 7일 동안 지금 운영과 같은 리디렉션을 쓴다. 고장을 닫음으로 보면 비공식 API가 깨졌을 때 페이지마다 첫 누름이 실패한다. 그래서 앞쪽을 택했다. 어떤 경우에도 막다른 길은 없다.
+  - 7일 표시는 지금부터 최대 7일만 믿는다(`until - now <= 7일`). 그보다 먼 값(시계를 되돌림, 손댄 값)은 무시해서 창이 영영 막히지 않는다.
+  - Firebase의 다른 거절(`auth/user-disabled` 등)은 “로그인하지 못했어요…”를 보이고 다음 누름은 리디렉션이다(차단 없음).
+  - 창은 누름 안에서 바로 연다(active 모드는 사용자 활성화가 필요하다). 고른 계정이 쓰이기 전에 쿠키를 다시 확인한다. 그사이 다른 탭이 로그인했으면 그 세션을 쓴다.
+- **재로그인·재확인**: 401 대화상자의 “다시 로그인”과 내보내기·삭제 전 재확인은 지금처럼 Firebase 팝업이다.
+
+**3. 공통**
+
+- **nonce**: GIS와 FedCM 모두 요청마다 32바이트 난수를 쓴다. ID 토큰의 `nonce`가 그 값일 때 한 번만 쓴다. Firebase의 Google 자격 증명은 nonce를 검사하지 않아서 웹이 검사한다.
+- **CSP**(Caddyfile 헤더 조각만 바꿈. 같은 파일의 `/apt`·`/rpm` 작업(linux-repo)과 겹치지 않게 했다)
+  - 앱(`web_headers`): `connect-src`에 `https://accounts.google.com/gsi/`만 더했다. FedCM 설정 파일 요청은 페이지 CSP의 connect-src 검사를 받는다(이전 가이드의 오류 예: “Refused to connect to …/gsi/fedcm.json”). 앱에는 Google 스크립트·프레임·인라인 스타일이 없다.
+  - 공개 페이지(`site_headers`): Google [CSP 안내](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)대로 `script-src …/gsi/client`, `style-src …/gsi/style`, `frame-src …/gsi/`를 더했다. 여기에 `style-src 'unsafe-inline'`도 더했다.
+  - `'unsafe-inline'`을 쓴 이유: gsi/client가 `<style id="googleidentityservice_button_styles">`를 넣고, 페이지 안 버튼 HTML에 style 속성(폭, 로고 clip-path)을 쓴다. 운영 기록 (9)의 콘솔 오류 4건이 이것이다. `<style>`은 같은 id 요소가 있으면 건너뛰고 스크립트 nonce를 따르지만, style 속성은 nonce로 허용할 수 없다. 해시도 폭마다 값이 달라 쓸 수 없다.
+  - 공개 페이지는 빌드 때 만든 우리 글뿐이다. 계정 데이터나 사용자 입력이 없어 스타일 주입 표면이 없다. 정책 페이지도 같은 조각을 써서 같은 허용을 받지만 Google을 싣지 않는다. 앱은 `style-src 'self'` 그대로다.
+- **Referrer**: Caddy 헤더는 모든 경로 `no-referrer` 그대로다. 랜딩 버튼을 켠 빌드(`VITE_LANDING_GIS=1`)에서만 랜딩 HTML이 `<meta name="referrer" content="strict-origin">`으로 문서 정책을 바꾼다(꺼진 빌드는 `no-referrer`). GIS가 referrer로 페이지 출처를 확인하기 때문이다. Google 권장값 `strict-origin-when-cross-origin`과 교차 출처 동작이 같고(출처만), 운영 (9)에서 `strict-origin`으로 GIS가 동작했다. 정책 페이지와 앱은 `no-referrer`다. FedCM 요청은 브라우저가 referrer 없이 보낸다(Origin만).
+- **빌드**: `VITE_GOOGLE_CLIENT_ID`에 Firebase가 만든 Web OAuth 클라이언트 ID(공개값)를 release 빌드 셸이나 `web/.env.local`에 넣는다. 없으면 둘 다 꺼진다. 랜딩 버튼은 없고, 로그인 버튼은 리디렉션만 한다(지금 운영과 같다). 랜딩 버튼은 여기에 더해 `VITE_LANDING_GIS=1`이 있어야 켜진다(기본 꺼짐, 방침 개정 뒤에만).
+  - CSP(`site_headers`)는 플래그와 무관하게 Google 버튼 출처를 허용한 채로 둔다. 허용일 뿐 꺼진 빌드는 요청하지 않는다. 위젯을 끈 채 오래 갈 거라면 `site_headers`의 Google 출처와 `'unsafe-inline'`을 걷어낼지 정한다.
+- **사용자 확인 항목**(배포 전)
+  - Google Cloud 콘솔 → 사용자 인증 정보 → Firebase가 만든 Web client의 **승인된 JavaScript 원본에 `https://larmu.app`이 남아 있는지** 확인한다. GIS 버튼과 FedCM 둘 다 필요하다. 2026-12-02에 추가한 기록은 있다(아래 (d)).
+  - 실제 Chrome에서 FedCM 직접 호출을 확인한다. 로컬에서는 Google 계정이 없어 확인하지 못했다. 응답 형식은 GIS 코드와 맞췄다. 실패하면 한 번 뒤 7일 동안 리디렉션으로 물러난다.
+  - **개인정보처리방침**: A(localStorage `larmu.fedcm`, 로그인 화면 FedCM이 기본으로 켜지므로 지금 방침에도 해당)는 9절 표에 사소한 보완으로 반영했다(사용자 결정 2026-12-09, 시행일 그대로, docs/legal/README.md “반영된 보완”). 남은 개정 초안 B는 docs/legal/README.md “대기 중 개정”에 있다. B는 랜딩 버튼을 켤 때의 2절·7절·9절 개정이다(sessionStorage `larmu:landingSignIn` 포함). B 없이 `VITE_LANDING_GIS=1`로 빌드하지 않는다.
+- **개발과 e2e**: 개발 서버 `/?mock=out`·`/?mock=new`의 랜딩 버튼은 목이다(`dev/mockLanding.ts`, “지민(으)로 계속”, 플래그와 무관). `?gis=off`는 Google이 그리지 않는 경우를 흉내 낸다. 로그인 화면은 `?fedcm=on|none|abort|fail`이 선택 창을 흉내 낸다(`none`은 창 없음·닫음·고장, 기본은 선택 창 없음).
+  - Playwright 개발 서버는 가짜 클라이언트 ID에 플래그를 끈 채 뜬다. landing e2e는 목 없는 랜딩이 Google에 아무 요청도 하지 않는지 본다(외부 요청, `navigator.credentials.get`, iframe, 버튼 코드 모듈).
+  - Caddy e2e는 빌드에 따라 둘 중 하나를 본다. 끈 빌드는 랜딩이 Google 요청, 외부 요청, FedCM 조회, 버튼 청크가 없고 `no-referrer`인지 본다. 켠 빌드는 Google 대역 스크립트로 GIS가 쓰는 style 요소·속성·프레임이 랜딩 CSP를 통과하는지, 앱 CSP는 여전히 인라인 스타일을 막는지 본다. 둘 다 돌리려면 `VITE_GOOGLE_CLIENT_ID=<아무 값>` 빌드를 `VITE_LANDING_GIS` 없이, 있이 각각 한 번씩 한다.
+
 ### 로그인 방식 — Google로 갔다가 돌아오기(리디렉션) (2026-12-02, 브랜치 `web-redirect`, 2026-12-02 04:35 UTC 운영 배포 — 운영 기록 (11))
 
 사용자 결정(2026-12-02)으로 GIS 위젯(Google 버튼 iframe·One Tap)을 걷어냈다. 이제 우리 버튼 “Google로 계속하기”를 누르면 페이지 전체가 Google 로그인으로 넘어갔다가 돌아온다(Firebase `signInWithRedirect`). 운영의 GIS는 아래 “이전: Google Identity Services” 절에 남겨 둔다. 이 브랜치를 배포하면 그 절은 지난 기록이 된다.

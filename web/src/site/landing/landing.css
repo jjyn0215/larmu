@@ -147,13 +147,44 @@ html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-t
 .lp-text-link { display: inline-flex; align-items: center; gap: 6px; min-height: var(--lp-touch); color: var(--ink); font-weight: 650; text-decoration: none; }
 .lp-text-link::after { content: '→'; transition: transform .2s var(--lp-out); }
 .lp-text-link:hover::after { transform: translateX(3px); }
+/* Google's sign-in button (user decision 2026-12-09, site/landing/signIn.ts): the free plan's limit right before it (FR-031),
+   Google's own button (its white pill, 44 px, drawn in its frame — the row is kept while it loads, so nothing jumps), one line
+   under it. Below the actions on narrow screens; under the title, in the left column, on wide ones. */
+.lp-gsi { margin-top: 28px; max-width: 400px; }
+.lp-gsi-limit { color: var(--ink-2); font-size: .8125rem; line-height: 1.45; }
+.lp-gsi-slot { display: flex; align-items: center; min-height: var(--lp-touch); margin-top: 10px; }
+.lp-gsi[data-busy] .lp-gsi-slot { opacity: .6; }
+.lp-gsi-note { margin-top: 8px; font-size: .875rem; }
+.lp-gsi-note:empty { display: none; }
+.lp-gsi-note[role='alert'] { color: var(--danger); }
 @media (min-aspect-ratio: 11/10) {
   /* Wide: the phone stands where the colon is; the title on its left, the sentence and the actions on its right. */
   .lp-hero .lp-copy { max-width: none; display: grid; grid-template-columns: minmax(0, 37fr) minmax(0, 26fr) minmax(0, 37fr); align-items: end; }
-  .lp-hero h1 { grid-column: 1; }
-  .lp-hero-side { grid-column: 3; justify-self: end; max-width: 22em; }
+  .lp-hero h1 { grid-column: 1; grid-row: 1; }
+  .lp-hero-side { grid-column: 3; grid-row: 1 / span 2; justify-self: end; max-width: 22em; }
   .lp-lead { margin-top: 0; }
+  .lp-gsi { grid-column: 1; grid-row: 2; }
 }
+
+/* The sign-up step after Google (a Google account without Larmu, PRD FR-026): the app's fields and words in a dialog on the
+   landing's glass, in the page's light or dark. */
+.lp-signup { width: min(440px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--line); border-radius: 18px; background: var(--bar);
+  color: var(--ink); font-family: var(--lp-font); box-shadow: 0 24px 64px rgba(6, 8, 30, .4); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
+.lp-signup::backdrop { background: rgba(6, 8, 30, .55); }
+.lp-signup h2 { font-size: 1.375rem; line-height: 1.25; }
+.lp-signup label { display: block; margin-top: 18px; font-size: .875rem; font-weight: 650; }
+.lp-signup input { box-sizing: border-box; width: 100%; min-height: var(--lp-touch); margin-top: 6px; padding: 0 14px; border: 1px solid var(--line-strong);
+  border-radius: 12px; background: var(--chip); color: var(--ink); font: inherit; }
+.lp-signup input[aria-invalid] { border-color: var(--danger); }
+.lp-signup-small { margin-top: 8px; color: var(--ink-2); font-size: .8125rem; }
+.lp-signup-error { margin-top: 8px; color: var(--danger); font-size: .875rem; }
+.lp-signup-links { display: flex; flex-wrap: wrap; gap: 0 16px; font-size: .875rem; }
+.lp-signup-links a { display: inline-flex; align-items: center; min-height: var(--lp-touch); }
+.lp-signup-acts { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
+.lp-signup-acts button { min-height: var(--lp-touch); padding: 0 18px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--chip);
+  color: var(--ink); font: inherit; font-weight: 650; cursor: pointer; }
+.lp-signup-acts .lp-signup-create { border-color: transparent; background: var(--dismiss); color: var(--on-dismiss); }
+.lp-signup-acts button:disabled { opacity: .6; cursor: default; }
 
 /* Three steps: thin numerals like the times, the action on one line and what happens under it. */
 .lp-steps { list-style: none; padding: 0; margin-top: 36px; display: grid; counter-reset: step; }

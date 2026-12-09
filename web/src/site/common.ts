@@ -8,8 +8,8 @@ import { startLanding } from './signedIn';
  * a language link also becomes the app's display language (the `lang` preference, platform/prefs.ts); light or dark is the
  * saved choice again (should /scheme.js not have loaded) and follows other tabs.
  */
-export function startSite(opts: { onSchemeChange?: (scheme: Scheme) => void } = {}): void {
-  goHomeIfSignedIn();
+export function startSite(opts: { onSchemeChange?: (scheme: Scheme) => void; onLandingStays?: () => void } = {}): void {
+  goHomeIfSignedIn(opts.onLandingStays);
   rememberLanguage();
   closeLanguageMenus();
   startScheme(opts.onSchemeChange);
@@ -30,14 +30,17 @@ export function closeLanguageMenus(): void {
   });
 }
 
-function goHomeIfSignedIn(): void {
+function goHomeIfSignedIn(onStay?: () => void): void {
   const params = new URLSearchParams(location.search);
   if (import.meta.env.DEV && params.has('mock')) {
-    // Development: the mock API lives inside the app page; `?mock=out` stays signed out like the app.
-    if (params.get('mock') !== 'out' && document.documentElement.dataset.site === 'landing') location.replace(`/schedules${location.search}`);
+    // Development: the mock API lives inside the app page; `?mock=out` (and `=new`, a Google account without Larmu) stays
+    // signed out like the app.
+    if (document.documentElement.dataset.site !== 'landing') return;
+    if (params.get('mock') === 'out' || params.get('mock') === 'new') onStay?.();
+    else location.replace(`/schedules${location.search}`);
     return;
   }
-  void startLanding(document, fetch.bind(window), (path) => location.replace(path));
+  void startLanding(document, fetch.bind(window), (path) => location.replace(path), window, onStay);
 }
 
 function rememberLanguage(): void {
