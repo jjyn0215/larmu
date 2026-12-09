@@ -64,7 +64,7 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
 - 서명 키는 저장소 밖에 둔다. `-PlarmuKeystore=<경로>`(기본 `~/.larmu-secrets/keystore.properties`, 키 `storeFile`·`storePassword`·`keyAlias`·`keyPassword`, 상대 `storeFile`은 그 파일 기준). 파일이 없으면 경고를 내고 서명 없이 빌드한다. `*.jks`·`*.keystore`·`keystore.properties`는 gitignore.
 - Google 로그인·FCM은 `androidApp/src/release/google-services.json`(gitignore, `app.larmu` 항목)이 있어야 들어간다. 없으면 `larmu: no app.larmu entry in src/release/google-services.json` 경고와 함께 로그인 없는 APK가 된다. 파일을 넣고 다시 빌드한 뒤 이 경고가 사라졌는지 본다.
 - R8(축소·난독화)은 꺼 두었다. Firebase·ktor·kotlinx.serialization·SQLDelight·Compose 리소스의 keep 규칙을 아직 검증하지 않아서다. 시험한 APK와 같은 코드로 나가야 한다. `debuggable=false`, versionCode 7 / 0.2.3(릴리스마다 versionCode를 1씩 올린다. 0.1.0은 3, 0.2.0은 4, 0.2.1은 5, 0.2.2는 6).
-- App Links: `web/public/.well-known/assetlinks.json`에 `app.larmu`(릴리스 키)와 `app.larmu.debug`(이 LXC의 debug 키)의 SHA-256을 둔다. 키를 바꾸면 이 파일도 바꾼다. 매니페스트의 자동 확인 경로는 `/invite` 하나다. QR 로그인 `/pair`(M10 계획)는 앱 쪽 처리가 생길 때 더한다. 웹 배포본을 옮길 때 `dist/.well-known`(점 디렉터리)이 빠지지 않게 디렉터리째 tar로 옮긴다.
+- App Links: `web/public/.well-known/assetlinks.json`에 `app.larmu`(릴리스 키)와 `app.larmu.debug`(이 LXC의 debug 키)의 SHA-256을 둔다. 키를 바꾸면 이 파일도 바꾼다. 매니페스트의 자동 확인 경로는 `/invite`(초대 링크)와 `/pair`(PC 로그인 QR을 시스템 카메라로 읽었을 때) 둘이다. 둘 다 같은 호스트라 `assetlinks.json` 하나로 확인된다. 웹 배포본을 옮길 때 `dist/.well-known`(점 디렉터리)이 빠지지 않게 디렉터리째 tar로 옮긴다.
 
 ## 결정/한계
 
@@ -743,6 +743,11 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
   - **‘보관’ 대신 ‘닫힌 그룹’**: 나간 소유자에게서는 그룹이 사라지고 남은 멤버는 나가기만 할 수 있어 ‘보관’이 동작과 맞지 않았다. 화면 문구만 바꿨다(그룹 목록·그룹 화면 `grp.archived` “닫힌 그룹”, “그룹 닫고 나가기”, 계정 삭제의 “그룹이 닫히고”, 자동 승계 규칙). 서버·API·코드의 `archived`, 키 이름(`ar.*`, `own.archiveLeave`)은 그대로다. 시안 키라 i18n.js 스냅숏도 같이 고쳤고, 용어집 `archive`를 닫힌 그룹으로 바꿨다. 더는 쓰지 않는 키 `own.leaveNone`·`own.noOneSub`·`web.delAutoNone`은 초안 언어 파일이 같은 키를 갖고 있어 지우지 않았다(문구도 그대로).
   - **웹에 나가기가 생겼다**: 지금까지 웹에는 그룹 나가기가 없었다(“그룹 만들기·나가기는 앱”). 이번 결정이 웹에도 걸려 있어 멤버와 권한 탭 끝에 그룹 나가기(혼자인 소유자는 그룹 삭제)를 넣었다. 소유자는 확인 대화상자의 “새 소유자” 선택(미리보기의 사람이 먼저, 아무도 없으면 “넘기지 않음” = 그룹 닫고 나가기)으로 고른다. 그룹 만들기는 여전히 앱만이다.
   - **개인정보처리방침**: 지금 문장과 어긋나지는 않는다(삭제는 보유 기간보다 빨리 파기하는 쪽). 그룹 삭제를 적어 두는 보완 초안만 [docs/legal/README.md](docs/legal/README.md) “대기 중 개정 C”에 두었다.
+- **Play 제출 전 정리(브랜치 `play-fixes`, 2026-12-09, docs/play)**:
+  - **로그인 전 네트워크 없음(D1)**: 코드와 SDK 바이트코드로 확인했다(data-safety.md 7절). 시작 때 만들어지는 Firebase 구성요소는 `FirebaseMessaging`뿐이고 자동 초기화가 꺼져 있어 FID 발급도 토큰 동기화도 하지 않는다. 매니페스트 검사(`check<Variant>PlayManifest`, `assemble`과 `bundle` 뒤)가 병합 매니페스트의 `firebase_messaging_auto_init_enabled=false`를 확인한다. 실기기 실측은 사용자 몫(7.3).
+  - **생체 권한 제거(P1)**: androidx.credentials 1.6.0이 끌어오는 androidx.biometric 1.1.0의 `USE_BIOMETRIC`, `USE_FINGERPRINT`를 메인 매니페스트에서 `tools:node="remove"`로 뺐다. 같은 매니페스트 검사가 다시 생기면 실패한다.
+  - **운영 로그 문구(D3, PRD 6절 표와 다름)**: PRD는 “운영 로그 14일”을 설계로 적었지만 운영 Compose는 기간이 아니라 크기로 로그를 돌린다(`json-file` 10MB × 3). 14일을 지키는 장치가 없으므로 앱 문구 `data.retention`에서 14일을 빼고 방침과 같은 사실(“운영 로그에는 개인정보를 남기지 않아요”)로 바꿨다(ko, en, ja, 시안 스냅숏). 14일을 실제로 지키려면 로그 수집 방식을 바꿔야 한다(결정 필요).
+  - **공개 계정 삭제 안내(D2)**: 지원 페이지에 `#delete` 절(ko, en, ja). 앱 경로는 계약 문구(`set.title` > `data.title` > `data.deleteAccount`)로 만들어 화면 이름이 바뀌면 같이 바뀐다. Play 콘솔 URL은 `https://larmu.app/en/support/#delete`.
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 
