@@ -42,17 +42,18 @@ describe('public site pages', () => {
     expect(html).toContain('<a href="/third-party-notices.txt" type="text/plain">'); // every page links the licences
   });
 
-  it('landing (claude3, user decision 2026-12-02): the hero, five features, steps, scenes, getting Larmu, questions — each section on its sky; links carry the language', () => {
+  it('landing (claude3, user decision 2026-12-02; B2 and the morning sky 2026-12-09): the hero, five features, steps, scenes, getting Larmu, questions — each section on its sky; links carry the language', () => {
     for (const lang of ['ko', 'en'] as const) {
       const html: string = renderSitePage('landing', lang);
       expect(html.match(/href="\/login\?lang=(\w+)"/g)?.every((m) => m.endsWith(`lang=${lang}"`))).toBe(true);
       expect(html.match(/href="\/login\?lang=/g)!.length).toBeGreaterThanOrEqual(3); // the bar, the hero, the web chapter
-      // One screen per chapter, each naming its stage of the app's sky and its text theme; the story runs from dawn to night.
-      const sections = [...html.matchAll(/<section class="lp-section[^"]*"(?: id="(\w+)")? data-sky="([\w-]+)" data-theme="(dark|light)"/g)];
+      // One screen per chapter, each naming its stage of the story (light: the morning sky's bright side of it, dark: night).
+      const sections = [...html.matchAll(/<section class="lp-section[^"]*"(?: id="(\w+)")? data-sky="([\w-]+)" aria-labelledby=/g)];
       expect(sections.map((m) => m[2])).toEqual(['dawn', 'dawn', 'first-light', 'first-light', 'first-light', 'first-light', 'day', 'day', 'night', 'night']);
       expect(sections.map((m) => m[1]).filter(Boolean)).toEqual(['top', 'features', 'start', 'download', 'faq']);
       for (const id of ['features', 'start', 'download', 'faq']) expect(html).toContain(`<a href="#${id}">`); // the bar's anchors
-      expect(html).toMatch(/<footer class="lp-section lp-foot" data-sky="night" data-theme="dark">/);
+      expect(html).toMatch(/<footer class="lp-section lp-foot" data-sky="night">/);
+      expect(html).not.toContain('data-theme'); // the page's light or dark is one for every section
       for (const page of ['terms', 'privacy', 'support']) expect(html).toContain(`<a href="${pages.find((q) => q.page === page && q.lang === lang)!.path}">`);
       expect(html).toContain(`<a href="/third-party-notices.txt" type="text/plain">${lang === 'ko' ? '오픈소스 라이선스' : 'Open source licenses'}</a>`);
       expect(html).toContain(lang === 'ko' ? '그룹 알람 시간을 함께 정하세요' : 'Set a shared alarm time');
@@ -63,15 +64,22 @@ describe('public site pages', () => {
       expect(html).toContain('<link rel="stylesheet" href="/src/site/landing/landing.css"><script type="module" src="/src/site/landing/landing.ts"></script>');
       // The hero's still is the one picture fetched at once; the chapters' stills (shown without 3D) wait.
       expect(html.match(/fetchpriority="high"/g)).toHaveLength(1);
-      expect(html).toMatch(/<source media="\(max-aspect-ratio: 11\/10\)" srcset="\/src\/site\/landing\/posters\/hero-narrow\.webp"><img src="\/src\/site\/landing\/posters\/hero-wide\.webp" alt="" fetchpriority="high"/);
+      // The stills in light by default, dark under the system's dark (landing.ts follows a pinned choice through data-scheme
+      // and data-media); the phone's back (the last chapter) is the same in both.
+      const P = '/src/site/landing/posters/';
+      expect(html).toContain(`<picture class="lp-hero-still"><source media="(max-aspect-ratio: 11/10) and (prefers-color-scheme: dark)" srcset="${P}hero-narrow.webp" data-scheme="dark" data-media="(max-aspect-ratio: 11/10)">` +
+        `<source media="(max-aspect-ratio: 11/10)" srcset="${P}hero-narrow-light.webp"><source media="(prefers-color-scheme: dark)" srcset="${P}hero-wide.webp" data-scheme="dark">` +
+        `<img src="${P}hero-wide-light.webp" alt="" fetchpriority="high"`);
       expect(html.match(/<img class="lp-still" src="[^"]+" alt="" loading="lazy"/g)).toHaveLength(7);
+      expect(html.match(/<picture class="lp-pic"><source media="\(prefers-color-scheme: dark\)" srcset="[^"]+\/(ch\d)\.webp" data-scheme="dark"><img class="lp-still" src="[^"]+\/\1-light\.webp"/g)).toHaveLength(6);
+      expect(html).toContain(`<img class="lp-still" src="${P}ch8.webp"`);
       // The 3D stage and the stills are decoration; what they show is said in text.
       expect(html).toContain('<div class="lp-stage" aria-hidden="true"><canvas class="lp-gl"></canvas></div>');
       expect(html.match(/<p class="lp-sr">/g)).toHaveLength(8);
       // Download buttons without an address yet are HTML's placeholder links: they look the same and go nowhere (no '#').
       expect(html).not.toMatch(/href="#"/);
       expect(html.match(/<a class="lp-play">/g)).toHaveLength(2);
-      expect(html.match(/<a class="lp-dl">/g)).toHaveLength(2);
+      expect(html.match(/<a class="btn lg lp-dl">/g)).toHaveLength(2);
       // Google Play's badge files as published (not cropped): the same size for both languages.
       expect(html).toContain(`<img src="/src/site/landing/badges/google-play-${lang}.png" width="646" height="250"`);
       expect(html).toContain(lang === 'ko' ? '알람 받는 기기 3대' : '3 devices that receive alarms');
@@ -79,10 +87,18 @@ describe('public site pages', () => {
       expect(html).toContain(lang === 'ko' ? '웹 로그인 1곳' : '1 web sign-in');
       // The free plan's answer names its limits without claiming they are the only ones (the terms list groups too).
       expect(html).toContain(lang === 'ko' ? '알람 받는 기기, 웹 로그인, 그룹 수 같은 사용량에 한도가 있어요' : 'usage limits, such as on devices that receive alarms, web sign-ins and groups');
-      // The skip link carries the dark theme's colours (it sits outside every section).
-      expect(html).toContain('<a class="skip-link" href="#main" data-theme="dark">');
-      expect(html.match(/<details( open)?>/g)).toHaveLength(5); // the questions (the language menu is a details of its own)
+      expect(html).toContain('<a class="skip-link" href="#main">');
+      // B2's controls: the bar's moon (an icon button with its tooltip), the language select, sign-in as the primary button;
+      // the hero's text button, the web chapter's primary, the downloads as secondary buttons; questions with B2's chevron.
+      expect(html).toContain(`<button class="icon-btn lp-moon" type="button" aria-pressed="false" aria-label="${lang === 'ko' ? '어두운 화면' : 'Dark mode'}" data-tip="`);
+      expect(html).toMatch(/<div class="lp-lang site-langs" data-lang-picker><button type="button" class="pick" aria-haspopup="listbox" aria-expanded="false" aria-controls="lang-lb"/);
+      expect(html.match(/role="option"/g)).toHaveLength(pages.filter((q) => q.page === 'landing').length);
+      expect(html).toContain(`<a class="btn primary lp-login" href="/login?lang=${lang}">`);
+      expect(html).toContain(`<a class="btn text lp-text-link" href="/login?lang=${lang}">`);
+      expect(html).toContain(`<a class="btn primary lg lp-btn" href="/login?lang=${lang}">`);
+      expect(html.match(/<details( open)?><summary><span>[^<]+<\/span><svg class="ic chev"/g)).toHaveLength(5); // the questions
       expect(html.match(/<details open>/g)).toHaveLength(1);
+      expect(html).not.toContain('<details class'); // the language switch is no <details> any more
       expect(html.match(/<h1[ >]/g)).toHaveLength(1);
     }
   });
@@ -171,8 +187,8 @@ describe('public site pages', () => {
       Object.assign(DOWNLOADS, { play: 'https://play.google.com/store/apps/details?id=app.larmu', deb: 'https://larmu.app/dl/larmu.deb' });
       const html: string = renderSitePage('landing', 'en');
       expect(html.match(/<a class="lp-play" href="https:\/\/play\.google\.com\/store\/apps\/details\?id=app\.larmu">/g)).toHaveLength(2);
-      expect(html).toContain('<a class="lp-dl" href="https://larmu.app/dl/larmu.deb">');
-      expect(html.match(/<a class="lp-dl">/g)).toHaveLength(1); // the AppImage still waits
+      expect(html).toContain('<a class="btn lg lp-dl" href="https://larmu.app/dl/larmu.deb">');
+      expect(html.match(/<a class="btn lg lp-dl">/g)).toHaveLength(1); // the AppImage still waits
     } finally {
       Object.assign(DOWNLOADS, saved);
     }
@@ -199,7 +215,7 @@ describe('the landing’s Google button', () => {
     expect(hero).toMatch(/<div class="lp-gsi" hidden><p class="lp-gsi-limit">[^<]+<\/p><div class="lp-gsi-slot"><\/div><p class="lp-gsi-note" aria-live="polite"><\/p>/);
     expect(hero.indexOf('class="lp-actions"')).toBeLessThan(hero.indexOf('class="lp-gsi"'));
     expect(hero).toContain('<template class="lp-gsi-words"><p data-key="web.signingIn">');
-    expect(hero).toMatch(/<template class="lp-gsi-signup"><dialog class="lp-signup" aria-labelledby="lp-signup-title">/);
+    expect(hero).toMatch(/<template class="lp-gsi-signup"><dialog class="lp-signup dlg" aria-labelledby="lp-signup-title">/);
     // The policies open in a new tab (the sign-up keeps its token and name); ko and en only, other languages read en's.
     const policy = p.lang === 'ko' ? '' : '/en';
     expect(hero).toContain(`<a href="${policy}/terms/" target="_blank" rel="noopener noreferrer">`);
@@ -232,16 +248,20 @@ describe('public site languages (docs/i18n-plan.md 2.1, ui-contract/i18n/languag
     for (const p of pages) expect(readFileSync(new URL(`../../${p.file}`, import.meta.url), 'utf8')).toContain(`<!--site:${p.page}:${p.lang}-->`);
   });
 
-  it('the switch: two languages link to the other in its own name; more become a menu of the page’s languages', () => {
+  it('the switch: two languages link to the other in its own name; more become B2’s select of the page’s languages', () => {
     expect(langSwitch('site-lang', 'landing', 'ko', ['ko', 'en'])).toBe('<a class="site-lang" href="/en/" hreflang="en" lang="en" data-lang="en">English</a>');
     expect(langSwitch('site-lang', 'support', 'en', ['ko', 'en'])).toBe('<a class="site-lang" href="/support/" hreflang="ko" lang="ko" data-lang="ko">한국어</a>');
     const menu: string = langSwitch('lp-lang', 'landing', 'ko', ['ko', 'en', 'ja']);
-    // Named as the language switch (the page's language), with an arrow; Escape and a click elsewhere close it (common.ts).
-    expect(menu.startsWith('<details class="lp-lang site-langs"><summary aria-label="언어, 한국어"><span lang="ko">한국어</span><svg class="site-langs-arrow"')).toBe(true);
-    expect(menu).toContain('<span lang="ko" aria-current="true">한국어</span>');
-    expect(menu).toContain('hreflang="ja" lang="ja" data-lang="ja">日本語</a>');
+    // A button named as the language switch (the page's language) with B2's chevron, opening a listbox (site/b2ui.ts); each
+    // option in its own language, the page's selected; without script the other languages as links.
+    expect(menu.startsWith('<div class="lp-lang site-langs" data-lang-picker><button type="button" class="pick" aria-haspopup="listbox" aria-expanded="false" ' +
+      'aria-controls="lang-lb" aria-label="언어, 한국어" data-title="언어" data-close="닫기"><span class="pv" lang="ko">한국어</span><svg class="ic chev"')).toBe(true);
+    expect(menu).toContain('<ul class="listbox" id="lang-lb" role="listbox" tabindex="-1" aria-label="언어" hidden>');
+    expect(menu).toContain('<li class="opt" role="option" id="lang-o0" lang="ko" aria-selected="true" data-href="/" data-lang="ko"><span>한국어</span>');
+    expect(menu).toContain('<li class="opt" role="option" id="lang-o2" lang="ja" aria-selected="false" data-href="/ja/" data-lang="ja"><span>日本語</span>');
+    expect(menu).toContain('<noscript><span class="site-langs-plain"><a href="/en/" hreflang="en" lang="en" data-lang="en">English</a><a href="/ja/" hreflang="ja" lang="ja" data-lang="ja">日本語</a></span></noscript>');
     // The name is escaped once: a text made of texts takes them as written (review 2026-12-02: set.lang escaped twice).
-    const raw: Record<string, string> = { 'set.lang': 'Language & region', 'app.days.join': '{a}, {b}' };
+    const raw: Record<string, string> = { 'set.lang': 'Language & region', 'app.days.join': '{a}, {b}', 'common.close': 'Close' };
     const text = (key: string, params: Record<string, string> = {}) => raw[key].replace(/\{(\w+)\}/g, (_, n) => params[n]);
     const t = Object.assign((key: string, params?: Record<string, string>) => text(key, params).replace(/&/g, '&amp;'), { text });
     expect(langSwitch('lp-lang', 'landing', 'ko', ['ko', 'en', 'ja'], t)).toContain('aria-label="Language &amp; region, 한국어"');
