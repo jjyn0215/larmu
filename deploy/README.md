@@ -562,7 +562,7 @@ Docker 접근은 2026-10-15 승인된 `sudo -n usermod -aG docker ubuntu`로 설
 - `~/letsalarm/releases/<UTC-ID>/`: deploy, 사전 빌드 server 배포본, web/dist.
 - `~/letsalarm/current`: 현재 release 심볼릭 링크. Compose는 실제 release 경로를 사용한다.
 - `~/letsalarm/backups`: 700, dump/checksum 각각 600. `records/`는 사전/배포/검증 기록.
-- `~/letsalarm/linux-repo`: Linux 저장소 정적 폴더(아래 “Linux 저장소”). release 밖에 두고 release와 무관하게 갱신한다. `.env`의 `LARMU_LINUX_REPO_DIR`(필수).
+- `~/letsalarm/linux-repo`: Linux 저장소 정적 폴더(아래 “Linux 저장소”). release 밖에 두고 release와 무관하게 갱신한다. `.env`의 `LARMU_LINUX_REPO_DIR`(선택: 없으면 release의 빈 `deploy/linux-repo/empty`, 404).
 - Caddy **100.89.229.73:80만 publish**. 80 충돌 시 비어 있는 8088/8089를 선택해 `.env`의 CADDY_PORT만 변경한다.
 - `compose.oracle.yaml`은 Tailscale IP를 고정하고 server/DB/backup 호스트 포트를 만들지 않는다.
 - 제품 API `/api/v1/...`, health `/api/health`, 웹 base `/api/v1`. Caddy `handle /api/*`로 prefix 보존.
@@ -599,7 +599,7 @@ PATH="$HOME/.local/bin:$PATH" pnpm -C web build:release
 # 별도 staging 디렉터리에 다음 구조로 복사한다(.env/소스/Gradle 캐시 제외):
 # server/ = server/build/install/server/ 내용
 # web/dist/ = web/dist/
-# deploy/ = compose.oracle.yaml, Caddyfile, server-runtime.Dockerfile, backup/
+# deploy/ = compose.oracle.yaml, Caddyfile, server-runtime.Dockerfile, backup/, linux-repo/empty/ (LARMU_LINUX_REPO_DIR가 없을 때 Caddy가 붙이는 빈 폴더, 없으면 caddy가 뜨지 않음)
 # tar/scp로 ~/letsalarm/releases/<UTC-ID>/ 에 전송한다.
 ```
 
@@ -755,12 +755,17 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 - 주소: `https://larmu.app/apt`(apt), `https://larmu.app/rpm`(dnf), `https://larmu.app/updates/linux.json`(앱의 “새 버전이 있어요”).
 - Caddy(`Caddyfile` `@linux_repo`): 세 경로를 `/linux-repo`의 정적 파일로만 답한다. 목록 없음, 없는 파일·디렉터리는 앱 화면이 아니라 404, CSP 없음, `nosniff`, Content-Type 고정.
   캐시는 `pool/`·`by-hash/`·`packages/`·`repodata/<해시>-…` 1년 immutable, 나머지(InRelease·Release·repomd.xml·서명·키·`linux.json`) `no-cache`. 터널 리스너에는 HSTS.
-- compose: caddy에 `${LARMU_LINUX_REPO_DIR}` → `/linux-repo` 읽기 전용 bind(`create_host_path: false`). **필수 값**: 없으면 `config`가 멈춘다.
-  Docker가 root 소유로 만들지 않게 폴더는 미리 만들어 둔다. 로컬 `compose.yaml`은 빈 `deploy/linux-repo/empty`를 붙인다(404만).
+- compose(두 파일 같음): caddy에 `${LARMU_LINUX_REPO_DIR:-./linux-repo/empty}` → `/linux-repo` 읽기 전용 bind(`create_host_path: false`).
+  **선택 값**: 없으면 release에 든 빈 `deploy/linux-repo/empty`를 붙여 세 경로가 404이고 다른 것은 그대로다(저장소와 무관한 배포에 영향 없음).
+  값을 둘 때는 Docker가 root 소유로 만들지 않게 폴더를 미리 만들어 둔다(없으면 caddy가 뜨지 않음). release staging에 `deploy/linux-repo/empty/`를 꼭 넣는다.
 - Cloudflare: `.deb`·`.rpm`은 기본 캐시 확장자가 아니어서 엣지가 캐시하지 않고 VM이 낸다. `.gz`는 우리 헤더(1년 또는 no-cache)를 따른다.
   트래픽이 늘면 `/apt/pool/*`·`/rpm/packages/*` Cache Rule(“Eligible for cache”, 원본 헤더 존중)은 사용자 콘솔 작업이다.
 
 ### 첫 배포 (사용자 승인 후, 서비스는 caddy만)
+
+**먼저 버전을 올린다**: 첫 저장소 릴리스는 `desktopApp/build.gradle.kts`의 `appVersion`을 0.1.0에서 올린 뒤(예: 0.1.1) 빌드한 패키지로 한다.
+0.1.0 그대로 내면 이미 0.1.0을 가진 사용자에게는 업데이트도 “새 버전이 있어요”도 뜨지 않고(같은 버전), 저장소의 불변 규칙 때문에
+0.1.0-1이라는 이름은 다른 내용으로 다시 쓸 수 없다(배포된 0.1.0 deb와 내용이 다름).
 
 ```bash
 # VM: 폴더(ubuntu 소유 755)와 .env 값. .env는 백업 후 한 줄만 더한다.
@@ -777,6 +782,7 @@ docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.e
 `…/rpm/repodata/repomd.xml`, `…/updates/linux.json`, `…/apt/`(404, 앱 화면 아님), 기존 `/`·`/api/health`·`/assets/*` 헤더 그대로.
 깨끗한 컨테이너에서 `apt update`(`W:`/`E:` 없음)와 `dnf makecache`가 운영 주소로 성공하는지 본다.
 되돌리기: 이전 release의 compose·Caddyfile로 `up … caddy`(이전 compose는 이 변수를 읽지 않으므로 `.env` 줄은 남겨도 된다).
+저장소만 내리려면 `.env`의 `LARMU_LINUX_REPO_DIR` 줄을 지우고 `up … caddy`(빈 폴더, 404).
 
 ### 릴리스 (새 데스크톱 버전마다)
 

@@ -67,8 +67,8 @@
     }
     # The Linux repositories (docs/m10-linux-plan.md 6.1): apt at /apt, dnf at /rpm and the desktop app's /updates/linux.json —
     # static files of the folder deploy/linux-repo/publish.sh makes (compose: /linux-repo), never the app's page and no listing
-    # (a missing file or a directory is 404). Files named by their content or version (pool, packages, by-hash, hashed rpm
-    # metadata) are never rewritten under the same name, so they are cached for a year; the entry points that name them
+    # (a missing file or a directory is 404, not cached). Files named by their content or version (pool, packages, by-hash, hashed
+    # rpm metadata) are never rewritten under the same name, so they are cached for a year; the entry points that name them
     # (InRelease, Release, repomd.xml and their signatures, the keys, linux.json) are checked again every time, so a release is
     # seen at once and an index is never read with another release's signature. Content-Type is set here rather than taken from
     # the image's MIME table, so every Caddy build answers the same.
@@ -76,8 +76,20 @@
     handle @linux_repo {
         root * /linux-repo
         header X-Content-Type-Options "nosniff"
-        @repo_immutable path_regexp ^/(apt/pool/.+|apt/dists/.+/by-hash/.+|rpm/packages/.+|rpm/repodata/[0-9a-f]{64}-.+)$
-        @repo_revalidate not path_regexp ^/(apt/pool/.+|apt/dists/.+/by-hash/.+|rpm/packages/.+|rpm/repodata/[0-9a-f]{64}-.+)$
+        # A year only for a file that is there (as /assets/*): a missing one or a directory is a 404 checked again next time, so a
+        # file published later under that name is never hidden behind a cached 404.
+        @repo_immutable {
+            path_regexp ^/(apt/pool/.+|apt/dists/.+/by-hash/.+|rpm/packages/.+|rpm/repodata/[0-9a-f]{64}-.+)$
+            not path */
+            file
+        }
+        @repo_revalidate {
+            not {
+                path_regexp ^/(apt/pool/.+|apt/dists/.+/by-hash/.+|rpm/packages/.+|rpm/repodata/[0-9a-f]{64}-.+)$
+                not path */
+                file
+            }
+        }
         header @repo_immutable Cache-Control "public, max-age=31536000, immutable"
         header @repo_revalidate Cache-Control "no-cache"
         @repo_deb path *.deb

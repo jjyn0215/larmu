@@ -5,6 +5,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -46,14 +47,21 @@ class UpdateCheck(
         return maxOf(afterAnswer, afterTry)
     }
 
-    /** One read: true when the repository answered with a version (newer or not). */
+    /**
+     * One read: true when the repository answered with a version (newer or not), false when it did not (offline, an error, not
+     * such a file). Cancelled (the app closing), it ends with the cancellation rather than counting as a failed read.
+     */
     suspend fun check(): Boolean {
         val at = now()
         prefs.edit { it[TRIED_AT] = at.toString() }
-        val latest = runCatching {
+        val latest = try {
             val response = http.get(url)
             if (response.status.isSuccess()) parse(response.bodyAsText()) else null
-        }.getOrNull() ?: return false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } ?: return false
         prefs.edit { it[CHECKED_AT] = at.toString(); it[LATEST] = latest }
         val newer = latest.takeIf { isNewer(it, current) }
         if (newer != null && newer != state.value) onFound(newer)

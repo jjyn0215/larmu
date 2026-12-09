@@ -357,11 +357,15 @@ test.describe('deploy Caddyfile on the built app', () => {
         expect((await r.body()).equals(readFileSync(join(repo, path))), path).toBe(true);
       }
       // No listing and no app page: a directory, a root or a missing file is 404.
-      for (const path of ['/apt', '/apt/', '/apt/dists/', '/apt/pool/main/l/larmu/', '/rpm', '/rpm/repodata/', '/updates', '/updates/',
-        '/apt/pool/main/l/larmu/larmu_9.9.9-1_amd64.deb', '/rpm/packages/missing.rpm', '/updates/windows.json']) {
+      for (const path of ['/apt', '/apt/', '/apt/dists/', '/apt/pool/main/l/larmu/', '/rpm', '/rpm/repodata/', '/rpm/packages/', '/updates', '/updates/',
+        '/apt/pool/main/l/larmu/larmu_9.9.9-1_amd64.deb', '/apt/dists/stable/main/binary-amd64/by-hash/SHA256/0000', '/rpm/packages/missing.rpm',
+        `/rpm/repodata/${'c'.repeat(64)}-primary.xml.gz`, '/updates/windows.json']) {
         const r = await request.get(base + path);
         expect(r.status(), `${base}${path}`).toBe(404);
         expect(await r.text(), path).not.toContain('<div id="root">');
+        // Never a cached 404: a file published later under that name must be seen (review M1).
+        expect(r.headers()['cache-control'], path).toBe('no-cache');
+        expect(r.headers()['cache-control'], path).not.toContain('immutable');
       }
     }
     // apt resumes a cut download with a range.

@@ -80,7 +80,7 @@ gpgv --homedir "$t/gpgv" --keyring "$t/keys/larmu.gpg" "$repo/rpm/repodata/repom
 GNUPGHOME="$t/other/gnupg" gpg --export > "$t/other.gpg"
 if gpgv --homedir "$t/gpgv" --keyring "$t/other.gpg" "$repo/apt/dists/stable/InRelease" 2>/dev/null; then fail "InRelease verified with another key"; fi
 mkdir -p "$t/rpmdb" && rpmkeys --dbpath "$t/rpmdb" --import "$t/keys/larmu.asc"
-for f in "$repo"/rpm/packages/*.rpm; do rpmkeys --dbpath "$t/rpmdb" --checksig "$f" | grep -q 'digests signatures OK' || fail "rpm signature $f"; done
+for f in "$repo"/rpm/packages/*.rpm; do LC_ALL=C rpmkeys --dbpath "$t/rpmdb" --checksig "$f" | grep -q 'digests signatures OK' || fail "rpm signature $f"; done
 for f in larmu.gpg larmu.asc; do cmp -s "$repo/apt/$f" "$t/keys/$f" || fail "apt/$f"; done
 cmp -s "$repo/rpm/larmu.asc" "$t/keys/larmu.asc" || fail "rpm/larmu.asc"
 grep -q '^repo_gpgcheck=1$' "$repo/rpm/larmu.repo" || fail "larmu.repo"
@@ -108,5 +108,15 @@ if LARMU_SIGNING_HOME="$t/other" pub "$repo" "$t/pkgs/larmu_0.0.5-1_amd64.deb"; 
 grep -q 'not the pinned one' "$t/out" || fail "said not pinned"
 [ "$before" = "$(cd "$repo" && find . -type f -exec sha256sum {} + | sort)" ] || fail "the refused key changed the folder"
 ok "a signing key that is not the pinned one is refused before anything is written"
+
+# A fingerprint file that is empty or not 40 hex digits never passes (two empty files would compare equal).
+mkdir "$t/badkeys"; cp "$t/keys/larmu.gpg" "$t/keys/larmu.asc" "$t/badkeys/"; : > "$t/badkeys/fingerprint"
+mkdir "$t/badsigning"; cp -a "$t/signing/gnupg" "$t/badsigning/"; : > "$t/badsigning/fingerprint"
+if LARMU_REPO_KEYS="$t/badkeys" LARMU_SIGNING_HOME="$t/badsigning" pub "$repo" "$t/pkgs/larmu_0.0.5-1_amd64.deb"; then fail "empty fingerprints accepted"; fi
+grep -q 'no fingerprint' "$t/out" || { cat "$t/out"; fail "said no fingerprint"; }
+echo "not-a-fingerprint" > "$t/badkeys/fingerprint"
+if LARMU_REPO_KEYS="$t/badkeys" pub "$repo" "$t/pkgs/larmu_0.0.5-1_amd64.deb"; then fail "an odd fingerprint accepted"; fi
+[ "$before" = "$(cd "$repo" && find . -type f -exec sha256sum {} + | sort)" ] || fail "a refused fingerprint changed the folder"
+ok "an empty or malformed fingerprint file is refused, even when both are empty"
 
 echo "all publish.sh tests passed"

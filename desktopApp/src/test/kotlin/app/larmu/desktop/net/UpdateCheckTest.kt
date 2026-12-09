@@ -10,7 +10,13 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -106,6 +112,21 @@ class UpdateCheckTest {
         answer = { HttpStatusCode.OK to "<html>not found</html>" }
         assertFalse(c.check())
         assertEquals("0.1.1", c.newVersion.value)
+    }
+
+    /** Review (Gemini): the app closing mid-read ends the read with the cancellation, not as a failed read that returns. */
+    @Test fun aCancelledReadEndsWithTheCancellation() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val hanging = HttpClient(MockEngine { started.complete(Unit); awaitCancellation() })
+        var result: Boolean? = null
+        val c = UpdateCheck(hanging, url, "0.1.0", prefs, now = { clock })
+        val job = launch(Dispatchers.Default) { result = c.check() }
+        withTimeout(10_000) { started.await() }
+        withTimeout(10_000) { job.cancelAndJoin() } // the request goes with the caller's cancellation
+        hanging.close()
+        assertTrue(job.isCancelled)
+        assertNull(result, "check() returned after the cancellation instead of ending with it")
+        assertNull(c.newVersion.value)
     }
 
     @Test fun onceADayAndAnHourAfterAFailure() = runBlocking {

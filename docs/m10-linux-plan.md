@@ -278,7 +278,7 @@ updates/linux.json                             {"version":"0.1.1"} 앱 알림용
 | 앱 알림 | 패키지로 설치된 앱(`/opt/larmu`)만 `https://larmu.app/updates/linux.json`(API와 같은 출처)을 하루 한 번 읽는다(실패면 1시간 뒤, 계정·쿠키·식별자 없음). 더 새 버전이면 오늘에 "새 버전이 있어요" 한 줄(누르면 설정), 설정에 같은 줄과 "시스템 업데이트로 설치하세요". 설치는 앱이 하지 않는다 |
 
 **릴리스 절차**(로컬 LXC, 운영 반영은 deploy/README "Linux 저장소"):
-1. `desktopApp/build.gradle.kts` `appVersion`을 올린다(한 번 낸 버전은 다시 못 씀).
+1. `desktopApp/build.gradle.kts` `appVersion`을 올린다(한 번 낸 버전은 다시 못 씀. 첫 저장소 릴리스도 0.1.0에서 올림: 이미 나간 0.1.0 deb와 같은 버전이면 그 사용자에게 아무것도 뜨지 않음).
 2. `larmu-heavy ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:packageChecksums`.
 3. `deploy/linux-repo/publish.sh ~/larmu-linux-repo desktopApp/build/compose/binaries/main/deb/*.deb desktopApp/build/compose/binaries/main/rpm/*.rpm`(서명·검증·최근 3개).
 4. 처음이거나 스크립트가 바뀌었으면 `deploy/linux-repo/test-publish.sh`, 컨테이너 검증 `larmu-heavy deploy/linux-repo/check-clients.sh …`.
@@ -396,7 +396,7 @@ Gradle은 한 번에 하나, `--max-workers=2`. 각 단계 끝에 표의 검증 
 | W5 | U1~U16 결정 | 완료: 확정(2026-12-01), 전부 권장안 |
 | W6 | LXC에 `sudo apt install rpm createrepo-c`(승인 2026-12-09, 에이전트 sudo는 암호가 필요해 못 함). 그 전까지는 같은 Debian 패키지를 `~/.local/opt/larmu-rpm-tools`에 풀어 씀(6.1) | 다음 릴리스 전 |
 | W7 | 저장소 서명 키 백업: `~/.larmu-signing/` 폴더 전체(키, 폐기 인증서, 지문)를 암호화해 저장소·VM 밖 두 곳에 | 지금 |
-| W8 | Linux 저장소 첫 운영 배포 승인(deploy/README "Linux 저장소": VM 폴더, `.env` `LARMU_LINUX_REPO_DIR`, caddy만 재생성) | 첫 저장소 릴리스 전 |
+| W8 | Linux 저장소 첫 운영 배포 승인(deploy/README "Linux 저장소": VM 폴더, `.env` `LARMU_LINUX_REPO_DIR`(선택값), caddy만 재생성). **첫 저장소 릴리스는 `appVersion`을 0.1.0에서 반드시 올린 뒤 빌드**: 그대로면 기존 0.1.0 사용자에게 업데이트·알림이 뜨지 않고, 불변 규칙 때문에 0.1.0-1을 다른 내용으로 다시 쓸 수 없다 | 첫 저장소 릴리스 전 |
 
 ## 13. 구현 중 결정(2026-12-01, 구현 에이전트, 문서와 다른 점)
 

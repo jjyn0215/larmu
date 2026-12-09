@@ -52,8 +52,11 @@ fi
 # The pinned key: the signing key, the public key in git (what the packages carry) and the fingerprint file must be one key.
 export GNUPGHOME="$signing/gnupg"
 [ -d "$GNUPGHOME" ] || die "no signing key in $GNUPGHOME"
-fpr=$(tr -d ' \n' < "$keys/fingerprint")
-[ "$(tr -d ' \n' < "$signing/fingerprint")" = "$fpr" ] || die "the signing key is not the pinned one ($keys/fingerprint)"
+# A fingerprint is 40 hex digits (v4 key); an empty or odd file must never compare equal to another one.
+fingerprint() { [ -f "$1" ] && tr -d ' \n' < "$1" | tr 'a-f' 'A-F'; }
+fpr=$(fingerprint "$keys/fingerprint" || true)
+[[ "$fpr" =~ ^[0-9A-F]{40}$ ]] || die "no fingerprint in $keys/fingerprint (40 hex digits)"
+[ "$(fingerprint "$signing/fingerprint" || true)" = "$fpr" ] || die "the signing key is not the pinned one ($keys/fingerprint)"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 for f in larmu.gpg larmu.asc; do
@@ -97,6 +100,13 @@ for deb in ${debs[@]+"${debs[@]}"}; do
 done
 
 packages="$stage/rpm/packages"
+# An rpm's SHA-256 header digest; an rpm without one says "(none)", which must never make two packages look the same (a failed
+# substitution ends the script: set -e).
+header_of() {
+    local h; h=$(rpm -qp --qf '%{SHA256HEADER}' "$1" 2>/dev/null) || true
+    [[ "$h" =~ ^[0-9a-f]{64}$ ]] || die "$1: no SHA-256 header digest (${h:-empty})"
+    echo "$h"
+}
 if [ ${#rpms[@]} -gt 0 ]; then
     mkdir -p "$packages"
     gpg_bin=$(command -v gpg)
@@ -106,9 +116,10 @@ if [ ${#rpms[@]} -gt 0 ]; then
         [ "$arch" = x86_64 ] || die "$rpm: architecture $arch (the repository is x86_64)"
         dest="$packages/larmu-$version.$arch.rpm"
         # The signature changes on every signing; the header (and the payload digest in it) does not.
-        header=$(rpm -qp --qf '%{SHA256HEADER}' "$rpm" 2>/dev/null)
+        header=$(header_of "$rpm")
         if [ -e "$dest" ]; then
-            [ "$(rpm -qp --qf '%{SHA256HEADER}' "$dest" 2>/dev/null)" = "$header" ] || die "larmu $version is already published with other content: bump the version"
+            existing=$(header_of "$dest")
+            [ "$existing" = "$header" ] || die "larmu $version is already published with other content: bump the version"
             echo "rpm: larmu $version already there"
             continue
         fi
@@ -193,7 +204,7 @@ if [ -d rpm/packages ]; then
     mkdir -p "$work/rpmdb"
     rpmkeys --dbpath "$work/rpmdb" --import "$keys/larmu.asc"
     for f in rpm/packages/*.rpm; do
-        out=$(rpmkeys --dbpath "$work/rpmdb" --checksig "$f")
+        out=$(LC_ALL=C rpmkeys --dbpath "$work/rpmdb" --checksig "$f") # the words matched below are rpm's English
         case "$out" in *"digests signatures OK"*) ;; *) die "$f: $out";; esac
     done
 fi

@@ -1,1 +1,2 @@
-# Mounted by deploy/compose.yaml as the Linux repository folder: empty, so /apt, /rpm and /updates answer 404 locally.
+# The Linux repository folder when LARMU_LINUX_REPO_DIR is unset (deploy/compose.yaml, compose.oracle.yaml): empty, so /apt, /rpm
+# and /updates answer 404. Shipped in every release (deploy/README “빌드와 배포”).

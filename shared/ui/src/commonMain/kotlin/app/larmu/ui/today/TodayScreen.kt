@@ -450,7 +450,7 @@ private fun zoneWords(item: AlarmItem, wall: WallClock, format: TimeFormat): Zon
     return ZoneWords(LarmuText.app_today_tzZone(zone = zoneText(item.zoneId)).resolve(), LarmuText.app_today_tzHere(here = zoneText(wall.zone.id), time = here).resolve(), dst)
 }
 
-/** css `.ready-strip`: how many things to check with their names (alert); not drawn when all is ready (the shield stays). */
+/** No desktop settings (Android, previews): never a newer version. */
 private val NoVersion: StateFlow<String?> = MutableStateFlow(null)
 
 /** M10 plan §6.1: one short line, no version number or explanation (settings has how); a tap opens settings. */
@@ -467,6 +467,7 @@ private fun NewVersionLine(onClick: () -> Unit) {
     }
 }
 
+/** css `.ready-strip`: how many things to check with their names (alert); not drawn when all is ready (the shield stays). */
 @Composable
 private fun ReadyStrip(issues: Set<ReadinessIssue>, onClick: () -> Unit) {
     val c = LocalAppColors.current
