@@ -123,6 +123,14 @@ export function useSchedules(routePath: string) {
       return freshEdit(alarm);
     });
   }, [peek, alarmsById]);
+  /**
+   * A new alarm's group (web v4 editor): one I own or administer, or null — personal (the old page makes personal ones only).
+   * A new alarm opened again starts personal.
+   */
+  const [newGroup, setNewGroup] = useState<string | null>(null);
+  useEffect(() => { if (peek !== 'new') setNewGroup(null); }, [peek]);
+  /** The groups a new alarm can go to: mine to manage, not closed. */
+  const manageable = useMemo(() => [...groups.values()].filter((g) => !g.archived && (g.role === 'OWNER' || g.role === 'ADMIN')), [groups]);
   const setDraft = useCallback((draft: Content) => setEdit((e) => (e ? { ...e, draft } : e)), []);
   const resetDraft = useCallback(() => setEdit((e) => (e ? { ...e, draft: e.start } : e)), []);
 
@@ -130,7 +138,7 @@ export function useSchedules(routePath: string) {
    * Unsaved changes in the peek (step 3 carried over, design/web-v2 일정 피크 “이탈 확인”): closing it, opening another alarm,
    * another page, Back, or closing the browser tab asks first. “계속 편집” keeps everything as it was.
    */
-  const dirty = peek !== null && edit !== null && !sameContent(edit.draft, edit.start);
+  const dirty = peek !== null && edit !== null && (!sameContent(edit.draft, edit.start) || (peek === 'new' && newGroup !== null));
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const [leaving, setLeaving] = useState<{ go(): void } | null>(null);
@@ -186,12 +194,13 @@ export function useSchedules(routePath: string) {
     const typed = { ...content, title: content.title.trim() || t('alarm.default') };
     // A peek's save: a one-time alarm whose time today has passed goes to tomorrow, as on Android (web-check bug 2).
     const c = toggle === undefined ? scheduledFor(typed, alarm ? base : null, Date.now()) : typed;
-    const signature = JSON.stringify([alarm?.definition.alarmId ?? 'new', baseRevision, c]);
+    const group = alarm ? null : newGroup;
+    const signature = JSON.stringify([alarm?.definition.alarmId ?? 'new', baseRevision, c, ...(group ? [group] : [])]);
     setSaving(true);
     try {
       const result = alarm
         ? await api.updateAlarm(alarm.definition.alarmId, { title: c.title, schedule: ruleOf(c), baseRevision: baseRevision ?? alarm.definition.revision }, keyFor(signature))
-        : await api.createAlarm({ scope: 'PERSONAL', title: c.title, schedule: ruleOf(c) }, keyFor(signature));
+        : await api.createAlarm(group ? { scope: 'GROUP', groupId: group, title: c.title, schedule: ruleOf(c) } : { scope: 'PERSONAL', title: c.title, schedule: ruleOf(c) }, keyFor(signature));
       if (result.ok) {
         const saved = result.value;
         afterWrite(saved);
@@ -241,6 +250,11 @@ export function useSchedules(routePath: string) {
   const setSound = async (alarm: Alarm, sound: string) => {
     const updated = await part.setSound(alarm, sound);
     if (updated) { upsert(updated); data.plan.reload(); announceAlarmsChanged(); }
+  };
+  /** My snooze length for it (5, 10 or 15 minutes; a participation write, on all my devices). */
+  const setSnooze = async (alarm: Alarm, minutes: number) => {
+    const updated = await part.setSnooze(alarm, minutes);
+    if (updated) { upsert(updated); announceAlarmsChanged(); }
   };
 
   // On: a one-time alarm whose time went by (shown off, DI-05) moves to today or tomorrow, so on means it rings.
@@ -364,8 +378,8 @@ export function useSchedules(routePath: string) {
   return {
     api, profile, f, view, online, now, data, alarms, alarmsById, groups, next, deviceState,
     mode, setMode, showOff, setShowOff, today, week, weekPlan,
-    peek, openPeek, edit, setDraft, resetDraft, peekAlarm, dirty, leaving, requestClose, stay, discard,
-    saving, conflict, conflicted: conflicted.current, savePeek, toggle, join, revokeConsent, setSound, part, keepLatest, applyConflict, reedit,
+    peek, openPeek, edit, setDraft, resetDraft, peekAlarm, dirty, leaving, requestClose, stay, discard, newGroup, setNewGroup, manageable,
+    saving, conflict, conflicted: conflicted.current, savePeek, toggle, join, revokeConsent, setSound, setSnooze, part, keepLatest, applyConflict, reedit,
     asking, setAsking, remove, confirmRemove, ringHere, loading, empty,
   };
 }

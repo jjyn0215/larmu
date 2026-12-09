@@ -20,6 +20,7 @@ import { useRingHere } from './ringPrefs';
 import { armed, isPersonal } from './ScheduleTable';
 import { StatusLine } from './StatusLine';
 import { TimeFields } from './TimeFields';
+import { soundKey } from './soundKey';
 import { useAlarmEditor } from './useAlarmEditor';
 
 /**
@@ -246,11 +247,7 @@ function RingHereRow({ userId, alarm, on, now, onSetup, onChanged }: { userId: s
 
 
 
-/** The strings key of a sound id (ui-contract `tone.*`): `larmu_wind_chimes` → `tone.wind-chimes`; an id this page does not know: `tone.newer`. */
-export function soundKey(id: string): StringKey {
-  if (id === SYSTEM_DEFAULT) return 'tone.system';
-  return BUNDLED_SOUNDS.includes(id) ? `tone.${id.replace(/^larmu_/, '').replace(/_/g, '-')}` as StringKey : 'tone.newer';
-}
+export { soundKey } from './soundKey';
 
 /**
  * 알람음 (sound-plan 7): the phone's alarm sound and the bundled ones; the phone's plays Larmu's default here and on PC. A choice is
