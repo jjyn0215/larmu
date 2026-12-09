@@ -93,6 +93,28 @@ class DesktopBasicsTest {
         again.close()
     }
 
+    /** ubuntu-vm 0.1.1: a later start passes its launch (startup ID) on, which the first needs to come forward under GNOME. */
+    @Test fun aLaterStartPassesItsLaunchOn() {
+        val first = assertNotNull(SingleInstance.acquire(dir, startupId = null))
+        val got = java.util.concurrent.LinkedBlockingQueue<String>()
+        first.listen { id -> got += id ?: "none" }
+        assertNull(SingleInstance.acquire(dir, startupId = "gnome-shell/Larmu/2345-0-vm_TIME123456"))
+        assertEquals("gnome-shell/Larmu/2345-0-vm_TIME123456", got.poll(5, TimeUnit.SECONDS))
+        assertNull(SingleInstance.acquire(dir, startupId = null))
+        assertEquals("none", got.poll(5, TimeUnit.SECONDS))
+        assertNull(SingleInstance.acquire(dir, startupId = "not one"))
+        assertEquals("none", got.poll(5, TimeUnit.SECONDS), "what is not a startup ID is not passed on")
+        first.close()
+    }
+
+    /** A 0.1.1 instance reads 16 bytes and trims them: a newer start's request still says show to it (an upgrade while it runs). */
+    @Test fun aRequestStillReadsAsShowToTheOldInstance() {
+        val request = SingleInstance.request("x_TIME1")
+        assertEquals(SingleInstance.SHOW, String(request, 0, 16, Charsets.US_ASCII).trim())
+        assertEquals(SingleInstance.SHOW to "x_TIME1", SingleInstance.parse(String(request, Charsets.US_ASCII)))
+        assertEquals(SingleInstance.SHOW to null, SingleInstance.parse("show"), "an old start's request")
+    }
+
     /** ubuntu-vm 0.1.1: larmu.db was 664 (the umask's); new and existing ledgers are the user's alone, SQLite's side files too. */
     @Test fun theLedgerIsOwnerOnly() {
         val fresh = dir.resolve("data/larmu.db")

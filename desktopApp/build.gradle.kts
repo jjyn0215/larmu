@@ -116,7 +116,9 @@ compose.desktop {
     application {
         mainClass = "app.larmu.desktop.MainKt"
         // The X11 toolkit's WM_CLASS is set to the desktop ID (app.larmu) at start: its field is opened for that (review 2-5).
-        jvmArgs += listOf("-Xmx384m", "-XX:+UseSerialGC", "-Dawt.useSystemAAFontSettings=on", "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
+        // A later start brings the window forward through AWT's X11 calls (linux/X11Activation): sun.awt for the window's peer.
+        jvmArgs += listOf("-Xmx384m", "-XX:+UseSerialGC", "-Dawt.useSystemAAFontSettings=on", "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED",
+            "--add-opens=java.desktop/sun.awt=ALL-UNNAMED")
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.AppImage)
             packageName = "larmu"

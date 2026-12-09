@@ -31,6 +31,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.WindowState
 import app.larmu.desktop.auth.SignInWindow
+import app.larmu.desktop.linux.X11Activation
 import app.larmu.desktop.ring.LarmuMark
 import app.larmu.desktop.ring.RingWindows
 import app.larmu.desktop.ring.contractString
@@ -46,6 +47,9 @@ import app.larmu.ui.theme.ThemeMode
 import java.awt.Dimension
 import java.util.Locale
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
 import kotlin.system.exitProcess
 
 /** Command line (plan §2, §6): `--background` starts with the window hidden (autostart), `--self-check` checks the install. */
@@ -74,7 +78,7 @@ fun main(args: Array<String>) {
     applyLanguage(graph.settings.prefs.value.language)
     graph.start()
     val raise = WindowRaise()
-    instance.listen { raise.request() }
+    instance.listen { startupId -> raise.request(startupId) }
     application(exitProcessOnExit = false) {
         var visible by remember { mutableStateOf(!options.background) }
         val raised by raise.requests.collectAsState()
@@ -113,11 +117,13 @@ fun main(args: Array<String>) {
             },
         ) {
             LaunchedEffect(Unit) { window.minimumSize = mainMinimum(area) }
-            // Shown, or asked again while shown (behind other windows, minimized): to the front.
+            // Shown, or asked again while shown (behind other windows, minimized): to the front — and, asked by a later start
+            // or 열기, activated as the window manager allows it (GNOME only flags a window that raises itself).
             LaunchedEffect(raised) {
                 windowState.isMinimized = false
                 window.toFront()
                 window.requestFocus()
+                if (raised > 0) activate(window, raise.takeStartupId())
                 graph.sync.poke()
             }
             DesktopAppContent(graph, shown)
@@ -163,6 +169,18 @@ private fun trayIcon(language: Locale, onOpen: () -> Unit, onQuit: () -> Unit, l
         quit.label = getString(Res.string.app_desk_quit)
     }
     return menu != null
+}
+
+/**
+ * [X11Activation] for [window], with [startupId] the later start's launch. A window just shown (it was hidden to the tray or
+ * started with --background) is first left a moment to be mapped and managed: a request about an unmanaged window is dropped.
+ */
+private suspend fun activate(window: java.awt.Window, startupId: String?) {
+    if (!window.isShowing) {
+        withTimeoutOrNull(2.seconds) { while (!window.isShowing) delay(20) } ?: return
+        delay(200)
+    }
+    X11Activation.activate(window, startupId)
 }
 
 /** A window's content in the app's language [shown] (lang-flicker's [ProvideAppLanguage]; each window is its own composition). */
