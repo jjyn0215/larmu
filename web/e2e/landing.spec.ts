@@ -247,6 +247,22 @@ test('policy pages: both languages, linked back to the landing', async ({ page }
   await expect(page).toHaveURL(/\/$/);
 });
 
+test('the account deletion link Play gets (/support/#delete) lands on its section below the bar, in each language', async ({ page }) => {
+  for (const [path, title, inApp] of [['/support/#delete', 'Larmu 계정 삭제', '설정 > 내 데이터 > 계정 삭제'],
+    ['/en/support/#delete', 'Delete your Larmu account', 'Settings > My data > Delete account'], ['/ja/support/#delete', 'Larmuアカウントの削除', '設定 > 自分のデータ > アカウントを削除']]) {
+    await page.goto(path);
+    const heading = page.getByRole('heading', { level: 2, name: title });
+    await expect(heading).toBeInViewport();
+    // Not under the sticky bar: the heading's top is below the bar's bottom.
+    const bar = await page.locator('.site-top').boundingBox();
+    expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height);
+    const section = page.getByRole('region', { name: title });
+    await expect(section.getByText(inApp, { exact: true })).toBeVisible();
+    await expect(section.getByRole('link', { name: 'larmu.app/account' })).toHaveAttribute('href', '/account');
+    await expect(section.getByRole('link', { name: /@/ })).toHaveAttribute('href', /^mailto:/);
+  }
+});
+
 test('signed in, the landing goes to the schedules (history replaced); signed out it stays', async ({ page }) => {
   await page.goto('/?mock=1');
   await expect(page).toHaveURL(/\/schedules\?mock=1$/);
