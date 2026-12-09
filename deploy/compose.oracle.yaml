@@ -39,6 +39,15 @@ services:
     volumes:
     - ./Caddyfile:/etc/caddy/Caddyfile:ro
     - ../web/dist:/srv:ro
+    # The Linux repositories (Caddyfile /apt, /rpm, /updates; docs/m10-linux-plan.md 6.1): one folder outside the releases,
+    # kept across them and replaced only by deploy/linux-repo/publish.sh's output (deploy/README “Linux 저장소”). Required and
+    # never created by Docker (it would be root's): `mkdir ~/letsalarm/linux-repo` once, empty until the first publication.
+    - type: bind
+      source: ${LARMU_LINUX_REPO_DIR:?LARMU_LINUX_REPO_DIR required (the Linux repository folder, e.g. /home/ubuntu/letsalarm/linux-repo)}
+      target: /linux-repo
+      read_only: true
+      bind:
+        create_host_path: false
     - caddy_data:/data
     depends_on:
       server:

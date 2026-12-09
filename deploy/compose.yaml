@@ -20,6 +20,14 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ../web/dist:/srv:ro
+      # The Linux repositories (Caddyfile /apt, /rpm, /updates): empty here, so they answer 404. To try a folder made by
+      # deploy/linux-repo/publish.sh, point this at it in a compose override.
+      - type: bind
+        source: ./linux-repo/empty
+        target: /linux-repo
+        read_only: true
+        bind:
+          create_host_path: false
       - caddy_data:/data
     depends_on:
       server:

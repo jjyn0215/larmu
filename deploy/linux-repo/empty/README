@@ -1,0 +1,1 @@
+# Mounted by deploy/compose.yaml as the Linux repository folder: empty, so /apt, /rpm and /updates answer 404 locally.
