@@ -75,9 +75,10 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The sign-in window (plan §5.1 데스크톱 화면): the QR, the code in large type, how long the QR still holds as a bar (no counting
- * seconds), one status line (scan with the phone → check the phone), then "Google로 로그인". After a QR sign-in: whose account it
- * is and "내 계정이 아니에요". Opened by AccountPort.signIn; hidden or minimized, it stops asking the server. Esc closes it as the
- * close button does; [mode] is the app's theme (settings, else the system's), [language] the app's language (a change shows here at once).
+ * seconds), one status line (scan with the phone → check the phone), then "Google로 로그인" when the build has it. After a QR
+ * sign-in: whose account it is and "내 계정이 아니에요". Opened by AccountPort.signIn; hidden or minimized, it stops asking the
+ * server. Esc closes it as the close button does; [mode] is the app's theme (settings, else the system's), [language] the app's
+ * language (a change shows here at once).
  */
 @Composable
 fun SignInWindow(signIn: DesktopSignIn, ports: PlatformPorts, mode: ThemeMode, language: java.util.Locale) {
@@ -136,7 +137,9 @@ private fun Choosing(signIn: DesktopSignIn) {
             }
         }
         Spacer(Modifier.weight(1f))
-        LarmuButton(stringResource(Res.string.app_desk_google), signIn::google, Modifier.widthIn(max = 320.dp).fillMaxWidth(), kind = ButtonKind.GLASS)
+        if (signIn.googleAvailable) {
+            LarmuButton(stringResource(Res.string.app_desk_google), signIn::google, Modifier.widthIn(max = 320.dp).fillMaxWidth(), kind = ButtonKind.GLASS)
+        }
         LarmuButton(stringResource(Res.string.common_close), signIn::close, kind = ButtonKind.TEXT)
     }
 }

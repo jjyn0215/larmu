@@ -111,7 +111,7 @@ class SignInLoadTest {
                 graph.signIn.close()
                 running.await()
                 println("SIGNIN_LOAD frames/min=${load.frames} recompositions/min=${load.recompositions} allocatedKiB/min=${load.allocatedBytes / 1024} " +
-                    "allocatedKiB/frame=${if (load.frames > 0) load.allocatedBytes / 1024 / load.frames else 0}")
+                    "allocatedKiB/frame=${if (load.frames > 0) load.allocatedBytes / 1024 / load.frames else 0} google=${graph.signIn.googleAvailable}")
                 assertTrue(load.frames <= 32, "the QR screen asks for at most one frame every two seconds: $load")
             }
         } finally {
