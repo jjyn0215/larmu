@@ -175,6 +175,42 @@ describe('v4 groups: leaving (PRD rev 13)', () => {
     expect(deletes(b)).toMatchObject([{ path: `/groups/${GROUP_ID}/members/me`, query: { successorUserId: TAEO } }]);
   });
 
+  it('[V5 follow-up] focus after leaving or deleting: the next row, the one before when it was last, the list heading when none is left', async () => {
+    const G3 = '77777777-7777-4777-8777-777777777777';
+    const G4 = '88888888-8888-4888-8888-888888888888';
+    const rowFocused = async (name: RegExp) => {
+      await waitFor(() => expect(document.activeElement).toBe(within(screen.getByRole('list', { name: '그룹' })).getByRole('button', { name })));
+      // The list read again without the group: its row is gone, focus stays where it went.
+      await waitFor(() => expect(screen.queryByRole('button', { name: /^우리 가족/ })).toBeNull());
+      expect(document.activeElement).toBe(within(screen.getByRole('list', { name: '그룹' })).getByRole('button', { name }));
+    };
+    // A member leaves the first of three: the next row.
+    setup({ groups: [group('MEMBER'), group('MEMBER', '새벽 스터디', { groupId: G3 }), group('MEMBER', '주말 등산', { groupId: G4 })],
+      members: [member(USER_ID, '지민', 'MEMBER'), member(MINA, '민아', 'OWNER')] });
+    await head();
+    await leaveFromMenu('그룹 나가기');
+    let ask = await screen.findByRole('alertdialog', { name: '우리 가족에서 나갈까요?' });
+    await act(async () => { fireEvent.click(within(ask).getByRole('button', { name: '나가기' })); });
+    await rowFocused(/새벽 스터디/);
+    cleanup();
+    // An owner alone deletes the last one listed: the row before it.
+    setup({ groups: [group('MEMBER', '새벽 스터디', { groupId: G3 }), group('OWNER')], members: [member(USER_ID, '지민', 'OWNER')] });
+    await head();
+    await leaveFromMenu('그룹 삭제');
+    ask = await screen.findByRole('alertdialog', { name: '우리 가족 그룹을 삭제할까요?' });
+    await act(async () => { fireEvent.click(within(ask).getByRole('button', { name: '삭제' })); });
+    await rowFocused(/새벽 스터디/);
+    cleanup();
+    // The only group: the list's heading.
+    setup({ groups: [group('MEMBER')], members: [member(USER_ID, '지민', 'MEMBER'), member(MINA, '민아', 'OWNER')] });
+    await head();
+    await leaveFromMenu('그룹 나가기');
+    ask = await screen.findByRole('alertdialog', { name: '우리 가족에서 나갈까요?' });
+    await act(async () => { fireEvent.click(within(ask).getByRole('button', { name: '나가기' })); });
+    await screen.findByRole('heading', { name: '가입한 그룹이 없어요' });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: '그룹' })));
+  });
+
   it('an owner alone deletes the group after one question', async () => {
     const b = setup({ members: [member(USER_ID, '지민', 'OWNER')] });
     await head();
