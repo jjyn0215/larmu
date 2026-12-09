@@ -14,7 +14,10 @@ import type { PairingStateName } from '../api/schemas';
  *   has is never cancelled under it: a scanned QR holds to its expiry). After [maxQrs] QRs in a row nobody scanned it rests
  *   (`paused`) until asked for a new one, or until the tab is shown again: a forgotten page does not make pairings forever.
  * - Answers that changed nothing are at least [retryAfterMs] apart; 429, 5xx and no answer back off (doubling to [maxBackoffMs],
- *   the server's Retry-After when longer). An approval is kept until its completion is answered or its time is up.
+ *   the server's Retry-After when longer). Switching tabs does not cut these waits short: only their time, the pairing's expiry
+ *   or a stop does. An approval is kept until its completion is answered or its time is up.
+ * - One sign-in at a time ([QrSignInOptions.claim]): the completion holds the page's sign-in from before it is asked until its
+ *   session is taken; an approval that finds a Google press under way waits for it.
  * - Stopped (the page signs in another way, leaves, closes), an unused pairing is cancelled (keepalive: also as the tab closes).
  *
  * Times are this browser's: the pairing's two minutes are counted from the answer that made it (a PC's clock that is off does not
@@ -48,6 +51,12 @@ export interface QrSignInOptions {
   onSession: (session: WebSession) => Promise<boolean>;
   /** Signed in meanwhile (another tab, Google): an approved pairing is cancelled instead of completed. */
   signedIn: () => boolean;
+  /**
+   * The page's one sign-in at a time: taken before the completion is asked and released once its session is taken (or not).
+   * Null: another sign-in is under way (a Google press) — the approval waits for it, then is completed or, signed in by then,
+   * cancelled. None given: nothing else to wait for.
+   */
+  claim?: () => (() => void) | null;
   now?: () => number;
   waitSeconds?: number;
   retryAfterMs?: number;
@@ -92,8 +101,10 @@ export class QrSignIn {
   private current: Current | null = null;
   /** QRs made in a row that nobody scanned (reset by a scan, [renew] and the tab shown again). */
   private unscanned = 0;
-  /** What waits (a sleep, the tab hidden, the pause) is woken by these. */
+  /** What waits for the tab or the pause (shown, hidden, renewed, stopped) is woken by these. */
   private wakers = new Set<() => void>();
+  /** A spacing or backoff sleep: woken by [stop] only — never by the tab shown or hidden (its wait still stands). */
+  private sleepers = new Set<() => void>();
   private poll: AbortController | null = null;
 
   constructor(options: QrSignInOptions) {
@@ -136,6 +147,9 @@ export class QrSignIn {
     this.poll?.abort();
     this.leave();
     this.wake();
+    const sleepers = [...this.sleepers];
+    this.sleepers.clear();
+    sleepers.forEach((w) => w());
   }
 
   private view(view: QrView) {
@@ -148,13 +162,18 @@ export class QrSignIn {
     wakers.forEach((w) => w());
   }
 
-  /** Until [ms] pass or something wakes it (shown, hidden, renewed, stopped). */
-  private sleep(ms: number): Promise<void> {
-    if (ms <= 0) return Promise.resolve();
+  /**
+   * Until [ms] pass, [until] (this browser's clock: the pairing's expiry) comes first, or it is [stop]ped. The tab shown or
+   * hidden does not end it: a backoff (the server's Retry-After included) or the spacing between answers is not skipped by
+   * switching tabs (hidden, the loop then waits for the tab after it).
+   */
+  private sleep(ms: number, until?: number): Promise<void> {
+    const wait = until === undefined ? ms : Math.min(ms, until - this.now());
+    if (wait <= 0 || this.stopped) return Promise.resolve();
     return new Promise((resolve) => {
-      const done = () => { clearTimeout(timer); this.wakers.delete(done); resolve(); };
-      const timer = setTimeout(done, ms);
-      this.wakers.add(done);
+      const done = () => { clearTimeout(timer); this.sleepers.delete(done); resolve(); };
+      const timer = setTimeout(done, wait);
+      this.sleepers.add(done);
     });
   }
 
@@ -223,7 +242,7 @@ export class QrSignIn {
           break;
         case 'busy':
           backoff = this.next(backoff, step.serverWaitMs);
-          await this.sleep(backoff);
+          await this.sleep(backoff, this.current?.expiresAt);
           break;
         case 'dropped':
           break;
@@ -285,11 +304,28 @@ export class QrSignIn {
 
   /** The approval is kept until the server answers its completion (or its time is up): no answer and busy ask again. */
   private async complete(p: Current): Promise<Step> {
-    if (this.options.signedIn()) {
-      // Signed in another way meanwhile: this approval is not used (a second session would sign the first one out).
-      this.leave(p);
-      return { kind: 'over' };
+    let release: (() => void) | null = null;
+    while (!this.stopped) {
+      if (this.options.signedIn()) {
+        // Signed in another way meanwhile: this approval is not used (a second session would sign the first one out).
+        this.leave(p);
+        return { kind: 'over' };
+      }
+      release = this.options.claim ? this.options.claim() : () => undefined;
+      if (release) break;
+      // Another sign-in is under way: its end decides (signed in, or this approval is completed after it).
+      if (this.now() >= p.expiresAt) return { kind: 'closed' };
+      await this.sleep(this.retryAfterMs, p.expiresAt);
     }
+    if (!release) return { kind: 'dropped' };
+    try {
+      return await this.completeHeld(p);
+    } finally {
+      release();
+    }
+  }
+
+  private async completeHeld(p: Current): Promise<Step> {
     this.view({ kind: 'signingIn' });
     let backoff = 0;
     while (!this.stopped) {
@@ -304,7 +340,8 @@ export class QrSignIn {
       const busy = r.status === null || r.status === 429 || r.status >= 500;
       if (!busy || this.now() >= p.expiresAt) return { kind: 'closed' }; // 410: the approval ended (expired, the phone signed out)
       backoff = this.next(backoff, r.retryAfterMs);
-      await this.sleep(backoff);
+      await this.sleep(backoff, p.expiresAt);
+      if (!this.stopped && this.now() >= p.expiresAt) return { kind: 'closed' }; // its time is up while backing off
     }
     return { kind: 'dropped' };
   }

@@ -31,12 +31,14 @@ export function QrSignInArea() {
 /** The QR flow of this page (qrSignIn.ts): started when shown, paused while the tab is hidden, cancelled when it goes. */
 export function QrSignInPanel() {
   const t = useT();
-  const { api, qrSignedIn, state } = useSession();
+  const { api, qrClaim, qrSignedIn, state } = useSession();
   const [view, setView] = useState<QrView>({ kind: 'starting' });
   const signedIn = useRef(state.status === 'signedIn');
   signedIn.current = state.status === 'signedIn';
   const take = useRef(qrSignedIn);
   take.current = qrSignedIn;
+  const claim = useRef(qrClaim);
+  claim.current = qrClaim;
   const flow = useRef<QrSignIn | null>(null);
   /** A page restored from the back-forward cache stopped its flow as it left: a new one then. */
   const [round, setRound] = useState(0);
@@ -48,6 +50,7 @@ export function QrSignInPanel() {
   useEffect(() => {
     const made = new QrSignIn({
       api, deviceName: browserDeviceName, onView: setView, onSession: (session) => take.current(session), signedIn: () => signedIn.current,
+      claim: () => claim.current(),
     });
     flow.current = made;
     const shown = () => made.setVisible(document.visibilityState !== 'hidden');

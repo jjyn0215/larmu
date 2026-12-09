@@ -38,9 +38,10 @@ const NO_RELOGIN = new Set(['/sessions/web', '/sessions/revoke', '/account/enrol
 const NO_CSRF = new Set(['/sessions/web', '/account/enroll']);
 /**
  * A browser's QR sign-in (web-qr): no session yet — the poll secret is the proof (`Authorization: Pairing`), so no CSRF token
- * and a 401 is the answer (PAIRING_UNAUTHORIZED), never news of a session.
+ * and a 401 is the answer (PAIRING_UNAUTHORIZED), never news of a session. Its writes only: the create and a pairing's complete
+ * and cancel (the status is a GET, `relogin: false`); a signed-in phone's `/pairings/preview` and `/pairings/approve` keep both.
  */
-const PAIRING_PATH = /^\/pairings\/(web|[^/]+(\/(complete|cancel))?)$/;
+const PAIRING_PATH = /^\/pairings\/(web|[^/]+\/(complete|cancel))$/;
 const noCsrf = (path: string) => NO_CSRF.has(path) || PAIRING_PATH.test(path);
 /**
  * 401s of a live session that a new session would not fix: the rights API wants a recent Google sign-in (D8,

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { TOUCH_ONLY } from '../platform/media';
-import { backend, renderApp } from '../test/backend';
+import { backend, renderApp, tokens } from '../test/backend';
 import { media } from '../test/dom';
 import { qrPath } from './QrSignInPanel';
 
@@ -42,6 +42,31 @@ describe('sign-in page: QR', () => {
     expect(completions[0].headers.Authorization).toBe('Pairing poll-secret-0123456789abcdef');
     expect(b.seen.some((r) => r.path === '/sessions/web')).toBe(false);
   });
+
+  it('while its completion is asked, Google’s button waits (one sign-in at a time); free again once it is answered (review L3)', async () => {
+    window.history.replaceState(null, '', '/login');
+    let approved = false;
+    const b = backend({ signedIn: false, pairing: () => (approved ? 'APPROVED' : 'PENDING'), handle: (r) => (r.path === '/pairings/p-1/complete' ? { status: 410, body: { code: 'PAIRING_EXPIRED', messageKey: 'error.PAIRING_EXPIRED', requestId: 'r-1' } } : undefined) });
+    let answer: () => void = () => undefined;
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/pairings/p-1/complete')) await new Promise<void>((resolve) => { answer = resolve; });
+      return b.fetcher(input, init);
+    }) as typeof fetch;
+    const google = tokens();
+    renderApp({ fetcher, tokenSource: google });
+    expect(await screen.findByText('37')).toBeTruthy();
+    const button = screen.getByRole('button', { name: 'Google로 계속하기' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    approved = true;
+    await waitFor(() => expect(button.disabled).toBe(true), { timeout: 5_000 }); // the next look (2 s apart) sees the approval
+    expect(b.seen.filter((r) => r.path === '/pairings/p-1/complete')).toHaveLength(0); // its answer not back yet
+    fireEvent.click(button);
+    expect(google.calls).toBe(0);
+    approved = false;
+    answer();
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(b.seen.filter((r) => r.path === '/pairings/p-1/complete')).toHaveLength(1);
+  }, 15_000);
 
   it('not on a phone’s own browser (it cannot scan its own screen)', async () => {
     window.history.replaceState(null, '', '/login');

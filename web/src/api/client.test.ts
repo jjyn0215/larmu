@@ -438,6 +438,21 @@ describe('web-qr: a browser’s QR sign-in', () => {
     expect(alone.seen[0].body).toEqual({});
   });
 
+  it('only its own writes skip the CSRF token and 401 handling: a signed-in phone’s preview and approve keep both (review L2)', async () => {
+    const { fetcher, seen } = fakeFetch(() => ({ status: 401, body: error('UNAUTHENTICATED') }));
+    const { told, session } = pageSession({ csrf: 'c-9' });
+    const api = new ApiClient({ fetch: fetcher, session });
+    const write = (path: string) => api.request('POST', path, { body: {}, schema: null });
+    for (const path of ['/pairings/preview', '/pairings/approve', '/pairings/p-1/other', '/pairings/p-1/complete/x', '/pairings/web/x']) await write(path);
+    expect(seen.map((r) => r.headers['X-CSRF-Token'])).toEqual(['c-9', 'c-9', 'c-9', 'c-9', 'c-9']);
+    expect(told.unauthorized).toHaveLength(5); // a 401 there is news of the session
+    seen.length = 0;
+    told.unauthorized.length = 0;
+    for (const path of ['/pairings/web', '/pairings/p-1/complete', '/pairings/p-1/cancel']) await write(path);
+    expect(seen.map((r) => r.headers['X-CSRF-Token'])).toEqual([undefined, undefined, undefined]);
+    expect(told.unauthorized).toHaveLength(0);
+  });
+
   it('a long-poll waits longer than its wait, and is dropped when its signal aborts (NO_ANSWER)', async () => {
     vi.useFakeTimers();
     try {

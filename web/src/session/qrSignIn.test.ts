@@ -216,6 +216,149 @@ describe('QR sign-in (web-qr)', () => {
     g.qr.stop();
   });
 
+  it('a backoff is not skipped by switching tabs: only its time, the pairing’s expiry or a stop ends it (review L1)', async () => {
+    // The status poll: 429 with Retry-After 30 s, the tab hidden and shown again meanwhile.
+    const s = server();
+    s.mocks.pairingStatus.mockImplementationOnce(async (id: string, _secret: string, seen: string, wait: number) => {
+      s.log.push(`status ${id} ${seen} ${wait}`);
+      return fail(429, 'RATE_LIMITED', 30_000);
+    });
+    const f = flow(s);
+    f.qr.start();
+    await tick(0);
+    expect(s.log).toEqual(['create Chrome (Windows)', 'status p-1 PENDING 20']);
+    f.qr.setVisible(false);
+    await tick(1_000);
+    f.qr.setVisible(true);
+    await tick(28_000);
+    expect(s.log).toHaveLength(2); // nothing asked inside the 30 s
+    await tick(1_000);
+    expect(s.log.slice(2)).toEqual(['status p-1 PENDING 20']);
+    f.qr.stop();
+
+    // No pairing could be made (429, 30 s): the tab switched meanwhile does not make one sooner.
+    const c = server();
+    let refusals = 1;
+    c.create = () => (refusals-- > 0 ? fail(429, 'RATE_LIMITED', 30_000) : null);
+    const h = flow(c);
+    h.qr.start();
+    await tick(0);
+    h.qr.setVisible(false);
+    h.qr.setVisible(true);
+    await tick(29_000);
+    expect(c.mocks.createPairing).toHaveBeenCalledTimes(1);
+    await tick(1_000);
+    expect(c.mocks.createPairing).toHaveBeenCalledTimes(2);
+    h.qr.stop();
+
+    // The completion: 429 with Retry-After 20 s; hidden, the completion is not asked again sooner either.
+    const t = server();
+    const answers: ApiResult<WebSession>[] = [fail(429, 'RATE_LIMITED', 20_000), ok(SESSION, 201)];
+    t.complete = () => answers.shift()!;
+    const g = flow(t);
+    g.qr.start();
+    await tick(0);
+    t.state = 'APPROVED';
+    await tick(20_000);
+    expect(t.log.filter((l) => l.startsWith('complete'))).toEqual(['complete p-1']);
+    g.qr.setVisible(false);
+    await tick(5_000);
+    g.qr.setVisible(true);
+    await tick(14_000);
+    expect(t.log.filter((l) => l.startsWith('complete'))).toEqual(['complete p-1']);
+    await tick(1_000);
+    expect(t.log.filter((l) => l.startsWith('complete'))).toEqual(['complete p-1', 'complete p-1']);
+    expect(g.onSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('a completion backing off past the pairing’s end: closed at its end without asking again; a stop ends the wait', async () => {
+    const s = server();
+    s.complete = () => fail(429, 'RATE_LIMITED', 5 * 60_000);
+    const f = flow(s);
+    f.qr.start();
+    await tick(0);
+    await tick(100_000); // 100 s of its 120 s gone before the approval is seen
+    s.state = 'APPROVED';
+    await tick(10_000);
+    expect(s.log.filter((l) => l.startsWith('complete'))).toEqual(['complete p-1']);
+    s.state = 'PENDING';
+    await tick(11_000); // its end: a new QR, no second completion
+    expect(s.log.filter((l) => l.startsWith('complete'))).toEqual(['complete p-1']);
+    expect(s.mocks.createPairing).toHaveBeenCalledTimes(2);
+    f.qr.stop();
+
+    const t = server();
+    t.complete = () => fail(503, 'UNAVAILABLE', 60_000);
+    const g = flow(t);
+    g.qr.start();
+    await tick(0);
+    t.state = 'APPROVED';
+    await tick(20_000);
+    g.qr.stop();
+    await tick(0);
+    const asked = t.log.length;
+    await tick(5 * 60_000);
+    expect(t.log.length).toBe(asked);
+    expect(t.log.filter((l) => l.startsWith('complete'))).toEqual(['complete p-1']);
+  });
+
+  it('one sign-in at a time: the completion is held from before it is asked until its session is taken; another under way is waited for (review L3)', async () => {
+    const s = server();
+    const held: string[] = [];
+    let other = true; // a Google press under way
+    s.complete = () => { held.push(`complete while ${f.claims.at(-1)?.released ? 'released' : 'held'}`); return ok(SESSION, 201); };
+    const f = {
+      claims: [] as { released: boolean }[],
+      ...flow(s, {
+        claim: () => {
+          if (other) return null;
+          const c = { released: false };
+          f.claims.push(c);
+          return () => { c.released = true; };
+        },
+      }),
+    };
+    f.onSession.mockImplementation(async () => { held.push(`session while ${f.claims.at(-1)!.released ? 'released' : 'held'}`); return true; });
+    f.qr.start();
+    await tick(0);
+    s.state = 'APPROVED';
+    await tick(20_000);
+    await tick(10_000);
+    expect(s.mocks.completePairing).not.toHaveBeenCalled(); // the press is still under way
+    expect(f.last()).toMatchObject({ kind: 'showing' });
+    other = false; // it failed (closed, refused): this approval goes on
+    await tick(2_000);
+    expect(held).toEqual(['complete while held', 'session while held']);
+    expect(f.claims).toEqual([{ released: true }]);
+    expect(f.last()).toEqual({ kind: 'done' });
+
+    // The press signed in meanwhile: the approval is cancelled, never completed.
+    const t = server();
+    const g = flow(t, { claim: () => null });
+    g.qr.start();
+    await tick(0);
+    t.state = 'APPROVED';
+    await tick(20_000);
+    g.signedIn.now = true;
+    await tick(2_000);
+    expect(t.mocks.completePairing).not.toHaveBeenCalled();
+    expect(t.log.at(-1)).toBe('cancel p-1 keepalive');
+    expect(g.last()).toEqual({ kind: 'done' });
+
+    // A completion that fails still releases it.
+    const u = server();
+    u.complete = () => fail(410, 'PAIRING_EXPIRED');
+    const released: boolean[] = [];
+    const h = flow(u, { claim: () => { released.push(false); const i = released.length - 1; return () => { released[i] = true; }; } });
+    h.qr.start();
+    await tick(0);
+    u.state = 'APPROVED';
+    await tick(20_000);
+    expect(released).toEqual([true]);
+    expect(u.mocks.createPairing).toHaveBeenCalledTimes(2);
+    h.qr.stop();
+  });
+
   it('signed in another way meanwhile: the approval is cancelled, not used', async () => {
     const s = server();
     const f = flow(s);
