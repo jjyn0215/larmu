@@ -103,6 +103,15 @@ export const WebSessionResponse = z.object({
   replaced: opt(z.array(ReplacedWebSessionDto)),
 });
 export const CsrfResponse = z.object({ csrfToken: z.string() });
+
+/**
+ * web-qr (user decision 2026-12-09): a browser's QR sign-in (shared `Pairing.kt`). `POST /pairings/web` answers [PairingCreated]:
+ * the QR's token, the code shown beside it and the poll secret, which this page keeps in memory only (never stored, never in the
+ * QR). `GET /pairings/{id}` answers [PairingStatus]; the completion answers a [WebSessionResponse] with the session cookie.
+ */
+export const PairingState = z.enum(['PENDING', 'SCANNED', 'APPROVED', 'REJECTED', 'CONSUMED', 'EXPIRED']);
+export const PairingCreated = z.object({ pairingId: z.string(), qrToken: z.string(), pollSecret: z.string(), code: z.string(), expiresAt: instant });
+export const PairingStatus = z.object({ status: PairingState, expiresAt: instant });
 export const ReauthResponse = z.object({ validUntil: instant });
 
 // ------------------------------------------------------------------ groups / invites
@@ -225,7 +234,7 @@ export const JobStatus = z.object({
 
 /** Answer schemas by DTO name (the golden files are named after them). */
 export const answerSchemas = {
-  ApiError, ProfileDto, DeviceDto, DeviceList, WebSessionResponse, CsrfResponse, ReauthResponse, GroupDto, GroupDetail, GroupList,
+  ApiError, ProfileDto, DeviceDto, DeviceList, WebSessionResponse, CsrfResponse, ReauthResponse, PairingCreated, PairingStatus, GroupDto, GroupDetail, GroupList,
   SuccessionPreview, InviteCreated, InvitePreview, InviteList, SharingDto, AlarmDto, AlarmList, ParticipationDto, SchedulePlanResponse,
   AlarmPlanProjection, TodayResponse, RingPlanResponse, GroupOccurrencesPage, HistoryPage, AlarmDeviceList, ActionResponse, SyncPage,
   AccountData, JobAccepted, JobStatus,
@@ -236,6 +245,8 @@ export type Profile = z.infer<typeof ProfileDto>;
 export type Device = z.infer<typeof DeviceDto>;
 export type DeviceListAnswer = z.infer<typeof DeviceList>;
 export type WebSession = z.infer<typeof WebSessionResponse>;
+export type Pairing = z.infer<typeof PairingCreated>;
+export type PairingStateName = z.infer<typeof PairingState>;
 export type Group = z.infer<typeof GroupDto>;
 export type Alarm = z.infer<typeof AlarmDto>;
 export type Participation = z.infer<typeof ParticipationDto>;

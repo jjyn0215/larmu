@@ -12,6 +12,7 @@ import './schedules/schedules.css';
 import './groups/groups.css';
 import './devices/devices.css';
 import './account/account.css';
+import './session/qr.css';
 import './ringing/ringing.css';
 
 async function start() {

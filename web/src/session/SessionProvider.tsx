@@ -56,6 +56,12 @@ export interface SessionValue {
    * `suggestedName` is the Google name fitted to the server rule ('' when none). The ID token waits in memory for this step only.
    */
   signup: { suggestedName: string } | null;
+  /**
+   * A browser's QR sign-in finished (web-qr): the server answered the completion with the session cookie set — taken like a
+   * Google sign-in's session answer (the other tabs told, the cookie asked, other accounts' data dropped, the browsers it signed
+   * out shown). False: see [notice].
+   */
+  qrSignedIn(session: WebSession): Promise<boolean>;
   /** Make the account with [displayName] (16+ was confirmed before Google), then the session. False: see [notice]. */
   completeSignup(displayName: string): Promise<boolean>;
   cancelSignup(): void;
@@ -557,6 +563,19 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       setBusy(false);
     }
   }, [exchange]);
+  /** The QR's completion set the cookie (web-qr): the same handling as a Google sign-in's session answer. */
+  const qrSignedIn = useCallback(async (session: WebSession): Promise<boolean> => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const result = await madeSession(session);
+      if (!('profile' in result)) { setNotice('notice' in result ? result.notice : 'web.signInFailed'); return false; }
+      if (!result.adopted) setReplaced(result.replaced ?? null);
+      return true;
+    } finally {
+      setBusy(false);
+    }
+  }, [madeSession]);
   /** On the way to Google (whole page): the browser's back button may bring this very page back from its cache. */
   const leavingForGoogle = useRef(false);
   /** The browser's account chooser was tried here and did not sign in: Google's page from then on. */
@@ -855,9 +874,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const dismissReplaced = useCallback(() => setReplaced(null), []);
 
   const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity,
-    signup, completeSignup, cancelSignup, sessionGeneration, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped,
-    replaced, dismissReplaced, accessExpired, unreachable }),
-  [state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup,
+    signup, qrSignedIn, completeSignup, cancelSignup, sessionGeneration, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion,
+    ringingStopped, replaced, dismissReplaced, accessExpired, unreachable }),
+  [state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, qrSignedIn, completeSignup, cancelSignup,
     sessionGeneration, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced, dismissReplaced,
     accessExpired, unreachable]);
 
