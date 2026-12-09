@@ -75,6 +75,20 @@ LXC에서 확인하지 못한 것(저장소): 운영 주소와 Cloudflare를 거
 
 LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 신호, 실제 Secret Service, 트레이, Wayland, Google 로그인(W1/W2 설정 없음), 서버 왕복. 모두 2절 실기 항목.
 
+### 1.3 ubuntu-vm 0.1.1 실기 결함 수정 LXC 결과(2026-12-09, 브랜치 `desktop-fixes`, 계획 D23~D26)
+
+발단은 사용자 실기(ubuntu-vm, Ubuntu 24.04 GNOME Wayland, 소프트웨어 렌더링, 0.1.1) 보고다: QR 로그인 창 CPU 약 18%와 메모리 573→588MiB 증가, 다시 실행 시 '주의 요청'만, 트레이 아이콘 잘림과 메뉴가 화면 가운데 근처, Google 설정 없는 빌드의 "Google로 로그인", "Dec 9일 Wed", `larmu.db` 664. 아래는 LXC(헤드리스, X 서버·GNOME 없음) 결과이고, 실기 재확인은 2절 9·19·37~40이다.
+
+| 항목 | 결과 |
+|---|---|
+| QR 창 부하(`SignInLoadTest`, 가상 시계 1분, 420×680 헤드리스) | 수정 전(master 9aeac23a): 프레임 231, 재구성 231, 이 스레드 할당 2,417KiB. 수정 뒤(두 번 실행): 프레임 29·22, 재구성 0, 할당 187·180KiB(막대는 2초 단계라 실제 창은 분당 약 30프레임). 수정 전 빌드는 Google 버튼(유리 블러)과 하늘 두 번까지 그려 프레임당 할당이 약 10KiB, 수정 뒤(Google 설정 없는 빌드라 버튼 없음) 6~8KiB. 실제 CPU·RSS는 실기(2절 37) |
+| 날짜 언어 원인 재현 | `java --limit-modules java.base,java.desktop`(패키지 런타임과 같은 상태)에서 `MMM d일 (E)`·ko → "Dec 9일 (Wed)", 전체 JDK는 "12월 9일 (수)". 수정 뒤 패키지 런타임 `release`의 모듈 19개에 `jdk.localedata`, `--self-check`에 `ok locale data` |
+| 트레이 SNI(`StatusNotifierTest`, 사설 dbus-daemon + 가짜 감시자, busctl로 읽음) | 감시자에 `org.kde.StatusNotifierItem-<pid>-1` 등록, `GetAll` 16개 속성의 서명·값(`IconPixmap` `a(iiay)`, `ToolTip` `(sa(iiay)ss)`, `Menu` `o`, `ItemIsMenu` false), 속성 하나씩 `Get`(첫 실행에서 dbus-java 5.2.2 바운드 속성의 `Get`이 variant 없이 답해 busctl이 거부 → `Properties`를 직접 구현), `GetLayout` `u(ia{sv}av)`(루트 `children-display` submenu, 열기·종료, 밑줄은 `__`), `Activate` → 열기, 메뉴 `clicked` → 종료, 문구 바꿈 → `LayoutUpdated`와 revision 2, 감시자가 다시 뜨면 다시 등록, 감시자가 없으면 null(AWT 트레이로), 표식 픽스맵 렌더. GNOME 확장에서 보이는 모양과 메뉴 위치는 실기(2절 9) |
+| 다시 실행 활성화 | X 서버가 없어 실제 활성화는 못 봄. 단위 시험: 시작 ID 전달(두 번째 실행 → 첫 프로세스), 0.1.1 형식 호환(앞 16바이트 trim이 `show`), 시작 ID 정리·`_TIME` 추출, startup-notification `remove` 메시지와 20바이트 분할. 런처 `larmu.cfg`에 `--add-opens java.desktop/sun.awt`와 `sun.awt.X11` 둘 다 |
+| 원장 권한 | 664로 미리 만든 `larmu.db`와 `-journal`이 열고 난 뒤 600, 새 원장도 600(`DesktopBasicsTest`) |
+| 시험 | 한 Gradle 호출로 `:desktopApp:test` 116(첫 실행 1건은 시험 쪽 busctl 인자 `-1` 문제, 고친 뒤 위 `Get` 건 → 수정 후 116 통과), `:desktopApp:checkDesktopBoundary` 통과, `:shared:ui:desktopTest` 445(건너뜀 47은 캡처 전용) 통과 |
+| 패키지 | `packageDeb` `larmu_0.1.1-1_amd64.deb` 82.6MB(SHA-256 `a92150f4…1b9f52`)(설치 크기 168MB, 0.2.2 병합 때 82MB·165MB), 풀어서 `--self-check` 전부 ok(ledger v15, engine, timer, locale data, alarm sounds, runtime 17.0.19) |
+
 ## 2. 사용자 PC에서 확인할 것(실기 체크리스트)
 
 환경: Ubuntu 24.04 GNOME(Wayland) 1대 필수, 가능하면 KDE 또는 X11 1대(W3). 각 줄에 날짜, 배포판/세션, 결과를 적는다.
@@ -89,7 +103,7 @@ LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 �
 | 6 | 정시 울림 | 2분 뒤 알람: 울림 창(가운데, 항상 위), 소리, critical 알림(해제/스누즈 버튼) | |
 | 7 | 알림에서 해제/스누즈 | 알림 버튼으로 해제·스누즈, 다른 기기 기록 반영 | |
 | 8 | 창 닫은 뒤 울림 | 창 닫기 → 알람 시각에 울림 | |
-| 9 | 트레이 | KDE·Ubuntu GNOME: 트레이 아이콘, 열기/종료. 순정 GNOME: 첫 닫기 때 안내 알림 1회 | |
+| 9 | 트레이 | KDE·Ubuntu GNOME: 트레이 아이콘, 열기/종료. 순정 GNOME: 첫 닫기 때 안내 알림 1회. desktop-fixes 뒤(D25): 아이콘이 다른 앱 아이콘과 같은 크기로 잘리지 않음, 왼쪽 클릭은 열기, 오른쪽 클릭 메뉴가 아이콘 아래 패널에 뜸, 언어를 바꾸면 메뉴 문구도 바뀜, `~/.local/state/larmu/engine.log`에 `TRAY_SNI` | |
 | 10 | 자동 시작 | 로그아웃/로그인 뒤 창 없이 실행됨(`~/.config/autostart/app.larmu.desktop`) | |
 | 11 | 절전 복귀 5분 | 알람 5분 전 절전 → 정시+5분에 깨움: 한 번 늦게 울림 | |
 | 12 | 절전 복귀 15분 이상 | 놓친 알람으로 기록, 울리지 않음 | |
@@ -99,7 +113,7 @@ LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 �
 | 16 | 볼륨 0/음소거 | 준비 상태 "알람 음량" 꺼짐 표시 | |
 | 17 | Wayland/X11 | 두 세션에서 울림 창 표시 위치, 포커스(Wayland에선 뒤에 뜰 수 있음: 소리와 알림이 1차) | |
 | 18 | 다른 기기 해제 반영 | 휴대폰에서 그룹 해제 → PC 울림이 SSE로 멈춤(수 초 이내) | |
-| 19 | 단일 인스턴스 | 실행 중 다시 실행하면 창만 앞으로 | |
+| 19 | 단일 인스턴스 | 실행 중 다시 실행하면 창만 앞으로. desktop-fixes 뒤(D24): 다른 앱 창을 앞에 두고 메뉴·독·바로가기로 다시 실행 → '주의 요청' 없이 Larmu 창이 앞으로 오고 입력 포커스, 실행 중 표시(회전)가 바로 끝남. 창을 트레이로 숨긴 뒤와 `--background` 시작 뒤에도 같음. 터미널에서 `larmu` 다시 실행, 트레이 열기도 앞으로 | |
 | 20 | 키링 | GNOME Keyring 있을 때 Secret Service에 저장(`secret-tool search application app.larmu`), 없으면 `~/.config/larmu/credentials` 600 | |
 | 21 | 오디오 대체 | PipeWire에서 javax.sound 실패 시 `pw-play`로 재생(로그 `RING_SOUND_FAILED` 없음) | |
 | 22 | 작은 화면 | 1366×768·150% 배율에서 울림 창이 화면 안, 버튼이 스크롤 없이 보임 | |
@@ -116,4 +130,8 @@ LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 �
 | 34 | 시스템 업데이트로 받기 | 다음 버전 게시 뒤 GNOME 소프트웨어(또는 Discover)·`apt upgrade`·`dnf upgrade`에 Larmu가 보이고 설치됨, 앱 다시 시작 뒤 설정의 버전 | |
 | 35 | 새 버전이 있어요 | 게시 뒤 하루 안에(또는 앱 재시작) 오늘에 한 줄, 누르면 설정의 "시스템 업데이트로 설치하세요". 업데이트 뒤 사라짐 | |
 | 36 | 지운 저장소 | 저장소 파일을 지우고 다음 deb/rpm을 손으로 설치 → 다시 생기지 않음, 패키지 제거 → 저장소 파일 없음 | |
+| 37 | QR 로그인 창 부하(D23) | 로그인 창(QR)을 띄운 채 1분 이상 `top -p $(pgrep -f larmu)`: CPU가 첫 화면과 비슷(0.1.1은 약 18%), RSS가 계속 늘지 않음. 막대는 2초마다 한 칸 | |
+| 38 | 날짜 언어(D26) | 한국어: 오늘의 날짜가 "12월 9일 (수)"처럼, 일본어 "12月9日(水)", 영어 "Wed, Dec 9". 섞이지 않음. `--self-check`에 `ok locale data` | |
+| 39 | Google 버튼 | Google 설정 없이 만든 deb에서 QR 화면에 "Google로 로그인"이 없음(설정한 빌드에는 있음) | |
+| 40 | 원장 권한 | 0.1.1에서 쓰던 `~/.local/share/larmu/larmu.db`가 업그레이드 뒤 첫 실행에서 600(`stat -c %a`), 새로 만든 것도 600 | |
 | 26 | 상주 측정 | 실제 GPU 세션에서 `--background`와 창 표시 RSS·CPU(LXC 소프트웨어 렌더 값과 비교) | |

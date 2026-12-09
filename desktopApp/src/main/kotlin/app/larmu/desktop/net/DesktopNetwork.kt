@@ -76,6 +76,9 @@ class DesktopNetwork(
         http, DesktopBuildConfig.FIREBASE_API_KEY, store::refreshToken, store::keepRefreshToken,
     )
 
+    /** "Google로 로그인" can work: this build has Google's OAuth client and the Firebase key, or the tokens come from elsewhere (tests, dev). */
+    val googleAvailable: Boolean = this.tokens !is DesktopIdTokens || googleConfigured()
+
     private val senders = ConcurrentHashMap<String, OutboxSender>()
     private lateinit var client: LarmuApi
     val api: LarmuApi get() = client
@@ -117,6 +120,10 @@ class DesktopNetwork(
         fun defaultHttp() = HttpClient(OkHttp) {
             install(HttpTimeout) { connectTimeoutMillis = 10_000; requestTimeoutMillis = 30_000; socketTimeoutMillis = 30_000 }
         }
+
+        /** Google sign-in's build configuration is there (desktopApp/local.properties or -P at build time; empty in a plain build). */
+        internal fun googleConfigured(clientId: String = DesktopBuildConfig.GOOGLE_CLIENT_ID, apiKey: String = DesktopBuildConfig.FIREBASE_API_KEY): Boolean =
+            clientId.isNotEmpty() && apiKey.isNotEmpty()
 
         /** The dev sign-in, only when asked for and present (never in a package). */
         fun devTokens(subject: () -> String): IdTokenSource? {
