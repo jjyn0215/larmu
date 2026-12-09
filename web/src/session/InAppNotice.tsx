@@ -22,11 +22,11 @@ export function pageUrlToOpen(loc: Pick<Location, 'origin' | 'pathname' | 'searc
 }
 
 /**
- * In an in-app browser (platform/inAppBrowser.ts) the sign-in and invite pages show this instead of the Google button: Google
- * refuses to sign in there. A link that hands the page to a real browser where the app or the system can (KakaoTalk, Android),
- * and the address to copy — at once on iOS, after a try that did not open anything elsewhere.
+ * The in-app notice's logic (old and web v4): this page's address for another browser, the link that hands it over where the
+ * app or the system can (`open`), whether that seems not to have opened anything (`notOpened`, after [NOT_OPENED_MS]), and
+ * copying the address — with the address shown, selected, to copy by hand when copying fails or never answers.
  */
-export function InAppNotice({ browser }: { browser: InAppBrowser }) {
+export function useInAppNotice(browser: InAppBrowser) {
   const t = useT();
   const toast = useToast();
   const [url] = useState(() => pageUrlToOpen());
@@ -53,13 +53,24 @@ export function InAppNotice({ browser }: { browser: InAppBrowser }) {
       field.current?.select();
     }
   };
+  return { url, open, notOpened, copyFailed, field, opened: () => setTried(true), copy };
+}
+
+/**
+ * In an in-app browser (platform/inAppBrowser.ts) the sign-in and invite pages show this instead of the Google button: Google
+ * refuses to sign in there. A link that hands the page to a real browser where the app or the system can (KakaoTalk, Android),
+ * and the address to copy — at once on iOS, after a try that did not open anything elsewhere.
+ */
+export function InAppNotice({ browser }: { browser: InAppBrowser }) {
+  const t = useT();
+  const { url, open, notOpened, copyFailed, field, opened, copy } = useInAppNotice(browser);
   return (
     <>
       <p className="notice-line problem" role="alert">{t('web.inApp.title')}</p>
       <p className="muted small">{t(open ? 'web.inApp.openHint' : 'web.inApp.iosHint')}</p>
       {open ? (
         // A link, not a script: the app or the system takes the address; this page goes nowhere itself.
-        <a className="btn btn-primary btn-lg btn-block" href={open} onClick={() => setTried(true)}>{t('web.inApp.open')}</a>
+        <a className="btn btn-primary btn-lg btn-block" href={open} onClick={opened}>{t('web.inApp.open')}</a>
       ) : null}
       {notOpened ? <p className="notice-line" role="status">{t('web.inApp.notOpened')}</p> : null}
       {!open || notOpened ? (

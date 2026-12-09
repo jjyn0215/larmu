@@ -10,6 +10,7 @@ import type { StringKey } from '../i18n/strings';
 import { inAppBrowser } from '../platform/inAppBrowser';
 import { navigate } from '../router/router';
 import { useSession } from '../session/SessionProvider';
+import { LoginCard } from './LoginCard';
 import './groups.css';
 
 /** Why a preview failed, without the next step (the problem says that on its own line). */
@@ -19,13 +20,25 @@ const PREVIEW_ERRORS: Record<number, StringKey> = { 404: 'web.inv.notFoundWhy', 
  * The invite page in web v4, signed in (docs/web-v4-plan.md V5): the group the link is for (orb, name, who asked, how many,
  * how many alarms — never which), then join or decline; a member already is offered the group; an unusable link says why and
  * what to do. On Android, “앱에서 열기” opens the same invite in the app. The token and joining are the old page's
- * (groups/useGroup useInviteToken, useInviteJoin): out of the address at once, in memory only. Signed out, the page is still
- * the old one with its sign-in (V7 moves the sign-in).
+ * (groups/useGroup useInviteToken, useInviteJoin): out of the address at once, in memory only. Signed out (V7), the sign-in
+ * card on the sky under the invite's title.
  */
 export default function InviteScreen({ route }: { route: RouteDef }) {
   const { t } = useI18n();
-  const { api } = useSession();
+  const { api, state } = useSession();
   const token = useInviteToken();
+  if (state.status !== 'signedIn') {
+    // Signed out (V7): on the sky, signing in (or up) under the invite's title — the server's preview needs a session. The
+    // token stays in memory meanwhile; “앱에서 열기” on Android as signed in.
+    if (token === 'bad' || token === 'none') {
+      return (
+        <main id="main" tabIndex={-1} className="panel lcard one">
+          <div className="lc-a"><h1 tabIndex={-1}>{t(route.title)}</h1><Problem why={token === 'bad' ? 'web.inv.badLink' : 'web.inv.reopen'} /></div>
+        </main>
+      );
+    }
+    return <LoginCard title={t(route.title)} extra={<OpenInApp token={token} />} />;
+  }
   return (
     <>
       <header className="mh"><h1 tabIndex={-1}>{t(route.title)}</h1></header>

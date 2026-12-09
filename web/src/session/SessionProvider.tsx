@@ -2,8 +2,6 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { ApiClient, NO_ANSWER, newIdempotencyKey, type WebSession } from '../api';
 import type { Profile } from '../api';
 import { apiBaseUrl } from '../app/config';
-import { Button } from '../components/Button';
-import { Dialog } from '../components/Dialog';
 import { useI18n } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { useToast } from '../layout/Toaster';
@@ -16,7 +14,7 @@ import { suggestedDisplayName, validDisplayName } from './displayName';
 import { chooserSkippedHere, forgetChooserSkip, skipChooserHere } from './fedcm';
 import { firebaseIdTokenSource, SignInError, type GoogleAccount, type IdTokenSource } from './googleSignIn';
 import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
-import { FREE_PLAN } from './plan';
+import { useSessionDialogsView } from './SessionDialogs';
 import { navigate } from '../router/router';
 import { forgetSignInReturn, rememberSignInReturn, takeSignInReturn } from './signInReturn';
 import { parseSessionHint, SESSION_HINT_KEY, setSessionHint } from './sessionHint';
@@ -930,28 +928,14 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     sessionGeneration, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced, dismissReplaced,
     accessExpired, unreachable]);
 
+  const Dialogs = useSessionDialogsView(reauth !== null || ended !== null || maybeDeleted);
   return (
     <SessionContext.Provider value={value}>
       {children}
-      <Dialog open={reauth !== null} onClose={giveUpReauth} title={t('web.sessionEndedTitle')} description={t('web.sessionEndedBody')}
-        actions={<>
-          <Button onClick={giveUpReauth} disabled={reauthBusy}>{t('common.later')}</Button>
-          <Button variant="primary" onClick={() => { void reauthenticate(); }} onFocus={prepareSignIn} disabled={reauthBusy} aria-busy={reauthBusy}>
-            {t(reauthBusy ? 'web.signingIn' : 'web.signInAgain')}
-          </Button>
-        </>}>
-        {/* Signing in again is a web sign-in too (FR-031): said before the button, as on the sign-in page. */}
-        <p className="muted small">{t('web.login.limit', { n: FREE_PLAN.webSessions })}</p>
-        {reauthNotice ? <p className="notice-line" role="alert">{t(reauthNotice)}</p> : null}
-      </Dialog>
-      {/* The session ended: why, in one line, and whether this browser stopped ringing; then the landing. Replaced by a sign-in
-          elsewhere: also that signing in here again signs that browser out (FR-031). */}
-      <Dialog open={ended !== null} role="alertdialog" dismissible={false}
-        title={ended ? t((ended.why && ENDED_TITLE[ended.why]) || 'web.end.generic') : ''}
-        description={endedDescription(ended, t)}
-        actions={<Button variant="primary" onClick={leaveWhenDone}>{t('common.ok')}</Button>} />
-      <Dialog open={maybeDeleted} role="alertdialog" onClose={() => setMaybeDeleted(false)} title={t('web.delMaybeTitle')} description={t('web.delMaybe')}
-        actions={<Button variant="primary" onClick={() => signOutAfterDeletion('web.delMaybeCheck')}>{t('set.logout')}</Button>} />
+      <Dialogs
+        reauth={{ open: reauth !== null, busy: reauthBusy, notice: reauthNotice, later: giveUpReauth, again: () => { void reauthenticate(); }, prepare: prepareSignIn }}
+        ended={ended ? { title: t((ended.why && ENDED_TITLE[ended.why]) || 'web.end.generic'), description: endedDescription(ended, t), ok: leaveWhenDone } : null}
+        maybeDeleted={{ open: maybeDeleted, close: () => setMaybeDeleted(false), signOut: () => signOutAfterDeletion('web.delMaybeCheck') }} />
     </SessionContext.Provider>
   );
 }

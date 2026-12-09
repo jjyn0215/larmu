@@ -27,6 +27,8 @@ import { UiV4Context } from './uiV4Context';
 const RingRuntime = lazy(() => import('../ringing/RingRuntime').then((m) => ({ default: m.RingRuntime })));
 /** The web v4 frame (docs/web-v4-plan.md V2): its own chunk with B2's stylesheets, loaded only with the ui=v4 flag. */
 const V4Shell = lazy(() => import('../v4/Shell'));
+/** Before signing in, with web v4 on (V7): the sky and its card; its own chunk. */
+const V4Public = lazy(() => import('../v4/PublicScreen'));
 
 export { UiV4Context } from './uiV4Context';
 
@@ -110,11 +112,15 @@ export function AppRoutes() {
    * heading takes focus when the page has mounted ([Arrived] reports the path).
    */
   const shownPath = useRef<string | null>(null);
+  /** The same for web v4's pages before signing in (their own chunk, the invite's too): what they last reported. */
+  const publicShown = useRef<string | null>(null);
   const focusPending = useRef<string | null>(null);
   useEffect(() => {
     if (location.action !== 'PUSH' && location.action !== 'POP') return;
     const path = route?.path ?? location.pathname;
-    if (!signedIn || shownPath.current === path) focusHeading(); // signed out: the sign-in or invite page, never lazy
+    // Signed out: the old sign-in or invite page is never lazy; web v4's reports when it is there (V7 review).
+    const shown = signedIn ? shownPath.current : publicShown.current;
+    if ((!signedIn && !v4) || shown === path) focusHeading();
     else focusPending.current = path;
     if (location.action === 'PUSH') window.scrollTo(0, 0);
     // Only the path: `?peek=` and other query state keep focus where it is.
@@ -125,22 +131,44 @@ export function AppRoutes() {
     focusPending.current = null;
     focusHeading();
   }, []);
+  const arrivedOut = useCallback((path: string) => {
+    publicShown.current = path;
+    if (focusPending.current !== path) return;
+    focusPending.current = null;
+    focusHeading();
+  }, []);
 
   // Signing in (not the first check) or a session that ended: the heading of what is shown now takes focus.
   const wasSignedIn = useRef<boolean | null>(null);
   useEffect(() => {
     if (session.state.status === 'checking') return;
     if (!signedIn) shownPath.current = null;
+    else publicShown.current = null;
     if (wasSignedIn.current !== null && wasSignedIn.current !== signedIn) {
-      const path = route?.path ?? null;
-      if (!signedIn || !path || shownPath.current === path) focusHeading();
-      else focusPending.current = path;
+      if (!signedIn && v4) {
+        const path = route?.path ?? location.pathname;
+        if (publicShown.current === path) focusHeading();
+        else focusPending.current = path;
+      } else {
+        const path = route?.path ?? null;
+        if (!signedIn || !path || shownPath.current === path) focusHeading();
+        else focusPending.current = path;
+      }
     }
     wasSignedIn.current = signedIn;
   }, [session.state.status, signedIn]);
 
   // The session is over and the landing is next (after a dialog or the clean-up): an empty public frame, not the sign-in page.
-  if (session.state.status === 'leaving') return <Old v4={v4}><PublicShell>{null}</PublicShell></Old>;
+  if (session.state.status === 'leaving') {
+    return v4 ? <Suspense fallback={null}><V4Public route={null} leaving /></Suspense> : <PublicShell>{null}</PublicShell>;
+  }
+  if (!signedIn && v4) {
+    return (
+      <ShellStatusContext.Provider value={status}>
+        <Suspense fallback={null}><V4Public route={route} path={route?.path ?? location.pathname} onArrive={arrivedOut} /></Suspense>
+      </ShellStatusContext.Provider>
+    );
+  }
   if (!signedIn) {
     return (
       <ShellStatusContext.Provider value={status}>
