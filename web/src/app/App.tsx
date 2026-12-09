@@ -27,6 +27,8 @@ import { UiV4Context } from './uiV4Context';
 const RingRuntime = lazy(() => import('../ringing/RingRuntime').then((m) => ({ default: m.RingRuntime })));
 /** The web v4 frame (docs/web-v4-plan.md V2): its own chunk with B2's stylesheets, loaded only with the ui=v4 flag. */
 const V4Shell = lazy(() => import('../v4/Shell'));
+/** Before signing in, with web v4 on (V7): the sky and its card; its own chunk. */
+const V4Public = lazy(() => import('../v4/PublicScreen'));
 
 export { UiV4Context } from './uiV4Context';
 
@@ -140,7 +142,16 @@ export function AppRoutes() {
   }, [session.state.status, signedIn]);
 
   // The session is over and the landing is next (after a dialog or the clean-up): an empty public frame, not the sign-in page.
-  if (session.state.status === 'leaving') return <Old v4={v4}><PublicShell>{null}</PublicShell></Old>;
+  if (session.state.status === 'leaving') {
+    return v4 ? <Suspense fallback={null}><V4Public route={null} leaving /></Suspense> : <PublicShell>{null}</PublicShell>;
+  }
+  if (!signedIn && v4) {
+    return (
+      <ShellStatusContext.Provider value={status}>
+        <Suspense fallback={null}><V4Public route={route} /></Suspense>
+      </ShellStatusContext.Provider>
+    );
+  }
   if (!signedIn) {
     return (
       <ShellStatusContext.Provider value={status}>

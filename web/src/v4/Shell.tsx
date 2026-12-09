@@ -13,6 +13,7 @@ import { useMobileKind } from '../platform/media';
 import { Link } from '../router/Link';
 import { navigate } from '../router/router';
 import { useSession } from '../session/SessionProvider';
+import './SessionDialogs';
 import { V4FrameContext } from './shellContext';
 import './v4.css';
 

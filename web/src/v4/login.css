@@ -1,0 +1,63 @@
+/* Before signing in, in web v4 (docs/web-v4-plan.md V7, design/web-v4/b2/style.css login): the sky and one glass card. Every
+   value from the B2 tokens (scripts/lint-b2.mjs). */
+
+.pub4 { position: relative; min-height: 100vh; display: grid; grid-template-rows: auto 1fr; justify-items: center; align-items: center; padding: var(--b2-sp-3); }
+.pub4-bands { width: min(880px, 100%); align-self: start; }
+.pub4-wait { grid-row: 2; color: var(--b2-text-2); font-size: var(--b2-fs-md); }
+.pub4-wait:focus, .lcard:focus { outline: none; }
+
+.lcard { grid-row: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); grid-template-areas: 'a or b' 'f f f'; width: min(880px, 100%);
+  padding: var(--b2-sp-5) var(--b2-sp-5) var(--b2-sp-3); column-gap: var(--b2-sp-5); }
+.lcard.one { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'a' 'f'; width: min(480px, 100%); }
+.lc-a { grid-area: a; display: flex; flex-direction: column; gap: var(--b2-sp-2); justify-content: center; min-width: 0; }
+.lc-a .brand { padding: var(--b2-sp-0); align-self: flex-start; color: inherit; }
+.lc-a h1, .lc-a h2 { margin: var(--b2-sp-2) var(--b2-sp-0) var(--b2-sp-1); font-size: var(--b2-fs-4xl); line-height: var(--b2-lh-snug); font-weight: var(--b2-fw-bold); letter-spacing: var(--b2-ls-tight); overflow-wrap: anywhere; }
+.lc-a h1:focus, .lc-a h2:focus { outline: none; }
+.lc-a .btn.google { display: inline-flex; align-items: center; justify-content: center; gap: var(--b2-sp-1h); font-weight: var(--b2-fw-semibold); }
+.gmark { flex: none; }
+.limit { display: flex; gap: var(--b2-sp-1); font-size: var(--b2-fs-md); color: var(--b2-text-2); }
+.limit .ic { flex: none; margin-top: var(--b2-sp-half); }
+.lc-wait, .lc-hint, .lc-policy { color: var(--b2-text-2); font-size: var(--b2-fs-md); }
+.lc-note { color: var(--b2-text-2); font-size: var(--b2-fs-md); }
+.lc-note.problem { color: var(--b2-danger); font-weight: var(--b2-fw-semibold); }
+.lc-links { display: flex; flex-wrap: wrap; gap: var(--b2-sp-0) var(--b2-sp-2); font-size: var(--b2-fs-sm); }
+.lc-links a { display: inline-flex; align-items: center; justify-content: center; min-width: var(--b2-tap-min); min-height: var(--b2-tap-min); color: var(--b2-text-link); }
+.lc-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--b2-sp-1); margin-top: var(--b2-sp-1); }
+.lcard .btn.block { width: 100%; }
+.inapp { display: grid; gap: var(--b2-sp-1h); }
+.inapp .banner { margin: var(--b2-sp-0); }
+
+/* or */
+.lc-or { grid-area: or; display: flex; flex-direction: column; align-items: center; gap: var(--b2-sp-1); color: var(--b2-text-3); font-size: var(--b2-fs-sm); }
+.lc-or::before, .lc-or::after { content: ''; flex: 1; width: var(--b2-hair); background: var(--b2-border); }
+
+/* the QR */
+.lc-b { grid-area: b; display: grid; justify-items: center; align-content: center; text-align: center; gap: var(--b2-sp-half); }
+.qr-wrap { position: relative; display: grid; place-items: center; width: 192px; height: 192px; padding: var(--b2-sp-1h); margin-bottom: var(--b2-sp-1); border-radius: var(--b2-r);
+  background: var(--b2-qr-bg); line-height: var(--b2-lh-none); box-shadow: 0 0 0 6px var(--b2-surface-selected); }
+.qr-wrap .qr-img { display: block; width: 168px; height: 168px; transition: opacity var(--b2-dur-slow) var(--b2-ease-std); }
+.qr-wrap .qr-img path { fill: var(--b2-qr-fg); }
+.qr-wrap.scanned .qr-img { opacity: .15; }
+.qr-code { font-size: var(--b2-fs-3xl); font-weight: var(--b2-fw-bold); letter-spacing: var(--b2-ls-tight); line-height: var(--b2-lh-snug); }
+.lc-b h2 { font-size: var(--b2-fs-lg); font-weight: var(--b2-fw-bold); }
+.qr-status { min-height: 1lh; color: var(--b2-text-2); font-size: var(--b2-fs-md); }
+.qr-life { width: 168px; height: 4px; margin-top: var(--b2-sp-1h); border-radius: var(--b2-r-track); background: var(--b2-border); overflow: hidden; }
+.qr-life i { display: block; height: 100%; border-radius: var(--b2-r-track); background: var(--b2-accent-b); transform-origin: left; transition: transform var(--b2-dur-slow) var(--b2-ease-linear); }
+
+/* the foot: language, theme, the documents */
+.lc-f { grid-area: f; display: flex; align-items: center; flex-wrap: wrap; gap: var(--b2-sp-1); margin-top: var(--b2-sp-4); padding-top: var(--b2-sp-2); border-top: var(--b2-hair) solid var(--b2-border); }
+.lc-f .pick { width: auto; }
+.lc-f .lc-links { margin-inline-start: auto; }
+
+/* sign-up, under the invite's title */
+.lc-sub { display: grid; gap: var(--b2-sp-2); }
+
+@media (max-width: 599px) {
+  .pub4 { padding: var(--b2-sp-1); align-items: start; }
+  .lcard { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'a' 'or' 'b' 'f'; padding: var(--b2-sp-3) var(--b2-sp-3) var(--b2-sp-2); }
+  .lcard.one { grid-template-areas: 'a' 'f'; }
+  .lc-a h1, .lc-a h2 { font-size: var(--b2-fs-3xl); }
+  .lc-or { flex-direction: row; margin: var(--b2-sp-3) var(--b2-sp-0); }
+  .lc-or::before, .lc-or::after { width: auto; height: var(--b2-hair); }
+  .lc-f .lc-links { margin-inline-start: var(--b2-sp-0); }
+}
