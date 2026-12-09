@@ -32,6 +32,7 @@ const DevicesPage = lazy(() => import('../devices/DevicesPage'));
 const AccountPage = lazy(() => import('../account/AccountPage'));
 /** Web v4 screens (behind the flag): chunks of their own, never loaded with it off. */
 const AccountScreen = lazy(() => import('../v4/AccountScreen'));
+const SchedulesScreen = lazy(() => import('../v4/SchedulesScreen'));
 
 /** Component catalogue for development and screenshots; not part of a production build. */
 const Catalog = import.meta.env.DEV ? lazy(() => import('../dev/Catalog')) : null;
@@ -41,7 +42,7 @@ const Catalog = import.meta.env.DEV ? lazy(() => import('../dev/Catalog')) : nul
  * (W5). The side nav order is this order.
  */
 export const ROUTES: readonly RouteDef[] = [
-  { id: 'schedules', path: '/schedules', title: 'web.sched', nav: { label: 'web.nav.schedules', icon: 'alarm' }, Page: SchedulesPage },
+  { id: 'schedules', path: '/schedules', title: 'web.sched', nav: { label: 'web.nav.schedules', icon: 'alarm' }, Page: SchedulesPage, v4: SchedulesScreen },
   { id: 'groups', path: '/groups', title: 'web.groups', nav: { label: 'web.nav.groups', icon: 'users' }, Page: GroupsPage },
   { id: 'devices', path: '/devices', title: 'web.nav.devices', nav: { label: 'web.nav.devices', icon: 'phone' }, Page: DevicesPage },
   { id: 'account', path: '/account', title: 'web.nav.acct', nav: { label: 'web.nav.acct', icon: 'user' }, Page: AccountPage, v4: AccountScreen },
