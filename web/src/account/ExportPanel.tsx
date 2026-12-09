@@ -12,7 +12,7 @@ import { StatusIcon } from '../schedules/StatusLine';
 import { useProfile } from '../session/SessionProvider';
 import type { useRecentSignIn } from './recentSignIn';
 
-type Job =
+export type Job =
   | { state: 'preparing'; jobId: string }
   | { state: 'ready'; jobId: string; expiresAt: number | null }
   /** [again]: the file of a ready job to fetch again (else “다시 시도” starts a new export). */
@@ -31,6 +31,23 @@ export const exportFileName = (date: string) => `larmu-export-${date}.json`;
  * after the 10-minute sign-in window it asks again (D8); after 15 minutes it says so and starts over with a new sign-in.
  */
 export function ExportPanel({ api, recent, locked }: { api: ApiClient; recent: ReturnType<typeof useRecentSignIn>; locked: boolean }) {
+  const t = useT();
+  const { job, start, again, retry } = useExport(api, recent);
+  return (
+    <section className="panel glass" aria-labelledby="exp-h">
+      <h2 id="exp-h">{t('data.export')}</h2>
+      {job ? <ExportState job={job} onAgain={again} onRetry={retry} /> : null}
+      <Button variant="primary" className="mt" icon="download" disabled={locked || job?.state === 'preparing'} onClick={() => { void start(); }}>{t('data.exportBtn')}</Button>
+    </section>
+  );
+}
+
+/**
+ * The export's steps without its look (web v4 V2: the old panel and the v4 account screen share it): [job] is where it is,
+ * [start] asks for a new export (a recent sign-in first), [again] fetches a ready file once more, [retry] what a failure
+ * offers (the same file while it lasts, else a new export).
+ */
+export function useExport(api: ApiClient, recent: ReturnType<typeof useRecentSignIn>) {
   const t = useT();
   const toast = useToast();
   const { withRecentSignIn } = recent;
@@ -101,20 +118,19 @@ export function ExportPanel({ api, recent, locked }: { api: ApiClient; recent: R
   };
   const again = () => { if (job?.state === 'ready') fetchAgain(job); };
   const retry = () => { if (job?.state === 'failed' && job.again) fetchAgain(job.again); else void start(); };
+  return { job, start, again, retry };
+}
 
-  return (
-    <section className="panel glass" aria-labelledby="exp-h">
-      <h2 id="exp-h">{t('data.export')}</h2>
-      {job ? <ExportState job={job} onAgain={again} onRetry={retry} /> : null}
-      <Button variant="primary" className="mt" icon="download" disabled={locked || job?.state === 'preparing'} onClick={() => { void start(); }}>{t('data.exportBtn')}</Button>
-    </section>
-  );
+/** What the export's state says and which way it goes on (both looks show the same words and buttons). */
+export function exportStateText(job: Job): { kind: ApplyKind; text: StringKey; action: 'again' | 'retry' | 'reauth' | null } {
+  const [kind, text]: [ApplyKind, StringKey] = job.state === 'preparing' ? ['saved', 'web.exp.preparing'] : job.state === 'ready' ? ['applied', 'web.exp.ready']
+    : job.state === 'expired' ? ['off', 'exp.expired'] : ['failed', job.why];
+  return { kind, text, action: job.state === 'ready' ? 'again' : job.state === 'expired' ? 'reauth' : job.state === 'failed' ? 'retry' : null };
 }
 
 function ExportState({ job, onAgain, onRetry }: { job: Job; onAgain(): void; onRetry(): void }) {
   const t = useT();
-  const [kind, text]: [ApplyKind, StringKey] = job.state === 'preparing' ? ['saved', 'web.exp.preparing'] : job.state === 'ready' ? ['applied', 'web.exp.ready']
-    : job.state === 'expired' ? ['off', 'exp.expired'] : ['failed', job.why];
+  const { kind, text } = exportStateText(job);
   return (
     <div className="export-state" role="status">
       <StatusIcon kind={kind} />
