@@ -1,6 +1,7 @@
 import { saveScheme, shownScheme } from '../../theme/schemeCore';
 import type { Lang } from '../../i18n/languages';
 import { startSite } from '../common';
+import { startHeroText } from './heroText';
 
 /*
  * The landing's script (design/web-v3/landing-motion/claude3, user decision 2026-12-02; design/landing-v4, 2026-12-09). Besides
@@ -30,6 +31,9 @@ function webgl(): boolean {
 const moving = !reduce.matches;
 const threeD = moving && webgl();
 root.classList.add(moving ? 'motion' : 'still', threeD ? 'has3d' : 'static');
+
+/* The hero's title rising line by line, then the giant clock rolling to this device's time and kept on the minute (heroText.ts). */
+startHeroText({ moving });
 
 /*
  * The stills (the hero's and, without 3D, the chapters'): a <picture> whose dark source answers the system's dark. A choice

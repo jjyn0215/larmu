@@ -190,9 +190,12 @@ const luminance = (c: string) => {
   const [r, g, b] = (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
+/** The titles' ink per morning sky stage (landing-sky.mjs MORNING_INK). */
+const INK: Record<string, string> = { dawn: 'rgb(74, 36, 72)', 'first-light': 'rgb(38, 48, 106)', day: 'rgb(19, 58, 107)', night: 'rgb(59, 37, 89)' };
 const skies = (page: Page) => page.locator('.lp-section[data-sky]').evaluateAll((els) => els.map((el) => {
   const h = el.querySelector('h1, h2');
-  return { s1: getComputedStyle(el).getPropertyValue('--s1').trim(), s4: getComputedStyle(el).getPropertyValue('--s4').trim(), ink: h ? getComputedStyle(h).color : null };
+  return { s1: getComputedStyle(el).getPropertyValue('--s1').trim(), s4: getComputedStyle(el).getPropertyValue('--s4').trim(), ink: h ? getComputedStyle(h).color : null,
+    sky: (el as HTMLElement).dataset.sky ?? '' };
 }));
 
 test('light is the morning sky from the hero to the footer with B2’s dark text; dark is the night sky everywhere with its light text', async ({ browser }) => {
@@ -207,7 +210,8 @@ test('light is the morning sky from the hero to the footer with B2’s dark text
         expect(luminance(s.s1), `section ${i} overhead`).toBeGreaterThan(0.6);
         expect(luminance(s.s4), `section ${i} horizon`).toBeGreaterThan(0.6);
       } else expect(s.s1, `section ${i}`).toBe(NIGHT_S1);
-      if (s.ink) expect(s.ink, `section ${i} title`).toBe(scheme === 'light' ? 'rgb(27, 23, 51)' : 'rgb(244, 241, 251)');
+      // Titles: light, the ink of the section's sky stage (landing-sky.mjs MORNING_INK); dark, B2's text.
+      if (s.ink) expect(s.ink, `section ${i} title`).toBe(scheme === 'light' ? INK[s.sky] : 'rgb(244, 241, 251)');
     }
     await context.close();
   }
@@ -691,5 +695,114 @@ test('on a phone the bar keeps the brand, the moon, the language and sign-in ins
   await expect(page.locator('.lp-nav')).toBeHidden();
   for (const el of [page.locator('.lp-brand'), page.getByRole('button', { name: '어두운 화면' }), page.locator('.lp-lang'), page.locator('.lp-login')]) {
     await expect(el).toBeInViewport();
+  }
+});
+
+/*
+ * The hero's text (heroText.ts, user decisions 2026-12-09): the title rises line by line, then the giant clock rolls to this
+ * device's time (24-hour) and turns on the minute; titles in their morning sky's ink, the title's key word in two inks.
+ */
+const layoutShift = (page: Page) => page.evaluate(() => new Promise<number>((done) => {
+  let sum = 0;
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean })[]) if (!e.hadRecentInput) sum += e.value;
+  }).observe({ type: 'layout-shift', buffered: true });
+  setTimeout(() => done(sum), 3500);
+}));
+
+test('the hero clock: this device’s time after the title has risen, turning on the minute; the texts as written, no layout shift', async ({ browser }) => {
+  const context = await browser.newContext({ locale: 'ko-KR', timezoneId: 'Asia/Seoul', viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  await page.clock.install({ time: new Date('2026-12-10T14:23:30+09:00') });
+  await page.goto('/'); // signed out by the dev server's missing API: no Google button stand-in moving the hero
+  const clock = page.locator('.lp-giant');
+  expect(await layoutShift(page)).toBeLessThan(0.01);
+  await expect(clock).toHaveText('14:23');
+  await expect(page.locator('.lp-giant .lp-roll')).toHaveCount(0); // text again after the roll
+  await expect(page.locator('#hero-title .lp-line')).toHaveCount(0); // the title too, after its rise
+  await expect(page.getByRole('heading', { level: 1, name: '그룹 알람 시간을 함께 정하세요' })).toBeVisible();
+  await expect(clock).toHaveCSS('font-variant-numeric', 'tabular-nums');
+  const width = (await clock.boundingBox())!.width;
+  await page.clock.fastForward('00:31'); // past the minute
+  await expect(clock).toHaveText('14:24');
+  await expect(page.locator('.lp-giant .lp-roll')).toHaveCount(0);
+  expect((await clock.boundingBox())!.width).toBe(width);
+  // Back from a hidden tab (its timers asleep): set at once.
+  await page.clock.setSystemTime(new Date('2026-12-10T21:07:10+09:00'));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(clock).toHaveText('21:07');
+  await expect(page.locator('.lp-frame')).toHaveAttribute('aria-hidden', 'true'); // decoration: never announced
+  expect(await page.locator('[aria-live]').evaluateAll((els) => els.filter((e) => e.closest('.lp-frame')).length)).toBe(0);
+  await context.close();
+});
+
+test('the hero clock with reduced motion: the time at once and on the minute, nothing hidden, nothing rising', async ({ browser }) => {
+  const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'ja-JP', timezoneId: 'Asia/Tokyo', viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await page.clock.install({ time: new Date('2026-12-10T05:59:50+09:00') });
+  await page.goto('/ja/?mock=out');
+  await expect(page.locator('.lp-giant')).toHaveText('05:59');
+  await expect(page.locator('#hero-title')).toHaveCSS('visibility', 'visible');
+  await page.clock.fastForward('00:11');
+  await expect(page.locator('.lp-giant')).toHaveText('06:00');
+  await expect(page.locator('.lp-giant .lp-roll, #hero-title .lp-line')).toHaveCount(0);
+  await context.close();
+});
+
+test('without script the hero keeps the page’s 07:00 and its title, shown', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, locale: 'ko-KR' });
+  const page = await context.newPage();
+  await page.goto('/');
+  await expect(page.locator('.lp-giant')).toHaveText('07:00');
+  await expect(page.locator('.lp-giant')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await context.close();
+});
+
+test('while the Japanese title rises (320 and 1440), the key word keeps its two inks — a line that is all of it too', async ({ browser }) => {
+  for (const viewport of [{ width: 320, height: 640 }, { width: 1440, height: 900 }]) {
+    const context = await browser.newContext({ locale: 'ja-JP', viewport });
+    const page = await context.newPage();
+    // The rise ten times slower, to look at it before it ends.
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Animation.enable');
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.1 });
+    await page.goto('/ja/');
+    const lines = page.locator('#hero-title .lp-line');
+    await expect.poll(() => lines.count(), { intervals: [20] }).toBeGreaterThan(1);
+    const during = await page.locator('#hero-title').evaluate((title) => {
+      const em = title.querySelector<HTMLElement>('.lp-line .lp-em');
+      const own = Array.from(title.querySelectorAll('.lp-line')).find((l) => l.textContent === '一緒に'); // a line that is all of it
+      return { rising: title.querySelectorAll('.lp-line').length, text: em?.textContent ?? null, gradient: em ? getComputedStyle(em).backgroundImage : '',
+        fill: em ? getComputedStyle(em).color : '', ownLineKept: own ? own.querySelector('.lp-em') !== null : null };
+    });
+    expect(during.rising, `${viewport.width}`).toBeGreaterThan(1); // still rising
+    expect(during.text, `${viewport.width}`).toBe('一緒に');
+    expect(during.gradient, `${viewport.width}`).toMatch(/linear-gradient/);
+    expect(during.fill, `${viewport.width}`).toBe('rgba(0, 0, 0, 0)');
+    if (during.ownLineKept !== null) expect(during.ownLineKept, `${viewport.width}: its own line`).toBe(true);
+    await context.close();
+  }
+});
+
+test('titles in their morning sky’s ink (light) and B2’s text (dark); the title’s key word in two inks, in every language', async ({ browser }) => {
+  for (const scheme of ['light', 'dark'] as const) {
+    const context = await browser.newContext({ colorScheme: scheme, locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    await page.goto('/?mock=out');
+    const ink = (sel: string) => page.locator(sel).evaluate((el) => getComputedStyle(el).color);
+    if (scheme === 'light') {
+      expect(await ink('#steps-title')).toBe('rgb(19, 58, 107)'); // day
+      expect(await ink('#same-title')).toBe('rgb(74, 36, 72)'); // dawn
+      expect(await ink('#faq-title')).toBe('rgb(59, 37, 89)'); // the web app's sky
+    } else for (const sel of ['#steps-title', '#same-title', '#faq-title']) expect(await ink(sel)).toBe('rgb(244, 241, 251)');
+    for (const [path, word] of [['/', '함께'], ['/en/', 'shared'], ['/ja/', '一緒に']]) {
+      await page.goto(`${path}?mock=out`);
+      const em = page.locator('#hero-title .lp-em');
+      await expect(page.locator('#hero-title .lp-line')).toHaveCount(0); // the title is text again after its rise
+      await expect(em).toHaveText(word);
+      expect(await em.evaluate((el) => getComputedStyle(el).backgroundImage)).toMatch(/linear-gradient/);
+    }
+    await context.close();
   }
 });
