@@ -88,7 +88,12 @@ test('the site’s subset: every token the site’s stylesheets and scripts name
   const flat = (t) => ({ ...shared(t), ...t.color.light, ...t.shadow.light });
   const all = flat(B2);
   const kept = flat(site);
-  // Checked against every mention of a token name in the site's sources, not only what the generator's var() pattern finds:
+  // Every var(--b2-…) the site writes is a real token and in the subset (a typo is not, and fails here).
+  const unresolved = (src, t) => { const k = flat(t); return [...namesIn(src)].filter((n) => !(n in k)); };
+  assert.deepEqual(unresolved(sources, site), []);
+  const typo = `${sources}\n.x { color: var(--b2-txet); }`;
+  assert.deepEqual(unresolved(typo, siteTokens(B2, typo)), ['txet']);
+  // Also checked against every mention of a token name in the site's sources, not only what the generator's var() pattern finds:
   // a reference written another way (spaces inside var(), a fallback) still has to be in the subset.
   const mentioned = new Set([...sources.matchAll(/--b2-([a-z0-9]+(?:-[a-z0-9]+)*)/g)].map((m) => m[1]));
   for (const name of mentioned) assert.ok(name in kept || !(name in all), `the site names --b2-${name}`);
