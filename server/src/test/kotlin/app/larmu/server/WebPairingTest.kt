@@ -102,7 +102,9 @@ class WebPairingTest {
             val audits = env.db.blockingTx { sqlQuery("SELECT action, result FROM audit_events ORDER BY id") { "${it.getString(1)}:${it.getString(2)}" } }
                 .dropWhile { !it.startsWith("PAIRING_") }
             assertTrue(audits[0].matches(Regex("PAIRING_CREATE:[0-9a-f]{24}")), audits[0])
-            assertEquals(listOf("PAIRING_PREVIEW:SAME_NETWORK", "PAIRING_APPROVE:WEB", "WEB_LOGIN:QR", "PAIRING_COMPLETE:WEB"), audits.drop(1).take(4))
+            // The refused completions are audited as refusals (another site's or no Origin), and changed nothing.
+            assertEquals(listOf("PAIRING_PREVIEW:SAME_NETWORK", "PAIRING_APPROVE:WEB", "AUTHZ_DENIED:ORIGIN_REQUIRED", "AUTHZ_DENIED:ORIGIN_DENIED",
+                "WEB_LOGIN:QR", "PAIRING_COMPLETE:WEB"), audits.drop(1).take(6))
             val stored = env.db.blockingTx { sqlQuery("SELECT row_to_json(p)::text FROM device_pairings p") { it.getString(1) } }.single()
             assertFalse(p.qrToken in stored || p.pollSecret in stored || browserAddress in stored, stored)
             assertEquals(1, env.count("SELECT count(*) FROM device_pairings WHERE platform = 'WEB' AND alarm_enabled = false AND status = 'CONSUMED'"))
