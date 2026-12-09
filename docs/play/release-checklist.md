@@ -92,11 +92,11 @@ keytool -printcert -jarfile androidApp/build/outputs/bundle/release/androidApp-r
 
 | # | 할 일 | 담당 | 출처 |
 |---|---|---|---|
-| F1 | 로그인 전 네트워크 요청이 없는지 실측(redroid, 새 설치) | 에이전트 | data-safety.md D1 |
-| F2 | 공개 계정 삭제 안내(`/support/#delete` 등)를 웹에 추가해 배포 | 에이전트 + 배포 승인 | data-safety.md 4절 |
-| F3 | `USE_BIOMETRIC`, `USE_FINGERPRINT` 제거 검토와 Google 로그인 재확인 | 에이전트 | permissions.md P1 |
-| F4 | 앱 문구 “운영 로그 14일”과 방침 4절 맞추기 | 에이전트 + 사용자 | data-safety.md D3 |
-| F5 | README의 App Links 문장(`/invite` 하나) 고치기 | 에이전트 | permissions.md P2 |
+| F1 | 로그인 전 네트워크 요청이 없는지 실측(새 설치). 코드 확인은 끝남(`play-fixes`) | 사용자(실기기) | data-safety.md 7.3 |
+| F2 | 공개 계정 삭제 안내(`/support/#delete`) 웹 배포. 코드는 `play-fixes` | 배포 승인 | data-safety.md 4절 |
+| F3 | `USE_BIOMETRIC`, `USE_FINGERPRINT` 제거(`play-fixes`), Google 로그인 실기기 재확인 | 사용자(실기기) | permissions.md P1 |
+| F4 | 앱 문구 “운영 로그 14일”과 방침 4절 맞추기. 앱 문구를 고침(`play-fixes`) | 끝 | data-safety.md D3 |
+| F5 | README의 App Links 문장(`/invite` 하나) 고치기(`play-fixes`) | 끝 | permissions.md P2 |
 | F6 | 앱 아이콘 512, 그래픽 이미지 1024×500, 스크린숏(언어별 6장) | 사용자(시드와 캡처는 에이전트 가능) | screenshots.md |
 | F7 | 스크린숏용 시드 스크립트(로컬 스택) | 에이전트 | screenshots.md 2절 |
 | F8 | FGS와 FSI 영상 촬영, 비공개 링크 | 사용자(실기기) | permissions.md 4절 |

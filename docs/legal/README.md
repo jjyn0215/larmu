@@ -143,6 +143,21 @@
   - en: `A group you are alone in can be deleted`
 - 화면 용어: 앱과 웹은 이제 “보관”을 “닫힌 그룹”이라고 부른다. 4절 “계정을 삭제하면” 3번의 “멤버가 없으면 보관 처리합니다”는 뜻이 같으니 그대로 두어도 된다. 바꾼다면 ko `넘겨받을 멤버가 없으면 그룹을 닫습니다(앞으로의 알람 취소)`, en `if no one can take over, the group is closed (upcoming alarms canceled)`. 지금 문장의 “멤버가 없으면”은 실제 규칙(“넘겨받을 수 있는 멤버가 없으면”: 30일 미접속이나 삭제 중인 멤버는 빠짐)보다 좁게 읽힐 수 있어, 바꿀 때 함께 맞춘다.
 
+### D. Play 제출 준비 (브랜치 `play-fixes`, 2026-12-09, 필수 아님)
+
+docs/play/data-safety.md D1~D3, permissions.md P1에서 나온 것이다. 지금 방침과 어긋나는 사실은 없고(로그인 전 전송 없음은 코드로 확인, 생체 권한은 앱에서 뺌, 앱 문구의 “운영 로그 14일”은 앱 쪽을 고침), 아래는 정확도를 높이는 보완이다. 넣으면 위 “고칠 때” 절차를 따른다.
+
+- 8절 권리 표 “열람과 내보내기”, “삭제(계정 삭제)” 행의 웹 화면 이름: 웹 메뉴는 지금 “계정”(`/account`, `web.nav.acct`)이고 “계정과 데이터”라는 화면은 없다(웹 v4 재디자인에서 또 바뀌면 그때 맞춘다).
+  - ko: `웹의 계정과 데이터에서` → `웹의 계정 화면(larmu.app/account)에서`
+  - en: `On the web: Account & data,` → `On the web: the Account page (larmu.app/account),`
+- 8절 “삭제(계정 삭제)” 행 끝에 공개 안내를 더한다(Play 계정 삭제 URL과 같은 곳).
+  - ko: `앱 없이 하는 방법과 로그인할 수 없을 때의 요청은 [지원 페이지](https://larmu.app/support/#delete)에 있습니다`
+  - en: `How to do it without the app, and how to ask when you cannot sign in, is on the [support page](https://larmu.app/en/support/#delete)`
+- 4절 운영 로그 문장(선택): 운영 로그는 기간이 아니라 크기로 지운다(`deploy/compose.oracle.yaml`, 서비스마다 `json-file` 10MB × 3).
+  - ko: `운영 로그에는 개인정보를 남기지 않습니다(오류의 종류, 코드 위치, 요청 번호만 기록). 서버 구성요소마다 최근 로그 일정량(30MB)만 두고 오래된 것부터 지웁니다.`
+  - en: `Operational logs hold no personal information (only the kind of error, where in the code it happened and a request number). Each server component keeps only a fixed amount of recent logs (30 MB) and deletes the oldest first.`
+- 10절 권한 목록: 바꿀 것 없음. `USE_BIOMETRIC`, `USE_FINGERPRINT`는 다음 APK부터 빠져 지금 목록과 맞는다.
+
 ## 알려진 차이와 후속
 
 - 앱 정책 링크(2026-12-03 연결): 설정의 문의, 이용약관, 개인정보 처리방침 행과 계정으로 시작 버튼 아래의 짧은 동의 문장과 두 링크. 알람 편집 화면의 작은 “계정으로 시작” 글자 버튼 아래에는 넣지 않았다(같은 경로의 다른 입구에서 보임).
