@@ -159,8 +159,8 @@ describe('public site pages', () => {
 });
 
 /*
- * Google's sign-in button on the landing (user decision 2026-12-09), only in a build with VITE_LANDING_GIS=1 (off by default until
- * the privacy policy names it): hidden until the script shows it, the free plan's limit right before it (FR-031), the words it
+ * Google's sign-in button on the landing (user decision 2026-12-09), only in a build with VITE_LANDING_GIS=1 (the release build
+ * has it since the privacy policy names it, deploy/README): hidden until the script shows it, the free plan's limit right before it (FR-031), the words it
  * may need and the sign-up dialog built with the page; the landing alone then hands Google its origin (strict-origin). Without
  * it the landing is as before — no button, no referrer — and so is every other page either way.
  */

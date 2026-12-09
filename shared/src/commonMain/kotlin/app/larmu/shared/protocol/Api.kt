@@ -51,8 +51,10 @@ data class ApiError(
 
 /**
  * The policy versions an account is made with (`POST /account/enroll`, user decision 2026-10-23), the same on the web
- * (`web/src/session/policy.ts`) and in the app (A6): the effective date of the published terms and privacy policy
- * (docs/legal/effective.json, user decision 2026-12-03). Accounts made before keep `draft-2026-10` and are not asked again.
+ * (`web/src/session/policy.ts`, which reads docs/legal/effective.json) and in the app (A6): the effective date of each published
+ * document, docs/legal/effective.json `terms` and `privacy` (user decisions 2026-12-03, 2026-12-09). A release that writes a new
+ * date there changes it here in the same commit (`PolicyVersionsTest`). Accounts made before keep the version they agreed to
+ * (`draft-2026-10`, `2026-12-04`…) and are not asked again.
  * The server stores them as given. The 16+ self-confirmation of PRD rev 4/6 is gone (PRD rev 9, user decision 2026-11-29); the
  * app stopped sending it (2026-11-30).
  */
