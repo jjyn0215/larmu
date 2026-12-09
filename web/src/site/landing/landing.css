@@ -83,8 +83,12 @@ html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-t
 .lp-login { margin-inline-start: var(--b2-sp-half); }
 @media (max-width: 899px) { .lp-nav { display: none; } }
 @media (max-width: 420px) { .lp-bar-in { padding-inline-start: var(--b2-sp-1h); } .lp-brand { font-size: var(--b2-fs-base); } }
-/* The narrowest phones (and 200% text on one): the wordmark goes, its name stays for screen readers. */
-@media (max-width: 359px) { .lp-brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
+/* The narrowest phones (and 200% text on one): the wordmark goes, its name stays for screen readers; the home link keeps a
+   44 × 44 target around the mark. */
+@media (max-width: 359px) {
+  .lp-brand { position: relative; min-width: var(--b2-control-h); justify-content: center; }
+  .lp-brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 
 /* The story: a sticky stage (z 1) under the chapter text (z 2); the hero's giant time sits under the stage (z 0). The first
    chapter is pulled up under the stage — also before the script has run, so a first frame painted before it already has the
@@ -121,7 +125,9 @@ html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-t
 .lp-hero-still img { width: 100%; height: 100%; object-fit: contain; }
 .gl-ready .lp-hero-still { opacity: 0; }
 /* A choice pinned against the system's: the stills' <picture> picked the system's until landing.ts points it at the pinned one
-   (it adds .lp-pics once the right one is in) — never a frame of the other one. */
+   (it adds .lp-pics once it has marked them) — never a frame of the other one. A still waiting for its scheme's picture (a
+   switch, or that start) is hidden until it has loaded; one that fails stays an empty place (landing.ts holdStills). */
+.lp-hero-still[data-wait], .lp-pic[data-wait] { visibility: hidden; }
 @media (prefers-color-scheme: dark) { :root[data-scheme='light']:not(.lp-pics) :is(.lp-hero-still, .lp-pic) { visibility: hidden; } }
 @media (prefers-color-scheme: light) { :root[data-scheme='dark']:not(.lp-pics) :is(.lp-hero-still, .lp-pic) { visibility: hidden; } }
 .lp-pic { display: contents; }

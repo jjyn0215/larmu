@@ -13,9 +13,12 @@
  * tab is hidden or the page is put in the back-forward cache, and start again when it comes back.
  *
  * The phones show the app in the page's light or dark (design/landing-v4): dark the app's night captures, light its day-sky
- * ones (screens/*-light.webp, shared/ui LandingShots). Only the shown set is fetched; on a switch the other set loads (or was
- * fetched ahead, `prefetch`) and replaces the screens in one frame, the old set then given back to the GPU. The web window is
- * the web's light schedule either way.
+ * ones (screens/*-light.webp, shared/ui LandingShots). Only the shown set is fetched. On a switch the screens go dark at once
+ * (never the other scheme's captures), the other set loads (or was fetched ahead, `prefetch`) and lights them in one frame,
+ * the old set then given back to the GPU; if it cannot load, the stage ends like a lost context (`onLost`: the caller shows
+ * the stills). A set that arrives too late (switched back meanwhile, the stage ended) is freed, and so is the part of a set
+ * that did load when another capture of it failed. The canvas says what its screens show (`data-screens`: light, dark,
+ * none). The web window is the web's light schedule either way.
  */
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -216,28 +219,44 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
   const loader = new THREE.TextureLoader();
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const loaded = new Set<THREE.Texture>();
+  let stopped = false;
+  const free = (tex: THREE.Texture) => { tex.dispose(); loaded.delete(tex); };
   const load = (url: string) => loader.loadAsync(url).then((tex) => {
+    // The stage ended while it loaded: nothing will draw it or free it later.
+    if (stopped) { tex.dispose(); throw new Error('stage stopped'); }
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = anisotropy;
     loaded.add(tex);
     return tex;
   });
-  // One light or dark's captures, fetched once (a failed fetch may be asked again).
+  // One light or dark's captures, fetched once (a failed fetch may be asked again). All or nothing: when one capture fails,
+  // the ones that did load are freed.
   const sets: Partial<Record<Scheme, Promise<Record<Screen, THREE.Texture>>>> = {};
-  const fetchSet = (scheme: Scheme) => (sets[scheme] ??= Promise.all(SCREENS.map((k) => load(SETS[scheme][k])))
-    .then((list) => Object.fromEntries(SCREENS.map((k, i) => [k, list[i]])) as Record<Screen, THREE.Texture>)
-    .catch((e) => { delete sets[scheme]; throw e; }));
+  const fetchSet = (scheme: Scheme) => (sets[scheme] ??= Promise.allSettled(SCREENS.map((k) => load(SETS[scheme][k]))).then((all) => {
+    const failed = all.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) {
+      for (const r of all) if (r.status === 'fulfilled') free(r.value);
+      delete sets[scheme];
+      throw failed.reason;
+    }
+    return Object.fromEntries(SCREENS.map((k, i) => [k, (all[i] as PromiseFulfilledResult<THREE.Texture>).value])) as Record<Screen, THREE.Texture>;
+  }));
+  const freeSet = (set: Record<Screen, THREE.Texture>) => { for (const tex of Object.values(set)) free(tex); };
   let scheme: Scheme = opts.scheme ?? 'dark';
   let shots: Record<Screen, THREE.Texture>;
   let sched: THREE.Texture;
   try {
     [shots, sched] = await Promise.all([fetchSet(scheme), load(lang === 'en' ? schedEnUrl : schedKoUrl)]);
   } catch (e) {
-    // A capture did not load: nothing of the stage is shown, so nothing of it is kept.
+    // A capture did not load: nothing of the stage is shown, so nothing of it is kept (nor what is still on its way).
+    stopped = true;
     disposeScene(scene, renderer, [env, ...loaded]);
     throw e;
   }
   let groupImg = shots.group;
+  /** The scheme whose captures the screens show now; null between two schemes (screens off). */
+  let shown: Scheme | null = scheme;
+  canvas.dataset.screens = scheme;
 
   function painted(w: number, h: number) {
     const c = document.createElement('canvas');
@@ -396,8 +415,10 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
       p.inner.position.x = amp * shake * 0.45;
       p.inner.rotation.z = amp * shake * 0.6 * D2R;
       updateScreen(k, t, dismissed);
-      p.screen.material.color.setScalar(wake[k].v);
-      p.top.material.color.setScalar(wake[k].v);
+      // Between two schemes the screens are off: dark glass, never the other scheme's captures.
+      const lit = shown ? wake[k].v : 0;
+      p.screen.material.color.setScalar(lit);
+      p.top.material.color.setScalar(lit);
       // B and C exist only while they are part of a chapter (in the hero they would only sit behind A).
       p.group.visible = k === 'A' ? pose.y < 1.4 : t > 0.02 && pose.y < 1.3;
     }
@@ -422,7 +443,6 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
     if (dirty || draw) { renderer.render(scene, camera); dirty = false; }
     if (go) schedule(); else last = 0; // idle: wait for scroll, pointer or resize
   };
-  let stopped = false;
   const schedule = () => { if (!raf && !stopped && visible && !document.hidden) raf = requestAnimationFrame(frame); };
   const pause = () => { if (raf) cancelAnimationFrame(raf); raf = 0; last = 0; };
   const wakeUp = () => { dirty = true; schedule(); };
@@ -452,25 +472,46 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
     seen.disconnect();
     disposeScene(scene, renderer, [env, ...loaded, group.tex, web.tex]);
   };
-  /** Light or dark: the other captures in one frame once they are here; the ones they replace leave the GPU. */
+  /** Draws the phones now, with what they show said on the canvas. */
+  const redraw = () => {
+    canvas.dataset.screens = shown ?? 'none';
+    if (stopped) return;
+    update(0);
+    renderer.render(scene, camera);
+    dirty = false;
+  };
+  /**
+   * Light or dark: the screens go dark at once, then light up with the other captures in one frame once they are all here;
+   * the ones they replace leave the GPU. Back to the scheme still loaded before the other arrived: lit again at once, the
+   * other set freed when it comes. The other set failing ends the stage (the caller shows the stills).
+   */
   let wanted: Scheme = scheme;
   const setScheme = (next: Scheme) => {
+    if (stopped) return;
     wanted = next;
-    if (next === scheme) return;
+    if (next === scheme) {
+      if (shown !== scheme) { shown = scheme; redraw(); }
+      return;
+    }
+    if (shown !== null) { shown = null; redraw(); }
     void fetchSet(next).then((set) => {
-      if (stopped || wanted !== next || scheme === next) return;
+      if (stopped) return; // freed with everything else by stop()
+      if (wanted !== next) { freeSet(set); delete sets[next]; return; }
       const old = shots;
       shots = set;
       scheme = next;
+      shown = next;
       groupImg = set.group;
       for (const k of SCREENS) if (k !== 'group') TEX[k] = set[k];
       paintGroup(sw.v);
-      update(0); // every phone's screen from the new set
-      renderer.render(scene, camera);
-      dirty = false;
-      for (const tex of Object.values(old)) { tex.dispose(); loaded.delete(tex); }
+      redraw(); // every phone's screen from the new set
+      freeSet(old);
       delete sets[next === 'light' ? 'dark' : 'light'];
-    }).catch(() => { /* the screens stay as they are; the next switch asks again */ });
+    }).catch(() => {
+      if (stopped || wanted !== next) return;
+      stop();
+      opts.onLost?.();
+    });
   };
   narrowMQ.addEventListener('change', () => { resize(); wakeUp(); }, { signal });
   window.addEventListener('scroll', wakeUp, { passive: true, signal });
@@ -485,5 +526,5 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
     wakeUp();
   }, { passive: true, signal });
   schedule();
-  return { setScheme, prefetch: (s) => { if (s !== scheme) void fetchSet(s).catch(() => {}); } };
+  return { setScheme, prefetch: (s) => { if (s !== scheme && !stopped) void fetchSet(s).catch(() => {}); } };
 }
