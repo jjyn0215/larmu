@@ -1,0 +1,9 @@
+# GitGuardian / ggshield: fixtures and the dev-only mock API hold fake credentials only.
+version: 2
+secret:
+  ignored_paths:
+    - "web/src/dev/**"
+    - "**/src/test/**"
+    - "**/src/*Test/**"
+    - "web/e2e/**"
+    - "deploy/.env.example"
