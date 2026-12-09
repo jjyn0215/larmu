@@ -1,9 +1,10 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-12-09 04:38 UTC~):** `current`는 release **`20261209T043745Z`**다(운영 기록 (16)). 웹 번들과 Caddyfile은 master `7ce56482`(web-fedcm 병합 뒤)이고, 서버 파일은 0.2.3 release와 같다(복사, `diff -r` 같음).
+> **현재 상태(2026-12-09 05:54 UTC~):** `current`는 release **`20261209T055326Z`**다(운영 기록 (17)). 웹 번들은 master `d3c086cf`(fedcm-dismiss 병합 뒤)이고, Caddyfile·compose·`backup/`은 (16)과 같으며(`cmp`·`diff -rq`), 서버 파일은 0.2.3 release와 같다(복사, `diff -rq` 같음).
+> (17)은 (16)의 후속 수정이다: 선택 창을 닫은 것은 “고장”이 아니다(한 줄 안내, 이 탭의 다음 누름은 리디렉션, 7일 쉼은 확실한 고장일 때만), 처리방침 9절 세션 저장소 행에 `larmu:fedcmSkip`.
 > 이 release로 **caddy·backup만** 다시 만들었다(backup도 이제 이 release의 `deploy/backup`을 붙인다. 내용은 (14)와 같다). 로그인 화면의 “Google로 계속하기”는 **브라우저의 Google 계정 선택 창(FedCM)**을 먼저 열고,
 > 못 쓰면 리디렉션이다(아래 “로그인 방식 2”). 랜딩의 Google 버튼(`VITE_LANDING_GIS`)은 **꺼진 빌드**라 랜딩은 Google에 요청하지 않는다. CSP: 앱은 `connect-src`에 `https://accounts.google.com/gsi/`만 더했고(`style-src 'self'` 그대로),
-> 공개 페이지는 Google 버튼 출처(`gsi/client`·`gsi/style`·`gsi/`)와 `style-src 'unsafe-inline'`이 더해졌다. 개인정보처리방침 9절에 `larmu.fedcm`이 있다(시행일 그대로).
+> 공개 페이지는 Google 버튼 출처(`gsi/client`·`gsi/style`·`gsi/`)와 `style-src 'unsafe-inline'`이 더해졌다. 개인정보처리방침 9절에 `larmu.fedcm`(localStorage)과 `larmu:fedcmSkip`(sessionStorage, (17))이 있다(시행일 그대로).
 > `https://larmu.app/apt`·`/rpm`·`/updates/linux.json`은 (15)대로 `~/letsalarm/linux-repo`(`.env` `LARMU_LINUX_REPO_DIR`)에서 나가고, 데스크톱 0.1.1이 있다. server 컨테이너는 (14)의 것 그대로다.
 > 0.2.3 배포(2026-12-03 17:38 UTC = 2026-12-04 02:38 KST~): release **`20261203T173424Z`**(master `68b709e`, 0.2.3. 서버 이미지 `letsalarm-server:20261203T173424Z`)를
 > **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V9, V11, V12**다(V10 없음, 아래 운영 기록 (10)의 번호 주의). 웹은 v3 앱과 랜딩 시제품 3(3D 폰 무대),
@@ -11,7 +12,8 @@
 > 인앱 브라우저에는 실제 브라우저로 가라는 안내가 나온다. 응답 헤더는 `Referrer-Policy: no-referrer`다(모든 경로, 랜딩 HTML의 referrer meta도 `no-referrer`).
 > 약관과 개인정보처리방침 정식본이 2026-12-04 시행으로 게시돼 있고, 공개 페이지 CSP에만 Cloudflare Web Analytics 비컨 경로가 있다(운영 기록 (14)).
 > auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
-> 되돌릴 때(아래 운영 기록 (16)·(15)·(14)·(13)·(12)·(11)·(10)):
+> 되돌릴 때(아래 운영 기록 (17)·(16)·(15)·(14)·(13)·(12)·(11)·(10)):
+> - fedcm-dismiss만 되돌리기(DB·서버·`.env`·Caddyfile 무관): release `20261209T043745Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261209T043745Z`로(웹은 (16)의 web-fedcm 번들, 방침에 `larmu:fedcmSkip` 줄 없음).
 > - web-fedcm만 되돌리기(DB·서버·`.env` 무관): release `20261209T041822Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261209T041822Z`로(웹은 리디렉션만인 0.2.3 번들, CSP에 `gsi` 없음, 저장소는 그대로 나감).
 > - Linux 저장소만 내리기(DB·서버·웹 무관): `.env`에서 `LARMU_LINUX_REPO_DIR` 줄을 지우고(= `.env.bak-20261209T041822Z` 복사) **현재 release**의 compose로 `--no-deps caddy`(세 경로 404, 폴더는 남김).
 > - Caddyfile까지 0.2.3으로: release `20261203T173424Z`의 compose로 `--no-deps caddy`, `current`를 `20261203T173424Z`로(그 compose는 이 변수를 읽지 않아 `.env` 줄은 남겨도 된다).
@@ -35,8 +37,62 @@
 > - 2026-11-30 14:47 `20261130T143459Z` → 2026-12-01 11:56 `20261201T114618Z`(웹만) → 13:29 `20261201T131853Z`(웹·Caddyfile).
 > - 2026-12-02 00:20 `20261202T000752Z-proxy`(`/__/auth` 프록시만) → 00:33 `20261202T000752Z`(웹 GIS·auth 도메인) → 04:29 `20261202T042607Z`(서버 V9·V11·스누즈 범위, 새 랜딩) → 04:35 `20261202T043514Z`(웹 리디렉션 로그인·Caddyfile) → 06:32 `20261202T063056Z`(서버·웹 sound, Flyway V12) → 13:34 `20261202T133315Z`(서버·웹 today-fixes·ring-fixes, DB 변경 없음, 운영 기록 (13)).
 > - 2026-12-03 17:36 UTC(2026-12-04 02:36 KST) **`20261203T173424Z`**(0.2.3: 서버·웹·Caddyfile, 약관·방침 시행 2026-12-04, DB 변경 없음, 아래 운영 기록 (14)).
-> - 2026-12-09 04:20 UTC(13:20 KST) **`20261209T041822Z`**(caddy만: Linux 저장소 apt·rpm, 데스크톱 0.1.1, 아래 운영 기록 (15)) → 04:38 UTC(13:38 KST) **`20261209T043745Z`**(caddy·backup: 웹 web-fedcm·Caddyfile CSP, 아래 운영 기록 (16)).
+> - 2026-12-09 04:20 UTC(13:20 KST) **`20261209T041822Z`**(caddy만: Linux 저장소 apt·rpm, 데스크톱 0.1.1, 아래 운영 기록 (15)) → 04:38 UTC(13:38 KST) **`20261209T043745Z`**(caddy·backup: 웹 web-fedcm·Caddyfile CSP, 아래 운영 기록 (16)) → 05:54 UTC(14:54 KST) **`20261209T055326Z`**(caddy·backup: 웹 fedcm-dismiss, 방침 `larmu:fedcmSkip`, 아래 운영 기록 (17)).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-09 (17) — release `20261209T055326Z` (caddy·backup: 웹 fedcm-dismiss, 방침 9절 `larmu:fedcmSkip`, 서버·DB·`.env`·Caddyfile 변경 없음, 사용자 승인 2026-12-09 web-fedcm 배포의 후속)
+
+대상: master `d3c086cf`(fedcm-dismiss 병합). 배포 시각 UTC 2026-12-09 05:54(KST 14:54). (16)(`7ce56482`)과 비교하면:
+- **웹**: 선택 창을 닫거나 창이 안 뜬 것은 한 줄 안내와 함께 이 탭의 다음 누름만 Google 로그인 페이지로(sessionStorage `larmu:fedcmSkip`), 7일 쉼(`larmu.fedcm` `off2:`)은 확실한 고장일 때만(데스크톱에서만 셈, `miss2:`). 위 “로그인 방식 2”.
+  개인정보처리방침 9절 세션 저장소 행에 `larmu:fedcmSkip`(ko·en, 시행일·정책 버전 그대로, docs/legal/README A2).
+- **서버·shared·deploy 설정 변경 없음**: `git diff 7ce56482 d3c086cf -- server shared deploy/Caddyfile deploy/compose*.yaml deploy/backup deploy/server-runtime.Dockerfile` 비어 있음. 바뀐 것은 `web/`·`docs/legal/`·`deploy/README.md`뿐.
+- **서버 이미지·server 재생성·`.env` 변경 없음.** release의 `server/`는 (16) release에서 `cp -a`(`diff -rq` 같음). `.env.bak-20261209T055326Z`(600)는 내용 그대로(`cmp` 같음, `LARMU_LINUX_REPO_DIR` 그대로).
+
+웹 빌드: 깨끗한 master 작업 트리에서 `build:release`, (16)과 같은 설정(셸 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app`, `VITE_GOOGLE_CLIENT_ID`는 `androidApp/src/release/google-services.json`의 client_type 3 값 하나, `web/.env.local`, `VITE_LANDING_GIS` 없음).
+- 번들 확인: 클라이언트 ID·`accounts.google.com/gsi`·FedCM 설정 주소·새 값 형식(`off2:`·`miss2:`)·`larmu:fedcmSkip`은 앱 첫 청크 `app-CIfEp-vq.js` 한 파일에만 있다. 랜딩·사이트 청크에 Google 참조 0, `gis-*` 청크·`lp-gsi` 마크업 0, 모든 HTML referrer `no-referrer`.
+  빌드한 `/privacy/`·`/en/privacy/`에 `larmu:fedcmSkip`.
+- **검증 중 실수**: 첫 검증 스크립트가 실행 명령줄을 로그에 찍어 클라이언트 ID 값이 LXC의 임시 로그에 남았다(번들에 들어가는 공개 값이지만 원문 출력 금지 위반). 로그에서 지웠고 스크립트를 고쳤다. 저장소·VM에는 남지 않았다.
+
+로컬 검증(같은 커밋, larmu-heavy): `build:release`, 웹 `test` 863(파일 71), `test:gen`, `strings.mjs --check --release`·`check-tokens` 통과, e2e `login`·`landing`·`caddy` 전부 통과(Caddy 2.10.0 `LARMU_CADDY`; 함께 돌린 `plain-http`까지 46 통과·실패 1·건너뜀 2, 실패는 아래 plain-http, 앞뒤 dist 같음), `compose config`(compose.yaml·compose.oracle.yaml, `.env.example`) 통과.
+서버 변경이 없어 `:server:test`·`test:contract`는 돌리지 않았다.
+- **e2e `plain-http` 1건 실패(재실행 2회 모두 같음, 배포 대상 아님)**: 개발 서버에서 로그아웃 뒤 랜딩이 `ReferenceError: Cannot access 'LANDING_GIS' before initialization`.
+  `web/src/site/landing/landing.ts`가 `startSite({ onLandingStays: googleButton })`를 `const LANDING_GIS` 선언보다 먼저 부르고, `startLanding`이 이미 로그아웃으로 아는 브라우저에서는 `await` 없이 바로 `onStay`를 부른다(TDZ). 이 코드는 (16)에 이미 있었다(b9b1a5b5).
+  운영 빌드에서는 플래그가 꺼져 `googleButton`이 빈 함수로 접혀(`function D(){}`) 이 오류가 날 수 없다. 고치는 것(선언을 `startSite` 위로)은 웹 작업으로 남긴다.
+
+tarball(`deploy/`의 compose.oracle.yaml·Caddyfile·server-runtime.Dockerfile·backup/·linux-repo/empty는 `git archive d3c086cf`, `web/dist`는 위 빌드) sha256 `1bfc5da2…`이 VM에서 일치했고, VM의 `web/dist` 파일 245개가 로컬과 같다(`LC_ALL=C` 정렬 목록 비교).
+
+배포 스크립트는 이번부터 저장소의 `deploy/release/`(`snap.sh`·`prepare-web.sh`·`up-web.sh`·`logs.sh`, 웹만 배포용)를 VM `records/<ID>-*.sh`로 복사해 쓴다.
+- `up-web.sh`: (16)의 `up.sh`가 멈춘 원인은 `docker inspect` 템플릿이 `missingkey=error`라 healthcheck 없는 caddy의 `.State.Health`에서 실패한 것이다(VM에서 재현). `index .State "Health"`로 바꾸고, `up` 성공 직후 `current`를 바꾼 뒤 inspect는 실패해도 멈추지 않게 했다. 이번에는 끝까지 돌았다.
+- `prepare-web.sh`: 웹 파일 목록 해시를 `LC_ALL=C` 정렬로(LXC `en_US.UTF-8`과 VM 정렬 순서가 달라 같은 파일인데 해시가 달랐다).
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | Mem 가용 10Gi, 디스크 40% |
+| 2 release | `server/` 복사(같음), `deploy/`·`web/` 풀기. backup·server-runtime.Dockerfile·compose.oracle.yaml·linux-repo/empty 같음, Caddyfile sha256 `357bd756…`(= (16)) |
+| 3 설정·dry-run | `config --quiet` 통과. 설정 해시: postgres·server·cloudflared 같음, caddy·backup 바뀜(release 경로). `--no-deps --dry-run caddy backup`은 caddy·backup만(**postgres·server·cloudflared 없음**) |
+| 4 올리기 | `up-web.sh`: `up -d --no-build --no-deps --wait --wait-timeout 180 caddy backup` → 17초에 healthy. caddy(health 없음)·backup(healthy) RestartCount 0, 마운트는 새 release의 Caddyfile·`web/dist`·`/linux-repo`(ro)·`caddy_data`, backup `deploy/backup` → `/scripts`(ro). 메모리·CPU·`unless-stopped`·포트 `100.89.229.73:80` 그대로 |
+| 5 current | `current` → `20261209T055326Z`(스크립트 안에서, 손작업 없음) |
+| 6 backup | 시작 백업 `alarm-20261209T055411-7.dump`(175,402 B, 600), `sha256sum -c` OK |
+
+스모크(로컬 LXC → `https://larmu.app`, 배포 뒤):
+- 200: `/`·`/ja/`·`/en/`·`/privacy/`·`/en/privacy/`·`/terms/`·`/en/terms/`·`/support/`·`/schedules`·`/login`·`/invite`·`/settings`·`/.well-known/assetlinks.json`·`/__/auth/handler`·`/third-party-notices.txt`·`/api/health`·`/api/health/ready`,
+  `/apt/dists/stable/InRelease`(LXC 폴더와 같은 바이트)·`/rpm/repodata/repomd.xml`·`/updates/linux.json`(`{"version":"0.1.1"}`) 200 `no-cache`, `/apt/`·없는 `/assets/…` 404, `/assets/app-CIfEp-vq.js` 1년 immutable.
+- 본문: `/`·`/ja/`·`/app.html`·`app-CIfEp-vq.js`가 로컬 빌드와 바이트가 같다. `/privacy/`·`/en/privacy/`는 원본(Tailscale `:80`)이 빌드와 같고, 둘 다 `larmu:fedcmSkip`과 `larmu.fedcm`이 있다. 운영 앱 청크에 `off2:`·`miss2:`·`larmu:fedcmSkip`.
+- CSP·헤더: (16)과 같다(공개 페이지 `gsi/client`·`'unsafe-inline'`·비컨, 앱은 `connect-src`의 `gsi/`만, `Referrer-Policy: no-referrer` 모든 경로). Tailscale `:80`: `/api/health`·InRelease·`linux.json` 200, `/apt/` 404, HSTS 없음, `/login` CSP 값이 엣지와 같다.
+- 헤드리스 Chrome(로그인 버튼은 누르지 않음): 랜딩 `/`·`/ja/`·`/en/`·`/privacy/`·`/en/privacy/` CSP 위반 0, Google 요청 0, `accounts.google.com` iframe 0, `lp-gsi` 0.
+  `/login`·`/schedules`(larmu.app)는 엣지가 끼워 넣는 Cloudflare 비컨을 앱 CSP가 막은 위반 1건씩(의도, (14)·(16)과 같음), 원본 `http://100.89.229.73`으로는 0. 콘솔 오류는 비컨 연결 거부(LXC DNS)와 로그아웃 상태의 세션 확인 401뿐.
+  실제 Chrome에서 선택 창을 닫은 뒤의 동작 확인은 사용자 몫이다.
+
+사후 비교(VM `records/20261209T055326Z-{pre,post}.txt`):
+- 그대로: arcane·esphome·sikr-postgres·sikr-server·sikr-migrate·letsalarm server·postgres·cloudflared의 ID·StartedAt·RestartCount, TCP 22/111/3552/6052/6055·`100.89.229.73:80`, 리슨 소켓 목록, Docker 네트워크.
+- 바뀐 것: letsalarm-caddy-1(`463bd220…`), letsalarm-backup-1(`bcb319a0…`), `current`. sikr-backup-1은 배포 전부터 재시작 반복(361→363, 우리와 무관).
+- 로그(배포 뒤): server·backup·postgres ERROR·WARN 0. caddy는 전과 같은 설정 안내 WARN 6줄(error 0). cloudflared ERR 2줄은 caddy를 다시 만드는 사이(05:54:02, caddy 시작 05:54:10) 요청 하나가 원본에 닿지 못한 것이다((16) 때도 같은 2줄). DB는 건드리지 않았다.
+- 자원: Mem 가용 10Gi, 디스크 40%, caddy 약 14MiB, backup 약 1MiB.
+
+VM 기록은 `~/letsalarm/records/20261209T055326Z-*`(`snap.sh`·`prepare-web.sh`·`up-web.sh`·`logs.sh`와 출력 `pre`·`prepare`·`up`·`post`·`logs`)다. 비밀값은 출력하지 않았다.
+
+롤백 지점: release **`20261209T043745Z`**. 그 release의 compose로 `docker compose -p letsalarm --env-file ~/letsalarm/.env --env-file ~/letsalarm/firebase.env -f ~/letsalarm/releases/20261209T043745Z/deploy/compose.oracle.yaml up -d --no-build --no-deps --wait --wait-timeout 180 caddy backup`,
+`current`를 `20261209T043745Z`로. `.env`·Caddyfile은 같으므로 그대로 둔다(저장소도 그대로 나간다). 웹은 (16)의 web-fedcm 번들로 돌아간다. 브라우저에 남은 `off2:`·`miss2:` 값은 옛 웹이 읽지 않고(옛 `off:`만 읽음) `larmu:fedcmSkip`은 탭을 닫으면 사라진다(해 없음).
 
 ## 운영 기록 2026-12-09 (16) — release `20261209T043745Z` (caddy·backup: 웹 web-fedcm, Caddyfile CSP, 서버·DB·`.env` 변경 없음, 사용자 승인 2026-12-09)
 
@@ -711,6 +767,7 @@ PATH="$HOME/.local/bin:$PATH" pnpm -C web build:release
 # web/dist/ = web/dist/
 # deploy/ = compose.oracle.yaml, Caddyfile, server-runtime.Dockerfile, backup/, linux-repo/empty/ (LARMU_LINUX_REPO_DIR가 없을 때 Caddy가 붙이는 빈 폴더, 없으면 caddy가 뜨지 않음)
 # tar/scp로 ~/letsalarm/releases/<UTC-ID>/ 에 전송한다.
+# 서버 변경 없는 웹(·Caddyfile) 배포는 deploy/release/의 스크립트(snap·prepare-web·up-web·logs)를 records/<ID>-*.sh로 복사해 쓴다(운영 기록 (17)).
 ```
 
 배포/업데이트 전에 VM에서 `free -h`, `df -h /`, `ss -lnt`, `docker stats --no-stream`을 기록한다.
