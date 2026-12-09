@@ -62,6 +62,27 @@ function rangeOf(nodes: { node: Text; at: number }[], from: number, to: number):
   return r;
 }
 
+/**
+ * A line of the title as nodes, with every inline element it sits in (the key word): Range.cloneContents keeps the elements
+ * a range crosses but not the ones around its common ancestor — a line that is all of the key word came out as bare text, its
+ * gradient gone while the title rose (review 2026-12-10). Those ancestors up to the title are copied around it.
+ */
+export function lineContents(title: Element, range: Range): DocumentFragment {
+  let content: Node = range.cloneContents();
+  let node: Node | null = range.commonAncestorContainer;
+  if (node.nodeType !== Node.ELEMENT_NODE) node = node.parentNode;
+  while (node && node !== title) {
+    const shell = node.cloneNode(false);
+    shell.appendChild(content);
+    content = shell;
+    node = node.parentNode;
+  }
+  if (content instanceof DocumentFragment) return content;
+  const out = document.createDocumentFragment();
+  out.append(content);
+  return out;
+}
+
 /** The fonts the text will be shown in, but never more than [ms] (a slow font must not keep the title hidden). */
 const fontsOr = (ms: number) => Promise.race([document.fonts?.ready ?? Promise.resolve(), new Promise((r) => setTimeout(r, ms))]);
 
@@ -71,7 +92,7 @@ async function riseLines(title: HTMLElement, root: HTMLElement): Promise<void> {
   const text = nodes.map((n) => n.node.data).join('');
   const tops: number[] = [];
   for (let i = 0; i < text.length; i++) tops.push(/\s/.test(text[i]) && i > 0 ? tops[i - 1] : rangeOf(nodes, i, i + 1).getBoundingClientRect().top);
-  const parts = lineBreaks(tops).map(([a, b]) => rangeOf(nodes, a, b).cloneContents()); // inline parts (the key word) kept
+  const parts = lineBreaks(tops).map(([a, b]) => lineContents(title, rangeOf(nodes, a, b)));
   const original = document.createDocumentFragment();
   original.append(...Array.from(title.childNodes).map((n) => n.cloneNode(true)));
   const inner = parts.map((part) => {

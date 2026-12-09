@@ -759,6 +759,32 @@ test('without script the hero keeps the page’s 07:00 and its title, shown', as
   await context.close();
 });
 
+test('while the Japanese title rises (320 and 1440), the key word keeps its two inks — a line that is all of it too', async ({ browser }) => {
+  for (const viewport of [{ width: 320, height: 640 }, { width: 1440, height: 900 }]) {
+    const context = await browser.newContext({ locale: 'ja-JP', viewport });
+    const page = await context.newPage();
+    // The rise ten times slower, to look at it before it ends.
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Animation.enable');
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.1 });
+    await page.goto('/ja/');
+    const lines = page.locator('#hero-title .lp-line');
+    await expect.poll(() => lines.count(), { intervals: [20] }).toBeGreaterThan(1);
+    const during = await page.locator('#hero-title').evaluate((title) => {
+      const em = title.querySelector<HTMLElement>('.lp-line .lp-em');
+      const own = Array.from(title.querySelectorAll('.lp-line')).find((l) => l.textContent === '一緒に'); // a line that is all of it
+      return { rising: title.querySelectorAll('.lp-line').length, text: em?.textContent ?? null, gradient: em ? getComputedStyle(em).backgroundImage : '',
+        fill: em ? getComputedStyle(em).color : '', ownLineKept: own ? own.querySelector('.lp-em') !== null : null };
+    });
+    expect(during.rising, `${viewport.width}`).toBeGreaterThan(1); // still rising
+    expect(during.text, `${viewport.width}`).toBe('一緒に');
+    expect(during.gradient, `${viewport.width}`).toMatch(/linear-gradient/);
+    expect(during.fill, `${viewport.width}`).toBe('rgba(0, 0, 0, 0)');
+    if (during.ownLineKept !== null) expect(during.ownLineKept, `${viewport.width}: its own line`).toBe(true);
+    await context.close();
+  }
+});
+
 test('titles in their morning sky’s ink (light) and B2’s text (dark); the title’s key word in two inks, in every language', async ({ browser }) => {
   for (const scheme of ['light', 'dark'] as const) {
     const context = await browser.newContext({ colorScheme: scheme, locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
