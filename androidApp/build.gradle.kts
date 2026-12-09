@@ -223,18 +223,29 @@ androidComponents {
         val apkDir = variant.artifacts.get(SingleArtifact.APK)
         val loader = variant.artifacts.getBuiltArtifactsLoader()
         val suffix = variant.name.replaceFirstChar { it.uppercase() }
+        // Play P1 and D1 (docs/play): no biometric permissions from libraries, and FCM never starts on its own before sign-in.
+        // Read from the variant's merged manifest (what both its APK and its bundle are packaged from) as XML, so neither the
+        // attribute order nor the formatting matters. Runs after assemble<Variant> and bundle<Variant> (the AAB Play gets).
         val mergedManifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST)
-        val check = tasks.register("check${suffix}ApkBoundary") {
-            inputs.dir(apkDir)
+        val manifestCheck = tasks.register("check${suffix}PlayManifest") {
             inputs.file(mergedManifest)
             doLast {
-                // Play P1 and D1 (docs/play): no biometric permissions from libraries, and FCM never starts on its own before sign-in.
-                val manifest = mergedManifest.get().asFile.readText()
-                val unwanted = listOf("USE_BIOMETRIC", "USE_FINGERPRINT").filter { Regex("<uses-permission\\s[^>]*android\\.permission\\.$it\"").containsMatchIn(manifest) }
+                val android = "http://schemas.android.com/apk/res/android"
+                val xml = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+                    .newDocumentBuilder().parse(mergedManifest.get().asFile)
+                fun elements(tag: String) = xml.getElementsByTagName(tag).let { list -> (0 until list.length).map { list.item(it) as org.w3c.dom.Element } }
+                val permissions = (elements("uses-permission") + elements("uses-permission-sdk-23")).map { it.getAttributeNS(android, "name") }
+                val unwanted = listOf("android.permission.USE_BIOMETRIC", "android.permission.USE_FINGERPRINT").filter { it in permissions }
                 check(unwanted.isEmpty()) { "merged manifest of ${variant.name}: unused permissions $unwanted are back (tools:node=\"remove\" in the main manifest)" }
-                check(Regex("firebase_messaging_auto_init_enabled\"\\s+android:value=\"false\"").containsMatchIn(manifest)) {
-                    "merged manifest of ${variant.name}: FCM auto-init must be off (registered only once signed in)"
-                }
+                val autoInit = elements("meta-data").filter { it.getAttributeNS(android, "name") == "firebase_messaging_auto_init_enabled" }.map { it.getAttributeNS(android, "value") }
+                check(autoInit == listOf("false")) { "merged manifest of ${variant.name}: FCM auto-init must be off once (registered only once signed in), found $autoInit" }
+                logger.lifecycle("check${suffix}PlayManifest: no biometric permissions, FCM auto-init off")
+            }
+        }
+        tasks.matching { it.name == "assemble$suffix" || it.name == "bundle$suffix" }.configureEach { finalizedBy(manifestCheck) }
+        val check = tasks.register("check${suffix}ApkBoundary") {
+            inputs.dir(apkDir)
+            doLast {
                 val apks = requireNotNull(loader.load(apkDir.get())) { "no APK metadata" }.elements.map { File(it.outputFile) }
                 check(apks.isNotEmpty()) { "no APK for ${variant.name}" }
                 apks.forEach { apk ->
