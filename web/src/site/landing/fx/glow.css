@@ -1,0 +1,7 @@
+/* fx `glow` (glow.ts): in dark, the titles and the giant time give off a soft light — two warm and violet shadows, no motion.
+   The text itself keeps B2's colour on the night sky (its contrast is unchanged). */
+:root.fx-glow[data-scheme='dark'] .lp :is(h1, h2, .lp-giant, .lp-time) { text-shadow: 0 0 .32em rgba(255, 180, 138, .38), 0 0 1.1em rgba(180, 162, 255, .30); }
+@media (prefers-color-scheme: dark) {
+  :root.fx-glow:not([data-scheme='light']) .lp :is(h1, h2, .lp-giant, .lp-time) { text-shadow: 0 0 .32em rgba(255, 180, 138, .38), 0 0 1.1em rgba(180, 162, 255, .30); }
+}
+@media (forced-colors: active) { :root.fx-glow .lp :is(h1, h2, .lp-giant, .lp-time) { text-shadow: none; } }

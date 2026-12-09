@@ -19,7 +19,7 @@ const LIGHT = LIGHT_ANY as Record<string, string>, DARK = DARK_ANY as Record<str
 /* The landing's text effects experiment (fx/): the switches, the pieces each effect computes, and its colours' contrast. */
 describe('fx switches', () => {
   it('?fx= names the effects in FX’s order; all, none, unknown names', () => {
-    expect(FX.map((f) => f.name)).toEqual(['ink', 'grad', 'fill', 'lines', 'roll']);
+    expect(FX.map((f) => f.name)).toEqual(['ink', 'grad', 'glow', 'fill', 'lines', 'roll']);
     expect(parseFx(null)).toEqual([]);
     expect(parseFx('')).toEqual([]);
     expect(parseFx('roll,lines,nope')).toEqual(['lines', 'roll']);

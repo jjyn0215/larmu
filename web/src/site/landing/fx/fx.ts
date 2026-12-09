@@ -25,6 +25,7 @@ export type FxModule = { start: (ctx: FxContext) => void | Promise<void> };
 export const FX: { name: FxName; label: string; load: () => Promise<FxModule> }[] = [
   { name: 'ink', label: '하늘 단계별 글자색(라이트)', load: () => import('./ink') },
   { name: 'grad', label: '강조어 그라데이션', load: () => import('./grad') },
+  { name: 'glow', label: '빛 번짐(다크)', load: () => import('./glow') },
   { name: 'fill', label: '스크롤 글자 채움', load: () => import('./fill') },
   { name: 'lines', label: '제목 줄 떠오르기', load: () => import('./lines') },
   { name: 'roll', label: '07:00 숫자 롤링', load: () => import('./roll') },
