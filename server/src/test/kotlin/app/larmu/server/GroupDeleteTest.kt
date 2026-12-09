@@ -5,6 +5,7 @@ import app.larmu.server.db.sqlUpdate
 import app.larmu.server.worker.Housekeeping
 import app.larmu.shared.protocol.GroupDetail
 import app.larmu.shared.protocol.GroupList
+import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.SyncPage
 import io.ktor.http.HttpStatusCode.Companion.Forbidden
 import io.ktor.http.HttpStatusCode.Companion.NoContent
@@ -67,7 +68,9 @@ class GroupDeleteTest {
                 it["type"]!!.jsonPrimitive.content == "PARTICIPATION_CHANGED" && it["aggregateId"]!!.jsonPrimitive.content == a
             }
             assertTrue(closing.isNotEmpty(), "closing message for the deleted group's alarm")
-            assertEquals("false", closing.last()["payload"]!!.jsonObject["participation"]!!.jsonObject["optedIn"]!!.jsonPrimitive.content)
+            // The envelope's payload travels as encoded JSON text.
+            val payload = ProtocolJson.tolerant.parseToJsonElement(closing.last()["payload"]!!.jsonPrimitive.content).jsonObject
+            assertEquals("false", payload["participation"]!!.jsonObject["optedIn"]!!.jsonPrimitive.content)
             // The group's invite no longer opens anything.
             bob.post("/invites/preview", """{"token":"$t"}""", idem = null).expect(NotFound)
         }
