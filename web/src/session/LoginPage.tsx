@@ -1,17 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { useI18n, useT } from '../i18n/I18nProvider';
-import type { StringKey } from '../i18n/strings';
-import { validDisplayName } from './displayName';
 import { InAppNotice } from './InAppNotice';
-import { inAppBrowser } from '../platform/inAppBrowser';
 import { FREE_PLAN } from './plan';
 import { useSession } from './SessionProvider';
 import { policyBase } from '../i18n/languages';
 import { QrSignInArea } from './QrSignInPanel';
-
-/** Messages that report a problem (alert); others are notes (status). */
-const PROBLEMS = new Set(['web.signInFailed', 'web.popupBlocked', 'web.deletionPending', 'web.signInUnavailable', 'offline.login', 'web.signup.expired']);
+import { noticeIsProblem, useSignInForm, useSignup } from './useSignIn';
 
 /**
  * W1 sign-in (design web.js loginView) and web sign-up (user decision 2026-10-23): Google, with no age check (PRD rev 9, user
@@ -39,13 +33,10 @@ export function LoginPage() {
 /** The Google button, with the last notice (sign-in page and the signed-out invite page). */
 export function SignInForm() {
   const t = useT();
-  const { notice, prepareSignIn, state, arriving } = useSession();
-  // Google refuses to sign in inside an app's web view: the way to a real browser instead (and Firebase never loads here).
-  const [inApp] = useState(inAppBrowser);
-  useEffect(() => { if (!inApp) prepareSignIn(); }, [inApp, prepareSignIn]);
+  const { inApp, waiting, arriving, notice } = useSignInForm();
   // While the cookie session is still being checked (the invite page shows before the answer) there is no button: the person
   // may well be signed in already (Gemini review). Back from Google, that wait is the sign-in itself.
-  if (state.status !== 'signedOut') return <p className="muted small" role="status">{t(arriving ? 'web.signingIn' : 'web.checkingSession')}</p>;
+  if (waiting) return <p className="muted small" role="status">{t(arriving ? 'web.signingIn' : 'web.checkingSession')}</p>;
   if (inApp) return <InAppNotice browser={inApp} />;
   return (
     <>
@@ -54,7 +45,7 @@ export function SignInForm() {
           why and whether this browser stopped ringing, then the landing. */}
       <p className="muted small">{t('web.login.limit', { n: FREE_PLAN.webSessions })}</p>
       <GoogleButton />
-      {notice ? <p className={PROBLEMS.has(notice) ? 'notice-line problem' : 'notice-line'} role={PROBLEMS.has(notice) ? 'alert' : 'status'}>{t(notice)}</p> : null}
+      {notice ? <p className={noticeIsProblem(notice) ? 'notice-line problem' : 'notice-line'} role={noticeIsProblem(notice) ? 'alert' : 'status'}>{t(notice)}</p> : null}
     </>
   );
 }
@@ -81,21 +72,8 @@ function GoogleButton() {
 export function SignupPanel({ level }: { level: 1 | 2 }) {
   const { t, lang } = useI18n();
   const site = policyBase(lang); // the terms and privacy policy: ko and en only
-  const { signup, completeSignup, cancelSignup, busy, notice } = useSession();
-  const [name, setName] = useState(signup?.suggestedName ?? '');
-  const [error, setError] = useState<StringKey | null>(null);
-  const fieldId = useId();
+  const { name, setName, shown, submit, cancel: cancelSignup, busy, fieldId, heading, field } = useSignup();
   const hintId = `${fieldId}-hint`;
-  const heading = useRef<HTMLHeadingElement>(null);
-  const field = useRef<HTMLInputElement>(null);
-  useEffect(() => { heading.current?.focus(); }, []);
-  const shown = error ?? (notice === 'web.signup.nameRule' ? notice : null);
-  const submit = () => {
-    if (!name.trim()) { setError('inv.needName'); field.current?.focus(); return; }
-    if (!validDisplayName(name)) { setError('web.signup.nameRule'); field.current?.focus(); return; }
-    setError(null);
-    void completeSignup(name);
-  };
   const Heading = level === 1 ? 'h1' : 'h2';
   return (
     <section className="login-panel signup" aria-labelledby={`${fieldId}-t`}>
@@ -103,7 +81,7 @@ export function SignupPanel({ level }: { level: 1 | 2 }) {
       <label className="small" htmlFor={fieldId}>{t('web.signup.nameLabel')}</label>
       <input ref={field} id={fieldId} className="field" value={name} autoComplete="name" maxLength={80} placeholder={t('inv.displayPh')}
         aria-invalid={shown ? true : undefined} aria-describedby={hintId}
-        onChange={(e) => { setName(e.target.value); setError(null); }} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} />
+        onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} />
       <p id={hintId} className="muted small">{t('web.signup.nameHint')}</p>
       {shown ? <p className="notice-line problem" role="alert">{t(shown)}</p> : null}
       {/* Right before the button, with the documents it means (design/web-v2 화면별 명세 가입). */}
