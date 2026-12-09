@@ -218,7 +218,7 @@ POST /pairings/{id}/complete ──▶ 기기 행 생성/재사용, NATIVE 세�
 | 승인한 휴대폰 로그아웃/철회 | 데스크톱 세션은 독립이라 유지. 계정 전체 로그아웃(account epoch)이면 함께 끝남 |
 | 데스크톱 철회 | 기기 목록 삭제 → 기존 `revokeDevice`, SSE `session-revoked`(L3에서 DESKTOP 이벤트 추가) |
 
-### 웹 QR 로그인(사용자 결정 2026-12-09, 브랜치 `web-qr`, PRD 개정 13 FR-032)
+### 웹 QR 로그인(사용자 결정 2026-12-09, 브랜치 `web-qr`, PRD 개정 14 FR-032)
 
 웹 로그인 화면에도 PC와 같은 QR을 보인다. 휴대폰 Larmu의 기기 화면 '웹이나 PC에서 로그인'으로 스캔하고 숫자를 골라 승인하면 그 브라우저가 로그인된다. Google 로그인(FedCM → 리디렉트)은 그대로 두고 그 아래에 둔다.
 

@@ -149,8 +149,8 @@ describe('Google ID tokens from the chooser and Google’s button', () => {
     expect(calls.at(-1)).toBe('signOut');
   });
 
-  it('broken (none shown, closed, refused) → noChooser; aborted → cancelled; offline → network; nothing reaches Firebase', async () => {
-    for (const [reason, expected] of [['broken', 'noChooser'], ['cancelled', 'cancelled'], ['network', 'network']] as const) {
+  it('broken → noChooser; closed (or not shown) → cancelled; failed → failed; offline → network; nothing reaches Firebase', async () => {
+    for (const [reason, expected] of [['broken', 'noChooser'], ['closed', 'cancelled'], ['failed', 'failed'], ['network', 'network']] as const) {
       const source = firebaseIdTokenSource(config, chooser(async () => { throw new FedCmError(reason); }));
       await expect(source.fedCm!()).rejects.toMatchObject({ reason: expected });
     }

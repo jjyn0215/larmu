@@ -34,8 +34,8 @@ export const GROUPS_ONE_COLUMN = '(max-width: 1099px)';
 /**
  * W3 groups (design web.js groupsPage): my groups on the side, the chosen one with its owner notice and three tabs —
  * status (read-only, public responses only), members & roles, alarms & my participation. `?g=` and `?tab=` keep the choice
- * in the address (replace, so Back leaves the page). Group create/leave and invite acceptance are not on the web here
- * (design; invite acceptance and web sign-up wait for the user's decision, see InvitePage).
+ * in the address (replace, so Back leaves the page). Leaving a group (deleting it, an owner alone, PRD rev 13) is at the end
+ * of 멤버와 권한. Groups are made in the app (design); invite links open InvitePage.
  */
 export default function GroupsPage({ route }: { route: RouteDef }) {
   const { t, lang } = useI18n();
@@ -83,6 +83,16 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
     groups.reload();
   }, [detail, groups]);
   const onAlarm = useCallback((a: Alarm) => setLocalAlarms((m) => new Map(m).set(a.definition.alarmId, a)), []);
+  /**
+   * Left or deleted: the list without it (the first group shows, read for itself when it comes). Only the list is read again —
+   * the group itself is no longer there to read (review L5: no 404 for it).
+   */
+  const onGone = useCallback(() => {
+    setG(null, { replace: true });
+    setLocalDetail(null);
+    setLocalGroups(new Map());
+    groups.reload();
+  }, [setG, groups]);
   // The list of groups beside the group where both fit (880px), else a “switch group” button by its name (design/web-v2 그룹).
   const [box, setBox] = useState<HTMLElement | null>(null);
   const besideFits = useWidthAtLeast(box, GROUPS_BESIDE_MIN);
@@ -191,7 +201,8 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
                 {tab === 'status' ? (
                   <GroupStatus page={occ} members={shownDetail?.members ?? []} color={group.color} groupId={gid} me={profile.userId} f={f} onRetry={occ.reload} />
                 ) : tab === 'members' ? (
-                  shownDetail ? <GroupMembers api={api} group={group} detail={shownDetail} alarms={groupAlarms} me={profile.userId} f={f} onDetail={onDetail} onReload={reloadGroup} />
+                  shownDetail ? <GroupMembers api={api} group={group} detail={shownDetail} alarms={groupAlarms} me={profile.userId} f={f} onDetail={onDetail} onReload={reloadGroup}
+                    onGone={onGone} />
                     : detail.status === 'error' ? <LoadProblem failure={detail.failure} onRetry={detail.reload} />
                     : <p className="muted" role="status">{t('web.loading')}</p>
                 ) : (

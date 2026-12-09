@@ -78,3 +78,7 @@
 .mem-notes { margin-top: 14px; }
 .mem-notes > summary .ic { flex: none; }
 .mem-notes > p + p { margin-top: 6px; }
+/* PRD rev 13: 그룹 나가기 or, for an owner alone, 그룹 삭제 — under the members, apart from them. */
+.leave-row { display: flex; justify-content: flex-start; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.leave-pick { display: grid; gap: 8px; }
+.leave-pick select { min-height: 44px; }

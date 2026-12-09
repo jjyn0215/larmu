@@ -367,6 +367,10 @@ private fun Route.groupRoutes(api: Api) {
         val p = call.principal(api); val body = call.receiveBody(); val req = decodeStrict<GroupUpdate>(body); val g = id()
         call.idempotentWrite(api, p, body) { HttpStatusCode.OK to encode(with(api.groups) { update(p, g, req, call.requestId) }) }
     }
+    delete("/groups/{id}") {
+        val p = call.principal(api); val g = id()
+        call.idempotentWrite(api, p, "") { with(api.groups) { delete(p, g, call.requestId) }; HttpStatusCode.NoContent to "" }
+    }
     post("/groups/{id}/invites") {
         val p = call.principal(api); val body = call.receiveBody(); val req = decodeStrict<InviteCreate>(body.ifBlank { "{}" }); val g = id()
         call.idempotentWrite(api, p, body) { HttpStatusCode.Created to encode(with(api.groups) { createInvite(p, g, req, call.requestId) }) }
