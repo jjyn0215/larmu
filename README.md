@@ -1049,7 +1049,7 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - ubuntu-vm 0.1.1 실기 결함 수정(2026-12-09, 브랜치 `desktop-fixes`, 계획 D23~D26):
   - QR 로그인 창: 남은 시간 막대가 2초 단계로 움직이고 다시 그리기만 한다(250ms마다 창 전체를 그려 소프트웨어 렌더에서 CPU 약 18%였음). 하늘은 한 번만 그린다.
   - 다시 실행하면 창이 앞으로 온다: 두 번째 실행이 시작 ID를 넘기고 첫 프로세스가 X11 활성화(`_NET_STARTUP_ID`, `_NET_ACTIVE_WINDOW`)를 요청한다. AWT 내부 X11 호출이라 런처에 `--add-opens java.desktop/sun.awt`가 하나 더 있다.
-  - 트레이는 StatusNotifierItem(GNOME AppIndicator 확장, KDE)이고 호스트가 없을 때만 AWT 트레이다. 아이콘과 메뉴를 호스트가 그려 잘림과 메뉴 위치 문제가 없다. 엔진 로그 `TRAY_SNI`·`TRAY_XEMBED`·`TRAY_UNAVAILABLE`.
+  - 트레이는 StatusNotifierItem(GNOME AppIndicator 확장, KDE)이고 호스트가 없을 때만 AWT 트레이다. 아이콘과 메뉴를 호스트가 그려 잘림과 메뉴 위치 문제가 없다. 호스트가 늦게 뜨거나(로그인 직후 autostart) 사라지면 실행 중에 바꾼다. 엔진 로그 `TRAY_SNI`·`TRAY_XEMBED`·`TRAY_UNAVAILABLE`(바꿀 때마다).
   - 날짜: 패키지 런타임에 `jdk.localedata`(앱 언어만)를 넣어 월·요일이 앱 언어로 나온다(전에는 "Dec 9일 Wed"). `--self-check`가 확인한다.
   - Google 로그인 설정(`larmuDesktopClientId`, `larmuFirebaseApiKey`)이 없는 빌드는 "Google로 로그인"을 숨긴다. `larmu.db`는 600(기존 파일도).
 - 동기화: `GET /events`(SSE)는 깨우는 신호, 적용은 공용 `SyncFetcher`(REST, 커서·ACK 규칙 동일). 15분 백업, 절전 복귀·창 열기 때 즉시. 410은 스냅숏, 429는 5분 폴링.

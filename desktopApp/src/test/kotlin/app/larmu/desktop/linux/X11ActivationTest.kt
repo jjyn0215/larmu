@@ -1,10 +1,15 @@
 package app.larmu.desktop.linux
 
+import java.lang.management.ManagementFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** A later start's launch, as the first instance hands it to the window manager (ubuntu-vm 0.1.1: GNOME only flagged the window). */
 class X11ActivationTest {
@@ -34,5 +39,35 @@ class X11ActivationTest {
         val packed = X11Activation.pack("remove: ID=\"abcdefgh".toByteArray().toList())
         val back = ByteBuffer.allocate(24).order(ByteOrder.nativeOrder()).apply { packed.forEach { putLong(it) } }.array().copyOf(20)
         assertEquals("remove: ID=\"abcdefgh", String(back))
+    }
+
+    /**
+     * Gemini review H1: the binding as the launcher runs it (this JVM has its `--add-opens`, build.gradle.kts): every class,
+     * constructor and method found by its signature and accessible, and a ClientMessage made, filled in, read back and freed —
+     * a step that only failed inside [X11Activation.activate]'s catch would have stayed unseen.
+     */
+    @Test fun theBindingHoldsUnderTheLaunchersFlags() {
+        val args = ManagementFactory.getRuntimeMXBean().inputArguments
+        assertContains(args, "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
+        assertContains(args, "--add-opens=java.desktop/sun.awt=ALL-UNNAMED")
+        val binding = X11Activation.Binding()
+        val read = binding.clientMessage(display = 7, xid = 0x4a00003, type = 301, format = 32, data = longArrayOf(1, 0xFFFF_FFFFL, 0)) { event, pData ->
+            assertNotEquals(0L, pData, "native memory behind the event")
+            fun get(name: String, vararg args: Any): Any = event.javaClass.getMethod(name, *args.map { if (it is Int) Int::class.javaPrimitiveType!! else it.javaClass }.toTypedArray()).invoke(event, *args)
+            listOf(get("get_type"), get("get_display"), get("get_window"), get("get_message_type"), get("get_format"), get("get_data", 0), get("get_data", 1), get("get_data", 2))
+        }
+        assertEquals(listOf<Any>(X11Activation.CLIENT_MESSAGE, 7L, 0x4a00003L, 301L, 32, 1L, 0xFFFF_FFFFL, 0L), read)
+        // Freed when the use fails too.
+        assertFailsWith<IllegalStateException> { binding.clientMessage(0, 0, 0, 8, X11Activation.pack(List(20) { 1.toByte() })) { _, _ -> error("send failed") } }
+    }
+
+    @Test fun aFailureIsSaidOnceWithItsCause() {
+        val said = mutableListOf<String>()
+        val warning = X11Activation.OnceWarning("activation") { said += it }
+        warning.failed(java.lang.reflect.InvocationTargetException(IllegalAccessException("closed")))
+        warning.failed(IllegalStateException("again"))
+        assertEquals(1, said.size, said.toString())
+        assertTrue(said.single().startsWith("activation ("), said.single())
+        assertContains(said.single(), "java.lang.IllegalAccessException: closed")
     }
 }

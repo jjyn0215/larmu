@@ -38,6 +38,7 @@ import java.nio.file.Files
 import java.util.Locale
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -113,6 +114,9 @@ class SignInLoadTest {
                 println("SIGNIN_LOAD frames/min=${load.frames} recompositions/min=${load.recompositions} allocatedKiB/min=${load.allocatedBytes / 1024} " +
                     "allocatedKiB/frame=${if (load.frames > 0) load.allocatedBytes / 1024 / load.frames else 0} google=${graph.signIn.googleAvailable}")
                 assertTrue(load.frames <= 32, "the QR screen asks for at most one frame every two seconds: $load")
+                // Gemini review L4: the time bar still moves (frames) and only by drawing — no recomposition while it waits.
+                assertTrue(load.frames > 0, "the time bar moves: $load")
+                assertEquals(0L, load.recompositions, "the time bar is read while drawing: $load")
             }
         } finally {
             Locale.setDefault(saved)

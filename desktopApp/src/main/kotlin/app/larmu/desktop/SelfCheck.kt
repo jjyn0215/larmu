@@ -22,6 +22,8 @@ object SelfCheck {
                 check("engine") { graph.host.call { it.localAlarmSummaries() } != null }
                 check("timer") { graph.host.timer.tick() <= 30.seconds }
                 check("locale data") { localeData() }
+                // The launcher's --add-opens reach AWT's X11 calls (Gemini review H1: a later start's activation).
+                if (System.getProperty("os.name") == "Linux") check("x11 activation") { app.larmu.desktop.linux.X11Activation.selfCheck() }
                 check("alarm sounds") { app.larmu.shared.domain.AlarmSound.BUNDLED.all { SelfCheck::class.java.getResource(app.larmu.desktop.ring.TonePlayer.resource(it)) != null } }
                 check("runtime ${System.getProperty("java.version")}") { true }
             }

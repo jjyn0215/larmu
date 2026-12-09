@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -133,6 +134,9 @@ class DesktopBasicsTest {
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)), "$file")
         }
         Files.list(old.parent).use { s -> s.forEach { f -> assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(f)), "$f") } }
+        // Gemini review L5: a side file that is not there is not made by narrowing it.
+        DesktopPaths.narrowFile(old.resolveSibling("larmu.db-wal"))
+        assertFalse(Files.exists(old.resolveSibling("larmu.db-wal")))
     }
 
     @Test fun settingsFileIsOwnerOnlyAndAtomic() {

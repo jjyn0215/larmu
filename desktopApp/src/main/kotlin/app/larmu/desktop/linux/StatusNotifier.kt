@@ -15,6 +15,15 @@ import org.freedesktop.dbus.interfaces.Properties
 import org.freedesktop.dbus.messages.DBusSignal
 import org.freedesktop.dbus.types.UInt32
 import org.freedesktop.dbus.types.Variant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.consumeEach
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Executors
@@ -40,9 +49,6 @@ class MenuLayout(
 
 /** `(ia{sv})`: an item's properties. */
 class MenuItemProperties(@field:Position(0) @JvmField val id: Int, @field:Position(1) @JvmField val properties: Map<String, Variant<*>>) : Struct()
-
-/** `(ias)`: an item's removed properties. */
-class MenuItemPropertyNames(@field:Position(0) @JvmField val id: Int, @field:Position(1) @JvmField val names: List<String>) : Struct()
 
 /** `(isvu)`: one event of an EventGroup. */
 class MenuEvent(
@@ -83,10 +89,14 @@ interface DBusMenuApi : DBusInterface {
     class LayoutUpdated(path: String, val revision: UInt32, val parent: Int) : DBusSignal(path, revision, parent)
 }
 
+/** The watcher an item registers with, and its signals for hosts coming and going ([StatusNotifierTray.hosts]). */
 @Suppress("FunctionName")
 @DBusInterfaceName("org.kde.StatusNotifierWatcher")
 interface StatusNotifierWatcherApi : DBusInterface {
     fun RegisterStatusNotifierItem(service: String)
+
+    class StatusNotifierHostRegistered(path: String) : DBusSignal(path)
+    class StatusNotifierHostUnregistered(path: String) : DBusSignal(path)
 }
 
 /**
@@ -96,9 +106,10 @@ interface StatusNotifierWatcherApi : DBusInterface {
  * AWT is told, which for an embedded icon a host keeps off-screen is not the panel's. Here the host draws the icon — the
  * installed `app.larmu` theme icon, else the [icons] pixmaps — and the menu itself, where its panel is. A left click is 열기.
  *
- * [open] (null: no host — none on the bus, the AppIndicator extension off) registers with the session bus's
- * `org.kde.StatusNotifierWatcher`, again when the watcher restarts (GNOME Shell on X11, the extension switched off and on).
- * [onOpen] and [onQuit] run on the EDT. [address] replaces the session bus (tests: a private bus).
+ * [open] (null: no host — no watcher on the bus, the AppIndicator extension off, or a watcher that says no host is registered
+ * with it) registers with the session bus's `org.kde.StatusNotifierWatcher`, again when the watcher restarts (GNOME Shell on
+ * X11, the extension switched off and on). [hosts] follows whether there is a host, for the tray to switch over
+ * ([app.larmu.desktop.keepTray]). [onOpen] and [onQuit] run on the EDT. [address] replaces the session bus (tests: a private bus).
  */
 class StatusNotifierTray private constructor(
     private val connection: DBusConnection,
@@ -111,8 +122,9 @@ class StatusNotifierTray private constructor(
     private val name = "org.kde.StatusNotifierItem-${ProcessHandle.current().pid()}-1"
     @Volatile private var revision = 1L
     private val registrar = Executors.newSingleThreadExecutor { Thread(it, "larmu-tray").apply { isDaemon = true } }
+    // A watcher that comes while [close] shuts the registrar down: RejectedExecutionException, nothing to register then.
     private val watcherChanged = DBusSigHandler<DBus.NameOwnerChanged> { s ->
-        if (s.name == WATCHER && s.newOwner.isNotEmpty()) registrar.execute { runCatching { register() } }
+        if (s.name == WATCHER && s.newOwner.isNotEmpty()) runCatching { registrar.execute { runCatching { register() } } }
     }
 
     private val itemProperties: Map<String, Variant<*>> = mapOf(
@@ -198,8 +210,9 @@ class StatusNotifierTray private constructor(
         connection.exportObject(ITEM_PATH, item)
         connection.exportObject(MENU_PATH, menu)
         connection.requestBusName(name)
-        register()
+        // Listening first: a watcher that restarts between the two still hears of the item (registering twice is harmless).
         connection.addSigHandler(DBus.NameOwnerChanged::class.java, watcherChanged)
+        register()
         return true
     }
 
@@ -227,6 +240,7 @@ class StatusNotifierTray private constructor(
         const val MENU_PATH = "/MenuBar"
         const val WATCHER = "org.kde.StatusNotifierWatcher"
         const val WATCHER_PATH = "/StatusNotifierWatcher"
+        const val WATCHER_INTERFACE = "org.kde.StatusNotifierWatcher"
         const val ITEM_INTERFACE = "org.kde.StatusNotifierItem"
         const val MENU_INTERFACE = "com.canonical.dbusmenu"
         private const val PIXMAPS = "a(iiay)"
@@ -241,14 +255,54 @@ class StatusNotifierTray private constructor(
          */
         fun open(open: String, quit: String, onOpen: () -> Unit, onQuit: () -> Unit, icons: () -> List<Pixmap>,
                  iconName: String = installedIcon(), address: String? = null): StatusNotifierTray? {
-            val c = runCatching {
-                (if (address != null) DBusConnectionBuilder.forAddress(address) else DBusConnectionBuilder.forSessionBus()).withShared(false).build()
-            }.getOrNull() ?: return null
-            val hasWatcher = runCatching { c.getRemoteObject("org.freedesktop.DBus", "/org/freedesktop/DBus", DBus::class.java).NameHasOwner(WATCHER) }.getOrDefault(false)
-            if (!hasWatcher) { runCatching { c.close() }; return null }
+            val c = runCatching { connect(address) }.getOrNull() ?: return null
+            if (!hostOn(c)) { runCatching { c.close() }; return null }
             val tray = StatusNotifierTray(c, iconName, runCatching(icons).getOrDefault(emptyList()), open to quit, onOpen, onQuit)
             return if (runCatching { tray.start() }.getOrDefault(false)) tray else { tray.close(); null }
         }
+
+        /**
+         * Whether the bus has a StatusNotifierItem host now, and again whenever that may have changed — the watcher coming or
+         * going (the AppIndicator extension coming up after an autostarted app, GNOME Shell restarting), hosts registering or
+         * leaving. False without a bus. It does not end by itself; its connection is closed when the collection ends.
+         */
+        fun hosts(address: String? = null): Flow<Boolean> = callbackFlow {
+            val c = runCatching { connect(address) }.getOrNull()
+            if (c == null) {
+                send(false)
+                awaitClose()
+                return@callbackFlow
+            }
+            val changes = Channel<Unit>(Channel.CONFLATED)
+            val owner = DBusSigHandler<DBus.NameOwnerChanged> { if (it.name == WATCHER) changes.trySend(Unit) }
+            val registered = DBusSigHandler<StatusNotifierWatcherApi.StatusNotifierHostRegistered> { changes.trySend(Unit) }
+            val unregistered = DBusSigHandler<StatusNotifierWatcherApi.StatusNotifierHostUnregistered> { changes.trySend(Unit) }
+            runCatching { c.addSigHandler(DBus.NameOwnerChanged::class.java, owner) }
+            runCatching { c.addSigHandler(StatusNotifierWatcherApi.StatusNotifierHostRegistered::class.java, registered) }
+            runCatching { c.addSigHandler(StatusNotifierWatcherApi.StatusNotifierHostUnregistered::class.java, unregistered) }
+            changes.trySend(Unit) // after listening: nothing between the first answer and the first signal is missed
+            // The bus asked off the signal threads (dbus-java's own), one answer at a time.
+            val asking = launch { changes.consumeEach { send(hostOn(c)) } }
+            awaitClose {
+                asking.cancel()
+                runCatching { c.close() }
+            }
+        }.flowOn(Dispatchers.IO).distinctUntilChanged()
+
+        private fun connect(address: String?): DBusConnection =
+            (if (address != null) DBusConnectionBuilder.forAddress(address) else DBusConnectionBuilder.forSessionBus()).withShared(false).build()
+
+        /**
+         * A watcher on the bus with a host registered with it (Gemini review M2: a watcher alone, its host gone, draws nothing —
+         * AWT's tray instead). A watcher that does not answer `IsStatusNotifierHostRegistered` is taken at its word of being there.
+         */
+        private fun hostOn(c: DBusConnection): Boolean = runCatching {
+            if (!c.getRemoteObject("org.freedesktop.DBus", "/org/freedesktop/DBus", DBus::class.java).NameHasOwner(WATCHER)) return@runCatching false
+            val hosted = runCatching {
+                c.getRemoteObject(WATCHER, WATCHER_PATH, Properties::class.java).Get<Any?>(WATCHER_INTERFACE, "IsStatusNotifierHostRegistered")
+            }.getOrNull()
+            ((hosted as? Variant<*>)?.value ?: hosted) != false
+        }.getOrDefault(false)
 
         /** `app.larmu` when the package's theme icon is installed (hicolor under the XDG data directories), else "" (pixmaps only). */
         fun installedIcon(env: (String) -> String? = System::getenv, home: Path = Path.of(System.getProperty("user.home"))): String {

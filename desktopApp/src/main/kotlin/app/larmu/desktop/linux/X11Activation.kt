@@ -3,6 +3,7 @@ package app.larmu.desktop.linux
 import java.awt.Component
 import java.awt.Toolkit
 import java.awt.Window
+import java.lang.reflect.Constructor
 import java.lang.reflect.Method
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -22,7 +23,9 @@ import java.nio.ByteOrder
  * [app.larmu.desktop.SingleInstance]).
  *
  * AWT keeps the X11 calls in internal classes (`sun.awt`, `sun.awt.X11`, opened for this by the launcher's `--add-opens`), so
- * each step is reflective; anywhere else, or when a step fails, the plain `toFront` stays.
+ * each step is reflective ([Binding], every handle made accessible: a public member of a class in a package that is only opened,
+ * not exported, needs it as much as a private one); anywhere else, or when a step fails, the plain `toFront` stays and the
+ * failure is said once on stderr (the session's journal), not swallowed.
  */
 object X11Activation {
     /** The launch's startup ID in this process's environment (the second start), checked by [sanitize]. */
@@ -49,74 +52,119 @@ object X11Activation {
     /**
      * Asks the window manager to activate [window] (on the EDT, after `toFront`), with [startupId] the later start's launch, if
      * any. True when the requests were sent (not that the window manager granted them); false off X11 or when AWT's internals
-     * are not reachable.
+     * are not reachable (said once: [warning]).
      */
     fun activate(window: Window, startupId: String?): Boolean {
         if (Toolkit.getDefaultToolkit().javaClass.name != XTOOLKIT || !window.isShowing) return false
-        return runCatching { X11(window).activate(sanitize(startupId)) }.getOrDefault(false)
+        return runCatching { binding.getOrThrow().activate(window, sanitize(startupId)) }.getOrElse { warning.failed(it); false }
     }
 
-    private class X11(window: Window) {
-        private val toolkit = Class.forName(XTOOLKIT)
-        private val wrapper = Class.forName("sun.awt.X11.XlibWrapper")
-        private val atoms = Class.forName("sun.awt.X11.XAtom")
-        private val messages = Class.forName("sun.awt.X11.XClientMessageEvent")
-        private val display = toolkit.static("getDisplay") as Long
-        private val root = toolkit.static("getDefaultRootWindow") as Long
-        private val xid: Long = run {
-            val accessor = Class.forName("sun.awt.AWTAccessor").static("getComponentAccessor")
-            val peer = Class.forName("sun.awt.AWTAccessor\$ComponentAccessor").method("getPeer", Component::class.java).invoke(accessor, window)
-            Class.forName("sun.awt.X11.XBaseWindow").method("getWindow").invoke(peer) as Long
-        }
+    private val binding: Result<Binding> by lazy { runCatching { Binding() } }
 
-        fun activate(startupId: String?): Boolean {
+    /** `--self-check`: the binding as this runtime and launcher reach it, a ClientMessage made and freed (no X server needed). */
+    internal fun selfCheck(): Boolean = Binding().clientMessage(0, 0, 0, 32, LongArray(3)) { _, pData -> pData != 0L }
+
+    internal val warning = OnceWarning("larmu: the window could not be activated through X11, toFront only")
+
+    /** A failure said the first time only (stderr: the session's journal), with its cause; the later ones are counted, not said. */
+    internal class OnceWarning(private val what: String, private val say: (String) -> Unit = System.err::println) {
+        private val said = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        fun failed(error: Throwable) {
+            if (!said.compareAndSet(false, true)) return
+            val cause = generateSequence(error) { (it as? java.lang.reflect.InvocationTargetException)?.targetException ?: it.cause?.takeIf { c -> c !== it } }
+                .take(4).joinToString(" <- ") { "${it.javaClass.name}: ${it.message}" }
+            say("$what ($cause)")
+        }
+    }
+
+    /**
+     * AWT's X11 internals as [activate] uses them, each class, constructor and method looked up by its signature once and made
+     * accessible; constructing it throws at the first one missing or closed (no `--add-opens`). Loaded without initializing
+     * (tests check the binding without an X server).
+     */
+    internal class Binding {
+        init { Class.forName("java.awt.Toolkit") } // AWT's native library, which the X11 wrappers' natives are found in
+        private val toolkit = load(XTOOLKIT)
+        private val wrapper = load("sun.awt.X11.XlibWrapper")
+        private val atoms = load("sun.awt.X11.XAtom")
+        private val messages = load("sun.awt.X11.XClientMessageEvent")
+        private val getDisplay = toolkit.method("getDisplay")
+        private val getRootWindow = toolkit.method("getDefaultRootWindow")
+        private val getServerTime = toolkit.method("getCurrentServerTime")
+        private val awtLock = toolkit.method("awtLock")
+        private val awtUnlock = toolkit.method("awtUnlock")
+        private val componentAccessor = load("sun.awt.AWTAccessor").method("getComponentAccessor")
+        private val getPeer = load("sun.awt.AWTAccessor\$ComponentAccessor").method("getPeer", Component::class.java)
+        private val peerWindow = load("sun.awt.X11.XBaseWindow").method("getWindow")
+        private val atomNamed = atoms.method("get", String::class.java)
+        private val atomId = atoms.method("getAtom")
+        private val setPropertyUTF8 = atoms.method("setPropertyUTF8", LONG, String::class.java)
+        private val newMessage: Constructor<*> = messages.getDeclaredConstructor().apply { isAccessible = true }
+        private val zero = messages.method("zero")
+        private val setType = messages.method("set_type", INT)
+        private val setDisplay = messages.method("set_display", LONG)
+        private val setWindow = messages.method("set_window", LONG)
+        private val setMessageType = messages.method("set_message_type", LONG)
+        private val setFormat = messages.method("set_format", INT)
+        private val setData = messages.method("set_data", INT, LONG)
+        private val getPData = messages.method("getPData")
+        private val dispose = messages.method("dispose")
+        private val sendEvent = wrapper.method("XSendEvent", LONG, LONG, Boolean::class.javaPrimitiveType!!, LONG, LONG)
+        private val flush = wrapper.method("XFlush", LONG)
+
+        fun activate(window: Window, startupId: String?): Boolean {
+            val peer = getPeer.invoke(componentAccessor.invoke(null), window) ?: return false
+            val xid = peerWindow.invoke(peer) as Long
             if (xid == 0L) return false
-            val time = launchTime(startupId) ?: toolkit.static("getCurrentServerTime") as Long
+            val display = getDisplay.invoke(null) as Long
+            val root = getRootWindow.invoke(null) as Long
+            val time = launchTime(startupId) ?: getServerTime.invoke(null) as Long
             locked {
-                if (startupId != null) {
-                    val atom = atoms.method("get", String::class.java).invoke(null, "_NET_STARTUP_ID")
-                    atoms.method("setPropertyUTF8", Long::class.javaPrimitiveType!!, String::class.java).invoke(atom, xid, startupId)
-                }
+                if (startupId != null) setPropertyUTF8.invoke(atomNamed.invoke(null, "_NET_STARTUP_ID"), xid, startupId)
                 // Source 1: an application's own request (EWMH), with the time of the action that asked for it.
-                send(atom("_NET_ACTIVE_WINDOW"), format = 32, longArrayOf(1, time, 0), SUBSTRUCTURE_MASKS)
+                send(display, root, xid, atom("_NET_ACTIVE_WINDOW"), format = 32, longArrayOf(1, time, 0), SUBSTRUCTURE_MASKS)
                 startupId?.let { id ->
                     removeMessage(id).toList().chunked(20).forEachIndexed { i, chunk ->
-                        send(atom(if (i == 0) "_NET_STARTUP_INFO_BEGIN" else "_NET_STARTUP_INFO"), format = 8, pack(chunk), PROPERTY_CHANGE_MASK)
+                        val type = atom(if (i == 0) "_NET_STARTUP_INFO_BEGIN" else "_NET_STARTUP_INFO")
+                        send(display, root, xid, type, format = 8, pack(chunk), PROPERTY_CHANGE_MASK)
                     }
                 }
-                wrapper.method("XFlush", Long::class.javaPrimitiveType!!).invoke(null, display)
+                flush.invoke(null, display)
             }
             return true
         }
 
-        private fun atom(name: String): Long {
-            val atom = atoms.method("get", String::class.java).invoke(null, name)
-            return atoms.method("getAtom").invoke(atom) as Long
-        }
+        private fun atom(name: String): Long = atomId.invoke(atomNamed.invoke(null, name)) as Long
 
-        /** A ClientMessage about this window, to the root window (where the window manager and launch monitors listen). */
-        private fun send(type: Long, format: Int, data: LongArray, mask: Long) {
-            val event = messages.getConstructor().newInstance()
+        /** A ClientMessage about [xid], to the root window (where the window manager and launch monitors listen). */
+        private fun send(display: Long, root: Long, xid: Long, type: Long, format: Int, data: LongArray, mask: Long) =
+            clientMessage(display, xid, type, format, data) { _, pData -> sendEvent.invoke(null, display, root, false, mask, pData) }
+
+        /** An `XClientMessageEvent` filled in, given to [use] with its native address, and freed afterwards whatever happens. */
+        internal fun <T> clientMessage(display: Long, xid: Long, type: Long, format: Int, data: LongArray, use: (event: Any, pData: Long) -> T): T {
+            require(data.size <= 5) { "a ClientMessage carries five longs" }
+            val event = newMessage.newInstance()
             try {
-                messages.method("zero").invoke(event)
-                messages.method("set_type", Int::class.javaPrimitiveType!!).invoke(event, CLIENT_MESSAGE)
-                messages.method("set_display", Long::class.javaPrimitiveType!!).invoke(event, display)
-                messages.method("set_window", Long::class.javaPrimitiveType!!).invoke(event, xid)
-                messages.method("set_message_type", Long::class.javaPrimitiveType!!).invoke(event, type)
-                messages.method("set_format", Int::class.javaPrimitiveType!!).invoke(event, format)
-                data.forEachIndexed { i, v -> messages.method("set_data", Int::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!).invoke(event, i, v) }
-                val pData = messages.method("getPData").invoke(event) as Long
-                wrapper.method("XSendEvent", Long::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!,
-                    Long::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!).invoke(null, display, root, false, mask, pData)
+                zero.invoke(event)
+                setType.invoke(event, CLIENT_MESSAGE)
+                setDisplay.invoke(event, display)
+                setWindow.invoke(event, xid)
+                setMessageType.invoke(event, type)
+                setFormat.invoke(event, format)
+                data.forEachIndexed { i, v -> setData.invoke(event, i, v) }
+                return use(event, getPData.invoke(event) as Long)
             } finally {
-                messages.method("dispose").invoke(event)
+                dispose.invoke(event)
             }
         }
 
         private inline fun locked(block: () -> Unit) {
-            toolkit.static("awtLock")
-            try { block() } finally { toolkit.static("awtUnlock") }
+            awtLock.invoke(null)
+            try { block() } finally { awtUnlock.invoke(null) }
         }
+
+        private fun load(name: String): Class<*> = Class.forName(name, false, X11Activation::class.java.classLoader)
     }
 
     /** Up to 20 bytes of a format-8 message as the longs of its data (its `b[20]` overlays `l[]`, in the machine's byte order). */
@@ -127,21 +175,19 @@ object X11Activation {
         return LongArray(3) { buffer.long }
     }
 
+    /** [name] with [types] declared by this class or a superclass (an interface's: as a public member), made accessible. */
     private fun Class<*>.method(name: String, vararg types: Class<*>): Method {
-        var c: Class<*>? = this
-        while (c != null) {
-            val declaring: Class<*> = c
-            runCatching { return declaring.getDeclaredMethod(name, *types).also { it.isAccessible = true } }
-            c = declaring.superclass
+        val declared = generateSequence(this) { it.superclass }.firstNotNullOfOrNull { c ->
+            try { c.getDeclaredMethod(name, *types) } catch (_: NoSuchMethodException) { null }
         }
-        return getMethod(name, *types).also { it.isAccessible = true }
+        return (declared ?: getMethod(name, *types)).apply { isAccessible = true }
     }
 
-    private fun Class<*>.static(name: String): Any? = method(name).invoke(null)
-
+    private val LONG = Long::class.javaPrimitiveType!!
+    private val INT = Int::class.javaPrimitiveType!!
     private const val XTOOLKIT = "sun.awt.X11.XToolkit"
     private const val MAX_ID = 256
-    private const val CLIENT_MESSAGE = 33
+    internal const val CLIENT_MESSAGE = 33
     private const val SUBSTRUCTURE_MASKS = (1L shl 19) or (1L shl 20) // SubstructureNotify | SubstructureRedirect
     private const val PROPERTY_CHANGE_MASK = 1L shl 22
 }

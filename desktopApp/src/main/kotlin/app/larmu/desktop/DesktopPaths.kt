@@ -47,6 +47,11 @@ class DesktopPaths(private val env: (String) -> String? = System::getenv, privat
             return file
         }
 
+        /** An existing [file] narrowed to 600; one that is not there stays so (never made: SQLite's side files come and go). */
+        fun narrowFile(file: Path) {
+            runCatching { Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------")) }
+        }
+
         /**
          * [privateDir] that must hold: [dir] is a real directory (not a symbolic link), owned by this user, owner-only afterwards —
          * else [IllegalStateException] and the app does not start (another user's or a planted directory in `/tmp` would get

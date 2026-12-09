@@ -142,27 +142,31 @@ fun main(args: Array<String>) {
 }
 
 /**
- * The tray icon with 열기 and Larmu 종료: a StatusNotifierItem where the session has a host (GNOME's AppIndicator extension, KDE;
- * found off the EDT), else AWT's tray icon, else none. Its menu is in the app's language [language] (again when it changes).
- * True while it is shown.
+ * The tray icon with 열기 and Larmu 종료: a StatusNotifierItem while the session has a host (GNOME's AppIndicator extension,
+ * KDE; asked off the EDT), else AWT's tray icon, else none — switched as a host comes or goes ([keepTray]). Its menu is in the
+ * app's language [language] (again when it changes, and on the tray put up in its place). True while one is shown.
  */
 @Composable
 private fun trayIcon(language: Locale, onOpen: () -> Unit, onQuit: () -> Unit, log: (String) -> Unit): Boolean {
     var tray by remember { mutableStateOf<TrayMenu?>(null) }
     LaunchedEffect(Unit) {
-        val open = getString(Res.string.app_desk_open)
-        val quit = getString(Res.string.app_desk_quit)
-        val sni = withContext(Dispatchers.IO) { StatusNotifierTray.open(open, quit, onOpen, onQuit, icons = { markPixmaps() }) }
-        val shown = sni ?: awtTray(open, quit, onOpen, onQuit)
-        log(when { sni != null -> "TRAY_SNI"; shown != null -> "TRAY_XEMBED"; else -> "TRAY_UNAVAILABLE" })
-        tray = shown
-        try { awaitCancellation() } finally { shown?.close() }
+        keepTray(
+            hosts = StatusNotifierTray.hosts(),
+            sni = {
+                val (open, quit) = trayLabels()
+                withContext(Dispatchers.IO) { StatusNotifierTray.open(open, quit, onOpen, onQuit, icons = { markPixmaps() }) }
+            },
+            awt = { trayLabels().let { (open, quit) -> awtTray(open, quit, onOpen, onQuit) } },
+            shown = { menu, kind -> log(kind.event); tray = menu },
+        )
     }
     LaunchedEffect(language, tray) {
-        tray?.relabel(getString(Res.string.app_desk_open), getString(Res.string.app_desk_quit))
+        trayLabels().let { (open, quit) -> tray?.relabel(open, quit) }
     }
     return tray != null
 }
+
+private suspend fun trayLabels(): Pair<String, String> = getString(Res.string.app_desk_open) to getString(Res.string.app_desk_quit)
 
 /**
  * [X11Activation] for [window], with [startupId] the later start's launch. A window just shown (it was hidden to the tray or

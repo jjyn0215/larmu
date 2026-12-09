@@ -87,8 +87,13 @@ afterEvaluate {
 }
 sourceSets.test { runtimeClasspath += dev.output; compileClasspath += dev.output }
 
+// The launcher's opened AWT internals (compose.desktop below); the tests run with them too, so X11Activation's binding is
+// checked as the installed app uses it (Gemini review H1).
+val awtOpens = listOf("--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED", "--add-opens=java.desktop/sun.awt=ALL-UNNAMED")
+
 tasks.test {
     maxHeapSize = "1g"
+    jvmArgs(awtOpens)
     systemProperty("larmu.shots", layout.buildDirectory.dir("shots").get().asFile.absolutePath)
     systemProperty("java.awt.headless", "true")
     timeout.set(Duration.ofMinutes(20))
@@ -117,8 +122,7 @@ compose.desktop {
         mainClass = "app.larmu.desktop.MainKt"
         // The X11 toolkit's WM_CLASS is set to the desktop ID (app.larmu) at start: its field is opened for that (review 2-5).
         // A later start brings the window forward through AWT's X11 calls (linux/X11Activation): sun.awt for the window's peer.
-        jvmArgs += listOf("-Xmx384m", "-XX:+UseSerialGC", "-Dawt.useSystemAAFontSettings=on", "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED",
-            "--add-opens=java.desktop/sun.awt=ALL-UNNAMED")
+        jvmArgs += listOf("-Xmx384m", "-XX:+UseSerialGC", "-Dawt.useSystemAAFontSettings=on") + awtOpens
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.AppImage)
             packageName = "larmu"

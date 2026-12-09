@@ -1,7 +1,14 @@
 package app.larmu.desktop.linux
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.freedesktop.dbus.connections.impl.DBusConnectionBuilder
 import org.freedesktop.dbus.interfaces.DBusSigHandler
+import org.freedesktop.dbus.interfaces.Properties
+import org.freedesktop.dbus.types.Variant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -11,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The tray as a StatusNotifierItem (ubuntu-vm 0.1.1: AWT's XEmbed icon cut and enlarged, its menu near the middle of the screen),
@@ -20,6 +28,19 @@ class StatusNotifierTest {
     private class FakeWatcher : StatusNotifierWatcherApi {
         val registered = CopyOnWriteArrayList<String>()
         override fun RegisterStatusNotifierItem(service: String) { registered += service }
+        override fun getObjectPath() = StatusNotifierTray.WATCHER_PATH
+    }
+
+    /** A watcher that answers whether a host is registered with it, as GNOME's extension and KDE's do. */
+    private class HostWatcher(@Volatile var hosted: Boolean) : StatusNotifierWatcherApi, Properties {
+        val registered = CopyOnWriteArrayList<String>()
+        override fun RegisterStatusNotifierItem(service: String) { registered += service }
+        @Suppress("UNCHECKED_CAST")
+        override fun <A : Any?> Get(interfaceName: String, propertyName: String): A =
+            if (propertyName == "IsStatusNotifierHostRegistered") Variant(hosted) as A
+            else throw org.freedesktop.dbus.exceptions.DBusExecutionException("no $propertyName")
+        override fun <A : Any?> Set(interfaceName: String, propertyName: String, value: A) = Unit
+        override fun GetAll(interfaceName: String): Map<String, Variant<*>> = mapOf("IsStatusNotifierHostRegistered" to Variant(hosted))
         override fun getObjectPath() = StatusNotifierTray.WATCHER_PATH
     }
 
@@ -37,6 +58,56 @@ class StatusNotifierTest {
         if (!PrivateBus.available) return
         PrivateBus().use { bus ->
             assertNull(StatusNotifierTray.open("Open", "Quit", {}, {}, icons = { emptyList() }, iconName = "", address = bus.address))
+        }
+    }
+
+    /** Gemini review M2: a watcher whose host is gone (the extension's panel part off) draws nothing — AWT's tray instead. */
+    @Test fun aWatcherWithoutAHostIsNoTray() {
+        if (!PrivateBus.available) return
+        PrivateBus().use { bus ->
+            DBusConnectionBuilder.forAddress(bus.address).withShared(false).build().use { host ->
+                val watcher = HostWatcher(hosted = false)
+                host.exportObject(StatusNotifierTray.WATCHER_PATH, watcher)
+                host.requestBusName(StatusNotifierTray.WATCHER)
+                assertNull(StatusNotifierTray.open("Open", "Quit", {}, {}, icons = { emptyList() }, iconName = "", address = bus.address))
+                assertTrue(watcher.registered.isEmpty())
+                watcher.hosted = true
+                assertNotNull(StatusNotifierTray.open("Open", "Quit", {}, {}, icons = { emptyList() }, iconName = "", address = bus.address)).use {
+                    assertEquals(1, watcher.registered.size)
+                }
+            }
+        }
+    }
+
+    /** Gemini review M3: the host followed as it comes and goes — the watcher appearing late, hosts registering and leaving. */
+    @Test fun theHostIsFollowed() {
+        if (!PrivateBus.available) return
+        PrivateBus().use { bus ->
+            runBlocking {
+                val states = Channel<Boolean>(Channel.UNLIMITED)
+                val following = launch(Dispatchers.IO) { StatusNotifierTray.hosts(bus.address).collect { states.send(it) } }
+                suspend fun next() = withTimeout(10.seconds) { states.receive() }
+                try {
+                    assertEquals(false, next(), "no watcher yet")
+                    val host = DBusConnectionBuilder.forAddress(bus.address).withShared(false).build()
+                    val watcher = HostWatcher(hosted = false)
+                    host.exportObject(StatusNotifierTray.WATCHER_PATH, watcher)
+                    host.requestBusName(StatusNotifierTray.WATCHER)
+                    watcher.hosted = true
+                    host.sendMessage(StatusNotifierWatcherApi.StatusNotifierHostRegistered(StatusNotifierTray.WATCHER_PATH))
+                    assertEquals(true, next(), "the extension came up after the app")
+                    watcher.hosted = false
+                    host.sendMessage(StatusNotifierWatcherApi.StatusNotifierHostUnregistered(StatusNotifierTray.WATCHER_PATH))
+                    assertEquals(false, next(), "its host left")
+                    watcher.hosted = true
+                    host.sendMessage(StatusNotifierWatcherApi.StatusNotifierHostRegistered(StatusNotifierTray.WATCHER_PATH))
+                    assertEquals(true, next())
+                    host.close()
+                    assertEquals(false, next(), "the watcher gone")
+                } finally {
+                    following.cancel()
+                }
+            }
         }
     }
 
