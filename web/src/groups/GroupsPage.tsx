@@ -83,12 +83,16 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
     groups.reload();
   }, [detail, groups]);
   const onAlarm = useCallback((a: Alarm) => setLocalAlarms((m) => new Map(m).set(a.definition.alarmId, a)), []);
-  /** Left or deleted: the list without it (the first group shows), and its alarms gone from mine. */
+  /**
+   * Left or deleted: the list without it (the first group shows, read for itself when it comes). Only the list is read again —
+   * the group itself is no longer there to read (review L5: no 404 for it).
+   */
   const onGone = useCallback(() => {
     setG(null, { replace: true });
-    reloadGroup();
-    alarmsLoad.reload();
-  }, [setG, reloadGroup, alarmsLoad]);
+    setLocalDetail(null);
+    setLocalGroups(new Map());
+    groups.reload();
+  }, [setG, groups]);
   // The list of groups beside the group where both fit (880px), else a “switch group” button by its name (design/web-v2 그룹).
   const [box, setBox] = useState<HTMLElement | null>(null);
   const besideFits = useWidthAtLeast(box, GROUPS_BESIDE_MIN);

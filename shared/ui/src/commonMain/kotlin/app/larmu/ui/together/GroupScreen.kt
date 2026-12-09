@@ -426,7 +426,7 @@ private fun LeaveOwnerSheet(
                     leading = { Icon(LarmuIcons.crown, contentDescription = null, size = 22.dp) })
             }
             if (closes) {
-                Divider()
+                if (others.isNotEmpty()) Divider() // never a line alone above it (review M4)
                 ListRow(stringResource(Res.string.own_archiveLeave), stringResource(Res.string.own_archiveLeaveSub), onClick = onArchive,
                     leading = { Icon(LarmuIcons.archive, contentDescription = null, size = 22.dp) })
             }

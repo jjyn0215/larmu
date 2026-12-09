@@ -393,6 +393,25 @@ class TogetherUiTest {
         }
     }
 
+    /** Review M4: the one picked left and no one else is in it — no pick again; the group screen offers 그룹 삭제. */
+    @Test fun aPickWhoLeftLeavingNoOneOffersDeleting() = withLocale("ko") {
+        val two = family().let { v -> GroupView(v.group.copy(memberCount = 2), v.members.filter { it.me || it.userId == minjun }) }
+        val rig = rig(views = listOf(two))
+        app(rig, on(Route.Together, Route.Group(familyId))) {
+            rig.groups.gone += minjun
+            rig.groups.serverRemove(familyId, minjun) // after the group was read
+            tap("그룹 나가기")
+            click("다른 멤버에게 넘기고 나가기")
+            radio("민준")
+            click("다음")
+            click("나가기")
+            assertTrue(has("넘길 멤버가 없어요"))
+            assertFalse(has("누구에게 넘길까요?"), "no one to pick")
+            assertTrue(has("그룹 삭제") && !has("그룹 나가기"), "read again: alone")
+            assertTrue(rig.groups.left.isEmpty())
+        }
+    }
+
     /** PRD rev 13: an Owner alone deletes the group (asked first) instead of leaving it to no one. */
     @Test fun anOwnerAloneDeletesTheGroup() = withLocale("ko") {
         val rig = rig(views = listOf(aloneInFamily()))

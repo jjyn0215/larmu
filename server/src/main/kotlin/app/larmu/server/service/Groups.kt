@@ -114,17 +114,22 @@ class Groups(private val app: App) {
     fun Transaction.requireMember(p: Principal, groupId: UUID, forUpdate: Boolean = false): MembershipRow =
         activeMembership(groupId, p.userId, forUpdate) ?: notFound()
 
-    /** Owner/Admin of a non-archived group; a plain Member is 403. */
+    /**
+     * Owner/Admin of a non-archived group; a plain Member is 403. A group deleted while this waited for its row is 404, as for
+     * anyone who is no longer in it (PRD rev 13).
+     */
     fun Transaction.requireManager(p: Principal, groupId: UUID): Pair<MembershipRow, ResultRow> {
         val m = requireMember(p, groupId)
         if (m.role == GroupRole.MEMBER) forbidden("ROLE_REQUIRED")
-        val group = groupRow(groupId, forUpdate = true)!!
+        val group = groupRow(groupId, forUpdate = true) ?: notFound()
         if (group[GroupsTable.archivedAt] != null) policy("GROUP_ARCHIVED")
         return m to group
     }
 
-    fun Transaction.groupDto(groupId: UUID, m: MembershipRow): GroupDto {
-        val g = groupRow(groupId)!!
+    /** [m]'s view of the group; one deleted meanwhile (PRD rev 13) is 404. */
+    fun Transaction.groupDto(groupId: UUID, m: MembershipRow): GroupDto = dtoOf(groupRow(groupId) ?: notFound(), groupId, m)
+
+    private fun Transaction.dtoOf(g: ResultRow, groupId: UUID, m: MembershipRow): GroupDto {
         return GroupDto(groupId.toString(), g[GroupsTable.name], g[GroupsTable.revision], m.role, activeMembers(groupId).size,
             g[GroupsTable.archivedAt] != null, m.epoch, m.shareResponse, m.shareRevision, m.successorConsent,
             color = g[GroupsTable.color], ownerChange = if (m.role == GroupRole.OWNER) ownerChange(g) else null)
@@ -178,7 +183,9 @@ class Groups(private val app: App) {
 
     fun Transaction.list(p: Principal): GroupList {
         val ms = Memberships.selectAll().where { (Memberships.userId eq p.userId) and Memberships.removedAt.isNull() }.map { MembershipRow(it) }
-        return GroupList(ms.map { groupDto(it.groupId, it) }.sortedBy { it.name }, entitlements(app, p.userId).groupsPerUser)
+        // A group deleted after its membership was read is not listed (PRD rev 13).
+        return GroupList(ms.mapNotNull { m -> groupRow(m.groupId)?.let { dtoOf(it, m.groupId, m) } }.sortedBy { it.name },
+            entitlements(app, p.userId).groupsPerUser)
     }
 
     fun Transaction.detail(p: Principal, groupId: UUID): GroupDetail {
@@ -272,7 +279,8 @@ class Groups(private val app: App) {
         val now = clock.now()
         val invite = validInvite(p, token, ip, now, forUpdate = false)
         val groupId = invite[Invites.groupId]
-        val group = groupRow(groupId)!!
+        // Deleted after the invite was read (PRD rev 13): as its invite is gone with it.
+        val group = groupRow(groupId) ?: notFound("INVITE_NOT_FOUND")
         if (group[GroupsTable.archivedAt] != null) gone("INVITE_EXPIRED")
         if (!app.limiter.tryHit("invite-preview:${p.userId}:${invite[Invites.id]}", INVITE_PREVIEW_PER_HOUR, 1.hours)) tooMany()
         val inviter = invite[Invites.creatorId]?.let { c -> Users.selectAll().where { Users.id eq c }.singleOrNull()?.get(Users.displayName) }
@@ -288,7 +296,8 @@ class Groups(private val app: App) {
         val probe = validInvite(p, token, ip, now, forUpdate = false)
         val groupId = probe[Invites.groupId]
         // Lock order group → membership → users, as every membership/ownership change (S1-a review).
-        val group = groupRow(groupId, forUpdate = true)!!
+        // Deleted while this waited for its row (PRD rev 13): as its invite is gone with it.
+        val group = groupRow(groupId, forUpdate = true) ?: notFound("INVITE_NOT_FOUND")
         Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
         if (group[GroupsTable.archivedAt] != null) gone("INVITE_EXPIRED")
         activeMembership(groupId, p.userId)?.let { return groupDto(groupId, it) }
@@ -373,9 +382,11 @@ class Groups(private val app: App) {
 
     /**
      * DELETE /groups/{id} (PRD rev 13): the Owner alone in the group deletes it — anyone else still in it is 422 GROUP_NOT_EMPTY.
-     * The group's alarms are tombstoned and the membership ended first, so the Owner's devices get the usual ALARM_DELETE and
-     * closing messages (they stay in the sync log), then the rows go ([purgeGroup]). Its MEMBERSHIP_ENDED journal entry carries
-     * the reason GROUP_DELETED, so a restore deletes it again (PRD 6.7; the journal's kinds are fixed by V2, no migration).
+     * The group's alarms are tombstoned and the membership ended first, then the rows go ([purgeGroup]). The Owner's other devices
+     * are told for sure, whatever they took part in: the ALARM_DELETEs close the membership period (so the sync log, SSE and FCM
+     * still deliver them after it ended), and a user-wide SYNC_FETCH_HINT(RESYNC) — which apps already shipped act on — has them
+     * take a snapshot, without the group. Its MEMBERSHIP_ENDED journal entry carries the reason GROUP_DELETED, so a restore
+     * deletes it again (PRD 6.7; the journal's kinds are fixed by V2, no migration).
      */
     fun Transaction.delete(p: Principal, groupId: UUID, requestId: String) {
         val group = groupRow(groupId, forUpdate = true) ?: notFound()
@@ -383,8 +394,9 @@ class Groups(private val app: App) {
         if (m.role != GroupRole.OWNER) forbidden("OWNER_REQUIRED")
         if (group[GroupsTable.archivedAt] != null) policy("GROUP_ARCHIVED")
         if (activeMembers(groupId).any { it.userId != p.userId }) policy("GROUP_NOT_EMPTY")
-        archive(groupId)
+        archive(groupId, closing = true)
         endMembership(groupId, p.userId, GROUP_DELETED)
+        emitFetchHint(app, p.userId, SyncFetchReason.RESYNC, groupId, group[GroupsTable.revision] + 1, excludeDevice = p.deviceId)
         purgeGroup(groupId)
         previews.remove(p.userId to groupId)
         audit(app, requestId, "GROUP_DELETE", p.userId, "group", groupId.toString(), "OK")
@@ -443,7 +455,7 @@ class Groups(private val app: App) {
     /** The kept answer for ([owner], group) while the membership is the same and younger than a day, else a fresh one. */
     private fun Transaction.previewFor(owner: UUID, groupId: UUID): SuccessionPreview {
         val now = clock.now()
-        val archived = groupRow(groupId)!![GroupsTable.archivedAt] != null
+        val archived = (groupRow(groupId) ?: notFound())[GroupsTable.archivedAt] != null
         val membership = activeMembers(groupId).sortedBy { it.userId.toString() }.joinToString(";") { "${it.userId}:${it.role}:${it.epoch}" } + "|$archived"
         previews[owner to groupId]?.takeIf { it.membership == membership && now - it.at < SUCCESSION_PREVIEW_TTL }?.let { return it.preview }
         val successor = if (archived) null else successorFor(groupId, owner)
@@ -526,13 +538,16 @@ class Groups(private val app: App) {
     }
 
     private fun Transaction.bumpRevision(groupId: UUID): Long {
-        val next = groupRow(groupId)!![GroupsTable.revision] + 1
+        val next = (groupRow(groupId) ?: notFound())[GroupsTable.revision] + 1
         GroupsTable.update({ GroupsTable.id eq groupId }) { it[revision] = next; it[updatedAt] = clock.now() }
         return next
     }
 
-    /** Archives a group and tombstones its future occurrences; started ones stay closable by their members (PRD 5.3, 6.3). */
-    fun Transaction.archive(groupId: UUID) {
+    /**
+     * Archives a group and tombstones its future occurrences; started ones stay closable by their members (PRD 5.3, 6.3).
+     * [closing]: the group is being deleted — its ALARM_DELETEs close the membership period ([delete]).
+     */
+    fun Transaction.archive(groupId: UUID, closing: Boolean = false) {
         val now = clock.now()
         GroupsTable.update({ GroupsTable.id eq groupId }) { it[archivedAt] = now; it[updatedAt] = now }
         Invites.update({ (Invites.groupId eq groupId) and Invites.revokedAt.isNull() }) { it[revokedAt] = now }
@@ -540,7 +555,7 @@ class Groups(private val app: App) {
             val deleted = (AlarmEditor.delete(alarm.definition, alarm.revision, now) as EditResult.Accepted).definition
             // A system change has no writer (D5 updatedBy).
             Alarms.update({ Alarms.id eq alarm.id }) { it[revision] = deleted.revision; it[deletedAt] = now; it[updatedAt] = now; it[updatedBy] = null }
-            emitAlarmChanged(app, loadAlarm(alarm.id)!!)
+            emitAlarmChanged(app, loadAlarm(alarm.id)!!, closesMembership = closing)
         }
     }
 

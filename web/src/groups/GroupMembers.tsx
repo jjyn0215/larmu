@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { z } from 'zod';
 import { newIdempotencyKey, type Alarm, type ApiClient, type Group, type schemas } from '../api';
 import { Button } from '../components/Button';
@@ -88,7 +88,7 @@ export function GroupMembers({ api, group, detail, alarms, me, f, onDetail, onRe
         { key: 'joined', header: t('web.mc.joined'), cell: (m) => (m.userId === me ? <span className="num">{joinedCount}/{alarms.length}</span> : <span aria-hidden="true">—</span>) },
       ]} />
       {/* web-simple: no notes under the table. An ownership change says what it does in its own dialog before it happens. */}
-      <LeaveGroup key={group.groupId} api={api} group={group} members={detail.members} me={me} onReload={onReload} onGone={onGone} />
+      <LeaveGroup key={group.groupId} api={api} group={group} members={detail.members} me={me} onDetail={onDetail} onReload={onReload} onGone={onGone} />
 
       <Dialog open={transfer !== null} role="alertdialog" onClose={() => setTransfer(null)}
         title={transfer ? t('own.transferTo', { name: transfer.displayName }) : ''} description={transfer ? t('web.own.transferShort') : ''}
@@ -231,16 +231,20 @@ type Successor = { at: 'asking' } | { at: 'to'; userId: string } | { at: 'none' 
 /**
  * 그룹 나가기 / 그룹 삭제 (PRD rev 13, the app's GroupScreen): a member leaves after one question. An owner hands the group on —
  * to the one the succession preview names (picked first) or another member — and closes it only when the preview names no one
- * (“넘기지 않음”); the server refuses closing while someone can take over (422 ARCHIVE_NOT_ALLOWED), then the preview is read
- * again. An owner alone deletes it instead. What is sent is what the dialog shows.
+ * (“넘기지 않음”); the server refuses closing while someone can take over (422 ARCHIVE_NOT_ALLOWED) or a pick who left
+ * (SUCCESSOR_NOT_AVAILABLE) — then the group is read again first and the choice made again from who is in it now (review H3):
+ * alone now, the dialog closes and 그룹 삭제 shows. An owner alone deletes it instead. What is sent is what the dialog shows.
  */
-function LeaveGroup({ api, group, members, me, onReload, onGone }: {
-  api: ApiClient; group: Group; members: readonly Member[]; me: string; onReload(): void; onGone(): void;
+function LeaveGroup({ api, group, members, me, onDetail, onReload, onGone }: {
+  api: ApiClient; group: Group; members: readonly Member[]; me: string; onDetail(d: Detail): void; onReload(): void; onGone(): void;
 }) {
   const t = useT();
   const toast = useToast();
   const owner = group.role === 'OWNER' && !group.archived;
-  const others = members.filter((m) => m.userId !== me);
+  /** Who is in the group: the page's detail, or what this dialog read again after a refusal (until the page has it too). */
+  const [inGroup, setInGroup] = useState(members);
+  useEffect(() => setInGroup(members), [members]);
+  const others = inGroup.filter((m) => m.userId !== me);
   const alone = owner && others.length === 0;
   const [open, setOpen] = useState<'leave' | 'owner' | 'delete' | null>(null);
   const [successor, setSuccessor] = useState<Successor>({ at: 'asking' });
@@ -250,21 +254,41 @@ function LeaveGroup({ api, group, members, me, onReload, onGone }: {
   /** The key of a write that got no answer: pressing again repeats the same write. */
   const attempt = useRef<{ sig: string; key: string } | null>(null);
   const keyOf = (sig: string) => { if (attempt.current?.sig !== sig) attempt.current = { sig, key: newIdempotencyKey() }; return attempt.current.key; };
-  const nameOf = (userId: string) => members.find((m) => m.userId === userId)?.displayName ?? '';
+  const nameOf = (userId: string) => inGroup.find((m) => m.userId === userId)?.displayName ?? '';
 
-  const readSuccessor = async () => {
+  /** Who would take over, judged against [candidates] — the members in the group as last read, never an older list. */
+  const readSuccessor = async (candidates: readonly Member[]) => {
     setSuccessor({ at: 'asking' });
     const r = await api.successionPreview(group.groupId);
     const to = r.ok && r.value.outcome === 'TRANSFER' ? r.value.successorUserId : undefined;
-    const next: Successor = !r.ok ? { at: 'unknown' } : to && others.some((m) => m.userId === to) ? { at: 'to', userId: to }
+    const next: Successor = !r.ok ? { at: 'unknown' } : to && candidates.some((m) => m.userId === to) ? { at: 'to', userId: to }
       : r.value.outcome === 'ARCHIVE' ? { at: 'none' } : { at: 'unknown' };
     setSuccessor(next);
-    setPick(next.at === 'to' ? next.userId : next.at === 'none' ? '' : others[0]?.userId ?? '');
+    setPick(next.at === 'to' ? next.userId : next.at === 'none' ? '' : candidates[0]?.userId ?? '');
   };
   const start = () => {
     if (alone) setOpen('delete');
-    else if (owner) { setOpen('owner'); void readSuccessor(); }
+    else if (owner) { setOpen('owner'); void readSuccessor(others); }
     else setOpen('leave');
+  };
+  /**
+   * After a refused hand-over or close: the group read again first (its members, who may have joined or left), then the choice
+   * again from them. Gone: it is no longer mine. Alone now: the dialog closes and the page offers 그룹 삭제.
+   */
+  const chooseAgain = async (why: 'own.closeRefused' | 'own.notAvailable') => {
+    const again = await api.group(group.groupId);
+    if (!again.ok) {
+      toast.show(t(why));
+      setOpen(null);
+      if (again.status === 404) onGone(); else onReload();
+      return;
+    }
+    onDetail(again.value);
+    setInGroup(again.value.members);
+    const now = again.value.members.filter((m) => m.userId !== me);
+    if (now.length === 0) { toast.show(t('own.noOne')); setOpen(null); return; }
+    toast.show(t(why));
+    await readSuccessor(now);
   };
   const close = () => setOpen(null);
 
@@ -277,9 +301,7 @@ function LeaveGroup({ api, group, members, me, onReload, onGone }: {
       if (r.ok) { setOpen(null); toast.show(done); onGone(); return; }
       if (r.code === 'SUCCESSOR_NOT_AVAILABLE' || r.code === 'ARCHIVE_NOT_ALLOWED') {
         // The one picked left, or someone can take over after all: read who is there and who would take over, then pick again.
-        toast.show(t(r.code === 'ARCHIVE_NOT_ALLOWED' ? 'own.closeRefused' : 'own.notAvailable'));
-        onReload();
-        void readSuccessor();
+        await chooseAgain(r.code === 'ARCHIVE_NOT_ALLOWED' ? 'own.closeRefused' : 'own.notAvailable');
         return;
       }
       if (r.code === 'GROUP_NOT_EMPTY') { setOpen(null); toast.show(t('gd.notEmpty')); onReload(); return; }
@@ -309,7 +331,8 @@ function LeaveGroup({ api, group, members, me, onReload, onGone }: {
         </>} />
 
       <Dialog open={open === 'owner'} role="alertdialog" onClose={close} title={t('own.leaveTitle')}
-        description={successor.at === 'to' ? t('own.leaveAuto', { name: nameOf(successor.userId) }) : successor.at === 'none' ? t('own.leaveNoAuto') : undefined}
+        description={successor.at === 'asking' ? undefined : !pick ? (successor.at === 'none' ? t('own.leaveNoAuto') : undefined)
+          : pick === autoId ? t('own.leaveAuto', { name: nameOf(pick) }) : t('lg.toOwner', { name: nameOf(pick) })}
         actions={<>
           <Button onClick={close}>{t('common.cancel')}</Button>
           <Button variant="danger-solid" disabled={busy || successor.at === 'asking' || (!pick && successor.at !== 'none')} aria-busy={busy || undefined}

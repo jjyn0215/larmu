@@ -14,6 +14,7 @@ import app.larmu.ui.resources.app_editor_saveFailed
 import app.larmu.ui.resources.gd_notEmpty
 import app.larmu.ui.resources.offline_write
 import app.larmu.ui.resources.own_closeRefused
+import app.larmu.ui.resources.own_noOne
 import app.larmu.ui.resources.own_notAvailable
 import app.larmu.ui.resources.share_onToast
 import app.larmu.ui.text.UiText
@@ -162,10 +163,15 @@ class GroupViewModel(private val groups: GroupsPort, private val groupId: String
         }
     }
 
-    /** Who is still there is the server's — read it, and who would take over, before picking again. */
+    /**
+     * Who is still there is the server's — read it, and who would take over, before picking again. No one else left (review M4):
+     * no pick — the group screen stays, now offering 그룹 삭제.
+     */
     private suspend fun pickAgain(why: StringResource) {
-        say(UiText.of(why))
         load()
+        val now = view ?: return
+        if (now.members.none { !it.me }) { say(UiText.of(Res.string.own_noOne)); return }
+        say(UiText.of(why))
         readSuccessor()
         events.emit(Event.PickAgain)
     }
