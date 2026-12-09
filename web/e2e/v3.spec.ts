@@ -21,10 +21,15 @@ test('invite links: the made/expires text takes the row, the state sits at its e
 });
 
 test('a short policy page keeps its footer at the bottom of the window (390px)', async ({ page }) => {
+  // The support page is the shortest, but with its account deletion section (Play) it no longer fits 390×844: the window is
+  // made taller than the page's own content, so the page is short for it and the footer must sit at the window's bottom.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/support/'); // the shortest page (privacy and terms have their text now)
+  await page.goto('/support/');
+  const content = await page.evaluate(() => document.documentElement.scrollHeight);
+  const height = Math.max(844, content + 300);
+  await page.setViewportSize({ width: 390, height });
   const foot = (await page.locator('.site-foot').boundingBox())!;
-  expect(Math.round(foot.y + foot.height)).toBe(844);
+  expect(Math.round(foot.y + foot.height)).toBe(height);
 });
 
 test('the peek: the name field and the time zone are one width', async ({ page }) => {
