@@ -1,33 +1,21 @@
 import { type Scheme, startScheme } from '../theme/schemeCore';
+import { startLanguagePickers, startTooltips } from './b2ui';
 import { startLanding } from './signedIn';
 
 /*
  * What every public page does as it starts (design/web-v2 공개 홈: static first, the least script; it never renders account
  * data): the landing sends someone already signed in to their schedules (history replaced) — until the answer comes, or when
  * it does not (no network, the server down, signed out, Access's sign-in page), the page stays as it is with its sign-in links;
- * a language link also becomes the app's display language (the `lang` preference, platform/prefs.ts); light or dark is the
- * saved choice again (should /scheme.js not have loaded) and follows other tabs.
+ * a language link or the language picker's choice also becomes the app's display language (the `lang` preference,
+ * platform/prefs.ts); light or dark is the saved choice again (should /scheme.js not have loaded) and follows other tabs. The
+ * language picker and the icon buttons' tooltips are B2's (site/b2ui.ts).
  */
 export function startSite(opts: { onSchemeChange?: (scheme: Scheme) => void; onLandingStays?: () => void } = {}): void {
   goHomeIfSignedIn(opts.onLandingStays);
   rememberLanguage();
-  closeLanguageMenus();
+  startLanguagePickers();
+  startTooltips();
   startScheme(opts.onSchemeChange);
-}
-
-/** The language menu (three languages or more, site-pages.mjs langSwitch): Escape or a click outside closes it. */
-export function closeLanguageMenus(): void {
-  const open = () => Array.from(document.querySelectorAll<HTMLDetailsElement>('details.site-langs[open]'));
-  document.addEventListener('click', (e) => {
-    for (const menu of open()) if (!menu.contains(e.target as Node)) menu.open = false;
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    for (const menu of open()) {
-      menu.open = false;
-      menu.querySelector('summary')?.focus();
-    }
-  });
 }
 
 function goHomeIfSignedIn(onStay?: () => void): void {

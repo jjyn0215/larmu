@@ -3,11 +3,13 @@ import type { Lang } from '../../i18n/languages';
 import { startSite } from '../common';
 
 /*
- * The landing's script (design/web-v3/landing-motion/claude3, user decision 2026-12-02). Besides what every public page does
- * (site/common.ts): the bar, the moon button, the sky that changes with the sections, titles rising into place, smooth wheel
- * scrolling, and the 3D stage — three.js is its own chunk, loaded once the page is idle or on the first scroll, after the text
- * and the pre-rendered hero still have painted. Without WebGL or with reduced motion none of the motion starts: every section
- * keeps its own sky and shows its still beside the text (`.static`); a context lost later goes back to the stills the same way.
+ * The landing's script (design/web-v3/landing-motion/claude3, user decision 2026-12-02; design/landing-v4, 2026-12-09). Besides
+ * what every public page does (site/common.ts): the bar, the moon button, the sky that changes with the sections, titles rising
+ * into place, smooth wheel scrolling, and the 3D stage — three.js is its own chunk, loaded once the page is idle or on the first
+ * scroll, after the text and the pre-rendered hero still have painted. Without WebGL or with reduced motion none of the motion
+ * starts: every section keeps its own sky and shows its still beside the text (`.static`); a context lost later goes back to the
+ * stills the same way. Light and dark change the sky (CSS), the stills (their <picture>) and the phones' screens (the stage)
+ * together, with no frame of one over the other.
  */
 const root = document.documentElement;
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
@@ -29,13 +31,73 @@ const moving = !reduce.matches;
 const threeD = moving && webgl();
 root.classList.add(moving ? 'motion' : 'still', threeD ? 'has3d' : 'static');
 
+/*
+ * The stills (the hero's and, without 3D, the chapters'): a <picture> whose dark source answers the system's dark. A choice
+ * pinned in this browser (data-scheme, public/scheme.js) is not something a media query sees, so the dark sources' media are
+ * rewritten to it: pinned dark, always (in the screen's shape); pinned light, never; nothing pinned, the system's again.
+ */
+const ORIGINAL_MEDIA = new WeakMap<HTMLSourceElement, string>();
+function syncPictures(): void {
+  const pinned = root.getAttribute('data-scheme');
+  for (const source of document.querySelectorAll<HTMLSourceElement>('source[data-scheme="dark"]')) {
+    if (!ORIGINAL_MEDIA.has(source)) ORIGINAL_MEDIA.set(source, source.media);
+    const media = pinned === 'dark' ? (source.dataset.media ?? 'all') : pinned === 'light' ? 'not all' : ORIGINAL_MEDIA.get(source)!;
+    // Written only when it changes: any write makes the <picture> choose again (and the hero's first paint count again, LCP).
+    if (source.media !== media) source.media = media;
+  }
+}
+/** The address an image's <picture> picks now: its first source whose media matches, else the image's own. */
+function pickedSrc(img: HTMLImageElement): string {
+  const source = Array.from(img.parentElement?.querySelectorAll('source') ?? []).find((s) => matchMedia(s.media || 'all').matches);
+  return new URL(source?.srcset ?? img.getAttribute('src') ?? '', document.baseURI).href;
+}
+/*
+ * A still that has (or is getting) the other scheme's picture is hidden (`data-wait`, landing.css) until its own has loaded:
+ * on a switch, and at the start when a pinned choice differs from the system's. One that fails to load stays an empty
+ * place, never the other scheme's picture. A still that has drawn nothing yet (one that waits for its turn) fetches the right
+ * one by itself. `.lp-pics` ends the start's CSS guard (a pinned choice against the system's, before this script ran).
+ */
+const HOLDS = new WeakMap<HTMLImageElement, AbortController>();
+function holdStills(): void {
+  for (const pic of document.querySelectorAll<HTMLElement>('.lp-hero-still, .lp-pic')) {
+    const img = pic.querySelector('img');
+    if (!img) continue;
+    HOLDS.get(img)?.abort();
+    const want = pickedSrc(img);
+    if (img.currentSrc === want || (!img.currentSrc && !img.complete)) { pic.removeAttribute('data-wait'); continue; }
+    pic.setAttribute('data-wait', '');
+    const hold = new AbortController();
+    HOLDS.set(img, hold);
+    img.addEventListener('load', () => {
+      if (img.currentSrc !== pickedSrc(img) || !img.naturalWidth) return;
+      pic.removeAttribute('data-wait');
+      hold.abort();
+    }, { signal: hold.signal });
+  }
+  root.classList.add('lp-pics');
+}
+syncPictures();
+holdStills();
+
+/* A change of light or dark: every colour at once (no control's own fade), the stills and the phones' screens with it. */
+type Stage = { setScheme: (scheme: 'light' | 'dark') => void; prefetch: (scheme: 'light' | 'dark') => void };
+let stage: Stage | null = null;
+function schemeChanged(): void {
+  root.classList.add('lp-switching');
+  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('lp-switching')));
+  syncMoon();
+  syncPictures();
+  holdStills();
+  stage?.setScheme(shownScheme());
+}
+
 /* The moon button: dark is the app's "always dark" (every section under the night sky), saved like the app's own choice;
    another tab's choice comes through the public pages' own listener (site/common.ts). */
 const moon = document.querySelector<HTMLButtonElement>('.lp-moon');
 const syncMoon = () => moon?.setAttribute('aria-pressed', String(shownScheme() === 'dark'));
 // Before startSite: it may call googleButton at once (a browser it already knows is signed out), which reads this flag.
 const LANDING_GIS = import.meta.env.VITE_LANDING_GIS === '1';
-startSite({ onSchemeChange: () => { syncMoon(); bar(); }, onLandingStays: googleButton });
+startSite({ onSchemeChange: schemeChanged, onLandingStays: googleButton });
 
 /*
  * Google's sign-in button under the hero's title (user decision 2026-12-09), once this browser is known not to be signed in (a
@@ -71,19 +133,20 @@ function googleButton(): void {
 }
 if (moon) {
   moon.hidden = false;
-  moon.addEventListener('click', () => { saveScheme(shownScheme() === 'dark' ? 'light' : 'dark'); syncMoon(); bar(); });
+  moon.addEventListener('click', () => { saveScheme(shownScheme() === 'dark' ? 'light' : 'dark'); schemeChanged(); });
+  // About to be pressed: the phones' screens of the other light or dark are fetched now, so the switch has them at once.
+  const soon = () => stage?.prefetch(shownScheme() === 'dark' ? 'light' : 'dark');
+  moon.addEventListener('pointerenter', soon);
+  moon.addEventListener('focus', soon);
 }
-systemDark.addEventListener('change', () => { syncMoon(); bar(); });
+systemDark.addEventListener('change', schemeChanged);
 syncMoon();
 
-/* The bar: clear over the top of the page, the app's glass tab bar once the page moves, in the theme of the section under it. */
+/* The bar: clear over the top of the page, B2's floating bar once the page moves. */
 const barEl = document.querySelector<HTMLElement>('.lp-bar')!;
 const sections = [...document.querySelectorAll<HTMLElement>('.lp-section[data-sky]')];
 function bar(): void {
   barEl.toggleAttribute('data-scrolled', window.scrollY > 24);
-  const under = sections.find((el) => { const r = el.getBoundingClientRect(); return r.top <= 40 && r.bottom > 40; });
-  const theme = under?.dataset.theme ?? 'dark';
-  if (barEl.dataset.theme !== theme) barEl.dataset.theme = theme;
 }
 
 /*
@@ -145,8 +208,12 @@ if (threeD) {
     const stills = () => { root.classList.remove('gl-ready'); root.classList.replace('has3d', 'static'); };
     // The schedule screen is pictured in ko and en: every other language shows en's.
     void import('./stage')
-      .then(({ startStage }) => startStage(canvas, story, root.lang === 'ko' ? 'ko' : 'en', { onLost: stills }))
-      .then(() => root.classList.add('gl-ready'))
+      .then(({ startStage }) => startStage(canvas, story, root.lang === 'ko' ? 'ko' : 'en', { onLost: stills, scheme: shownScheme() }))
+      .then((started) => {
+        stage = started;
+        stage.setScheme(shownScheme()); // changed while it loaded
+        root.classList.add('gl-ready');
+      })
       .catch(stills);
   };
   const idle = () => (typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(start, { timeout: 2500 }) : setTimeout(start, 600));

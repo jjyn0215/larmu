@@ -78,20 +78,29 @@ const badgeLang = assetLang((l) => `../src/site/landing/badges/google-play-${l}.
 
 /**
  * The language switch of [page] in [lang]: with two languages a link to the other, named in its own language (as before);
- * with more, a menu of every language the page has, each in its own name.
+ * with more, B2's select (design/landing-v4, user decision 2026-12-09): a button showing this page's language that opens a
+ * listbox of every language the page has, each in its own name — a popover from 600 px up, a bottom sheet under that, keys as
+ * in B2 (site/b2ui.ts). Choosing one goes to that language's page. Without script the button is hidden and the other languages
+ * are plain links (<noscript>).
  */
 export function langSwitch(cls, page, lang, langs = pageLangs(page), t = translator(lang)) {
   const link = (id, extra = '') => `<a${extra} href="${pathFor(page, id)}" hreflang="${id}" lang="${id}" data-lang="${id}">${escape(languageOf(id).native)}</a>`;
   const others = langs.filter((id) => id !== lang);
   if (others.length === 1) return link(others[0], ` class="${cls}"`);
-  // A menu (review 2026-12-02): named as the language switch, an arrow that turns when open; Escape and a click elsewhere
-  // close it (site/common.ts).
-  // Escaped once, by the outer text: its parameters go in as written (review 2026-12-02: set.lang was escaped twice).
+  // Named as the language switch with the language shown (review 2026-12-02). Escaped once, by the outer text: its parameters
+  // go in as written (review 2026-12-02: set.lang was escaped twice).
   const name = t('app.days.join', { a: t.text('set.lang'), b: languageOf(lang).native });
-  return `<details class="${cls} site-langs"><summary aria-label="${name}"><span lang="${lang}">${escape(languageOf(lang).native)}</span>${CHEVRON}</summary><ul>` +
-    langs.map((id) => `<li>${id === lang ? `<span lang="${id}" aria-current="true">${escape(languageOf(id).native)}</span>` : link(id)}</li>`).join('') + `</ul></details>`;
+  const option = (id, i) => `<li class="opt" role="option" id="lang-o${i}" lang="${id}" aria-selected="${id === lang}" data-href="${pathFor(page, id)}" data-lang="${id}">` +
+    `<span>${escape(languageOf(id).native)}</span>${CHECK}</li>`;
+  return `<div class="${cls} site-langs" data-lang-picker><button type="button" class="pick" aria-haspopup="listbox" aria-expanded="false" aria-controls="lang-lb" ` +
+    `aria-label="${name}" data-title="${t('set.lang')}" data-close="${t('common.close')}"><span class="pv" lang="${lang}">${escape(languageOf(lang).native)}</span>${CHEVRON}</button>` +
+    `<ul class="listbox" id="lang-lb" role="listbox" tabindex="-1" aria-label="${t('set.lang')}" hidden>${langs.map(option).join('')}</ul>` +
+    `<noscript><span class="site-langs-plain">${others.map((id) => link(id)).join('')}</span></noscript></div>`;
 }
-const CHEVRON = '<svg class="site-langs-arrow" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg>';
+/** B2's icons (design/web-v4/shared/core.js: a 24 grid, 1.75 strokes; drawn by .ic in site/b2.css). */
+const icon = (d, size = 20, cls = '') => `<svg class="ic${cls ? ` ${cls}` : ''}" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
+const CHEVRON = icon('M5 9l7 7 7-7', 16, 'chev');
+const CHECK = icon('M5 12.5l4.5 4.5L19 7.5', 16, 'ok-ic');
 
 /**
  * Where the download buttons go (user decision 2026-12-02: the buttons stay as they look while a link does not exist yet).
@@ -132,7 +141,7 @@ function top(t, lang, page) {
   return `<a class="skip-link" href="#main">${t('web.skipToMain')}</a>` +
     `<header class="site-top"><div class="site-top-in"><a class="site-brand" href="${home}">${logo(28)}<span>Larmu</span></a>` +
     langSwitch('site-lang', page, lang, undefined, t) +
-    `<a class="btn btn-secondary btn-sm" href="/login?lang=${lang}">${t('web.site.login')}</a></div></header>`;
+    `<a class="btn" href="/login?lang=${lang}">${t('web.site.login')}</a></div></header>`;
 }
 
 function footer(t, lang) {
@@ -150,11 +159,12 @@ const page = (t, lang, name, title, description, main) =>
 
 /** A download button: with an address a link, without one HTML's placeholder link (no `href`: not focusable, goes nowhere). */
 const download = (cls, url, inner) => `<a class="${cls}"${url ? ` href="${escape(url)}"` : ''}>${inner}</a>`;
-const DL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>';
-const OUT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 17L17 7m0 0H9m8 0v8"/></svg>';
-const MOON_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">' +
-  '<g class="i-sun"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></g>' +
-  '<path class="i-moon" d="M19.5 14.6A7.9 7.9 0 0 1 9.4 4.5a7.9 7.9 0 1 0 10.1 10.1Z"/></svg>';
+const DL_ICON = icon('M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14', 18);
+const OUT_ICON = icon('M7 17L17 7m0 0H9m8 0v8', 18);
+const NEXT_ICON = icon('M9 5l7 7-7 7', 18);
+/** The moon button's two states (B2's sun and moon): the one shown is the page's light or dark now. */
+const MOON_ICON = icon('M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4', 20, 'i-sun') +
+  icon('M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z', 20, 'i-moon');
 const L = '/src/site/landing';
 /** Google Play's badge files as published (their own transparent margin included: not cropped, not redrawn). */
 const play = (t, lang) => download('lp-play', DOWNLOADS.play,
@@ -175,15 +185,15 @@ const GSI_WORDS = ['web.signingIn', 'web.signInFailed', 'offline.login', 'web.de
  */
 function gsi(t, lang) {
   const doc = (page) => pathFor(page, lang);
-  const signup = `<dialog class="lp-signup" aria-labelledby="lp-signup-title"><form method="dialog" novalidate>` +
+  const signup = `<dialog class="lp-signup dlg" aria-labelledby="lp-signup-title"><form method="dialog" novalidate>` +
     `<h2 id="lp-signup-title" tabindex="-1">${t('web.signup.head')}</h2><label for="lp-signup-name">${t('web.signup.nameLabel')}</label>` +
-    `<input id="lp-signup-name" name="name" autocomplete="name" maxlength="80" placeholder="${t('inv.displayPh')}" aria-describedby="lp-signup-hint">` +
+    `<input id="lp-signup-name" class="input" name="name" autocomplete="name" maxlength="80" placeholder="${t('inv.displayPh')}" aria-describedby="lp-signup-hint">` +
     `<p id="lp-signup-hint" class="lp-signup-small">${t('web.signup.nameHint')}</p><p class="lp-signup-error" role="alert" hidden></p>` +
     `<p class="lp-signup-small">${t('web.signup.policy')}</p><p class="lp-signup-links">` +
     `<a href="${doc('terms')}" target="_blank" rel="noopener noreferrer">${t('web.site.footer.terms')}</a>` +
     `<a href="${doc('privacy')}" target="_blank" rel="noopener noreferrer">${t('web.site.footer.privacy')}</a></p>` +
-    `<div class="lp-signup-acts"><button type="button" class="lp-signup-cancel">${t('common.cancel')}</button>` +
-    `<button type="submit" class="lp-signup-create">${t('web.signup.create')}</button></div></form></dialog>`;
+    `<div class="lp-signup-acts dlg-a"><button type="button" class="btn lp-signup-cancel">${t('common.cancel')}</button>` +
+    `<button type="submit" class="btn primary lp-signup-create">${t('web.signup.create')}</button></div></form></dialog>`;
   return `<div class="lp-gsi" hidden><p class="lp-gsi-limit">${t('web.login.limit', { n: FREE_WEB_SESSIONS })}</p>` +
     `<div class="lp-gsi-slot"></div><p class="lp-gsi-note" aria-live="polite"></p>` +
     `<template class="lp-gsi-words">${GSI_WORDS.map((k) => `<p data-key="${k}">${t(k)}</p>`).join('')}</template>` +
@@ -191,34 +201,44 @@ function gsi(t, lang) {
 }
 
 /**
- * The landing (design/web-v3/landing-motion/claude3, user decision 2026-12-02): one screen per chapter on the app's sky, a
- * sticky WebGL stage of phones under the text (site/landing/stage.ts), the hero's still painted at once. Chapters: the hero,
- * five features (same time, choose, dismiss your own, offline, the web), three steps, scenes, getting Larmu — then questions.
- * Each section names its sky stage and text theme (`data-sky`, `data-theme`, the app's tokens); without 3D a section shows its
- * still (`lp-still`) beside the text. Download buttons wait for their addresses (DOWNLOADS).
+ * The landing (design/web-v3/landing-motion/claude3, user decision 2026-12-02; B2 and the morning sky, design/landing-v4,
+ * 2026-12-09): one screen per chapter on a sky, a sticky WebGL stage of phones under the text (site/landing/stage.ts), the
+ * hero's still painted at once. Chapters: the hero, five features (same time, choose, dismiss your own, offline, the web), three
+ * steps, scenes, getting Larmu — then questions. Each section names its stage of the story (`data-sky`); light shows the morning
+ * sky's bright side of it, dark the night sky everywhere (scripts/landing-sky.mjs). Controls and text are B2's (site/b2.css).
+ * Without 3D a section shows its still (`lp-still`) beside the text, the one for light or dark (`<picture>`, landing.ts follows
+ * a pinned choice). Download buttons wait for their addresses (DOWNLOADS).
  */
 function landing(t, lang, landingGis) {
   const home = pathFor('landing', lang);
   const login = `/login?lang=${lang}`;
   const head_ = head(t, lang, 'landing', t('web.site.meta.title'), t('web.site.meta.description'), LANDING_ASSETS, landingGis);
-  const still = (n) => `<img class="lp-still" src="${L}/posters/${n}.webp" alt="" loading="lazy" decoding="async">`;
+  // A still: light by default, dark under the system's dark (landing.ts rewrites the source's media for a pinned choice). The
+  // last chapter's is the phone's back: the same in both.
+  const still = (n, both = true) => both
+    ? `<picture class="lp-pic"><source media="(prefers-color-scheme: dark)" srcset="${L}/posters/${n}.webp" data-scheme="dark">` +
+      `<img class="lp-still" src="${L}/posters/${n}-light.webp" alt="" loading="lazy" decoding="async"></picture>`
+    : `<img class="lp-still" src="${L}/posters/${n}.webp" alt="" loading="lazy" decoding="async">`;
   const sr = (key) => `<p class="lp-sr">${t(key)}</p>`;
-  const chapter = (id, sky, theme, title, body, extra = '') =>
-    `<section class="lp-section lp-chapter${id.cls ? ` ${id.cls}` : ''}"${id.id ? ` id="${id.id}"` : ''} data-sky="${sky}" data-theme="${theme}" aria-labelledby="${id.h}">` +
+  const chapter = (id, sky, title, body, extra = '') =>
+    `<section class="lp-section lp-chapter${id.cls ? ` ${id.cls}` : ''}"${id.id ? ` id="${id.id}"` : ''} data-sky="${sky}" aria-labelledby="${id.h}">` +
     `<div class="lp-copy"><h2 id="${id.h}" class="lp-rise">${title}</h2>${body}</div>${extra}</section>`;
-  const bar = `<header class="lp-bar" data-theme="dark"><div class="lp-bar-in">` +
+  const bar = `<header class="lp-bar"><div class="lp-bar-in">` +
     `<a class="lp-brand" href="${home}">${logo(28)}<span>Larmu</span></a>` +
     `<nav class="lp-nav" aria-label="${t('web.landing.nav.label')}"><a href="#features">${t('web.landing.nav.features')}</a>` +
     `<a href="#start">${t('web.landing.nav.start')}</a><a href="#download">${t('web.landing.nav.download')}</a><a href="#faq">${t('web.landing.nav.faq')}</a></nav>` +
-    `<div class="lp-tools"><button class="lp-icon lp-moon" type="button" aria-pressed="false" aria-label="${t('web.landing.dark')}" hidden>${MOON_ICON}</button>` +
+    `<div class="lp-tools"><button class="icon-btn lp-moon" type="button" aria-pressed="false" aria-label="${t('web.landing.dark')}" data-tip="${t('web.landing.dark')}" hidden>${MOON_ICON}</button>` +
     langSwitch('lp-lang', 'landing', lang, undefined, t) +
-    `<a class="lp-login" href="${login}">${t('web.site.login')}</a></div></div></header>`;
-  const hero = `<section class="lp-section lp-hero" id="top" data-sky="dawn" data-theme="dark" aria-labelledby="hero-title">` +
+    `<a class="btn primary lp-login" href="${login}">${t('web.site.login')}</a></div></div></header>`;
+  // The hero's still in the screen's shape and the page's light or dark; the first paint (LCP): one of the four, at once.
+  const NARROW = '(max-aspect-ratio: 11/10)', DARK = '(prefers-color-scheme: dark)';
+  const hero = `<section class="lp-section lp-hero" id="top" data-sky="dawn" aria-labelledby="hero-title">` +
     `<div class="lp-frame" aria-hidden="true"><p class="lp-giant"><span>07</span><span>:</span><span>00</span></p>` +
-    `<picture class="lp-hero-still"><source media="(max-aspect-ratio: 11/10)" srcset="${L}/posters/hero-narrow.webp">` +
-    `<img src="${L}/posters/hero-wide.webp" alt="" fetchpriority="high" decoding="async"></picture></div>` +
+    `<picture class="lp-hero-still"><source media="${NARROW} and ${DARK}" srcset="${L}/posters/hero-narrow.webp" data-scheme="dark" data-media="${NARROW}">` +
+    `<source media="${NARROW}" srcset="${L}/posters/hero-narrow-light.webp"><source media="${DARK}" srcset="${L}/posters/hero-wide.webp" data-scheme="dark">` +
+    `<img src="${L}/posters/hero-wide-light.webp" alt="" fetchpriority="high" decoding="async"></picture></div>` +
     `<div class="lp-copy"><h1 id="hero-title">${t('web.site.hero.title')}</h1><div class="lp-hero-side"><p class="lp-lead">${t('web.landing.hero.lead')}</p>` +
-    `<div class="lp-actions">${play(t, lang)}<a class="lp-text-link" href="${login}">${t('web.site.start')}</a></div></div>${landingGis ? gsi(t, lang) : ''}` +
+    `<div class="lp-actions">${play(t, lang)}<a class="btn text lp-text-link" href="${login}">${t('web.site.start')}${NEXT_ICON}</a></div></div>${landingGis ? gsi(t, lang) : ''}` +
     `${sr('web.landing.alt.hero')}</div></section>`;
   const steps = `<ol class="lp-steps">${[1, 2, 3].map((n) => `<li><strong>${t(`web.landing.steps.s${n}`)}</strong><span>${t(`web.landing.steps.s${n}Body`)}</span></li>`).join('')}</ol>`;
   const scene = (key, time) => `<li><p class="lp-time">${time}</p><h3>${t(`web.landing.scenes.${key}`)}</h3>` +
@@ -226,35 +246,36 @@ function landing(t, lang, landingGis) {
   const platform = (name, actions, note) => `<div class="lp-pf"><dt>${name}</dt><dd class="lp-pf-actions">${actions}</dd><dd class="lp-pf-note">${note}</dd></div>`;
   const get = `<dl class="lp-platforms">` +
     platform('Android', play(t, lang), t('web.landing.get.android')) +
-    platform('Linux', download('lp-dl', DOWNLOADS.deb, `${DL_ICON}<span>.deb</span>`) + download('lp-dl', DOWNLOADS.appimage, `${DL_ICON}<span>AppImage</span>`), t('web.landing.get.linux')) +
-    platform(t('web.landing.get.webName'), `<a class="lp-dl" href="${login}"><span>${t('web.site.start')}</span>${OUT_ICON}</a>`, t('web.landing.get.web')) +
+    platform('Linux', download('btn lg lp-dl', DOWNLOADS.deb, `${DL_ICON}<span>.deb</span>`) + download('btn lg lp-dl', DOWNLOADS.appimage, `${DL_ICON}<span>AppImage</span>`), t('web.landing.get.linux')) +
+    platform(t('web.landing.get.webName'), `<a class="btn lg lp-dl" href="${login}"><span>${t('web.site.start')}</span>${OUT_ICON}</a>`, t('web.landing.get.web')) +
     `</dl><ul class="lp-plan"><li><strong>${t('web.landing.plan.name')}</strong></li><li>${t('web.landing.plan.devices', { n: FREE_ALARM_DEVICES })}</li>` +
     `<li>${t('web.landing.plan.browsers', { n: FREE_WEB_RINGERS })}</li><li>${t('web.landing.plan.sessions', { n: FREE_WEB_SESSIONS })}</li></ul>`;
-  const faq = `<section class="lp-section lp-faq" id="faq" data-sky="night" data-theme="dark" aria-labelledby="faq-title"><div class="lp-copy">` +
+  const faq = `<section class="lp-section lp-faq" id="faq" data-sky="night" aria-labelledby="faq-title"><div class="lp-copy">` +
     `<h2 id="faq-title" class="lp-rise">${t('web.landing.faq.title')}</h2><div class="lp-qa">` +
-    [1, 2, 3, 4, 5].map((n) => `<details${n === 1 ? ' open' : ''}><summary>${t(`web.landing.faq.q${n}`)}</summary><p>${t(`web.landing.faq.a${n}`)}</p></details>`).join('') +
+    [1, 2, 3, 4, 5].map((n) => `<details${n === 1 ? ' open' : ''}><summary><span>${t(`web.landing.faq.q${n}`)}</span>${icon('M5 9l7 7 7-7', 20, 'chev')}</summary>` +
+      `<p>${t(`web.landing.faq.a${n}`)}</p></details>`).join('') +
     `</div></div></section>`;
-  const foot = `<footer class="lp-section lp-foot" data-sky="night" data-theme="dark"><div class="lp-foot-in"><nav aria-label="${t('web.site.footer.label')}">` +
+  const foot = `<footer class="lp-section lp-foot" data-sky="night"><div class="lp-foot-in"><nav aria-label="${t('web.site.footer.label')}">` +
     `<a href="${pathFor('terms', lang)}">${t('web.site.footer.terms')}</a><a href="${pathFor('privacy', lang)}">${t('web.site.footer.privacy')}</a>` +
     `<a href="${pathFor('support', lang)}">${t('web.site.footer.support')}</a>${licenses(t)}</nav><p>© Larmu</p><p class="lp-legal">${t('web.landing.legal')}</p></div></footer>`;
 
   return `<!doctype html><html lang="${lang}" data-site="landing"><head>${head_}</head><body class="lp">` +
-    `<a class="skip-link" href="#main" data-theme="dark">${t('web.skipToMain')}</a>` +
+    `<a class="skip-link" href="#main">${t('web.skipToMain')}</a>` +
     `<div class="lp-sky" aria-hidden="true"><div class="lp-sky-a" data-sky="dawn"></div><div class="lp-sky-b" data-sky="dawn"></div></div>` + bar +
     `<main id="main" tabindex="-1"><div class="lp-story"><div class="lp-stage" aria-hidden="true"><canvas class="lp-gl"></canvas></div>` + hero +
-    chapter({ id: 'features', h: 'same-title' }, 'dawn', 'dark', t('web.landing.same.title'), `<p>${t('web.landing.same.body')}</p>${sr('web.landing.alt.same')}`, still('ch1')) +
-    chapter({ h: 'choose-title' }, 'first-light', 'dark', t('web.site.join.title'), `<p>${t('web.landing.choose.body')}</p>${sr('web.landing.alt.choose')}`, still('ch2')) +
-    chapter({ h: 'own-title' }, 'first-light', 'dark', t('web.landing.own.title'),
+    chapter({ id: 'features', h: 'same-title' }, 'dawn', t('web.landing.same.title'), `<p>${t('web.landing.same.body')}</p>${sr('web.landing.alt.same')}`, still('ch1')) +
+    chapter({ h: 'choose-title' }, 'first-light', t('web.site.join.title'), `<p>${t('web.landing.choose.body')}</p>${sr('web.landing.alt.choose')}`, still('ch2')) +
+    chapter({ h: 'own-title' }, 'first-light', t('web.landing.own.title'),
       `<p>${t('web.landing.own.body')}</p><p class="lp-note">${t('web.landing.own.note')}</p>${sr('web.landing.alt.own')}`, still('ch3')) +
-    chapter({ h: 'offline-title' }, 'first-light', 'dark', t('web.landing.offline.title'),
+    chapter({ h: 'offline-title' }, 'first-light', t('web.landing.offline.title'),
       `<p>${t('web.landing.offline.body')}</p><p class="lp-note">${t('web.landing.offline.note')}</p>${sr('web.landing.alt.offline')}`, still('ch4')) +
-    chapter({ h: 'web-title' }, 'first-light', 'dark', t('web.landing.web.title'),
-      `<p>${t('web.landing.web.body')}</p><a class="lp-btn" href="${login}">${t('web.site.start')}</a>${sr('web.landing.alt.web')}`, still('ch5')) +
-    chapter({ id: 'start', h: 'steps-title' }, 'day', 'light', t('web.landing.steps.title'), steps + sr('web.landing.alt.steps'), still('ch6')) +
-    `<section class="lp-section lp-chapter lp-scenes" data-sky="day" data-theme="light" aria-labelledby="scenes-title"><div class="lp-copy">` +
+    chapter({ h: 'web-title' }, 'first-light', t('web.landing.web.title'),
+      `<p>${t('web.landing.web.body')}</p><a class="btn primary lg lp-btn" href="${login}">${t('web.site.start')}</a>${sr('web.landing.alt.web')}`, still('ch5')) +
+    chapter({ id: 'start', h: 'steps-title' }, 'day', t('web.landing.steps.title'), steps + sr('web.landing.alt.steps'), still('ch6')) +
+    `<section class="lp-section lp-chapter lp-scenes" data-sky="day" aria-labelledby="scenes-title"><div class="lp-copy">` +
     `<h2 id="scenes-title" class="lp-rise">${t('web.landing.scenes.title')}</h2><ul class="lp-scene-list">` +
     scene('family', '07:30') + scene('study', '05:50') + scene('run', '06:30') + `</ul></div></section>` +
-    chapter({ id: 'download', h: 'get-title', cls: 'lp-get' }, 'night', 'dark', t('web.landing.get.title'), get + sr('web.landing.alt.get'), still('ch8')) +
+    chapter({ id: 'download', h: 'get-title', cls: 'lp-get' }, 'night', t('web.landing.get.title'), get + sr('web.landing.alt.get'), still('ch8', false)) +
     `</div>` + faq + `</main>` + foot + `</body></html>`;
 }
 

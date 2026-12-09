@@ -3,16 +3,17 @@ import { readFileSync } from 'node:fs';
 import { googleStandIn } from './gisStub';
 
 /*
- * The landing (design/web-v3/landing-motion/claude3, user decision 2026-12-02) in the dev server: the chapters in both
- * languages on the app's sky, the bar and its anchors, the way to sign in with the site's language, the download buttons that
- * wait for their addresses, light or dark, reduced motion, the policy pages, someone signed in going to their schedules, and
- * none of the app on the landing (its own script only).
+ * The landing (design/web-v3/landing-motion/claude3, user decision 2026-12-02; B2 and the morning sky, design/landing-v4,
+ * 2026-12-09) in the dev server: the chapters in both languages on their sky, the bar and its anchors, the way to sign in with
+ * the site's language, the download buttons that wait for their addresses, light or dark, reduced motion, the policy pages,
+ * someone signed in going to their schedules, and none of the app on the landing (its own script only).
  */
 const tokens = JSON.parse(readFileSync(new URL('../../ui-contract/tokens.json', import.meta.url), 'utf8'));
 /** A token colour as the browser computes a registered `<color>` property. */
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
 const NIGHT_S1 = rgb(tokens.sky.stages.night.s1);
-const DAY_S1 = rgb(tokens.sky.stages.day.s1);
+/** The morning sky's day stage overhead (scripts/landing-sky.mjs MORNING.day.s1): the steps chapter in light. */
+const DAY_S1 = rgb('#CFE2F7');
 /** A section's sky colour overhead (`--s1`, from the app's sky tokens). */
 const s1 = (page: Page, sel: string) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).getPropertyValue('--s1').trim());
 
@@ -46,19 +47,19 @@ test('ko landing: the hero, five features, steps, scenes, getting Larmu, questio
   }
 });
 
-test('the bar: its anchors go to their chapters; clear over the top, the glass tab bar once the page moves, in the theme under it', async ({ page }) => {
+test('the bar: its anchors go to their chapters; clear over the top, B2’s floating bar once the page moves', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   const bar = page.locator('.lp-bar');
+  const surface = () => page.locator('.lp-bar-in').evaluate((el) => getComputedStyle(el).backgroundColor);
   await expect(bar).not.toHaveAttribute('data-scrolled', '');
+  expect(await surface()).toBe('rgba(0, 0, 0, 0)');
   await page.getByRole('navigation', { name: '페이지 안내' }).getByRole('link', { name: '시작하기' }).click();
   await expect.poll(() => page.locator('#start').evaluate((el) => Math.abs(el.getBoundingClientRect().top) <= 1)).toBe(true);
   await expect(bar).toHaveAttribute('data-scrolled', '');
-  await expect(bar).toHaveAttribute('data-theme', 'light'); // the day sky's dark ink
-  expect(await page.locator('.lp-bar-in').evaluate((el) => getComputedStyle(el).backdropFilter)).toMatch(/blur/);
+  await expect.poll(surface).toBe('rgb(255, 251, 250)'); // B2's solid surface (light)
   await page.getByRole('navigation', { name: '페이지 안내' }).getByRole('link', { name: '다운로드' }).click();
   await expect.poll(() => page.locator('#download').evaluate((el) => Math.abs(el.getBoundingClientRect().top) <= 1)).toBe(true);
-  await expect(bar).toHaveAttribute('data-theme', 'dark');
 });
 
 test('“웹에서 일정 관리” and 로그인 → the sign-in page in the site’s language; English the same', async ({ page }) => {
@@ -94,23 +95,75 @@ test('download buttons without an address yet look like the others and go nowher
   // Back from the web's link: the waiting buttons are skipped, focus goes to the web chapter's button.
   await page.locator('#download .lp-dl[href]').focus();
   await page.keyboard.press('Shift+Tab');
-  expect(await page.evaluate(() => document.activeElement?.className)).toBe('lp-btn');
+  expect(await page.evaluate(() => document.activeElement?.className)).toBe('btn primary lg lp-btn');
 });
 
-test('the language link goes to the other language and becomes the app’s language', async ({ page }) => {
+test('the language picker goes to the other language and makes it the app’s language', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  // Three languages (ko, en, ja): the bar's language is a menu of them, each in its own name.
-  await page.getByRole('banner').locator('summary').click();
-  await page.getByRole('banner').getByRole('link', { name: 'English' }).click();
+  // Three languages (ko, en, ja): B2's select — a button opening a listbox of them, each in its own name.
+  const picker = page.getByRole('banner').getByRole('button', { name: '언어, 한국어' });
+  await picker.click();
+  await expect(picker).toHaveAttribute('aria-expanded', 'true');
+  const list = page.getByRole('listbox', { name: '언어' });
+  await expect(list).toBeFocused();
+  await expect(list.getByRole('option', { name: '한국어' })).toHaveAttribute('aria-selected', 'true');
+  await list.getByRole('option', { name: 'English' }).click();
   await expect(page).toHaveURL(/\/en\/$/);
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   expect(await page.evaluate(() => localStorage.getItem('larmu.lang'))).toBe('en');
-  await page.getByRole('banner').locator('summary').click();
-  await page.getByRole('banner').getByRole('link', { name: '한국어' }).click();
+  // By keys: ↓ opens it on the current language, ↑ moves, Enter goes.
+  await page.getByRole('banner').getByRole('button', { name: 'Language, English' }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('listbox', { name: 'Language' })).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Enter');
   await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
 });
 
-test('the moon button: dark is every section under the night sky, saved as this browser’s choice like the app’s; again gives light', async ({ browser }) => {
+test('the language picker: a popover under its button on a wide screen, a bottom sheet on a phone; Escape gives focus back', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  const picker = page.getByRole('banner').getByRole('button', { name: '언어, 한국어' });
+  await picker.focus();
+  await page.keyboard.press('Enter');
+  const pop = page.locator('#pop-root .pop');
+  await expect(pop).toBeVisible();
+  const b = (await picker.boundingBox())!;
+  // Once its 180 ms rise has ended: under the button, inside the window.
+  await expect.poll(async () => (await pop.boundingBox())!.y).toBeGreaterThanOrEqual(b.y + b.height);
+  expect((await pop.boundingBox())!.x + (await pop.boundingBox())!.width).toBeLessThanOrEqual(1440);
+  await page.keyboard.press('Escape');
+  await expect(pop).toHaveCount(0);
+  await expect(picker).toBeFocused();
+  await expect(picker).toHaveAttribute('aria-expanded', 'false');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await picker.click();
+  const sheet = page.locator('#pop-root .bsheet');
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole('heading', { name: '언어' })).toBeVisible();
+  // Once its 260 ms rise has ended: on the bottom edge of the window.
+  await expect.poll(async () => { const r = (await sheet.boundingBox())!; return Math.round(r.y + r.height); }).toBe(844);
+  // A modal sheet (review 2026-12-09): the page behind it is inert, Tab and Shift+Tab stay between the list and its close button.
+  for (const behind of ['main', '.lp-bar', '.lp-foot']) await expect(page.locator(behind)).toHaveAttribute('inert', '');
+  await expect(page.getByRole('main')).toHaveCount(0); // out of the accessibility tree (aria-hidden with inert)
+  // Nothing behind it takes focus.
+  expect(await page.evaluate(() => { const a = document.querySelector<HTMLElement>('.lp-login')!; a.focus(); return document.activeElement === a; })).toBe(false);
+  await expect(page.getByRole('dialog', { name: '언어' })).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(sheet.getByRole('button', { name: '닫기' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(sheet.getByRole('listbox')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(sheet.getByRole('button', { name: '닫기' })).toBeFocused();
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole('button', { name: '닫기' }).click();
+  await expect(page.locator('main')).not.toHaveAttribute('inert', '');
+  await expect(sheet).toHaveCount(0);
+  await expect(picker).toBeFocused();
+});
+
+test('the moon button: dark is every section under the night sky, saved as this browser’s choice like the app’s; again gives the morning sky', async ({ browser }) => {
   const context = await browser.newContext({ colorScheme: 'light', locale: 'ko-KR' });
   const page = await context.newPage();
   await page.goto('/?mock=out');
@@ -130,6 +183,190 @@ test('the moon button: dark is every section under the night sky, saved as this 
   expect(await page.evaluate(() => localStorage.getItem('larmu.scheme'))).toBe('light');
   await expect.poll(() => s1(page, '#start')).toBe(DAY_S1);
   await context.close();
+});
+
+/** Relative luminance of a computed `rgb(…)` colour. */
+const luminance = (c: string) => {
+  const [r, g, b] = (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const skies = (page: Page) => page.locator('.lp-section[data-sky]').evaluateAll((els) => els.map((el) => {
+  const h = el.querySelector('h1, h2');
+  return { s1: getComputedStyle(el).getPropertyValue('--s1').trim(), s4: getComputedStyle(el).getPropertyValue('--s4').trim(), ink: h ? getComputedStyle(h).color : null };
+}));
+
+test('light is the morning sky from the hero to the footer with B2’s dark text; dark is the night sky everywhere with its light text', async ({ browser }) => {
+  for (const scheme of ['light', 'dark'] as const) {
+    const context = await browser.newContext({ colorScheme: scheme, locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    await page.goto('/?mock=out');
+    const all = await skies(page);
+    expect(all).toHaveLength(11); // ten sections and the footer
+    for (const [i, s] of all.entries()) {
+      if (scheme === 'light') {
+        expect(luminance(s.s1), `section ${i} overhead`).toBeGreaterThan(0.6);
+        expect(luminance(s.s4), `section ${i} horizon`).toBeGreaterThan(0.6);
+      } else expect(s.s1, `section ${i}`).toBe(NIGHT_S1);
+      if (s.ink) expect(s.ink, `section ${i} title`).toBe(scheme === 'light' ? 'rgb(27, 23, 51)' : 'rgb(244, 241, 251)');
+    }
+    await context.close();
+  }
+});
+
+test('a choice pinned against the system’s: the stills are the pinned one’s from the start, and the moon button swaps them in place', async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce', locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+  await context.addInitScript(() => { if (!sessionStorage.getItem('seeded')) { localStorage.setItem('larmu.scheme', 'dark'); sessionStorage.setItem('seeded', '1'); } });
+  const page = await context.newPage();
+  const asked: string[] = [];
+  page.on('request', (r) => { const m = /\/posters\/([\w-]+)\.webp/.exec(new URL(r.url()).pathname); if (m) asked.push(m[1]); });
+  await page.goto('/?mock=out');
+  const hero = page.locator('.lp-hero-still img');
+  const shown = (img: HTMLImageElement) => new URL(img.currentSrc || 'about:blank').pathname;
+  // Shown (.lp-pics) only once the pinned one is in: the dark still.
+  await expect(page.locator('html')).toHaveClass(/\blp-pics\b/);
+  expect(await hero.evaluate(shown)).toMatch(/\/hero-wide(-[\w-]+)?\.webp$/);
+  expect(await hero.evaluate(shown)).not.toMatch(/light/);
+  expect(await hero.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  const still = page.locator('#features .lp-still');
+  await still.scrollIntoViewIfNeeded();
+  await expect.poll(() => still.evaluate(shown)).toMatch(/\/ch1(-[\w-]+)?\.webp$/);
+  expect(asked.filter((n) => n.startsWith('ch1'))).toEqual(['ch1']); // the dark one only: the light one never asked for
+  await page.getByRole('button', { name: '어두운 화면' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-scheme', 'light');
+  await expect.poll(() => still.evaluate(shown)).toMatch(/\/ch1-light(-[\w-]+)?\.webp$/);
+  await expect.poll(() => hero.evaluate(shown)).toMatch(/\/hero-wide-light(-[\w-]+)?\.webp$/);
+  await context.close();
+});
+
+test('with 3D, the phones show the app in the page’s light or dark: only that set is fetched, the other on a switch', async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: 'light', locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const screens: string[] = [];
+  // The captures as images (the dev server also serves every imported picture as a module, `?import`, when the stage loads).
+  page.on('request', (r) => { const m = /\/screens\/([\w-]+)\.webp/.exec(new URL(r.url()).pathname); if (m && r.resourceType() === 'image') screens.push(m[1]); });
+  await page.goto('/?mock=out');
+  await page.mouse.wheel(0, 600);
+  await expect(page.locator('html')).toHaveClass(/\bgl-ready\b/, { timeout: 20_000 });
+  expect(screens.filter((n) => n !== 'sched-ko').every((n) => n.endsWith('-light'))).toBe(true);
+  expect(screens).toContain('today-light');
+  await page.getByRole('button', { name: '어두운 화면' }).click();
+  await expect.poll(() => screens.includes('today')).toBe(true);
+  await page.waitForTimeout(300);
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
+/*
+ * A switch of light or dark never shows the other scheme's pictures (review 2026-12-09): the new ones are held back (here by a
+ * slow or failing server) and meanwhile the stills are hidden and the phones' screens are off; a failure leaves an empty
+ * place, or the stills instead of the 3D phones.
+ */
+const visibility = (loc: import('@playwright/test').Locator) => loc.evaluate((el) => getComputedStyle(el).visibility);
+const darkScreen = (url: URL) => /\/screens\/(ring-group|ring-personal|group|together|members|today)\.webp$/.test(url.pathname) && !url.search.includes('import');
+
+test('switching with the stills: the old picture is hidden at once, the new one shows when loaded; a failed one stays an empty place', async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce', locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  await page.goto('/?mock=out');
+  const still = page.locator('#features .lp-still');
+  await still.scrollIntoViewIfNeeded();
+  await expect.poll(() => still.evaluate((img: HTMLImageElement) => img.complete && /ch1-light/.test(img.currentSrc))).toBe(true);
+  expect(await visibility(still)).toBe('visible');
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route((url) => url.pathname.endsWith('/posters/ch1.webp'), async (route) => { await held; await route.continue(); });
+  await page.getByRole('button', { name: '어두운 화면' }).click();
+  // At once and for as long as the dark picture is on its way: hidden, never the light one.
+  await expect(page.locator('#features .lp-pic')).toHaveAttribute('data-wait', '');
+  for (let i = 0; i < 5; i++) { expect(await visibility(still)).toBe('hidden'); await page.waitForTimeout(150); }
+  release();
+  await expect.poll(() => visibility(still)).toBe('visible');
+  expect(await still.evaluate((img: HTMLImageElement) => new URL(img.currentSrc).pathname)).toMatch(/\/ch1\.webp$/);
+  await context.close();
+  // The dark one failing (a page that never had it): an empty place, not the light one.
+  const failing = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce', locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+  const second = await failing.newPage();
+  await second.route((url) => url.pathname.endsWith('/posters/ch1.webp'), (route) => route.abort());
+  await second.goto('/?mock=out');
+  const again = second.locator('#features .lp-still');
+  await again.scrollIntoViewIfNeeded();
+  await expect.poll(() => again.evaluate((img: HTMLImageElement) => img.complete && /ch1-light/.test(img.currentSrc))).toBe(true);
+  await second.getByRole('button', { name: '어두운 화면' }).click();
+  await expect(second.locator('html')).toHaveAttribute('data-scheme', 'dark');
+  await second.waitForTimeout(800);
+  expect(await visibility(again)).toBe('hidden');
+  await expect(second.locator('#features .lp-pic')).toHaveAttribute('data-wait', '');
+  await failing.close();
+});
+
+test('switching with 3D: the screens go off at once, light up with the new captures when all have loaded; a failure gives the stills', async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: 'light', locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/?mock=out');
+  await page.mouse.wheel(0, 600);
+  await expect(page.locator('html')).toHaveClass(/\bgl-ready\b/, { timeout: 20_000 });
+  const gl = page.locator('.lp-gl');
+  await expect(gl).toHaveAttribute('data-screens', 'light');
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route(darkScreen, async (route) => { await held; await route.continue(); });
+  await page.getByRole('button', { name: '어두운 화면' }).click();
+  await expect(gl).toHaveAttribute('data-screens', 'none'); // off at once: no light screens under the night sky
+  await page.waitForTimeout(700);
+  await expect(gl).toHaveAttribute('data-screens', 'none');
+  release();
+  await expect(gl).toHaveAttribute('data-screens', 'dark');
+  expect(errors).toEqual([]);
+  await context.close();
+  // Starting dark, the light set failing on its first fetch: the stage gives way to the stills, the light ones.
+  const failing = await browser.newContext({ colorScheme: 'dark', locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+  const second = await failing.newPage();
+  second.on('pageerror', (e) => errors.push(e.message));
+  await second.goto('/?mock=out');
+  await second.mouse.wheel(0, 600);
+  await expect(second.locator('html')).toHaveClass(/\bgl-ready\b/, { timeout: 20_000 });
+  await expect(second.locator('.lp-gl')).toHaveAttribute('data-screens', 'dark');
+  await second.route((url) => url.pathname.endsWith('/screens/today-light.webp') && !url.search.includes('import'), (route) => route.abort());
+  await second.getByRole('button', { name: '어두운 화면' }).click();
+  await expect(second.locator('html')).toHaveClass(/\bstatic\b/);
+  await expect(second.locator('.lp-stage')).toBeHidden();
+  const hero = second.locator('.lp-hero-still img');
+  await second.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(() => visibility(hero)).toBe('visible');
+  expect(await hero.evaluate((img: HTMLImageElement) => new URL(img.currentSrc).pathname)).toMatch(/\/hero-wide-light\.webp$/);
+  expect(errors).toEqual([]);
+  await failing.close();
+});
+
+test('the narrowest phones: without the wordmark the home link is still a 44 × 44 target with its name', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/');
+  const home = page.getByRole('banner').getByRole('link', { name: 'Larmu' });
+  const box = (await home.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  const bar = (await page.locator('.lp-bar-in').boundingBox())!;
+  expect(bar.x + bar.width).toBeLessThanOrEqual(320);
+});
+
+test('the moon button has B2’s tooltip on hover and on keyboard focus', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  const moon = page.getByRole('button', { name: '어두운 화면' });
+  await moon.hover();
+  await expect(page.locator('.tip')).toHaveText('어두운 화면');
+  await page.mouse.move(700, 600);
+  await expect(page.locator('.tip')).toHaveCount(0);
+  await moon.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.tip')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.tip')).toHaveCount(0);
 });
 
 test('reduced motion: no smooth scrolling, no 3D; every section keeps its own sky and shows its still beside the text', async ({ browser }) => {
@@ -219,20 +456,23 @@ test('without script: the stills beside the text, the stage gone, the bar glass 
   await start.scrollIntoViewIfNeeded();
   await expect(start.locator('.lp-still')).toBeVisible();
   expect((await start.evaluate((el) => getComputedStyle(el).gridTemplateColumns)).split(' ')).toHaveLength(2); // text | still
-  // The bar keeps the dark theme over the day sky: its glass is there from the start.
+  // The bar is B2's floating bar from the start (nothing can tell it the page moved).
   expect(await page.locator('.lp-bar-in').evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+  // The language picker needs its script: the other languages are plain links instead.
+  await expect(page.getByRole('banner').getByRole('button', { name: '언어, 한국어' })).toBeHidden();
+  await expect(page.getByRole('banner').getByRole('link', { name: 'English' })).toBeVisible();
   await expect(page.getByRole('heading', { level: 2, name: '시작은 세 단계' })).toHaveCSS('opacity', '1');
   await context.close();
 });
 
-test('the skip link shows when focused, in the dark theme’s colours, and moves focus into the page', async ({ page }) => {
+test('the skip link shows when focused, on B2’s inverse surface, and moves focus into the page', async ({ page }) => {
   await page.goto('/');
   await page.keyboard.press('Tab');
   const skip = page.getByRole('link', { name: '본문으로 건너뛰기' });
   await expect(skip).toBeFocused();
   await expect(skip).toBeInViewport();
-  await expect(skip).toHaveCSS('background-color', 'rgb(255, 211, 176)'); // --accent
-  await expect(skip).toHaveCSS('color', 'rgb(26, 28, 59)'); // --on-accent
+  await expect(skip).toHaveCSS('background-color', 'rgb(27, 23, 51)'); // --b2-surface-inverse (light)
+  await expect(skip).toHaveCSS('color', 'rgb(253, 244, 236)'); // --b2-text-inverse
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');
   await expect(page.locator('.lp-hero').getByRole('link', { name: '웹에서 일정 관리' })).toBeFocused();
