@@ -87,10 +87,10 @@ export function AppRoutes() {
   const status = useMemo(() => ({ ...(outer ?? { ringEnabled, notificationPermission }), signedIn }),
     [outer, ringEnabled, notificationPermission, signedIn]);
   const { reloadProfile } = session;
-  // The account's language is the page's (PRD 개정 16: an account setting, every device): on signing in, and when the profile
-  // read again has another (changed on another device, or on the account screen).
+  // Signed in, the account's language is shown (PRD 개정 16: an account setting, every device), for the session only — also when
+  // the profile read again has another (changed on another device); signed out, this browser's again (I18nProvider.follow).
   const accountLanguage = session.state.status === 'signedIn' ? session.state.profile.uiLanguage : null;
-  useEffect(() => { if (accountLanguage) follow(accountLanguage); }, [accountLanguage, follow]);
+  useEffect(() => { follow(accountLanguage); }, [accountLanguage, follow]);
   const accountMismatch = useCallback(() => { void reloadProfile(); }, [reloadProfile]); // W13 completes this (all tabs, caches)
 
   useEffect(() => {

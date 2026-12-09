@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../ds/testMatchers';
-import { backend, errorBody, profile, renderApp, USER_ID } from '../test/backend';
+import { backend, errorBody, leftTo, pressSignOut, profile, renderApp, USER_ID } from '../test/backend';
 import '../test/dom';
 
 /*
@@ -67,9 +67,12 @@ describe('v4 account (U7)', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Account' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Language English' })).toBeInTheDocument();
     expect(screen.getByText('Applies on all your devices')).toBeInTheDocument();
+    expect(localStorage.getItem('larmu.lang')).toBe('en'); // chosen here by the person: this browser's too
+    await pressSignOut(document.body, 'Sign out'); // the ds menu opens in the popover layer
+    await waitFor(() => expect(leftTo).toEqual(['/en/']));
   });
 
-  it('a new browser: the account’s language is the page’s once signed in (PRD 개정 16), not the browser’s, and is kept here', async () => {
+  it('a new browser: signed in, the account’s language is shown (PRD 개정 16) for the session only; signed out, the browser’s again', async () => {
     vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['ko-KR', 'ko']);
     const b = backend({ handle: (s) => (s.path === '/account/profile' ? { body: { ...profile(), uiLanguage: 'en' } } : undefined) });
     window.history.replaceState(null, '', '/account');
@@ -77,7 +80,10 @@ describe('v4 account (U7)', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Account' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Language English' })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe('en');
-    expect(localStorage.getItem('larmu.lang')).toBe('en'); // the sign-in page next time too
+    expect(localStorage.getItem('larmu.lang')).toBeNull(); // not this browser's choice
+    await pressSignOut(document.body, 'Sign out'); // the ds menu opens in the popover layer
+    await waitFor(() => expect(leftTo).toEqual(['/'])); // the landing in this browser's language (ko)
+    expect(document.documentElement.lang).toBe('ko');
   });
 
   it('the language: a change that worked stays one state (picker and page) when the profile cannot be read again; the next change sends the answer’s revision', async () => {

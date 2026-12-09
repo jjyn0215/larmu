@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NAV_WIDE, resetNavChoiceForTests } from '../layout/navLayout';
-import { alarm, backend, leftTo, pressSignOut, renderApp, tokens, USER_ID } from '../test/backend';
+import { alarm, backend, leftTo, pressSignOut, profile, renderApp, tokens, USER_ID } from '../test/backend';
 import { media } from '../test/dom';
 import { installNotification, ME, testEnv } from '../test/ringing';
 
@@ -57,6 +57,19 @@ describe('a session that ends goes to the landing', () => {
     const ask = await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
     await act(async () => { fireEvent.click(within(ask).getByRole('button', { name: '나중에 할게요' })); });
     await waitFor(() => expect(leftTo).toEqual(['/']));
+  });
+
+  it('signed in, the account’s language for the session only (PRD 개정 16): this browser’s saved ja stays, and signing out goes to the ja landing', async () => {
+    localStorage.setItem('larmu.lang', 'ja');
+    const b = backend({ handle: (s) => (s.path === '/account/profile' ? { body: { ...profile(), uiLanguage: 'en' } } : undefined) });
+    window.history.replaceState(null, '', '/groups');
+    renderApp({ fetcher: b.fetcher, tokenSource: tokens(), lang: null }); // the page's own language, as in the app
+    await screen.findByRole('navigation', { name: 'Admin menu' });
+    expect(document.documentElement.lang).toBe('en');
+    expect(localStorage.getItem('larmu.lang')).toBe('ja');
+    await pressSignOut(document.body, 'Sign out');
+    await waitFor(() => expect(leftTo).toEqual(['/ja/']));
+    expect(localStorage.getItem('larmu.lang')).toBe('ja');
   });
 
   it('in English, the English landing', async () => {
