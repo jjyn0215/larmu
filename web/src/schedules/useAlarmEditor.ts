@@ -52,7 +52,8 @@ export function useAlarmEditor({ api, alarm, edit, f, view, onDraft }: {
   const plan = useLoad<z.infer<typeof schemas.AlarmPlanProjection> | null>(async () => (alarm ? api.alarmPlan(alarm.definition.alarmId, view) : { ok: true as const, status: 200, replayed: false, value: null }),
     [alarm?.definition.alarmId, alarm?.definition.revision, view.displayZoneId, view.formatLocale, view.hourCycle, view.uiLanguage]);
   const devices = useLoad<AlarmDeviceList | null>(async () => (alarm ? api.alarmDevices(alarm.definition.alarmId) : { ok: true as const, status: 200, replayed: false, value: null }),
-    [alarm?.definition.alarmId, alarm?.definition.revision]);
+    // My participation too: joining, leaving, a new sound or snooze length change what the devices are sent.
+    [alarm?.definition.alarmId, alarm?.definition.revision, alarm?.participation?.revision]);
   const { resync, busy: resyncing } = useResync(api);
   /** A device could not schedule it (its “resend” must not hide). */
   const failed = devices.status === 'ok' && !!devices.value?.devices.some((x) => x.applyState === 'FAILED');

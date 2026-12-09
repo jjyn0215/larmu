@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import '../ds/testMatchers';
 import { alarm, backend, errorBody, group, GROUP_ID, planItem, renderApp, USER_ID, type BackendOptions } from '../test/backend';
 import { changeMedia, media } from '../test/dom';
+import { wallInstant } from '../schedules/once';
 import { EDITOR_OVER, INSPECTOR_ALWAYS } from './SchedulesScreen';
 
 /*
@@ -291,5 +292,85 @@ describe('v4 schedules: the editor', () => {
     expect(ed.textContent).toContain('한 번');
     const date = within(ed).getByText('날짜').closest('.fr')!;
     expect(date.textContent).toMatch(/오늘|내일/);
+  });
+});
+
+describe('V3 review', () => {
+  it('[P1-1] a picker opened in the editor over the page opens in the editor’s layer, not the page’s root it made inert — also after a picker used it wide', async () => {
+    setup();
+    await list();
+    let ed = await open('출근 준비');
+    fireEvent.click(within(ed).getByRole('button', { name: /^시간대/ }));
+    await screen.findByRole('combobox', { name: '도시, 나라, UTC 검색' });
+    expect(document.getElementById('pop-root')).not.toBeNull(); // wide: the page's root
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '도시, 나라, UTC 검색' }), { key: 'Escape' });
+    await act(async () => { fireEvent.click(within(ed).getByRole('button', { name: '닫기' })); });
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: '알람 편집' })).toBeNull());
+    await act(async () => { changeMedia(EDITOR_OVER, true); });
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비' }));
+    ed = await screen.findByRole('dialog', { name: '알람 편집' });
+    expect(document.getElementById('pop-root')!.closest('[inert]')).not.toBeNull(); // the modal made the page's root inert
+    fireEvent.click(within(ed).getByRole('button', { name: /^시간대/ }));
+    const search = await screen.findByRole('combobox', { name: '도시, 나라, UTC 검색' });
+    expect(search.closest('[inert]')).toBeNull();
+    expect(search.closest('[data-modal-layer]')).toBe(ed.closest('.insp-host'));
+    fireEvent.change(search, { target: { value: 'Los Angeles' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    await waitFor(() => expect(within(ed).getByRole('button', { name: /^시간대/ }).textContent).toContain('UTC−'));
+  });
+
+  it('[P1-2] the discard question stays usable when the window narrows under it; the editor becomes modal once it is answered', async () => {
+    setup();
+    await list();
+    const ed = await open('출근 준비');
+    fireEvent.change(within(ed).getByRole('textbox', { name: '이름' }), { target: { value: '바뀐 이름' } });
+    fireEvent.keyDown(within(ed).getByRole('textbox', { name: '이름' }), { key: 'Escape' });
+    const ask = await screen.findByRole('alertdialog', { name: '저장하지 않은 변경이 있어요' });
+    await act(async () => { changeMedia(EDITOR_OVER, true); });
+    expect(ask.closest('[inert]')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '알람 편집' })).toBeNull(); // waits
+    await act(async () => { fireEvent.click(within(ask).getByRole('button', { name: '계속 편집' })); });
+    const panel = await screen.findByRole('dialog', { name: '알람 편집' });
+    expect(panel).toHaveAttribute('aria-modal', 'true');
+    expect((within(panel).getByRole('textbox', { name: '이름' }) as HTMLInputElement).value).toBe('바뀐 이름');
+  });
+
+  it('[P2-1] taking part changes what the devices are sent: the editor reads their apply state again', async () => {
+    let joined = true;
+    const b = setup({
+      devices: () => [{ deviceId: 'd1', platform: 'ANDROID', alarmEnabled: true, current: false, displayName: 'Galaxy S24', applyState: joined ? 'APPLIED' : 'OFF' }],
+      handle: (s) => {
+        if (s.method !== 'PUT') return undefined;
+        joined = (s.body as { optedIn: boolean }).optedIn;
+        return { body: { ...(alarm(A2, { groupId: GROUP_ID }) as { participation: object }).participation, optedIn: joined, revision: joined ? '3' : '2' } };
+      },
+    });
+    await list();
+    const ed = await open('가족 아침 식사');
+    expect(await within(ed).findByText('적용됨')).toBeInTheDocument();
+    const reads = () => b.seen.filter((r) => r.path === `/alarms/${A2}/devices`).length;
+    const before = reads();
+    await act(async () => { fireEvent.click(within(ed).getByRole('switch', { name: '가족 아침 식사 내 참여' })); });
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(await within(within(ed).getByRole('region', { name: '기기별 적용' })).findByText('꺼짐')).toBeInTheDocument();
+  });
+
+  it('[P2-2] the plan from today’s 00:00 in the display zone: a ring that went by this morning is on the orbit and in today’s list', async () => {
+    const zone = 'Asia/Seoul';
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.now());
+    const midnight = wallInstant(today, '00:00', zone);
+    const early = new Date(midnight + 60_000).toISOString(); // 00:01 today: gone by (unless this runs in its first minute)
+    media.set(INSPECTOR_ALWAYS, true);
+    const b = setup({
+      alarms: [alarm(A1, { title: '출근 준비', time: '00:01', days: 127 })],
+      plan: (s) => (s.query.from && Date.parse(s.query.from) <= midnight + 60_000 ? [planItem(A1, early, today, { title: '출근 준비' })] : []),
+    });
+    await list();
+    const asked = b.seen.find((r) => r.path === '/plan')!;
+    expect(asked.query.from).toBe(new Date(midnight).toISOString());
+    const today_ = await screen.findByRole('complementary', { name: /^오늘/ });
+    await waitFor(() => expect(within(today_).getByRole('button', { name: /출근 준비/ })).toBeInTheDocument());
+    expect(within(today_).getByRole('button', { name: /출근 준비/ }).closest('li')).toHaveClass('past');
+    expect(screen.getByRole('region', { name: '오늘' }).querySelectorAll('.star')).toHaveLength(1);
   });
 });

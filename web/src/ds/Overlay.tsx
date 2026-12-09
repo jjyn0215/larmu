@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { trapTab } from '../a11y/focus';
-import { useModal } from '../a11y/useModal';
+import { MODAL_LAYER, useModal } from '../a11y/useModal';
 import { useT } from '../i18n/I18nProvider';
 import { Icon } from './Icon';
 import { compactWidth, leave } from './motion';
@@ -37,11 +37,12 @@ export function useOverlay(anchor: RefObject<HTMLElement | null>) {
 
 /**
  * Where a picker's layer goes: the layer root at the end of <body> (`#pop-root`, ds.css), made on first use — or, for a button
- * inside a modal dialog, a root of its own inside that dialog's layer: the dialog makes everything outside it inert (a11y/
- * useModal), so a list or sheet in the page's root could not take a press or focus, and focus would leave the dialog.
+ * inside a modal (a dialog, a sheet, the v4 editor over the page), a root of its own inside that modal's layer (a11y/useModal
+ * marks it while it is modal): the modal makes everything outside it inert, the page's root too, so a list or sheet there
+ * could not take a press or focus, and focus would leave the modal.
  */
 export function popRoot(doc: Document = document, anchor?: Element | null): HTMLElement {
-  const modal = anchor?.closest('.dlg-layer, .sheet-layer, .drawer-layer');
+  const modal = anchor?.closest(`[${MODAL_LAYER}]`);
   if (modal) {
     let inner = modal.querySelector<HTMLElement>(':scope > .pop-root');
     if (!inner) {

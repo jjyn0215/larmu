@@ -14,7 +14,7 @@ import type { Conflict } from './ConflictDialog';
 import { blankContent, contentOf, ruleOf, sameContent, type Content } from './content';
 import { nextByAlarm, useAlarmDevices, useLoad, useScheduleData } from './data';
 import { addDays, isoDayOf, makeFormats } from './format';
-import { isSpent, onAgain, openedContent, scheduledFor } from './once';
+import { isSpent, onAgain, openedContent, scheduledFor, wallInstant } from './once';
 import type { PeekEdit } from './SchedulePeek';
 import { usePeek } from './usePeek';
 
@@ -40,7 +40,13 @@ export type SchedulesState = ReturnType<typeof useSchedules>;
  * the CAS writes made only online (save, on/off, join, consent revoke, sound), the 409 comparison, and delete with undo.
  * The web computes no occurrence.
  */
-export function useSchedules(routePath: string) {
+export function useSchedules(routePath: string, { fromToday = false }: {
+  /**
+   * The plan from today's 00:00 in the display zone (not the server's default, now): today's rings that already went by too
+   * (the v4 today band and inspector). The next rings are the same either way (nextByAlarm skips what went by).
+   */
+  fromToday?: boolean;
+} = {}) {
   const { t, lang } = useI18n();
   const order = useMemo(() => byTime(new Intl.Collator(lang)), [lang]);
   const { api } = useSession();
@@ -52,14 +58,18 @@ export function useSchedules(routePath: string) {
   const f = useMemo(() => makeFormats(t, lang, profile), [t, lang, profile]);
   const view = useMemo(() => ({ displayZoneId: profile.displayZoneId, formatLocale: profile.formatLocale, hourCycle: profile.hourCycle, uiLanguage: apiLanguage(lang) }),
     [profile.displayZoneId, profile.formatLocale, profile.hourCycle, lang]);
-  const data = useScheduleData(api, view);
-
   // A minute tick keeps “today”, “in 50 minutes” and past/next current.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
+  const today = f.today(now);
+  const planWindow = useCallback(() => ({
+    from: new Date(wallInstant(f.today(), '00:00', profile.displayZoneId)).toISOString(),
+    to: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+  }), [f, profile.displayZoneId]);
+  const data = useScheduleData(api, view, fromToday ? planWindow : undefined, fromToday ? today : '');
 
   // The loaded list with the answers of this page's own writes on top (data.ts useAlarmList: kept over reads asked before them).
   const listed = data.alarms.status === 'ok' ? data.alarms.value : null;
@@ -75,7 +85,6 @@ export function useSchedules(routePath: string) {
   const mode: 'table' | 'calendar' = viewParam === 'calendar' ? 'calendar' : 'table';
   const setMode = useCallback((v: 'table' | 'calendar') => setViewParam(v === 'table' ? null : v, { replace: true }), [setViewParam]);
   const [showOff, setShowOff] = useState(false);
-  const today = f.today(now);
   const weekStart = addDays(today, -((isoDayOf(today) - f.week[0] + 7) % 7));
   const week = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
   const weekPlan = useLoad<SchedulePlan>(

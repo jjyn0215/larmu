@@ -140,3 +140,58 @@ test('the week is still the old one inside the v4 frame (V4 moves it), fits, and
   await week.locator('.ev').first().click();
   await expect(editor(page)).toBeVisible();
 });
+
+// V3 review: pickers in the editor over the page, the discard question while the window narrows, N and Alt+N in a field.
+test('[P1-1] the editor over the page (900): its time zone and sound pickers take presses, also after a picker was used in a wide window', async ({ page }) => {
+  await open(page, 1440);
+  const rows = page.getByRole('list', { name: '일정' });
+  await rows.getByRole('button', { name: '출근 준비' }).click();
+  await editor(page).getByRole('button', { name: /^시간대/ }).click();
+  await page.getByRole('combobox', { name: '도시, 나라, UTC 검색' }).press('Escape');
+  await editor(page).getByRole('button', { name: '닫기' }).click();
+  await expect(editor(page)).toHaveCount(0);
+  await page.setViewportSize({ width: 900, height: 900 });
+  await rows.getByRole('button', { name: '출근 준비' }).click();
+  const panel = page.getByRole('dialog', { name: '알람 편집' });
+  await expect(panel).toBeVisible();
+  await panel.getByRole('button', { name: /^시간대/ }).click();
+  await page.getByRole('combobox', { name: '도시, 나라, UTC 검색' }).fill('Los Angeles');
+  await page.getByRole('option', { name: /로스앤젤레스/ }).click();
+  await expect(panel.getByRole('button', { name: /^시간대/ })).toContainText('로스앤젤레스');
+  await panel.getByRole('button', { name: /^알람음/ }).click();
+  const sounds = page.getByRole('radiogroup', { name: '알람음' });
+  await sounds.getByRole('radio').nth(2).click();
+  await expect(sounds.getByRole('radio').nth(2)).toBeChecked();
+});
+
+test('[P1-2] 1440 → the discard question → 900: the question still answers; the editor is modal after it', async ({ page }) => {
+  await open(page, 1440);
+  await page.getByRole('list', { name: '일정' }).getByRole('button', { name: '출근 준비' }).click();
+  const name = editor(page).getByLabel('이름');
+  await name.fill('출근 준비 2');
+  await page.keyboard.press('Escape');
+  const ask = page.getByRole('alertdialog', { name: '저장하지 않은 변경이 있어요' });
+  await expect(ask).toBeVisible();
+  await page.setViewportSize({ width: 900, height: 900 });
+  await ask.getByRole('button', { name: '계속 편집' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: '알람 편집' })).toHaveAttribute('aria-modal', 'true');
+  await expect(name).toHaveValue('출근 준비 2');
+  await page.keyboard.press('Escape');
+  await ask.getByRole('button', { name: '변경 버리기' }).click();
+  await expect(editor(page)).toHaveCount(0);
+});
+
+test('N and Alt+N typed in an alarm’s name field: the address and the draft stay', async ({ page }) => {
+  await open(page, 1440);
+  await page.getByRole('list', { name: '일정' }).getByRole('button', { name: '가족 아침 식사' }).click();
+  await expect(page).toHaveURL(/peek=a0000000-0000-4000-8000-000000000002/);
+  const name = editor(page).getByLabel('이름');
+  await name.focus();
+  await page.keyboard.press('End');
+  await page.keyboard.press('n');
+  await page.keyboard.press('Alt+KeyN');
+  await expect(page).toHaveURL(/peek=a0000000-0000-4000-8000-000000000002/);
+  await expect(name).toHaveValue(/^가족 아침 식사n/);
+  await expect(page.getByRole('complementary', { name: '알람 편집' })).toBeVisible();
+});

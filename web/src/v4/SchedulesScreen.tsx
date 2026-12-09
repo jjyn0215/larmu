@@ -1,7 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { focusElement } from '../a11y/focus';
-import { useModal } from '../a11y/useModal';
+import { useModal, useModalCount } from '../a11y/useModal';
 import type { Alarm } from '../api';
 import type { RouteDef } from '../app/routes';
 import { loadProblemKey } from '../components/LoadProblem';
@@ -40,7 +40,7 @@ const hourOf = (a: Alarm) => Number(a.definition.schedule.localTime.slice(0, 2))
  */
 export default function SchedulesScreen({ route }: { route: RouteDef }) {
   const { t } = useI18n();
-  const s = useSchedules(route.path);
+  const s = useSchedules(route.path, { fromToday: true });
   const wide = useMediaQuery(INSPECTOR_ALWAYS);
   const phone = useMediaQuery('(max-width: 599px)');
   const openNew = useCallback(() => s.openPeek('new'), [s.openPeek]);
@@ -326,11 +326,18 @@ function Overview({ s }: { s: SchedulesState }) {
  * panel over the page below that or in a window under 480 px high, the whole screen under 600 (modal: the page inert, Tab
  * inside, Escape and the scrim close). As the old side peek (components/SidePeek): focus goes to its heading when it opens or
  * shows another alarm; a change of width is not a close — focus stays in the field; closing gives focus back to what opened
- * it, or [returnFallback]. Escape (focus inside) asks before dropping changes; Ctrl+Enter saves.
+ * it, or [returnFallback]. Escape (focus inside) asks before dropping changes; Ctrl+Enter saves. While a dialog is open over it
+ * (“저장하지 않은 변경이 있어요”, the comparison, a sheet) a change of width waits: becoming modal then would put the editor on
+ * top of that dialog and make it inert.
  */
 function EditorHost({ s, focusKey, returnFallback }: { s: SchedulesState; focusKey: string; returnFallback(): HTMLElement | null }) {
   const { inspector } = useV4Frame();
-  const over = useMediaQuery(EDITOR_OVER);
+  const wantOver = useMediaQuery(EDITOR_OVER);
+  const [over, setOver] = useState(wantOver);
+  const modals = useModalCount();
+  useEffect(() => {
+    if (wantOver !== over && modals - (over ? 1 : 0) === 0) setOver(wantOver);
+  }, [wantOver, over, modals]);
   const layer = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
