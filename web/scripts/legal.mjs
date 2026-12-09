@@ -8,9 +8,11 @@
 // level), pipe tables with a header row, `**bold**`, `[text](https://… | mailto:… | /path | #id)`, `` `code` ``. Review notes for
 // the reader of the file are not published: HTML comments (`<!-- … -->`, an unclosed one fails) and footnotes (`[^id]` and their
 // `[^id]: …` lines, the legal basis of a clause). Placeholders are `{UPPER_CASE}`: `{OPERATOR_EMAIL}` comes from
-// src/operator.json, `{EFFECTIVE_DATE}` from docs/legal/effective.json (one date for the four files, written just before the
-// release that publishes them; null until then). Any placeholder without a value stays visible — a release build
-// (LARMU_RELEASE=1, `pnpm build:release`) refuses to publish one.
+// src/operator.json, `{EFFECTIVE_DATE}` from docs/legal/effective.json (one date per document, ko and en alike, written just
+// before the release that publishes that version; null until then). Any placeholder without a value stays visible — a release
+// build (LARMU_RELEASE=1, `pnpm build:release`) refuses to publish one, and refuses a date that is not after every previous
+// version the document lists (its `- 이전 버전:` / `- Previous version…:` line): a new version's text must not go out under the
+// old version's date.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -20,16 +22,25 @@ const OPERATOR = JSON.parse(readFileSync(fileURLToPath(new URL('../src/operator.
 /** The table of contents' name (the documents exist in ko and en only). */
 const TOC = { ko: '목차', en: 'Contents' };
 
-/** docs/legal/effective.json `effectiveDate`: the day the published versions take effect (YYYY-MM-DD), or null while undecided. */
+/**
+ * docs/legal/effective.json: per document (`terms`, `privacy`), the day its published version takes effect (YYYY-MM-DD, a KST
+ * date), or null while undecided. The web's policy versions are the same values (src/session/policy.ts reads this file).
+ */
 export const EFFECTIVE_FILE = fileURLToPath(new URL('../../docs/legal/effective.json', import.meta.url));
-export function effectiveDate(file = EFFECTIVE_FILE) {
-  const value = JSON.parse(readFileSync(file, 'utf8')).effectiveDate ?? null;
+export function effectiveDate(name, file = EFFECTIVE_FILE) {
+  if (!LEGAL_DOCS.includes(name)) throw new Error(`effectiveDate: no document ${name}`);
+  const all = JSON.parse(readFileSync(file, 'utf8'));
+  const extra = Object.keys(all).filter((k) => !LEGAL_DOCS.includes(k));
+  if (extra.length) throw new Error(`${file}: unknown key ${extra.join(', ')} (one date per document: ${LEGAL_DOCS.join(', ')})`);
+  const value = all[name] ?? null;
   if (value === null) return null;
-  const date = new Date(`${value}T00:00:00Z`);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
-    throw new Error(`${file}: effectiveDate ${value} must be a date, YYYY-MM-DD`);
-  }
+  if (!isDate(value)) throw new Error(`${file}: ${name} ${value} must be a date, YYYY-MM-DD`);
   return value;
+}
+function isDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 /** [iso] (YYYY-MM-DD) as each document writes a date: `2026년 12월 10일`, `December 10, 2026`. */
@@ -40,8 +51,25 @@ export function formatDate(iso, lang) {
 }
 
 /** The placeholders this module fills in [lang]; every other `{UPPER_CASE}` (and the date while it is null) is still open. */
-export function placeholderValues(lang, effective = effectiveDate()) {
+export function placeholderValues(lang, effective = null) {
   return { OPERATOR_EMAIL: OPERATOR.email, ...(effective ? { EFFECTIVE_DATE: formatDate(effective, lang) } : {}) };
+}
+
+/** What document [name] in [lang] fills in: the operator's email and that document's effective date. */
+export const documentValues = (name, lang) => placeholderValues(lang, effectiveDate(name));
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const iso = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+/**
+ * The previous versions [md] lists (YYYY-MM-DD, as written): its one line `- 이전 버전: 2026년 12월 4일 시행, …` (ko) or
+ * `- Previous version(s): effective December 4, 2026 and …` (en). None when the document has no such line.
+ */
+export function previousVersions(md, lang) {
+  const line = publishedSource(md).split('\n').find((l) => (lang === 'ko' ? /^- 이전 버전:/ : /^- Previous versions?:/).test(l));
+  if (!line) return [];
+  return lang === 'ko'
+    ? [...line.matchAll(/(\d{4})년 (\d{1,2})월 (\d{1,2})일/g)].map((m) => iso(m[1], m[2], m[3]))
+    : [...line.matchAll(new RegExp(`(${MONTHS.join('|')}) (\\d{1,2}), (\\d{4})`, 'g'))].map((m) => iso(m[3], MONTHS.indexOf(m[1]) + 1, m[2]));
 }
 
 /** docs/legal/<name>-<lang>.md */
@@ -183,12 +211,22 @@ export function renderLegal(md, lang, where = 'legal', values = placeholderValue
 }
 
 /** The page body of document [name] in [lang] (ko or en). */
-export const legalPage = (name, lang) => renderLegal(readLegal(name, lang), lang, `docs/legal/${name}-${lang}.md`);
+export const legalPage = (name, lang) => renderLegal(readLegal(name, lang), lang, `docs/legal/${name}-${lang}.md`, documentValues(name, lang));
 
-/** What a release build must not publish: every open placeholder, per file. */
+/**
+ * What a release build must not publish, per file: every open placeholder, and an effective date that is not after every
+ * previous version the file lists (a new version written in, its release day not yet: docs/legal/README.md “고칠 때”).
+ */
 export function legalReleaseProblems() {
-  return LEGAL_DOCS.flatMap((name) => LEGAL_LANGS.flatMap((lang) =>
-    openPlaceholders(readLegal(name, lang), placeholderValues(lang)).map((p) => p === 'EFFECTIVE_DATE'
-      ? `docs/legal/${name}-${lang}.md: {EFFECTIVE_DATE} is still open (write the date in docs/legal/effective.json)`
-      : `docs/legal/${name}-${lang}.md: {${p}} is still open (a decision to write in)`)));
+  return LEGAL_DOCS.flatMap((name) => LEGAL_LANGS.flatMap((lang) => {
+    const md = readLegal(name, lang);
+    const file = `docs/legal/${name}-${lang}.md`;
+    const open = openPlaceholders(md, documentValues(name, lang)).map((p) => p === 'EFFECTIVE_DATE'
+      ? `${file}: {EFFECTIVE_DATE} is still open (write the date in docs/legal/effective.json "${name}")`
+      : `${file}: {${p}} is still open (a decision to write in)`);
+    const date = effectiveDate(name);
+    const stale = date === null ? [] : previousVersions(md, lang).filter((previous) => previous >= date).map((previous) =>
+      `${file}: effective ${date} is not after the previous version ${previous} (write this version's release day, KST, in docs/legal/effective.json "${name}")`);
+    return [...open, ...stale];
+  }));
 }

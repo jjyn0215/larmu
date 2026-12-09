@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error — a plain ES module of the build (scripts/), typed by use here
-import { effectiveDate, formatDate, LEGAL_DOCS, LEGAL_LANGS, legalReleaseProblems, openPlaceholders, placeholderValues, publishedSource, readLegal, renderLegal } from '../../scripts/legal.mjs';
+import { documentValues, effectiveDate, formatDate, LEGAL_DOCS, LEGAL_LANGS, legalReleaseProblems, openPlaceholders, placeholderValues, previousVersions, publishedSource, readLegal, renderLegal } from '../../scripts/legal.mjs';
+import { PRIVACY_VERSION, TERMS_VERSION } from '../session/policy';
 import { FREE_PLAN } from '../session/plan';
 
 /* The terms and the privacy policy (docs/legal, user decision 2026-12-03): the Markdown subset, ko and en as equals, the free
@@ -51,20 +52,41 @@ describe('legal Markdown', () => {
     expect(html.match(/rel="noopener noreferrer"/g)).toHaveLength(1);
   });
 
-  it('the effective date: one value (docs/legal/effective.json), written as each language writes a date', () => {
+  it('the effective date: one value per document (docs/legal/effective.json), written as each language writes a date', () => {
     expect(formatDate('2026-12-10', 'ko')).toBe('2026년 12월 10일');
     expect(formatDate('2026-12-10', 'en')).toBe('December 10, 2026');
     const md = '# T\n\n## A {#a}\n\n- Effective: {EFFECTIVE_DATE}\n';
     expect(render(md, 'en', placeholderValues('en', '2027-01-05')).html).toContain('<li>Effective: January 5, 2027</li>');
     expect(render(md, 'ko', placeholderValues('ko', null)).html).toContain('<li>Effective: {EFFECTIVE_DATE}</li>');
     const dir = mkdtempSync(join(tmpdir(), 'legal-'));
-    const file = (value: unknown) => { const f = join(dir, `${String(value)}.json`); writeFileSync(f, JSON.stringify({ effectiveDate: value })); return f; };
-    expect(effectiveDate(file(null))).toBeNull();
-    expect(effectiveDate(file('2026-12-10'))).toBe('2026-12-10');
-    for (const bad of ['2026-12-32', '2026-2-1', 'December 10', 20261210]) expect(() => effectiveDate(file(bad))).toThrow();
-    // The repository's value is a date or still null (a release build refuses null).
-    const value = effectiveDate();
-    expect(value === null || /^\d{4}-\d{2}-\d{2}$/.test(value)).toBe(true);
+    let n = 0;
+    const file = (values: Record<string, unknown>) => { const f = join(dir, `${n++}.json`); writeFileSync(f, JSON.stringify(values)); return f; };
+    expect(effectiveDate('privacy', file({ terms: '2026-12-04', privacy: null }))).toBeNull();
+    expect(effectiveDate('privacy', file({ terms: '2026-12-04' }))).toBeNull();
+    expect(effectiveDate('privacy', file({ terms: '2026-12-04', privacy: '2026-12-10' }))).toBe('2026-12-10');
+    expect(effectiveDate('terms', file({ terms: '2026-12-04', privacy: '2026-12-10' }))).toBe('2026-12-04');
+    for (const bad of ['2026-12-32', '2026-2-1', 'December 10', 20261210]) expect(() => effectiveDate('privacy', file({ privacy: bad }))).toThrow();
+    expect(() => effectiveDate('privacy', file({ effectiveDate: '2026-12-10' }))).toThrow(/unknown key effectiveDate/); // the old one-date form
+    expect(() => effectiveDate('cookies', file({ privacy: '2026-12-10' }))).toThrow();
+    // The repository's values are dates or still null (a release build refuses null), and the web's policy versions are them.
+    for (const name of LEGAL_DOCS as string[]) {
+      const value = effectiveDate(name);
+      expect(value === null || /^\d{4}-\d{2}-\d{2}$/.test(value)).toBe(true);
+    }
+    expect(TERMS_VERSION).toBe(effectiveDate('terms'));
+    expect(PRIVACY_VERSION).toBe(effectiveDate('privacy'));
+  });
+
+  it('previous versions: the one line each document lists them on, ko and en alike', () => {
+    expect(previousVersions('# T\n\n## A {#a}\n\n- 시행일: {EFFECTIVE_DATE}\n- 이전 버전: 2026년 12월 4일 시행, 2026년 12월 2일 시행\n', 'ko')).toEqual(['2026-12-04', '2026-12-02']);
+    expect(previousVersions('# T\n\n- Previous versions: effective December 4, 2026 and December 2, 2026\n', 'en')).toEqual(['2026-12-04', '2026-12-02']);
+    expect(previousVersions('# T\n\n- Previous version: effective January 5, 2027\n', 'en')).toEqual(['2027-01-05']);
+    expect(previousVersions('# T\n\nNo history.\n', 'ko')).toEqual([]);
+    for (const name of LEGAL_DOCS as string[]) {
+      const ko = previousVersions(readLegal(name, 'ko'), 'ko');
+      expect(ko.length, name).toBeGreaterThan(0);
+      expect(previousVersions(readLegal(name, 'en'), 'en'), name).toEqual(ko);
+    }
   });
 
   it.each([
@@ -162,15 +184,23 @@ describe('docs/legal', () => {
     expect(rows('en')).toEqual(expected);
   });
 
-  it('a release build lists every decision still open, per file', () => {
+  it('a release build lists every decision still open, and a date not after a previous version, per file', () => {
     const problems: string[] = legalReleaseProblems();
+    let expected = 0;
     for (const name of LEGAL_DOCS as string[]) {
       for (const lang of LEGAL_LANGS as string[]) {
-        for (const open of openPlaceholders(readLegal(name, lang)) as string[]) {
+        const md: string = readLegal(name, lang);
+        for (const open of openPlaceholders(md, documentValues(name, lang)) as string[]) {
           expect(problems).toContainEqual(expect.stringContaining(`docs/legal/${name}-${lang}.md: {${open}} is still open`));
+          expected++;
+        }
+        const date: string | null = effectiveDate(name);
+        for (const previous of (previousVersions(md, lang) as string[]).filter((p) => date !== null && p >= date)) {
+          expect(problems).toContainEqual(expect.stringContaining(`docs/legal/${name}-${lang}.md: effective ${date} is not after the previous version ${previous}`));
+          expected++;
         }
       }
     }
-    expect(problems.length).toBe((LEGAL_DOCS as string[]).flatMap((n) => (LEGAL_LANGS as string[]).flatMap((l) => openPlaceholders(readLegal(n, l)))).length);
+    expect(problems.length).toBe(expected);
   });
 });

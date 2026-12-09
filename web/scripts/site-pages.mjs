@@ -166,8 +166,8 @@ const GSI_WORDS = ['web.signingIn', 'web.signInFailed', 'offline.login', 'web.de
 
 /**
  * Google's sign-in button on the landing (user decision 2026-12-09), under the hero's title — only in a build with
- * `VITE_LANDING_GIS=1` (off by default until the privacy policy names what Google receives then: docs/legal/README.md “대기 중
- * 개정”; the dev server always has it, for the mock). Hidden until the script knows this browser is not signed in and Google drew
+ * `VITE_LANDING_GIS=1` (the release build has it since the privacy policy names what Google receives then, user decision
+ * 2026-12-09, deploy/README; the dev server always has the markup, for the mock). Hidden until the script knows this browser is not signed in and Google drew
  * its button (site/landing/signIn.ts, session/gis.ts) — without a client ID, a script, or Google's answer it never shows, and the
  * page's sign-in links stay as they are. The free plan's sign-in limit comes right before the button, as on the sign-in page
  * (FR-031). A Google account without a Larmu account gets the sign-up step here, in a dialog (the same fields and words as the

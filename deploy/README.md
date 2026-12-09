@@ -759,9 +759,11 @@ VM에서는 JRE 이미지에 배포본을 COPY하고 비특권 사용자를 만�
 
 ```bash
 ./gradlew -PenableAndroid=false -PenableIos=false :shared:jvmTest :server:test :server:installDist --no-daemon
-# 배포 웹 빌드는 언제나 build:release(LARMU_RELEASE=1)다. 약관과 방침의 자리표시자(시행일은 docs/legal/effective.json에 먼저 쓴다)나
-# 미완성 번역이 남으면 빌드가 실패해서, 자리표시자가 보이는 정책이 운영에 나가지 않는다. 그냥 build는 개발용이다.
-PATH="$HOME/.local/bin:$PATH" pnpm -C web build:release
+# 배포 웹 빌드는 언제나 build:release(LARMU_RELEASE=1)다. 약관과 방침의 자리표시자(시행일은 docs/legal/effective.json에 먼저 쓴다),
+# 이전 버전보다 늦지 않은 시행일(새 판의 날짜를 아직 안 씀)이나 미완성 번역이 남으면 빌드가 실패해서, 그런 정책이 운영에 나가지 않는다.
+# 그냥 build는 개발용이다. 랜딩의 Google 버튼은 켠다(VITE_LANDING_GIS=1, 사용자 결정 2026-12-09, 아래 “웹 배포 절차”).
+# VITE_FIREBASE_AUTH_DOMAIN=larmu.app, VITE_GOOGLE_CLIENT_ID는 web/.env.local(600)에(운영 기록 (16)).
+VITE_LANDING_GIS=1 PATH="$HOME/.local/bin:$PATH" pnpm -C web build:release
 # 별도 staging 디렉터리에 다음 구조로 복사한다(.env/소스/Gradle 캐시 제외):
 # server/ = server/build/install/server/ 내용
 # web/dist/ = web/dist/
@@ -796,6 +798,20 @@ docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.e
 ```
 
 `.env` 전체나 `compose config`의 전체 출력은 비밀을 포함하므로 출력/공유하지 않는다.
+
+### 웹 배포 절차 — 랜딩 Google 버튼 켜기와 방침 시행일 (사용자 결정 2026-12-09, 브랜치 `legal-b` 병합 뒤 첫 웹 배포부터)
+
+개인정보처리방침 개정 B(랜딩 Google 버튼이 첫 페이지를 열 때 Google에 가는 정보, docs/legal/README.md “개정 B”)를 공지 없이 지금 판에 넣었다. 출시 전이라 공지 대상이 사실상 없다는 사용자 결정이다. 시행일은 이 판을 내보내는 웹 배포일이고, 그 배포부터 위젯을 켠다. 재동의는 받지 않는다. 서버, DB, Caddyfile은 바뀌지 않는다(랜딩 CSP의 Google 출처는 (16)에서 이미 운영 중이다). 그래서 (17)과 같은 caddy와 backup 웹 배포다.
+
+1. **배포 직전(같은 날, KST 날짜)**: `docs/legal/effective.json`의 `"privacy"`를 배포일(`YYYY-MM-DD`)로 바꾼다. `"terms"`는 `2026-12-04` 그대로다(약관은 바뀌지 않음). 같은 커밋에서 shared `Api.kt` `PolicyVersions.PRIVACY`도 같은 값으로 바꾼다(앱의 다음 출시에 실림). 웹 정책 버전(`web/src/session/policy.ts`)은 effective.json을 그대로 읽는다.
+   - 바꾸지 않으면 `build:release`가 `privacy-ko.md: effective 2026-12-04 is not after the previous version 2026-12-04`로 멈추고, `PolicyVersions`만 빠뜨리면 `:shared:jvmTest`의 `PolicyVersionsTest`가 실패한다.
+   - KST 자정을 넘겨 배포하게 되면 날짜를 그날로 다시 쓴다(시행일은 실제로 게시한 날).
+2. **로컬 검증**(larmu-heavy, 그 커밋): `./gradlew :shared:jvmTest -PenableAndroid=false -PenableIos=false`, `pnpm -C web test`, `test:gen`, `node ui-contract/scripts/strings.mjs --check --release`. 웹 빌드는 위 “빌드와 배포”의 `VITE_LANDING_GIS=1 … build:release`.
+3. **번들 확인**: 랜딩 HTML(`dist/index.html`, `en/`, `ja/`)에 `class="lp-gsi"`와 `<meta name="referrer" content="strict-origin">`, 그 밖의 HTML은 `no-referrer`. `gis-*` 청크에 `accounts.google.com/gsi/client`. `/privacy/`와 `/en/privacy/`의 시행일이 배포일이고 이전 버전 줄이 “2026년 12월 4일 시행, 2026년 12월 2일 시행”. `/terms/`의 시행일은 2026년 12월 4일 그대로. 클라이언트 ID 값은 출력하지 않는다(있는지만 센다, (17)의 실수).
+4. **e2e(위젯을 켠 그 빌드)**: `LARMU_CADDY=<caddy 2.10> pnpm -C web test:e2e caddy`에서 켠 빌드 전용 “Google’s button on the landing runs under its CSP”가 통과하고 끈 빌드 전용은 건너뛴다. `VITE_LANDING_GIS=1 pnpm -C web test:e2e landing`(개발 서버도 켬)에서 켬 전용 “the Google button on”이 통과하고 끔 전용은 건너뛴다. 실제 Google 스크립트로 CSP를 보려면 `LARMU_REAL_GIS=1`(네트워크, 선택).
+5. **배포**: (17)과 같이 `deploy/release/`의 `snap`, `prepare-web`, `up-web`, `logs`로 caddy와 backup만. `.env`와 서버 이미지는 그대로다.
+6. **배포 뒤 확인**: 로그아웃한 브라우저로 `https://larmu.app/`를 열어 히어로에 Google 버튼(로그인한 Google 계정이 있으면 “OO(으)로 계속”)이 보이고 콘솔에 CSP 위반이 없는지, `/privacy/`에 새 시행일과 7절 “첫 페이지의 Google 로그인 버튼” 소절이 있는지 본다. 승인된 JavaScript 원본 `https://larmu.app`은 2026-12-02부터 있다(아래 “사용자 콘솔 작업” (d)).
+7. **롤백**: 직전 release의 산출물을 그대로 다시 올린다(그 release의 compose로 `--no-deps caddy backup`, `current`를 그 ID로, (17)의 롤백 지점과 같은 방법). 그 번들에는 위젯이 꺼진 빌드와 2026-12-04 판 방침이 함께 들어 있다. **저장소 소스의 날짜는 고치지 않고 다시 빌드하지 않는다.** `effective.json`만 되돌리면 배포 빌드가 거부하고(이전 버전 줄의 2026-12-04보다 늦지 않음), 15절 이전 버전 줄까지 지우면 개정 B 본문이 옛 시행일로 나간다. 개정 B를 다시 내보낼 때는 1번부터 그 배포일로 한다. 그사이 만든 계정의 정책 버전은 배포일 값으로 남는다(서버는 비교하지 않는다).
 
 **알려진 제약 — 서비스를 지정하지 않은 `up` 금지(2026-10-28)**: VM의 Docker Compose가 **v5.6.1**로 바뀐 뒤(컨테이너는 v5.3.1로 만들어졌다. 10-27 VM 재시작 무렵 호스트 갱신으로 보이며 우리 작업이 아니다)부터, 서비스를 지정하지 않은 `up`은 설정 해시가 같아도 **postgres를 재생성**한다. 배포 전 상태의 옛 compose로 dry-run해도 같았다. 그래서 이 런북과 deploy-plan의 `up`은 모두 `--no-deps`와 서비스 이름을 쓴다: 서버는 `… --no-deps … server`, 웹·백업은 `… --no-deps … caddy backup`, 터널은 `… --no-deps … cloudflared`. dry-run도 같은 서비스 지정으로 하고, 출력에 postgres가 없어야 한다. postgres를 다시 만들 일이 생기면(이미지 변경 등) 따로 승인받아 `--no-deps postgres`로만 한다.
 기존 DB 볼륨이 있으면 POSTGRES_PASSWORD만 바꿔도 실제 DB 암호는 바뀌지 않는다. 이번 배포는 신규 볼륨/신규 비밀번호다.
@@ -1012,9 +1028,10 @@ LXC의 `~/larmu-linux-repo`를 백업에서 되살려 같은 두 줄로 올린�
 
 사용자 결정(2026-12-09, “다 넣어보죠”)으로 세 가지를 더했다. 서버는 바뀌지 않는다. 받은 Google ID 토큰은 Firebase `signInWithCredential(GoogleAuthProvider.credential(token))`로 Firebase ID 토큰이 되고, 이후는 예전과 같은 `POST /sessions/web`이다. Firebase는 메모리 지속성이고 토큰을 읽은 즉시 로그아웃한다. 웹은 토큰을 저장하지 않는다.
 
-**1. 랜딩 왼쪽의 Google 버튼 (GIS 개인화 버튼) — 빌드 플래그 `VITE_LANDING_GIS=1`일 때만, 기본 꺼짐**
+**1. 랜딩 왼쪽의 Google 버튼 (GIS 개인화 버튼) — 빌드 플래그 `VITE_LANDING_GIS=1`일 때만, `legal-b` 병합 뒤 첫 웹 배포부터 켬**
 
-- **기본 꺼짐(2026-12-09 리뷰 반영, 오케스트레이터 결정, 사용자 확인 대기)**: 켜면 첫 페이지를 열기만 해도 Google에 IP·브라우저 정보·출처가 간다. 지금 개인정보처리방침은 Google에 가는 정보를 “로그인 때”로만 적는다. 그래서 방침 개정 초안(docs/legal/README.md “대기 중 개정” B)을 사용자가 정할 때까지 끈다. 꺼진 빌드는 랜딩에 버튼 마크업이 없고, referrer는 예전처럼 `no-referrer`이며, 랜딩 스크립트에 버튼 코드가 들어가지 않는다(빌드에서 빠짐). 그래서 Google에 스크립트·프레임·FedCM 조회를 하나도 하지 않는다(Caddy e2e·landing e2e로 확인). 개발 서버는 목(`?mock=`)을 위해 마크업을 늘 넣지만, 실제 Google 경로는 플래그를 따른다.
+- **켜기(사용자 결정 2026-12-09)**: 방침 개정 B를 공지 없이 지금 판에 넣고(docs/legal/README.md 결정 12, 13), 그 판을 내보내는 웹 배포부터 `VITE_LANDING_GIS=1`로 빌드한다. EEA, 영국, 스위스 방문자도 따로 처리하지 않는다(위험 수용). 순서는 위 “웹 배포 절차 — 랜딩 Google 버튼 켜기와 방침 시행일”. 플래그 자체는 남겨 둔다(끄려면 빼고 빌드). 아래는 켜기 전 기록이다.
+- **기본 꺼짐(2026-12-09 리뷰 반영, 오케스트레이터 결정, 위 결정으로 끝남)**: 켜면 첫 페이지를 열기만 해도 Google에 IP·브라우저 정보·출처가 간다. 지금 개인정보처리방침은 Google에 가는 정보를 “로그인 때”로만 적는다. 그래서 방침 개정 초안(docs/legal/README.md “대기 중 개정” B)을 사용자가 정할 때까지 끈다. 꺼진 빌드는 랜딩에 버튼 마크업이 없고, referrer는 예전처럼 `no-referrer`이며, 랜딩 스크립트에 버튼 코드가 들어가지 않는다(빌드에서 빠짐). 그래서 Google에 스크립트·프레임·FedCM 조회를 하나도 하지 않는다(Caddy e2e·landing e2e로 확인). 개발 서버는 목(`?mock=`)을 위해 마크업을 늘 넣지만, 실제 Google 경로는 플래그를 따른다.
 
 - **종류 결정**: One Tap이 아니라 GIS `renderButton`의 개인화 버튼(“OO(으)로 계속”)이다. 근거는 Google 문서다.
   - FedCM One Tap은 브라우저가 위치를 정한다. [FedCM 이전 가이드](https://developers.google.com/identity/gsi/web/guides/fedcm-migration): “The browser controls the size and position of user prompts, custom positions for One Tap on Desktop are not supported.” 그래서 페이지 왼쪽에 둘 수 없다. `use_fedcm_for_prompt`는 이제 “deprecated and will be ignored”다([JS 참조](https://developers.google.com/identity/gsi/web/reference/js-reference)).
@@ -1067,14 +1084,14 @@ LXC의 `~/larmu-linux-repo`를 백업에서 되살려 같은 두 줄로 올린�
   - `'unsafe-inline'`을 쓴 이유: gsi/client가 `<style id="googleidentityservice_button_styles">`를 넣고, 페이지 안 버튼 HTML에 style 속성(폭, 로고 clip-path)을 쓴다. 운영 기록 (9)의 콘솔 오류 4건이 이것이다. `<style>`은 같은 id 요소가 있으면 건너뛰고 스크립트 nonce를 따르지만, style 속성은 nonce로 허용할 수 없다. 해시도 폭마다 값이 달라 쓸 수 없다.
   - 공개 페이지는 빌드 때 만든 우리 글뿐이다. 계정 데이터나 사용자 입력이 없어 스타일 주입 표면이 없다. 정책 페이지도 같은 조각을 써서 같은 허용을 받지만 Google을 싣지 않는다. 앱은 `style-src 'self'` 그대로다.
 - **Referrer**: Caddy 헤더는 모든 경로 `no-referrer` 그대로다. 랜딩 버튼을 켠 빌드(`VITE_LANDING_GIS=1`)에서만 랜딩 HTML이 `<meta name="referrer" content="strict-origin">`으로 문서 정책을 바꾼다(꺼진 빌드는 `no-referrer`). GIS가 referrer로 페이지 출처를 확인하기 때문이다. Google 권장값 `strict-origin-when-cross-origin`과 교차 출처 동작이 같고(출처만), 운영 (9)에서 `strict-origin`으로 GIS가 동작했다. 정책 페이지와 앱은 `no-referrer`다. FedCM 요청은 브라우저가 referrer 없이 보낸다(Origin만).
-- **빌드**: `VITE_GOOGLE_CLIENT_ID`에 Firebase가 만든 Web OAuth 클라이언트 ID(공개값)를 release 빌드 셸이나 `web/.env.local`에 넣는다. 없으면 둘 다 꺼진다. 랜딩 버튼은 없고, 로그인 버튼은 리디렉션만 한다(지금 운영과 같다). 랜딩 버튼은 여기에 더해 `VITE_LANDING_GIS=1`이 있어야 켜진다(기본 꺼짐, 방침 개정 뒤에만).
+- **빌드**: `VITE_GOOGLE_CLIENT_ID`에 Firebase가 만든 Web OAuth 클라이언트 ID(공개값)를 release 빌드 셸이나 `web/.env.local`에 넣는다. 없으면 둘 다 꺼진다. 랜딩 버튼은 없고, 로그인 버튼은 리디렉션만 한다(지금 운영과 같다). 랜딩 버튼은 여기에 더해 `VITE_LANDING_GIS=1`이 있어야 켜진다(배포 빌드는 `legal-b` 병합 뒤부터 켠다, 위 “웹 배포 절차”).
   - CSP(`site_headers`)는 플래그와 무관하게 Google 버튼 출처를 허용한 채로 둔다. 허용일 뿐 꺼진 빌드는 요청하지 않는다. 위젯을 끈 채 오래 갈 거라면 `site_headers`의 Google 출처와 `'unsafe-inline'`을 걷어낼지 정한다.
 - **사용자 확인 항목**(배포 전. 2026-12-09 배포 뒤 실제 Chrome의 FedCM 창 확인은 사용자가 한다, 운영 기록 (16))
   - Google Cloud 콘솔 → 사용자 인증 정보 → Firebase가 만든 Web client의 **승인된 JavaScript 원본에 `https://larmu.app`이 남아 있는지** 확인한다. GIS 버튼과 FedCM 둘 다 필요하다. 2026-12-02에 추가한 기록은 있다(아래 (d)).
   - 실제 Chrome에서 FedCM 직접 호출을 확인한다. 로컬에서는 Google 계정이 없어 확인하지 못했다. 응답 형식은 GIS 코드와 맞췄다. 확실한 고장이면 한 번 뒤 7일 동안 리디렉션으로 물러난다. 2026-12-09 VM 실제 Chrome 158에서 계정 선택·로그인은 확인됐고, 창 닫기 처리는 `fedcm-dismiss`에서 고쳤다(위 “대체”). `fedcm-dismiss` 배포 뒤 닫기 → 안내만, 같은 탭 다시 누름 → 리디렉션을 실제 Chrome으로 다시 확인한다. 1초 근사와 `blur` 신호가 실제 Chrome(데스크톱)에서 맞는지는 아직 실측하지 않았다(모바일은 세지 않으므로 해당 없음).
-  - **개인정보처리방침**: A(localStorage `larmu.fedcm`, 로그인 화면 FedCM이 기본으로 켜지므로 지금 방침에도 해당)는 9절 표에 사소한 보완으로 반영했다(사용자 결정 2026-12-09, 시행일 그대로, docs/legal/README.md “반영된 보완”). `fedcm-dismiss`의 sessionStorage `larmu:fedcmSkip`도 같은 방식으로 9절 세션 저장소 행에 넣었다(“반영된 보완” A2). 남은 개정 초안 B는 docs/legal/README.md “대기 중 개정”에 있다. B는 랜딩 버튼을 켤 때의 2절·7절·9절 개정이다(sessionStorage `larmu:landingSignIn` 포함). B 없이 `VITE_LANDING_GIS=1`로 빌드하지 않는다.
+  - **개인정보처리방침**: A(localStorage `larmu.fedcm`, 로그인 화면 FedCM이 기본으로 켜지므로 지금 방침에도 해당)는 9절 표에 사소한 보완으로 반영했다(사용자 결정 2026-12-09, 시행일 그대로, docs/legal/README.md “반영된 보완”). `fedcm-dismiss`의 sessionStorage `larmu:fedcmSkip`도 같은 방식으로 9절 세션 저장소 행에 넣었다(“반영된 보완” A2). 개정 B(랜딩 버튼을 켤 때의 2, 3, 6, 7, 8, 9절, sessionStorage `larmu:landingSignIn` 포함)는 브랜치 `legal-b`에서 방침에 넣었다(docs/legal/README.md “개정 B”, 사용자 결정 2026-12-09). 시행일은 그 판을 내보내는 웹 배포일이고 그때 위젯을 켠다(위 “웹 배포 절차”). B가 든 방침 없이 `VITE_LANDING_GIS=1`로 빌드하지 않는다.
 - **개발과 e2e**: 개발 서버 `/?mock=out`·`/?mock=new`의 랜딩 버튼은 목이다(`dev/mockLanding.ts`, “지민(으)로 계속”, 플래그와 무관). `?gis=off`는 Google이 그리지 않는 경우를 흉내 낸다. 로그인 화면은 `?fedcm=on|close|abort|none|fail`이 선택 창을 흉내 낸다(`on` 계정 고름, `close`·`abort` 닫음·안 뜸·중단으로 한 줄 뒤 이 탭 다음 누름 리디렉션, `none` 확실한 고장으로 바로 리디렉션, `fail` 그 밖의 실패. 값이 없으면 선택 창 없음). 연속 2회·데스크톱 판정은 목이 아니라 단위·통합 테스트(`fedcm.test.ts`, `chooser.test.tsx`)가 본다.
-  - Playwright 개발 서버는 가짜 클라이언트 ID에 플래그를 끈 채 뜬다. landing e2e는 목 없는 랜딩이 Google에 아무 요청도 하지 않는지 본다(외부 요청, `navigator.credentials.get`, iframe, 버튼 코드 모듈).
+  - Playwright 개발 서버는 가짜 클라이언트 ID에 플래그를 끈 채 뜬다. landing e2e는 목 없는 랜딩이 Google에 아무 요청도 하지 않는지 본다(외부 요청, `navigator.credentials.get`, iframe, 버튼 코드 모듈). `VITE_LANDING_GIS=1 pnpm test:e2e landing`이면 개발 서버도 켠 채 뜨고, 모든 테스트에서 Google 출처를 대역(`e2e/gisStub.ts`)이 받는다. 켬 전용 테스트는 목 없는 랜딩이 Google의 `/gsi/`만, 출처만 실어(strict-origin) 요청하고 버튼이 보이는지, 정책 페이지는 Google에 요청하지 않는지 본다.
   - Caddy e2e는 빌드에 따라 둘 중 하나를 본다. 끈 빌드는 랜딩이 Google 요청, 외부 요청, FedCM 조회, 버튼 청크가 없고 `no-referrer`인지 본다. 켠 빌드는 Google 대역 스크립트로 GIS가 쓰는 style 요소·속성·프레임이 랜딩 CSP를 통과하는지, 앱 CSP는 여전히 인라인 스타일을 막는지 본다. 둘 다 돌리려면 `VITE_GOOGLE_CLIENT_ID=<아무 값>` 빌드를 `VITE_LANDING_GIS` 없이, 있이 각각 한 번씩 한다.
 
 ### 로그인 방식 — Google로 갔다가 돌아오기(리디렉션) (2026-12-02, 브랜치 `web-redirect`, 2026-12-02 04:35 UTC 운영 배포 — 운영 기록 (11))
