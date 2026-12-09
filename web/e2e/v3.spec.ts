@@ -104,7 +104,7 @@ const LIGHT_PAGE = 'rgb(251, 249, 246)';
 /** The landing is on the app's sky: dark is every section under the night sky (`--s1` overhead, the app's sky tokens). */
 const skyTop = (page: import('@playwright/test').Page) => page.locator('#start').evaluate((el) => getComputedStyle(el).getPropertyValue('--s1').trim());
 const NIGHT_TOP = 'rgb(6, 10, 30)';
-/** B2's text (scripts/site-b2.mjs), the landing bar's. */
+/** B2's text (ui-contract/b2-tokens.json), the landing bar's. */
 const LANDING_INK = { light: 'rgb(27, 23, 51)', dark: 'rgb(244, 241, 251)' };
 /** The morning sky's day stage overhead (scripts/landing-sky.mjs), the steps chapter in light. */
 const DAY_TOP = 'rgb(207, 226, 247)';

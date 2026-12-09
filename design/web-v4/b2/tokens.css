@@ -1,0 +1,140 @@
+/* Larmu web v4 B2 design tokens. The only file in b2/ that may hold raw colours, sizes of type, spacing, radii, shadows
+   and motion values; every other stylesheet and script uses these variables (checked by tools/lint-tokens.mjs).
+   Themes: :root and [data-theme="light"] are light, [data-theme="dark"] is dark; a [data-theme] wrapper re-themes its subtree.
+   The product's copy of these values is ui-contract/b2-tokens.json (the web generates --b2-* from it): the two must stay equal
+   (ui-contract/scripts/check-b2-tokens.mjs). Changes from the landing's review (web v4 plan U4, 2026-12-10): the light focus
+   ring, 44 px controls, small controls 36 px to see and 44 to press (U5), the scrollbar's rest colour, the font by language;
+   six group colours (U8). */
+
+:root {
+  /* type */
+  --font-sans: 'PretendardV', 'Pretendard Variable', 'Pretendard', system-ui, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  --fs-xs: .75rem;      /* 12 captions, column heads, keys */
+  --fs-sm: .8125rem;    /* 13 secondary lines */
+  --fs-md: .875rem;     /* 14 small controls, meta */
+  --fs-base: 1rem;      /* 16 body */
+  --fs-lg: 1.125rem;    /* 18 section titles */
+  --fs-xl: 1.25rem;     /* 20 phone page titles, states */
+  --fs-2xl: 1.5rem;     /* 24 page titles, row times */
+  --fs-3xl: 1.75rem;    /* 28 group name, ring name */
+  --fs-4xl: 2.25rem;    /* 36 sign-in title */
+  --fs-5xl: 2.75rem;    /* 44 next-ring time */
+  --fs-6xl: 3.5rem;     /* 56 editor time */
+  --fs-ring: clamp(5.5rem, 12vw, 9rem); /* ringing time, 88-144 */
+  --fw-regular: 400; --fw-medium: 500; --fw-semibold: 600; --fw-bold: 700; --fw-heavy: 800;
+  --lh-none: 1; --lh-tight: 1.15; --lh-snug: 1.3; --lh-base: 1.5;
+  --ls-0: 0; --ls-tight: -.02em; --ls-tighter: -.04em;
+
+  /* spacing: 8px grid, 4px only for fine steps */
+  --sp-0: 0; --sp-half: 4px; --sp-1: 8px; --sp-1h: 12px; --sp-2: 16px; --sp-3: 24px; --sp-4: 32px; --sp-5: 40px; --sp-6: 48px; --sp-8: 64px; --sp-12: 96px;
+
+  /* radii */
+  --r-panel: 24px; --r: 12px; --r-sm: 8px; --r-round: 50%; --r-track: 9999px; /* track: switch and slider tracks only, never labels */
+
+  /* sizes (not linted, listed for the record) */
+  --hair: 1px; --focus-w: 3px; --focus-off: 2px;
+  --control-h: 44px; --control-h-sm: 36px; --control-h-lg: 48px; --tap: 48px; --tap-min: 44px; --icon: 20px; /* tap-min: the least press area at every width; a smaller control widens its hit area to it */
+  --side: 240px; --rail: 72px; --insp: 360px; --overlay: 420px; --content: 720px; --pop-max-h: 320px; --sheet-max-h: 80vh;
+
+  /* motion */
+  --dur-fast: 120ms; --dur: 180ms; --dur-slow: 260ms; --dur-fade: var(--dur); --dur-shimmer: 1400ms;
+  --dur-tick: 1000ms;        /* now line and sun between clock ticks */
+  --dur-breathe: 2400ms;     /* stop button pulse */
+  --dur-hold: 5000ms;        /* group hold countdown (functional, the timer runs anyway) */
+  --dur-sunrise: 14s; --dur-dawn: 24s; /* ringing sky brightens, sun rises */
+  --dur-toast: 6000ms;       /* how long a toast stays (functional) */
+  --dur-qr: 120s;            /* QR code life, matches the 2-minute pairing (functional) */
+  --ease-out: cubic-bezier(.2, .8, .2, 1); --ease-in: cubic-bezier(.4, 0, 1, 1); --ease-std: cubic-bezier(.4, 0, .2, 1);
+  --ease-breathe: cubic-bezier(.45, 0, .55, 1); --ease-linear: linear;
+  --move: 8px;
+  --scroll-size: 12px; --scroll-gap-rest: 4px; --scroll-gap-hover: 3px; --scroll-gap-active: 2px; /* thumb = size - 2 x gap */
+}
+/* Japanese and Chinese set text in the system's fonts (docs/i18n-plan.md, web/src/theme/lang.css): Pretendard has kana but no
+   Han, so a sentence would mix two fonts. No web font is added for them. */
+:root:lang(ja) { --font-sans: system-ui, -apple-system, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Noto Sans CJK JP', 'Yu Gothic UI', 'Meiryo', sans-serif; }
+:root:lang(zh-Hans) { --font-sans: system-ui, -apple-system, 'PingFang SC', 'Noto Sans SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif; }
+:root:lang(zh-Hant) { --font-sans: system-ui, -apple-system, 'PingFang TC', 'Noto Sans TC', 'Noto Sans CJK TC', 'Microsoft JhengHei', sans-serif; }
+/* reduced motion: transforms and decorative loops stop, short fades stay; .reduce-motion lets the prototype simulate it */
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 1ms; --dur: 1ms; --dur-slow: 1ms; --dur-fade: 120ms; --dur-shimmer: 0ms; --dur-tick: 1ms; --dur-breathe: 0ms; --dur-sunrise: 1ms; --dur-dawn: 1ms; --move: 0px; }
+}
+:root.reduce-motion { --dur-fast: 1ms; --dur: 1ms; --dur-slow: 1ms; --dur-fade: 120ms; --dur-shimmer: 0ms; --dur-tick: 1ms; --dur-breathe: 0ms; --dur-sunrise: 1ms; --dur-dawn: 1ms; --move: 0px; }
+
+:root, [data-theme="light"] {
+  color-scheme: light;
+  /* sky (page background, three stops top to bottom) */
+  --sky-1: #FDF4EC; --sky-2: #F7EEF5; --sky-3: #EDEFFA; --sky-glow: rgba(255, 180, 138, .35); --star: rgba(255, 255, 255, 0);
+  /* surfaces */
+  --surface-glass: rgba(255, 255, 255, .74);   /* the one glass level: panels on the sky */
+  --surface-solid: #FFFBFA;                    /* overlays, popovers, sheets, fields */
+  --surface-sunken: rgba(40, 32, 80, .05);     /* hover, quiet fills inside a panel */
+  --surface-pressed: rgba(40, 32, 80, .10);
+  --surface-selected: rgba(255, 148, 110, .16);
+  --surface-inverse: #1B1733;
+  --surface-danger: rgba(179, 38, 30, .09);
+  --surface-skeleton: rgba(40, 32, 80, .08); --surface-skeleton-hi: rgba(40, 32, 80, .16);
+  --border-glass: rgba(40, 32, 80, .10); --border: rgba(40, 32, 80, .12); --border-strong: rgba(40, 32, 80, .32); --glass-hi: rgba(255, 255, 255, .9);
+  /* text */
+  --text: #1B1733; --text-2: #47425F; --text-3: #5C5779; --text-inverse: #FDF4EC; --text-link: #A8411A; --text-disabled: #8A86A3; --text-inverse-link: #FFB48A;
+  /* accent: dawn peach */
+  --accent-a: #FFBE98; --accent-b: #FF946E; --on-accent: #2B1406;
+  --focus: #A8411A; /* the link colour: 3:1 and more on every light sky and surface (the peach was 2.2:1, WCAG 1.4.11) */
+  /* status */
+  --danger: #B3261E; --ok: #1C7148; --warn: #8A5A00; --info: #4F46A8;
+  --scrim: rgba(27, 23, 51, .32);
+  --scroll-thumb: rgba(40, 32, 80, .28); --scroll-thumb-hover: rgba(40, 32, 80, .40); --scroll-thumb-active: rgba(40, 32, 80, .56);
+  --surface-glass-moving: rgba(255, 252, 250, .94);   /* glass while it moves: no blur, nearly opaque */
+  --dawn-1: #FFD7B8; --dawn-2: #F7A98F; --dawn-3: #B98AC0;   /* ringing: the brighter sky that fades in (lower half only, behind plated controls) */
+  --dawn-max: .35;
+  /* groups (data colours): the server stores 0..5 (PRD 4, ui-contract/tokens.json orb.palette) — 0 coral, 1 violet, 2 teal,
+     3 amber, 4 rose, 5 blue; me is the personal ring. Each 3:1 and more on the sky and on every surface it sits on. */
+  --group-coral: #D85A35; --group-coral-hi: #FFD9C9; --group-teal: #128C7E; --group-teal-hi: #C8F5EC;
+  --group-violet: #7458E0; --group-violet-hi: #E3DBFF; --group-amber: #B8720F; --group-amber-hi: #FFE9C2;
+  --group-rose: #C8458F; --group-rose-hi: #FFD8EC; --group-blue: #2F78C4; --group-blue-hi: #D3E6FF; --group-me: #837F9A;
+  /* sun and ringing */
+  --sun-1: #FFE3C8; --sun-2: #FFB48A; --sun-0: rgba(255, 180, 138, 0); --sun-core: #FFC9A6; --sun-3: #FFF0DC; --sun-4: #FFC59E;
+  --ring-sky-1: #2E3A78; --ring-sky-2: #5E5A9E; --ring-sky-3: #82578A; --ring-sky-4: #9C5C6C;
+  --ring-ink: #FBF8FF; --ring-plate: rgba(16, 12, 48, .58); --ring-plate-line: rgba(255, 255, 255, .24);
+  --ring-stop-1: #FFF2E6; --ring-stop-2: #FFC4A0; --ring-stop-3: #FF9C78; --ring-halo: rgba(255, 220, 200, .18);
+  /* fixed third-party and functional colours */
+  --google-bg: #FFFFFF; --google-ink: #1F1F1F; --google-line: rgba(0, 0, 0, .16);
+  --qr-bg: #FFFFFF; --qr-fg: #111111;
+  /* elevation */
+  --shadow-panel: inset 0 1px 0 var(--glass-hi), 0 24px 48px -32px rgba(20, 16, 60, .45);
+  --shadow-pop: 0 16px 40px -12px rgba(20, 16, 60, .32);
+  --shadow-overlay: 0 24px 64px -16px rgba(10, 8, 40, .5);
+  --shadow-knob: 0 1px 4px rgba(0, 0, 0, .25);
+  --shadow-accent: 0 8px 20px -10px rgba(255, 120, 80, .7);
+  --shadow-ring: 0 0 0 8px var(--ring-halo), 0 24px 56px -16px rgba(255, 120, 80, .7);
+  --shadow-time: 0 8px 40px rgba(20, 10, 60, .35);
+  --glass-blur: blur(24px) saturate(1.3);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --sky-1: #060A1E; --sky-2: #0E1434; --sky-3: #231E48; --sky-glow: rgba(255, 160, 120, .22); --star: rgba(255, 255, 255, .9);
+  --surface-glass: rgba(255, 255, 255, .06);
+  --surface-solid: #151A3C;
+  --surface-sunken: rgba(255, 255, 255, .05);
+  --surface-pressed: rgba(255, 255, 255, .08);
+  --surface-selected: rgba(255, 156, 120, .12);
+  --surface-inverse: #F4F1FB;
+  --surface-danger: rgba(255, 154, 144, .12);
+  --surface-skeleton: rgba(255, 255, 255, .07); --surface-skeleton-hi: rgba(255, 255, 255, .14);
+  --border-glass: rgba(255, 255, 255, .10); --border: rgba(255, 255, 255, .11); --border-strong: rgba(255, 255, 255, .32); --glass-hi: rgba(255, 255, 255, .12);
+  --text: #F4F1FB; --text-2: #C6C3DC; --text-3: #ADAAC8; --text-inverse: #0B1030; --text-link: #FFB48A; --text-disabled: #6F6C8E; --text-inverse-link: #A8411A;
+  --accent-a: #FFC4A0; --accent-b: #FF9C78; --on-accent: #2B1406; --focus: #FF9C78;
+  --danger: #FF9A90; --ok: #7EDCA8; --warn: #F5C46B; --info: #B4A2FF;
+  --scrim: rgba(0, 0, 0, .55);
+  --scroll-thumb: rgba(255, 255, 255, .24); --scroll-thumb-hover: rgba(255, 255, 255, .36); --scroll-thumb-active: rgba(255, 255, 255, .52);
+  --surface-glass-moving: rgba(26, 31, 66, .96);
+  --dawn-1: #4A3A78; --dawn-2: #8A5070; --dawn-3: #3A3270;
+  --group-coral: #FF9A7A; --group-coral-hi: #FFD9C9; --group-teal: #5FD6C4; --group-teal-hi: #C8F5EC;
+  --group-violet: #B4A2FF; --group-violet-hi: #E3DBFF; --group-amber: #F2A950; --group-amber-hi: #FFE9C2;
+  --group-rose: #F39CCB; --group-rose-hi: #FFD8EC; --group-blue: #8CBDF5; --group-blue-hi: #D3E6FF; --group-me: #8E8AAE;
+  --ring-sky-1: #0A0F2A; --ring-sky-2: #2A2456; --ring-sky-3: #6E4568; --ring-sky-4: #8E5566;
+  --shadow-panel: inset 0 1px 0 var(--glass-hi), 0 24px 48px -32px rgba(0, 0, 0, .6);
+  --shadow-pop: 0 16px 40px -12px rgba(0, 0, 0, .6);
+  --shadow-overlay: 0 24px 64px -16px rgba(0, 0, 0, .7);
+}

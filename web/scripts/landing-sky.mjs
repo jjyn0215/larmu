@@ -8,7 +8,7 @@
 //   sky as drawn, glow included, and on the cross-fades between them).
 // - Dark (this browser pinned dark, or the system's dark with nothing pinned): every section under the app's night sky
 //   (ui-contract/tokens.json), as before — in CSS, so the first frame is already right (public/scheme.js).
-// Text, surfaces and controls are B2's (site-b2.mjs, generated/site-b2.css).
+// Text, surfaces and controls are B2's (ui-contract/b2-tokens.json, b2-tokens.mjs, generated/b2.css).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
