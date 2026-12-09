@@ -55,7 +55,23 @@
 | Gemini 리뷰 반영(2026-12-09) | M1 Caddy: 1년 immutable은 실제 파일에만(`file` 매처, 디렉터리 제외), 없는 파일·디렉터리 404는 `no-cache` → `caddy.spec.ts` 11 통과(404 14곳에 캐시 검사 추가). M2 `LARMU_LINUX_REPO_DIR` 선택값(없으면 release의 빈 `deploy/linux-repo/empty`) → `compose.yaml`·`compose.oracle.yaml` 각각 변수 있음·없음 `config --quiet` 통과. L3 `publish.sh`: 지문 40자리 검사(빈 파일 둘이 같다고 보지 않음), SHA-256 헤더 다이제스트 빈 값·`(none)` 거부, `rpmkeys --checksig`는 `LC_ALL=C` → `test-publish.sh` 7항목 통과. `UpdateCheck` 취소 재전파 → `:desktopApp:test` 101 통과(`aCancelledReadEndsWithTheCancellation`) |
 | 그 밖 | `strings --check --release`(ja 1621/1621), `check-tokens`, `docker compose … compose.yaml config --quiet`·`compose.oracle.yaml config --quiet`(.env.example) 통과. 컨테이너 이미지 3개는 끝나고 지움(원래 없던 것), 전역 prune 없음 |
 
-LXC에서 확인하지 못한 것(저장소): 운영 `https://larmu.app/apt`·`/rpm`(미배포), Cloudflare를 거친 캐시, Ubuntu 22.04·openSUSE·RHEL 계열, GNOME 소프트웨어·KDE Discover(PackageKit)의 업데이트 표시와 키 승인, 무인 업그레이드, 실제 PC에서 "새 버전이 있어요". 2절 33~36.
+LXC에서 확인하지 못한 것(저장소): 운영 주소와 Cloudflare를 거친 캐시는 2026-12-09 배포 뒤 1.2에서 확인. 남은 것: Ubuntu 22.04·openSUSE·RHEL 계열, GNOME 소프트웨어·KDE Discover(PackageKit)의 업데이트 표시와 키 승인, 무인 업그레이드, 실제 PC에서 "새 버전이 있어요". 2절 33~36.
+
+### 1.2 Linux 저장소 운영 확인(2026-12-09, 첫 운영 배포 뒤, deploy/README 운영 기록 (15))
+
+운영: oracle-test3 caddy만 release `20261209T041822Z`(Caddyfile·compose `72da5faf`)로 재생성, `~/letsalarm/linux-repo`. 패키지는 데스크톱 0.1.1(master `72da5faf`). 아래는 LXC에서 운영 주소로 본 것이고, 실제 PC 확인(2절 33~36)은 아직이다.
+
+| 항목 | 결과 |
+|---|---|
+| 빌드(시스템 rpm 도구) | `:desktopApp:test` 101 통과, `checkDesktopBoundary` 통과, deb 0.1.1-1 82 MB(sha256 `f9b46830…`), rpm 0.1.1-1 84 MB(시스템 `/usr/bin/rpmbuild` 4.18, `-Prpmbuild` 없음), `SHA256SUMS` 일치, 풀어서 `--self-check` 통과(“Larmu 0.1.1”) |
+| publish.sh | 지문 고정 검사 통과, rpmsign(시스템 rpm 4.18·createrepo_c 0.17.3), 공개 키만으로 InRelease·Release.gpg·repomd.xml.asc·rpm 서명 검증, Release·by-hash·Packages·repomd 해시 일치, `linux.json` 0.1.1 |
+| 운영 헤더 | 입구(InRelease·Release·Release.gpg·Packages·repomd.xml(.asc)·키·larmu.repo·linux.json) 200 `no-cache`, pool·by-hash·packages·해시 repodata 200 1년 immutable, Content-Type 고정값, `nosniff`, CSP 없음, 디렉터리·없는 파일 404 `no-cache`(앱 화면 아님). `.deb`·`.rpm`은 엣지 캐시 안 됨(DYNAMIC) |
+| Cloudflare | `.gz` 입구(`Packages.gz`)와 없는 `.gz`의 404는 엣지가 `max-age=14400`으로 바꿈(영역 Browser Cache TTL 4시간, 원본은 `no-cache`). apt는 `Acquire-By-Hash`로 by-hash를, dnf는 repomd.xml의 해시 이름을 받으므로 영향 없음 |
+| debian:12(apt 2.6.2) | 운영 pool의 deb(sha256 일치)를 파일로 설치 → `larmu.sources` 자동 등록(`https://larmu.app/apt`, `Signed-By: /usr/share/keyrings/larmu.gpg`) → `apt-get update`가 운영 InRelease를 패키지 키로 검증, W:/E: 없음 → 후보 0.1.1-1(`https://larmu.app/apt stable/main`) → `apt-get download`가 같은 파일 → `--self-check` 통과 |
+| fedora:41(rpm 4.20.1, dnf5 5.2.17) | 운영 packages의 서명된 rpm(sha256 일치)을 파일로 설치 → `larmu.repo` 자동 등록(`gpgcheck=1`, `repo_gpgcheck=1`, 패키지 키 파일) → `dnf makecache`(`skip_if_unavailable=0`): 처음엔 “Signing key not found” 뒤 패키지 키 파일에서 `0B68…E594`를 가져와 다시 읽어 성공(dnf5의 정상 흐름, 메타데이터 키는 rpmdb가 아니라 저장소 키링) → `--refresh makecache` 오류 없음, 저장소가 larmu-0.1.1-1 제시 → `dnf reinstall larmu`가 저장소 rpm의 서명을 gpgcheck로 통과(키 rpmdb 등록) → `--self-check` 통과. 처음 두 번의 실패는 임시 검증 스크립트 판정 오류(위 두 가지)였다 |
+| 회귀 | 랜딩·정책·앱 주소·assetlinks·`/__/auth/handler`·`/api/health` 200, 본문·CSP 배포 전과 같음, Tailscale `:80`도 저장소 경로 응답(HSTS 없음) |
+
+검증 스크립트는 `deploy/linux-repo/clients/*.sh`(로컬 서버용)와 달리 운영 주소에서 직접 받는 임시 스크립트로 돌렸다(저장소에 넣지 않음). 컨테이너 이미지는 끝나고 지웠다.
 
 LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 신호, 실제 Secret Service, 트레이, Wayland, Google 로그인(W1/W2 설정 없음), 서버 왕복. 모두 2절 실기 항목.
 

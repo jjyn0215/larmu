@@ -1,12 +1,17 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-12-03 17:38 UTC = 2026-12-04 02:38 KST~):** oracle-test3는 release **`20261203T173424Z`**(master `68b709e`, 0.2.3. 서버 이미지 `letsalarm-server:20261203T173424Z`)를
+> **현재 상태(2026-12-09 04:20 UTC~):** `current`는 release **`20261209T041822Z`**다. 서버·웹 파일은 0.2.3 release `20261203T173424Z`와 같고(복사, `diff -r` 같음),
+> Caddyfile·compose만 master `72da5faf`(Linux 저장소, web-fedcm 병합 전)다. 이 release로는 **caddy만** 다시 만들었다(운영 기록 (15)). `https://larmu.app/apt`·`/rpm`·`/updates/linux.json`이
+> `~/letsalarm/linux-repo`(`.env` `LARMU_LINUX_REPO_DIR`)에서 나가고, 데스크톱 0.1.1이 있다. server·backup 컨테이너는 (14)의 것 그대로다(backup은 같은 내용의 `20261203T173424Z/deploy/backup`을 붙인 채).
+> 0.2.3 배포(2026-12-03 17:38 UTC = 2026-12-04 02:38 KST~): release **`20261203T173424Z`**(master `68b709e`, 0.2.3. 서버 이미지 `letsalarm-server:20261203T173424Z`)를
 > **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V9, V11, V12**다(V10 없음, 아래 운영 기록 (10)의 번호 주의). 웹은 v3 앱과 랜딩 시제품 3(3D 폰 무대),
 > 서드파티 고지(`/third-party-notices.txt`), Larmu 알람음 7개(`/assets/*.ogg`, Safari는 `.wav`)다. 로그인은 **리디렉션**이다(“Google로 계속하기” → `larmu.app/__/auth/handler` → Google, GIS 없음).
 > 인앱 브라우저에는 실제 브라우저로 가라는 안내가 나온다. 응답 헤더는 `Referrer-Policy: no-referrer`이고, CSP에 `accounts.google.com/gsi`가 없다.
 > 약관과 개인정보처리방침 정식본이 2026-12-04 시행으로 게시돼 있고, 공개 페이지 CSP에만 Cloudflare Web Analytics 비컨 경로가 있다(운영 기록 (14)).
 > auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
-> 되돌릴 때(아래 운영 기록 (14)·(13)·(12)·(11)·(10)):
+> 되돌릴 때(아래 운영 기록 (15)·(14)·(13)·(12)·(11)·(10)):
+> - Linux 저장소만 내리기(DB·서버·웹 무관): `.env`에서 `LARMU_LINUX_REPO_DIR` 줄을 지우고(= `.env.bak-20261209T041822Z` 복사) release `20261209T041822Z`의 compose로 `--no-deps caddy`(세 경로 404, 폴더는 남김).
+> - Caddyfile까지 0.2.3으로: release `20261203T173424Z`의 compose로 `--no-deps caddy`, `current`를 `20261203T173424Z`로(그 compose는 이 변수를 읽지 않아 `.env` 줄은 남겨도 된다).
 > - 0.2.3 이전으로(DB 변경 없음): `.env.bak-20261203T173424Z`를 `.env`로 복사하고 release `20261202T133315Z`의 compose로 `server`를 올린 다음 `caddy backup`을 올리고 `current`를 돌린다(약관·방침 정식본과 비컨 CSP도 빠진다).
 > - 0.2.2 서버·웹 이전으로(DB 변경 없음): `.env.bak-20261202T133315Z`를 `.env`로 복사하고 release `20261202T063056Z`의 compose로 `server`를 올린 다음 `caddy backup`을 올리고 `current`를 돌린다.
 > - sound 이전으로: `.env.bak-20261202T063056Z`를 `.env`로 복사하고 release `20261202T043514Z`의 compose로 `server`를 올린 다음 `caddy backup`을 올리고 `current`를 돌린다.
@@ -27,7 +32,61 @@
 > - 2026-11-30 14:47 `20261130T143459Z` → 2026-12-01 11:56 `20261201T114618Z`(웹만) → 13:29 `20261201T131853Z`(웹·Caddyfile).
 > - 2026-12-02 00:20 `20261202T000752Z-proxy`(`/__/auth` 프록시만) → 00:33 `20261202T000752Z`(웹 GIS·auth 도메인) → 04:29 `20261202T042607Z`(서버 V9·V11·스누즈 범위, 새 랜딩) → 04:35 `20261202T043514Z`(웹 리디렉션 로그인·Caddyfile) → 06:32 `20261202T063056Z`(서버·웹 sound, Flyway V12) → 13:34 `20261202T133315Z`(서버·웹 today-fixes·ring-fixes, DB 변경 없음, 운영 기록 (13)).
 > - 2026-12-03 17:36 UTC(2026-12-04 02:36 KST) **`20261203T173424Z`**(0.2.3: 서버·웹·Caddyfile, 약관·방침 시행 2026-12-04, DB 변경 없음, 아래 운영 기록 (14)).
+> - 2026-12-09 04:20 UTC(13:20 KST) **`20261209T041822Z`**(caddy만: Linux 저장소 apt·rpm, 데스크톱 0.1.1, 아래 운영 기록 (15)).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-09 (15) — release `20261209T041822Z` (caddy만: Linux 저장소 apt·rpm, 데스크톱 0.1.1, 서버·웹·DB 변경 없음, 사용자 승인 2026-12-09)
+
+대상: master `72da5faf`(준비 커밋: 데스크톱 `appVersion` 0.1.0 → 0.1.1, rpm은 시스템 `rpmbuild`·`createrepo_c`). 배포 시각 UTC 2026-12-09 04:20(KST 13:20).
+배포 도중 master에 web-fedcm이 병합됐지만(`11397e1f`, Caddyfile CSP 변경) 이 배포의 Caddyfile은 그 전 `72da5faf`의 것이다(VM의 sha256 `6d35c6d0…` = `git show 72da5faf:deploy/Caddyfile`, 병합 뒤 master는 `357bd756…`). 새 CSP는 web-fedcm 배포 때 따로 올린다.
+
+- **release 구성**: `deploy/`(compose.oracle.yaml·Caddyfile·server-runtime.Dockerfile·backup/·linux-repo/empty/)만 `git archive 72da5faf`로 보내고(tarball sha256 `53c01035…`, VM 일치),
+  `server/`·`web/`는 VM에서 0.2.3 release `20261203T173424Z`의 것을 `cp -a`로 복사했다(`diff -rq` 같음, 웹 번들·서버 바꾸지 않음). `backup/`·`server-runtime.Dockerfile`도 (14)와 같다(`diff`, `cmp`).
+  (14)와 다른 것은 Caddyfile(`@linux_repo` 한 블록)과 compose(caddy에 `/linux-repo` 읽기 전용 bind 한 줄)뿐이다.
+- **저장소 폴더**: VM `~/letsalarm/linux-repo`(ubuntu 755, 파일 644, 24개). LXC `~/larmu-linux-repo`(publish.sh 결과)를 tar로 보내 풀었다. **VM에 rsync가 없어**(호스트 패키지 설치 금지) 문서의 `rsync` 대신 tar로 했고,
+  다음 릴리스부터는 `deploy/linux-repo/vm-sync.sh`(위 “Linux 저장소”, LXC에서 시험: 결과가 게시 폴더와 같음, 폴더 inode 그대로)를 쓴다.
+- **`.env`**: `.env.bak-20261209T041822Z`(600) 뒤 `LARMU_LINUX_REPO_DIR=/home/ubuntu/letsalarm/linux-repo` 한 줄만 더했다(키 목록 차이는 이 키 하나). 값·비밀은 출력하지 않았다.
+- **compose**: `config --quiet` 통과, caddy 마운트는 Caddyfile·`web/dist`·`/linux-repo`(ro)·`caddy_data`. 서비스 지정 dry-run은 caddy만 재생성(**server·postgres·backup·cloudflared 없음**).
+  `up -d --no-build --no-deps --wait --wait-timeout 180 caddy` → 2초에 시작, RestartCount 0, 메모리 150MiB·CPU 0.1·`unless-stopped`·포트 `100.89.229.73:80` 그대로. caddy WARN 6줄은 전과 같은 설정 안내(error 0). 이어서 `current` → `20261209T041822Z`.
+
+로컬 검증(같은 커밋 `72da5faf`, larmu-heavy, `-PenableAndroid=false -PenableDesktop=true`): `:desktopApp:test` 101 통과(실패 0), `checkDesktopBoundary` 통과, `packageDeb`·`packageRpm`(시스템 `/usr/bin/rpmbuild`, `-Prpmbuild` 없음)·`packageChecksums`.
+- deb `larmu_0.1.1-1_amd64.deb` 82,166,868 B(sha256 `f9b46830…`, `SHA256SUMS`와 같음): `dpkg-deb -I` larmu 0.1.1-1 amd64, `Recommends: fonts-noto-cjk`, 설치 크기 165 MB, postinst·postrm·preinst·prerm, 파일 286줄(`/usr/share/keyrings/larmu.gpg` 포함). 풀어서 `opt/larmu/bin/larmu --self-check` 통과(ledger v15, engine, timer, alarm sounds, runtime 17.0.19, “Larmu 0.1.1”).
+- rpm `larmu-0.1.1-1.x86_64.rpm` 84,845,592 B(빌드본 sha256 `38491e31…`, 저장소에 든 서명본 `d44f41be…`): `rpm -qpi` 0.1.1-1 x86_64, 파일 259개(`/etc/pki/rpm-gpg/RPM-GPG-KEY-larmu`), 다이제스트 SHA-256(8), zstd. `rpm -qpR` `xdg-utils`와 soname 20개, 번들 라이브러리 26개 제외, Recommends `(google-noto-sans-cjk-fonts or google-noto-sans-cjk-vf-fonts)`.
+- `publish.sh ~/larmu-linux-repo <deb> <rpm>`: 지문 고정 검사 통과(`0B68…E594`), apt 0.1.1-1, rpm 0.1.1-1(rpmsign), `updates/linux.json` `{"version":"0.1.1"}`. 공개 키만으로 다시 검증: `gpgv` InRelease·Release.gpg·repomd.xml.asc Good signature,
+  `rpmkeys --checksig` RSA/SHA256 서명·다이제스트 OK, Release의 SHA256 목록·by-hash(SHA256·SHA512)·Packages의 deb 해시·repomd.xml의 repodata 6개 해시 모두 일치, pool의 deb는 빌드본과 같은 바이트(`Acquire-By-Hash: yes`).
+- 산출물: `~/larmu-apks/larmu-0.1.1-1-amd64-72da5fa.deb`·`larmu-0.1.1-1-x86_64-72da5fa.rpm`(서명본)과 각 `.sha256`. **`desktopApp/local.properties`가 없어 Google 로그인 없이 빌드**(0.1.0과 같음, PC 로그인은 QR).
+- 임시 rpm 도구 `~/.local/opt/larmu-rpm-tools`는 빌드 성공 뒤 지웠다(계획 W6 완료).
+
+스모크(로컬 LXC → `https://larmu.app`, 배포 뒤):
+- 입구 파일 200 `no-cache`: `/apt/dists/stable/{InRelease,Release,Packages}`(text/plain), `Release.gpg`·`repomd.xml.asc`(application/pgp-signature), `/rpm/repodata/repomd.xml`(application/xml), `/apt/larmu.{gpg,asc}`·`/rpm/larmu.asc`(application/pgp-keys), `/rpm/larmu.repo`, `/updates/linux.json`(application/json, `{"version":"0.1.1"}`).
+  InRelease·repomd.xml 본문은 LXC 폴더와 같은 바이트.
+- 이름이 내용·버전인 파일 200 `public, max-age=31536000, immutable`: `/apt/pool/main/l/larmu/larmu_0.1.1-1_amd64.deb`(application/vnd.debian.binary-package, 82,166,868 B, 범위 요청 206), by-hash, `/rpm/packages/larmu-0.1.1-1.x86_64.rpm`(application/x-rpm), `repodata/<해시>-primary.xml.gz`(application/gzip, 엣지 HIT).
+  모두 `nosniff`, CSP 없음, 터널 HSTS. `.deb`·`.rpm`은 엣지가 캐시하지 않는다(`cf-cache-status: DYNAMIC`, 예상대로).
+- 404 `no-cache`(앱 화면 아님, 본문 0): `/apt`, `/apt/`, `/apt/dists/`, `/rpm/`, `/rpm/packages/`, `/updates/`, 없는 deb·없는 `updates/*.json`. 배포 전에는 이 경로들이 앱 페이지(200 text/html)였다.
+- **Cloudflare가 바꾸는 것**: `.gz`(Cloudflare 기본 캐시 확장자)는 원본의 `no-cache`가 엣지에서 `max-age=14400`으로 바뀐다(영역의 Browser Cache TTL 4시간; `Packages.gz` 200은 `REVALIDATED`, 없는 해시 `.gz` 404도). 원본(Tailscale `:80`)은 `no-cache`다.
+  apt는 `Acquire-By-Hash`로 by-hash 파일(1년 immutable)을 받고 dnf는 `repomd.xml`(DYNAMIC, no-cache)이 가리키는 해시 이름을 받으므로 클라이언트 동작에는 영향이 없다. 바꾸려면 Cloudflare 콘솔(사용자) 작업이다. `/assets/nope.js` 404의 `max-age=14400`도 전부터 같은 설정이다.
+- 회귀 없음: `/`·`/ja/`·`/en/`·`/privacy/`·`/terms/`·`/support/`·`/schedules`·`/login`·`/invite`·`/.well-known/assetlinks.json`·`/__/auth/handler`·`/third-party-notices.txt`·`/api/health` 200, `/assets/app-BImXJg14.js` 1년 immutable, 없는 `/assets/…` 404, `/apt-guide`는 여전히 앱.
+  `/`·`/schedules` 본문 sha256이 배포 전과 같다. CSP: `accounts.google.com/gsi`·`'unsafe-inline'` 없음, 비컨은 공개 페이지에만(0.2.3 그대로). Tailscale `http://100.89.229.73`: `/api/health` 200, InRelease·`linux.json` 200 `no-cache`, `/apt/` 404, HSTS 없음.
+- 운영 주소로 깨끗한 컨테이너(LXC docker, larmu-heavy, 이미지는 끝나고 지움):
+  - debian:12(apt 2.6.2): pool의 0.1.1 deb를 받아(sha256 일치) 파일로 설치 → `larmu.sources`(`URIs: https://larmu.app/apt`, `Signed-By: /usr/share/keyrings/larmu.gpg`)와 표시 등록 →
+    `apt-get update`가 `https://larmu.app/apt stable InRelease`를 패키지 키로 검증(W:/E: 없음) → `apt-cache policy` 후보 0.1.1-1(`https://larmu.app/apt stable/main`) → `apt-get download`가 같은 파일 → `--self-check` 통과.
+  - fedora:41(rpm 4.20.1, dnf5 5.2.17): `packages/`의 서명된 0.1.1 rpm을 받아(sha256 일치) 파일로 설치 → `larmu.repo`(`baseurl=https://larmu.app/rpm`, `gpgcheck=1`, `repo_gpgcheck=1`, 패키지의 키 파일) 등록 →
+    `dnf makecache --repo larmu`(`skip_if_unavailable=0`): 처음엔 키가 없어 dnf5가 “Signing key not found”를 보이고 패키지의 키 파일에서 지문 `0B68…E594`를 가져와 다시 읽어 성공(Fedora 정상 흐름) →
+    `--refresh makecache` 오류 없음, `repoquery` larmu-0.1.1-1 → `dnf reinstall larmu`(저장소에서 받아 패키지 서명 gpgcheck 통과, 키가 rpmdb에 들어감) → `--self-check` 통과.
+    검증 스크립트의 판정 두 군데(첫 “Signing key not found”를 실패로 봄, 메타데이터 키가 rpmdb에 있다고 봄 — dnf5는 저장소 키를 따로 둔다)를 고쳐 세 번째 실행에서 전부 통과했다. 제품·저장소 문제는 아니었다.
+
+사후 비교(VM `records/20261209T041822Z-{pre,post}.txt`):
+- 그대로: arcane·esphome·sikr-postgres·sikr-server·sikr-migrate·letsalarm server·postgres·backup·cloudflared의 ID·StartedAt·RestartCount, TCP 22/111/3552/6052/6055·`100.89.229.73:80`, 리슨 소켓 목록, Docker 네트워크.
+- 바뀐 것: letsalarm-caddy-1(새 ID `4a80e71f…`), `current`, `.env` 해시(한 줄 추가). sikr-backup-1은 배포 전부터 재시작 반복(266→271, 우리와 무관).
+- 로그(배포 뒤): server·backup·postgres·cloudflared ERROR·WARN 0. caddy는 위 WARN 6줄뿐. DB는 건드리지 않았다(서버·postgres 재생성 없음).
+- 자원: Mem 가용 10Gi, 디스크 40%, caddy 약 13MiB.
+
+VM 기록은 `~/letsalarm/records/20261209T041822Z-*`(스크립트 `snap.sh`·`prepare.sh`·`up.sh`와 각 출력)다.
+
+롤백 지점(위 “현재 상태”):
+- 저장소만 내리기: `cp -p ~/letsalarm/.env.bak-20261209T041822Z ~/letsalarm/.env`(= 그 한 줄 제거) 뒤 release `20261209T041822Z`의 compose로 `up -d --no-build --no-deps --wait --wait-timeout 180 caddy` → `/apt`·`/rpm`·`/updates`는 release의 빈 폴더라 404(다른 것은 그대로). `~/letsalarm/linux-repo`는 지우지 않는다.
+- Caddyfile까지 (14)로: release `20261203T173424Z`의 compose로 같은 `--no-deps caddy`, `current`를 `20261203T173424Z`로(그 경로들은 다시 앱 페이지).
+- 어느 쪽이든 `--env-file ~/letsalarm/.env --env-file ~/letsalarm/firebase.env`와 서비스 지정 `up`만 쓴다(알려진 제약). 이미 0.1.1을 설치한 PC는 저장소가 사라져도 그대로 동작하고, `apt update`·`dnf`는 그 저장소만 실패(dnf는 건너뜀)한다.
 
 ## 운영 기록 2026-12-03 (14) — release `20261203T173424Z` (0.2.3: 서버·웹·Caddyfile, 약관·방침 시행 2026-12-04, DB 변경 없음, 사용자 승인 2026-12-04)
 
@@ -748,7 +807,7 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 5. PITR(pgBackRest) 이미지는 아직 oracle 구성에 넣지 않았다. VM은 런타임 전용(빌드 금지)이므로 CI buildx의 arm64
    `deploy/postgres-pitr.Dockerfile` 이미지를 digest로 가져오는 경로와 OCI Object Storage 자격증명이 준비된 뒤 별도 승인으로 전환한다.
 
-## Linux 저장소 (apt·rpm) — 2026-12-09, 브랜치 `linux-repo`, **운영 미적용(첫 배포는 사용자 재확인 후)**
+## Linux 저장소 (apt·rpm) — 2026-12-09, 브랜치 `linux-repo`, **2026-12-09 04:20 UTC 운영 배포(데스크톱 0.1.1) — 운영 기록 (15)**
 
 설계는 [m10-linux-plan 6.1](../docs/m10-linux-plan.md), 로컬 검증은 [m10-linux-verification](../docs/m10-linux-verification.md) 1절.
 
@@ -761,7 +820,7 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 - Cloudflare: `.deb`·`.rpm`은 기본 캐시 확장자가 아니어서 엣지가 캐시하지 않고 VM이 낸다. `.gz`는 우리 헤더(1년 또는 no-cache)를 따른다.
   트래픽이 늘면 `/apt/pool/*`·`/rpm/packages/*` Cache Rule(“Eligible for cache”, 원본 헤더 존중)은 사용자 콘솔 작업이다.
 
-### 첫 배포 (사용자 승인 후, 서비스는 caddy만)
+### 첫 배포 (사용자 승인 후, 서비스는 caddy만) — 2026-12-09 수행, 운영 기록 (15)
 
 **먼저 버전을 올린다**: 첫 저장소 릴리스는 `desktopApp/build.gradle.kts`의 `appVersion`을 0.1.0에서 올린 뒤(예: 0.1.1) 빌드한 패키지로 한다.
 0.1.0 그대로 내면 이미 0.1.0을 가진 사용자에게는 업데이트도 “새 버전이 있어요”도 뜨지 않고(같은 버전), 저장소의 불변 규칙 때문에
@@ -772,8 +831,11 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 mkdir -m 755 ~/letsalarm/linux-repo
 cp -p ~/letsalarm/.env ~/letsalarm/.env.bak-<UTC-ID>
 echo 'LARMU_LINUX_REPO_DIR=/home/ubuntu/letsalarm/linux-repo' >> ~/letsalarm/.env
-# 로컬 LXC: 저장소 폴더를 올린다(새 파일을 다 받은 뒤 한꺼번에 바꾸고, 지울 것은 마지막에).
-rsync -a --delete-delay --delay-updates ~/larmu-linux-repo/ oracle-test3:letsalarm/linux-repo/
+# 로컬 LXC: 저장소 폴더를 올린다. VM에는 rsync가 없고 호스트 패키지는 설치하지 않으므로 tar로 옆 폴더에 받은 뒤
+# vm-sync.sh가 제자리에서 맞춘다(새 파일 먼저, 입구 파일은 이름 바꾸기로, 지울 것은 마지막에. 폴더 자체는 바꾸지 않는다: caddy의 bind).
+tar -C ~/larmu-linux-repo -cf - . | ssh ubuntu@100.89.229.73 \
+    'rm -rf ~/letsalarm/linux-repo.in && mkdir -m 755 ~/letsalarm/linux-repo.in && tar -xf - -C ~/letsalarm/linux-repo.in --no-same-owner'
+ssh ubuntu@100.89.229.73 'bash -s' < deploy/linux-repo/vm-sync.sh
 # VM: 이 Caddyfile·compose가 든 release로 caddy만 다시 만든다(dry-run에 postgres가 없어야 함).
 docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.env" -f "$release/deploy/compose.oracle.yaml" up -d --no-build --no-deps --wait --wait-timeout 180 caddy
 ```
@@ -790,11 +852,11 @@ docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.e
    rpm 도구는 시스템 것(`/usr/bin/rpmbuild`·`createrepo_c`, 이 LXC는 2026-12-09 `apt install rpm createrepo-c`)을 쓴다. 다른 곳에 있을 때만 `-Prpmbuild=<경로>`.
 2. `deploy/linux-repo/publish.sh ~/larmu-linux-repo <deb> <rpm>`: rpm 서명, apt·rpm 색인과 서명, `updates/linux.json`, 최근 3개, 공개 키로 검증 뒤 교체.
    서명 키는 `~/.larmu-signing/`(LXC에만). 실패하면 폴더는 그대로다.
-3. 위 `rsync` 한 줄로 VM에 올린다. Caddy 재시작은 필요 없다.
+3. 위 `tar … | ssh …`와 `vm-sync.sh` 두 줄로 VM에 올린다(2026-12-09: VM에 rsync 없음, 처음 문서의 `rsync` 줄 대체). Caddy 재시작은 필요 없다.
 4. 스모크: `InRelease`의 `Date`, `linux.json`의 버전, 새 `.deb`·`.rpm` 200.
 
 같은 버전을 다른 내용으로 다시 내면 `publish.sh`가 거부한다(캐시가 1년이라). 잘못 낸 버전은 다음 버전으로 덮는다. 폴더를 통째로 이전 상태로 돌리려면
-LXC의 `~/larmu-linux-repo`를 백업에서 되살려 같은 `rsync`로 올린다(색인이 이전 버전을 가리키면 apt·dnf는 그대로 둔다. 내려가지는 않는다).
+LXC의 `~/larmu-linux-repo`를 백업에서 되살려 같은 두 줄로 올린다(색인이 이전 버전을 가리키면 apt·dnf는 그대로 둔다. 내려가지는 않는다).
 
 ## Cloudflare Web Analytics — 공개 페이지만 (2026-12-03, 브랜치 `legal-analytics`, 2026-12-03 17:38 UTC 운영 배포 — 운영 기록 (14))
 

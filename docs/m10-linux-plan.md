@@ -282,7 +282,7 @@ updates/linux.json                             {"version":"0.1.1"} 앱 알림용
 2. `larmu-heavy ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:packageChecksums`.
 3. `deploy/linux-repo/publish.sh ~/larmu-linux-repo desktopApp/build/compose/binaries/main/deb/*.deb desktopApp/build/compose/binaries/main/rpm/*.rpm`(서명·검증·최근 3개).
 4. 처음이거나 스크립트가 바뀌었으면 `deploy/linux-repo/test-publish.sh`, 컨테이너 검증 `larmu-heavy deploy/linux-repo/check-clients.sh …`.
-5. VM으로 `rsync -a --delete-delay --delay-updates ~/larmu-linux-repo/ oracle-test3:letsalarm/linux-repo/`(새 파일을 다 받은 뒤 한꺼번에 이름을 바꾸고 마지막에 지움).
+5. VM으로 `tar`로 보내 `~/letsalarm/linux-repo.in`에 풀고 `deploy/linux-repo/vm-sync.sh`로 제자리에서 맞춘다(새 파일 먼저, 입구 파일은 이름 바꾸기, 지울 것은 마지막. 명령은 deploy/README “Linux 저장소”). 처음 계획한 `rsync`는 VM에 없어 바꿨다(2026-12-09, 호스트 패키지 설치 금지).
 
 **키 회전**(정기 회전은 없음, 의심·알고리즘 교체 때): 새 키를 만들고 ① 두 키를 모두 담은 keyring(`larmu.gpg`, rpm은 `gpgkey=`에 두 파일)으로 패키지를 내되 서명은 옛 키로 → ② 대부분이 받은 뒤(릴리스 2번 이상, 1~2개월) 새 키로 서명 전환 → ③ 그다음 릴리스에서 옛 키를 뺀다. `fingerprint`는 ②에서 바꾼다.
 **분실**(비밀 키를 잃음, 유출 아님): 기존 설치본은 새 서명을 믿지 못한다. 새 키로 저장소를 다시 만들고, 새 키를 담은 패키지를 웹에서 내려받아 손으로 한 번 설치하도록 안내한다(앱 알림 문구를 그 안내로 바꾼 버전을 옛 키 없이는 저장소로 못 보내므로 웹·공지로). 백업이 유일한 예방이다.
@@ -396,7 +396,7 @@ Gradle은 한 번에 하나, `--max-workers=2`. 각 단계 끝에 표의 검증 
 | W5 | U1~U16 결정 | 완료: 확정(2026-12-01), 전부 권장안 |
 | W6 | ~~LXC에 `sudo apt install rpm createrepo-c`~~ **완료(2026-12-09, 사용자)**: 시스템 `/usr/bin/rpmbuild`·`createrepo_c`를 쓴다. 임시로 풀어 쓰던 `~/.local/opt/larmu-rpm-tools`는 첫 저장소 릴리스 빌드 뒤 지움 | 완료 |
 | W7 | 저장소 서명 키 백업: `~/.larmu-signing/` 폴더 전체(키, 폐기 인증서, 지문)를 암호화해 저장소·VM 밖 두 곳에 | 지금 |
-| W8 | Linux 저장소 첫 운영 배포 승인(deploy/README "Linux 저장소": VM 폴더, `.env` `LARMU_LINUX_REPO_DIR`(선택값), caddy만 재생성). **첫 저장소 릴리스는 `appVersion`을 0.1.0에서 반드시 올린 뒤 빌드**: 그대로면 기존 0.1.0 사용자에게 업데이트·알림이 뜨지 않고, 불변 규칙 때문에 0.1.0-1을 다른 내용으로 다시 쓸 수 없다 | 첫 저장소 릴리스 전 |
+| W8 | ~~Linux 저장소 첫 운영 배포 승인~~ **완료(승인·배포 2026-12-09, 데스크톱 0.1.1, deploy/README 운영 기록 (15))**. 원래 내용: Linux 저장소 첫 운영 배포 승인(deploy/README "Linux 저장소": VM 폴더, `.env` `LARMU_LINUX_REPO_DIR`(선택값), caddy만 재생성). **첫 저장소 릴리스는 `appVersion`을 0.1.0에서 반드시 올린 뒤 빌드**: 그대로면 기존 0.1.0 사용자에게 업데이트·알림이 뜨지 않고, 불변 규칙 때문에 0.1.0-1을 다른 내용으로 다시 쓸 수 없다 | 완료 |
 
 ## 13. 구현 중 결정(2026-12-01, 구현 에이전트, 문서와 다른 점)
 

@@ -1061,9 +1061,9 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 패키지: `./gradlew :desktopApp:packageDeb :desktopApp:packageChecksums`(SHA256SUMS). AppImage는 `-Pappimagetool=<경로> -Pappimagetool.sha256=<hex>`로 `:desktopApp:packageAppImageFile`. 설치본 점검 `larmu --self-check`.
   데스크톱 ID는 하나(`app.larmu`): 메뉴 항목 `/usr/share/applications/app.larmu.desktop`(StartupWMClass, 창 WM_CLASS도 `app.larmu`), hicolor 아이콘 `app.larmu`(PNG 8크기와 SVG), 알림·autostart 같은 이름.
   메뉴·아이콘 캐시는 dpkg 트리거가 맡아 postinst에서 `xdg-desktop-menu`를 부르지 않는다. 고지 `/usr/share/doc/larmu/copyright`: 번들 OpenJDK(GPL-2.0 + Classpath exception, 원 고지는 `/opt/larmu/lib/runtime/legal`), 앱 라이브러리 전부(그룹별 라이선스, 빠진 그룹이 있으면 빌드 실패), Pretendard(OFL).
-- 저장소(2026-12-09 사용자 결정, 계획 6.1, **운영 미적용**): `https://larmu.app/apt`·`/rpm`(GPG RSA 4096, 지문 `0B68 2A42 52B3 1A46 5651  E9BA DA49 ED1E 10B5 E594`).
+- 저장소(2026-12-09 사용자 결정, 계획 6.1, **2026-12-09 운영 배포, 데스크톱 0.1.1**, deploy/README 운영 기록 (15)): `https://larmu.app/apt`·`/rpm`(GPG RSA 4096, 지문 `0B68 2A42 52B3 1A46 5651  E9BA DA49 ED1E 10B5 E594`).
   `:desktopApp:packageRpm`은 deb의 완성 트리를 `packaging/rpm/larmu.spec`으로 `rpmbuild`(soname 의존성, CJK 글꼴 약한 의존성). deb·rpm의 설치 스크립트가 저장소와 키를
-  **설치당 한 번** 등록하고(`/var/lib/larmu/repo-added`, 사용자가 지운 설정은 업그레이드 때 되살리지 않음) 제거 때 지운다. `deploy/linux-repo/publish.sh`가 서명·색인·최근 3개를,
+  **설치당 한 번** 등록하고(`/var/lib/larmu/repo-added`, 사용자가 지운 설정은 업그레이드 때 되살리지 않음) 제거 때 지운다. `deploy/linux-repo/publish.sh`가 서명·색인·최근 3개를, `vm-sync.sh`가 VM 폴더 반영(VM에 rsync 없음)을,
   `test-publish.sh`·`check-clients.sh`가 검증을 맡는다. 앱은 패키지 설치본만 하루 한 번 `/updates/linux.json`을 읽어 오늘·설정에 "새 버전이 있어요".
   비밀 키는 LXC `~/.larmu-signing/`에만(git·VM 금지, 백업은 사용자). 버전 `-PlarmuDesktopVersion=<x.y.z>`(기본은 `appVersion`).
 - 크기(2026-12-02 실측): deb 74 MB, 설치 155 MB(jlink 런타임 + Skiko). 알람 소리 WAV(8.7 MB)가 들어간 뒤 deb 82 MB(2026-12-03). `--self-check` 통과, Xvfb에서 첫 화면 표시.
