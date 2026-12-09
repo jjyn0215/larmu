@@ -10,24 +10,24 @@
 | `privacy-en.md` | `/en/privacy/` | 동등 번역. ko 외 모든 언어 사이트가 이 페이지로 연결 |
 | `terms-ko.md` | `/terms/` | 원본. 각주에 근거 |
 | `terms-en.md` | `/en/terms/` | 동등 번역 |
-| `effective.json` | (네 파일의 `{EFFECTIVE_DATE}`) | 시행일 한 값(`YYYY-MM-DD`). 0.2.3 배포일 `2026-12-04`(2026-12-04 사용자 승인) |
+| `effective.json` | (각 문서 ko, en의 `{EFFECTIVE_DATE}`) | 문서마다 시행일 한 값(`terms`, `privacy`, `YYYY-MM-DD`, KST 날짜). 웹 정책 버전도 이 값(`web/src/session/policy.ts`가 읽음). 약관 `2026-12-04`(0.2.3 배포일). 방침은 개정 B를 넣은 판이라 **다음 웹 배포 직전에 그 배포일로 바꾼다**(아래 “개정 B”), 그 전까지 `2026-12-04`이고 배포 빌드가 거부한다 |
 
 - **이 파일들이 게시본이다.** `web/scripts/legal.mjs`가 빌드 때 그대로 HTML로 그린다(엄격한 Markdown 부분집합, 모르는 문법은 빌드 실패). HTML 주석과 각주(`[^id]`, `[^id]: …`)는 게시하지 않는다.
 - 문구 원본 규칙의 예외: UI 문구는 `ui-contract/i18n/strings.json`이 원본이지만, 약관과 방침 본문은 이 폴더가 원본이다(표와 각주가 있는 긴 법률 문서, 검토본과 게시본을 하나로, 앱 리소스와 번역 파일에 싣지 않음). 이전 초안의 `web.site.privacy.*`, `web.site.terms.*` 키 62개(ko/en 31, ja 31)는 지웠다.
 - 다른 언어로 번역하지 않는다(사용자 결정 2026-12-02). ja 등은 en 페이지로 연결한다(`web/src/i18n/languages.ts` `policyBase`).
-- 자리표시자: `{OPERATOR_EMAIL}`은 `web/src/operator.json`, `{EFFECTIVE_DATE}`는 `effective.json`에서 채운다(ko는 `2026년 12월 10일`, en은 `December 10, 2026` 꼴). 값이 없는 자리표시자는 개발 빌드에 그대로 보이고 **배포 빌드(`pnpm -C web build:release`, `LARMU_RELEASE=1`)는 실패한다**(deploy/README “빌드와 배포”). 새 결정값은 ko와 en 파일에 직접 쓴다.
+- 자리표시자: `{OPERATOR_EMAIL}`은 `web/src/operator.json`, `{EFFECTIVE_DATE}`는 `effective.json`의 그 문서 값에서 채운다(ko는 `2026년 12월 10일`, en은 `December 10, 2026` 꼴). 값이 없는 자리표시자는 개발 빌드에 그대로 보이고 **배포 빌드(`pnpm -C web build:release`, `LARMU_RELEASE=1`)는 실패한다**(deploy/README “빌드와 배포”). 배포 빌드는 시행일이 `## 15`/`부칙`의 이전 버전 줄(`- 이전 버전:`, `- Previous version(s):`)의 어느 날짜보다도 늦지 않을 때도 실패한다. 새 판의 글을 넣고 시행일을 아직 안 쓴 채로 내보내지 않게 하는 장치다(2026-12-09). 새 결정값은 ko와 en 파일에 직접 쓴다.
 - 문법 검사(`legal.mjs`): 링크는 `https://`, `mailto:`, `/경로`(`//호스트` 금지), `#절`만. https 링크에는 `rel="noopener noreferrer"`. 링크 주소는 따로 떼어 둔 뒤 굵게를 처리해 속성 안에 표시가 들어가지 않는다. 닫히지 않은 `<!--`나 짝 없는 `-->`는 빌드 실패(뒤 내용이 통째로 숨는 것을 막음).
 - 검사(`web/src/site/legal.test.ts`, `site.test.ts`): ko와 en의 절 id, 표 모양, 목록 길이, 자리표시자, 링크가 같다. 가운데 점 없음. 각주 정의와 사용이 맞다. 약관의 무료 한도 표가 서버 `Entitlements.kt` `PlanTable.FREE`와 웹 `FREE_PLAN`과 같다.
-- 고칠 때: ko를 먼저 고치고 en을 같은 구조로 고친다. 의미가 바뀌면 `effective.json`의 시행일과 `## 15`/`부칙`의 이전 버전 줄, 앱과 웹의 정책 버전(`PolicyVersions`, `web/src/session/policy.ts`)을 함께 본다.
+- 고칠 때: ko를 먼저 고치고 en을 같은 구조로 고친다. 의미가 바뀌면 `## 15`/`부칙`의 이전 버전 줄에 지금 시행 판의 날짜를 더하고(ko와 en 같은 날짜, 테스트가 확인), 그 판을 내보내는 배포 직전에 `effective.json`의 그 문서 값을 배포일(KST)로 바꾼다. 웹 정책 버전은 이 값을 그대로 쓴다. 앱의 정책 버전(`PolicyVersions`, shared `Api.kt`)은 같은 커밋에서 같은 값으로 바꾼다(`PolicyVersionsTest`가 다르면 실패). 기존 계정에 다시 동의를 받지 않는다(결정 2, 13).
 - 방침 4절의 보유 기간은 서버 `Housekeeping.kt`가 실제로 지우는 기간이다(테스트 `RetentionTest`). 한쪽을 바꾸면 다른 쪽도 바꾼다.
 - 앱 링크: 공용 UI `LarmuLinks`(ko는 `/privacy/`, `/terms/`, 그 밖은 `/en/…`, 문의는 `mailto:`)를 플랫폼 `LinkPort`(Android 브라우저와 메일 앱, 데스크톱 `xdg-open` 뒤 AWT)로 연다. 공통 검사(`LarmuLinks.check`)가 https와 mailto만 통과시키고 스킴을 소문자로 바꾼다. 누른 뒤 화면을 떠나도 열기는 끝까지 하고(데스크톱 `xdg-open` 실패 뒤 AWT 포함), 못 열었다는 스낵바는 화면이 남아 있을 때만 뜬다. 설정의 문의, 이용약관, 개인정보 처리방침 행과 계정으로 시작 버튼 아래(시작, 설정, 함께, 초대, PC 로그인 화면)에 있다. 문의 주소는 `operator.json`과 같아야 한다(desktopTest).
 
 ## 사용자 결정 목록
 
-2026-12-03 사용자 결정으로 1~6, 8, 11을 정했다. 7, 9, 10은 사용자 콘솔이나 계약 확인으로 남는다.
+2026-12-03 사용자 결정으로 1~6, 8, 11을, 2026-12-09 사용자 결정으로 12, 13을 정했다. 7, 9, 10은 사용자 콘솔이나 계약 확인으로 남는다.
 
 1. **개인정보 보호책임자**: 김준형(en `Junhyung Kim`, 서양식 이름 순), 직책 운영자(개인 개발자), 연락처는 공개한 운영자 이메일. 방침 13절에 썼다. (결정)
-2. **시행일**: 0.2.3을 배포하는 날, **2026-12-04**(2026-12-04 사용자 승인). `effective.json` 한 곳에 썼다(네 파일의 `{EFFECTIVE_DATE}`가 함께 채워진다). 정책 버전 `PolicyVersions`, `web/src/session/policy.ts`도 같은 날짜 `2026-12-04`로, 이제부터 만드는 계정이 이 값을 남긴다. 기존 계정에 다시 동의를 받지 않는다(기존 계정의 기록 `draft-2026-10`은 그대로, 서버는 버전을 비교하지 않는다). 2026-12-02 초안보다 이용자 권리를 줄이지 않으므로 7일 전 게시 기준이다. (결정)
+2. **시행일**: 0.2.3을 배포하는 날, **2026-12-04**(2026-12-04 사용자 승인). `effective.json` 한 곳에 썼다(그때는 네 파일이 한 값, 2026-12-09부터 문서별 값 `terms`, `privacy`: 결정 13). 정책 버전 `PolicyVersions`, `web/src/session/policy.ts`도 같은 날짜 `2026-12-04`로, 이제부터 만드는 계정이 이 값을 남긴다. 기존 계정에 다시 동의를 받지 않는다(기존 계정의 기록 `draft-2026-10`은 그대로, 서버는 버전을 비교하지 않는다). 2026-12-02 초안보다 이용자 권리를 줄이지 않으므로 7일 전 게시 기준이다. (결정)
 3. **이용 연령 만 16세**: PRD 개정 4(계정과 그룹 16+). Play 대상 연령 신고(13+)와 다르다(만 16세 미만은 로그인 없는 로컬 알람만). (결정, 제안대로)
 4. **준거법과 관할**: 대한민국 법, 「민사소송법」상 관할 법원(운영자 주소지 전속관할은 약관규제법 제14조 위험). 해외 소비자의 강행규정 보호는 유지. (결정, 제안대로)
 5. **문의 메일 보관 1년**: 법정 기간이 아니라 제안값. (결정, 제안대로)
@@ -37,6 +37,8 @@
 9. **Cloudflare 웹 분석의 EEA, 영국, 스위스 제외**: 쿠키 없는 통계지만 EU ePrivacy(단말 정보 접근)를 엄격히 보면 동의가 필요하다는 해석이 있다. 방침 7절은 방문 통계를 계약 이행 이전과 나눠, 운영자가 받는 것은 개인을 알아볼 수 없는 합계라는 판단과 정당한 이익을 근거로 적었다. Cloudflare 설정의 EEA 방문자 제외를 켜면 쟁점이 줄어든다(권장, 사용자 콘솔 작업). (남음)
 10. **수탁자 약관 확인**: 방침 6절은 각 회사의 데이터 처리 약관이 위탁 문서를 갈음한다고 썼다. Firebase 콘솔(프로젝트 설정, 개인정보 보호)의 데이터 처리 약관 수락 여부를 확인한다. Cloudflare와 Oracle은 가입 약관에 DPA가 포함된다. (남음)
 11. **문의 메일함**: 개인 Gmail을 그대로 쓴다. DPA가 없어 위탁이 아니라, 이용자가 직접 보낸 메일을 Google 약관에 따라 보관하는 것으로 방침 7절 “문의 메일”에 따로 적었다. (결정, 제안대로)
+12. **랜딩 Google 버튼과 EU**: 유럽경제지역, 영국, 스위스 방문자에게도 따로 처리하지 않고(지역 판별, 동의 창 없음) 랜딩의 Google 로그인 버튼을 보여 준다. Google이 자기 쿠키를 읽는 위젯이라 EU ePrivacy 지침 제5조제3항을 엄격히 보면 페이지에 위젯을 넣은 운영자에게 동의 요구가 미친다는 해석이 있고, 결정 9(Cloudflare 웹 분석)보다 그 해석이 강하다. 그 위험을 받아들인다. 방침은 근거를 정당한 이익(GDPR 제6조제1항(f))으로 적고(3절 표, 7절 소절, 8절 EEA 소절), 운영자는 이 처리로 이용자를 알아볼 정보를 받지 않는다는 점과 반대 방법(로그인 페이지로 바로, 서드파티 쿠키와 서드파티 로그인 차단)을 함께 적었다. 법률 자문을 거친 판단이 아니다. (결정, 위험 수용)
+13. **개정 B의 시행**: 출시 전이라 공지 대상이 사실상 없어 7일 전 공지 없이 개정 B를 지금 판에 바로 넣고, 시행일은 그 판을 내보내는 웹 배포일로 한다. 방침 15절 이전 버전 줄에 2026-12-04 판을 남긴다. 정책 버전(웹 `policy.ts`, 앱 `PolicyVersions`)의 방침 값도 배포일로, 기존 계정에 다시 동의를 받지 않는다. 약관은 바뀌지 않아 시행일과 정책 버전이 `2026-12-04` 그대로다. 공지(상단 안내, 랜딩 링크, 앱 띠)와 다음 판 이중 관리는 만들지 않는다. 방침 15절의 “시행 7일 전에 알림” 문장은 그대로다(출시 뒤 개정부터 적용). (결정)
 
 ### 2026-12-03 리뷰 반영(Gemini 반려 뒤)
 
@@ -84,7 +86,7 @@
 - Cloudflare: cloudflare.com/privacypolicy(Cloudflare, Inc., 101 Townsend St., privacyquestions@cloudflare.com, 주로 미국과 EEA 저장, DPF), Web Analytics FAQ와 “Data origin and collection”(쿠키 없음, IP 미저장, 프록시된 사이트는 같은 도메인 `/cdn-cgi/rum`으로 보고).
 - 웹 분석 적용 범위: 공개 페이지만(`deploy/Caddyfile` `site_headers`). 앱 화면은 초대와 PC 로그인 토큰이 주소의 `#` 뒤에 있어 제외했다(deploy/README).
 
-## 반영된 보완
+## 반영된 보완과 개정
 
 ### A. `larmu.fedcm` (9절 표, 2026-12-09 반영)
 
@@ -105,31 +107,26 @@
 - 9절 localStorage 행의 “이름 또는 내용”, “목적”, “보관 기간” 끝에 ko와 en을 같은 뜻으로 덧붙였다(`privacy-ko.md`, `privacy-en.md`).
 - 2절과 7절은 고치지 않았다. 선택 창은 버튼을 누를 때만 Google(accounts.google.com)에 접속해 지금 쓰는 “로그인 때의 IP 주소와 브라우저 정보”(2절 Firebase 인증 행, 7절 이전 항목) 범위 안이다. 2절과 6절, 7절의 “Google Firebase 인증”을 “Google 로그인(Firebase 인증)”으로 넓혀 쓰는 것은 다음 개정 때 함께 본다(아래 B와 같이).
 
-## 대기 중 개정(초안, 게시 전)
+### B. 랜딩의 Google 버튼 (`VITE_LANDING_GIS=1`, 2026-12-09 반영, 다음 웹 배포일 시행)
 
-브랜치 `web-fedcm`(2026-12-09, 배포 전)에서 생긴 차이다. 방침 파일(`privacy-*.md`)은 이 항목으로 아직 고치지 않았다. 사용자가 개정 여부를 정하면 아래 문장을 ko, en 파일에 넣고, 의미가 바뀌므로 위 “고칠 때” 절차(시행일, `## 15`의 이전 버전 줄, 정책 버전)를 따른다.
+랜딩 위젯을 켜면 공개 첫 페이지를 **열기만 해도** Google(accounts.google.com)에 요청이 간다. GIS 스크립트, 버튼 프레임, 브라우저의 FedCM 계정 조회가 그렇다. 이때 IP 주소, 브라우저 정보, Referer(출처만, `strict-origin`), 이 브라우저의 Google 로그인 상태(Google 쿠키)가 간다. 꺼져 있으면 첫 페이지는 Google에 아무 요청도 하지 않는다(Caddy e2e, landing e2e로 확인).
 
-### B. 랜딩의 Google 버튼을 켤 때 (`VITE_LANDING_GIS=1`, 기본 꺼짐)
+- 사용자 결정(2026-12-09, 결정 12와 13): 공지 없이 지금 판에 넣고, 이 판을 내보내는 웹 배포부터 위젯을 켠다(deploy/README “웹 배포 절차”의 `VITE_LANDING_GIS=1`). 시행일은 그 배포일이다. **배포 직전 바꿀 값: `docs/legal/effective.json`의 `"privacy"`를 배포일(KST, `YYYY-MM-DD`)로, 같은 커밋에서 shared `Api.kt` `PolicyVersions.PRIVACY`도 같은 값으로.** 웹 정책 버전은 effective.json을 그대로 읽는다. 바꾸지 않으면 배포 빌드가 “effective 2026-12-04 is not after the previous version 2026-12-04”로 실패한다.
+- 넣은 곳(`privacy-ko.md`, `privacy-en.md`, 같은 뜻):
+  - 한눈에 보기 넷째 줄: “로그인(Google 로그인과 Firebase 인증)”으로 넓히고 “공개 첫 페이지의 Google 로그인 버튼은 페이지를 열 때 Google에 접속합니다.”를 덧붙였다.
+  - 2절 “다른 사람이 함께 처리하는 정보” 표: “Google Firebase 인증” 행을 “Google 로그인(Firebase 인증)”으로, 그 다음에 “Google 로그인 버튼(Google Identity Services, 공개 첫 페이지)” 행. 초안의 “위 Firebase 인증 행대로”는 바뀐 이름에 맞춰 “위 Google 로그인 행대로”로 썼다.
+  - 3절 근거 표: 정당한 이익 행에 “공개 첫 페이지의 Google 로그인 버튼”(초안에 없던 보완, 7절 근거와 맞춤).
+  - 6절: “Google LLC(Google 로그인과 Firebase 인증)”. 7절 Google LLC 표의 이전 국가, 이전 항목, 보유 기간도 “Google 로그인(Firebase 인증)”으로 넓혔다(2026-12-09 A 이후 미뤄 둔 표현 확장).
+  - 7절: 머리 문단에 “첫 페이지의 Google 로그인 버튼”을 따로 적는 근거로 더하고, “방문 통계” 다음에 소절 “첫 페이지의 Google 로그인 버튼”(초안 그대로), “이전을 거부하려면”에 한 줄.
+  - 8절 EEA, 영국, 스위스 소절: 위젯과 방문 통계가 동의 없이 정당한 이익(GDPR 제6조제1항(f))을 근거로 한다는 것, 운영자가 알아볼 정보를 받지 않는다는 것, 반대 방법(결정 12, 초안에 없던 보완).
+  - 9절 표: `larmu:landingSignIn` 세션 저장소 행(초안대로 기존 세션 저장소 행 다음에 따로). 표 아래 Cloudflare 문단 다음에 Google 쿠키 문단(초안의 “덧붙인다”를 문단 하나로).
+  - 15절: 이전 버전 줄 “2026년 12월 4일 시행, 2026년 12월 2일 시행”(en “Previous versions: effective December 4, 2026 and December 2, 2026”).
+  - 각주 `[^gis]`(코드 근거), `[^eu-gis]`(GDPR, ePrivacy 해석, 결정 12).
+- 약관은 고치지 않았다(시행일 `2026-12-04` 그대로).
 
-랜딩 위젯을 켜면 공개 첫 페이지를 **열기만 해도** Google(accounts.google.com)에 요청이 간다. GIS 스크립트, 버튼 프레임, 브라우저의 FedCM 계정 조회가 그렇다. 이때 IP 주소, 브라우저 정보, Referer(출처만, `strict-origin`), 이 브라우저의 Google 로그인 상태(Google 쿠키)가 간다. 지금 방침은 Google에 가는 정보를 “로그인 때”로만 적으므로 아래 개정 없이는 켜지 않는다. 꺼져 있으면 첫 페이지는 Google에 아무 요청도 하지 않는다(Caddy e2e, landing e2e로 확인).
+### C. 그룹 삭제와 닫힌 그룹 (넣지 않음)
 
-- 2절 “다른 사람이 함께 처리하는 정보” 표에 행을 더한다(Firebase 인증 행 다음).
-  - ko: `| Google 로그인 버튼(Google Identity Services, 공개 첫 페이지) | 첫 페이지를 열 때의 IP 주소와 브라우저 정보, 첫 페이지의 출처(https://larmu.app, 경로 없음), 이 브라우저의 Google 로그인 여부(Google 쿠키) | Google에 로그인한 방문자에게 이름과 사진이 든 “OO(으)로 계속” 버튼을 보여 주기. 누르면 위 Firebase 인증 행대로 로그인 |`
-  - en: `| Google sign-in button (Google Identity Services, the public home page) | When you open the home page: IP address and browser details, the page's origin (https://larmu.app, no path), whether this browser is signed in to Google (Google's cookies) | Showing visitors signed in to Google a “Continue as …” button with their name and photo. Pressing it signs you in as in the Firebase Authentication row above |`
-- 한눈에 보기 넷째 줄에 덧붙인다.
-  - ko: `공개 첫 페이지의 Google 로그인 버튼은 페이지를 열 때 Google에 접속합니다.`
-  - en: `The Google sign-in button on the public home page connects to Google when the page opens.`
-- 7절에는 “방문 통계”처럼 소절을 따로 둔다. 로그인 전 방문자에게도 일어나므로 계약 이행 근거가 아니기 때문이다.
-  - ko 제목 `### 첫 페이지의 Google 로그인 버튼`, 본문: `공개 첫 페이지(larmu.app)는 Google에 로그인한 방문자에게 Google의 로그인 버튼을 보여 주려고, 페이지를 열 때 Google LLC(미국)의 버튼을 불러옵니다. 이 처리는 서비스 제공에 꼭 필요한 처리가 아니라 운영자의 정당한 이익(가입과 로그인을 쉽게 하기)을 근거로 합니다. 이때 Google은 IP 주소, 브라우저 정보, 페이지의 출처(경로 없음), Google 쿠키로 아는 로그인 여부를 받고, Google의 개인정보처리방침에 따라 처리합니다. 운영자는 이 정보를 받지 않습니다. 버튼을 누르기 전에는 로그인하지 않고 계정 정보도 넘어오지 않습니다. 첫 페이지를 거치지 않고 로그인 페이지(/login)로 들어오거나 브라우저에서 서드파티 쿠키와 서드파티 로그인을 막으면 이 요청이 없거나 줄어듭니다.`
-  - en 제목 `### The Google sign-in button on the home page`, 본문: `To show visitors signed in to Google its sign-in button, the public home page (larmu.app) loads that button from Google LLC (United States) when it opens. This is not needed to provide the service; it rests on the operator's legitimate interest (making sign-up and sign-in easy). Google receives your IP address, browser details, the page's origin (no path) and, through its cookies, whether you are signed in to Google, and handles them under Google's privacy policy. The operator does not receive them. Nothing signs you in and no account details are passed on until you press the button. Going straight to the sign-in page (/login) instead of the home page, or blocking third-party cookies and third-party sign-in in your browser, avoids or reduces these requests.`
-  - “이전을 거부하려면”에 한 줄: ko `- 첫 페이지의 Google 로그인 버튼 요청은 로그인 페이지(/login)로 바로 들어오면 일어나지 않습니다.` / en `- The home page's Google sign-in button makes no request if you go straight to the sign-in page (/login).`
-- 9절 표에 행을 더한다(세션 저장소 행 다음).
-  - ko: `| 세션 저장소(sessionStorage) | 첫 페이지의 Google 버튼으로 로그인한 결과(`larmu:landingSignIn`: 계정 내부 번호, 이 로그인으로 로그아웃된 브라우저의 이름과 수, 계정을 새로 만들었는지) | 로그인 뒤 열리는 앱 화면에 알리기(로그아웃된 브라우저 안내, 가입 완료 안내) | 앱이 1분 안에 한 번 읽고 바로 삭제, 탭을 닫으면 삭제(1분이 지난 값은 쓰지 않음) |`
-  - en: `| Session storage (sessionStorage) | The result of a sign-in with the home page's Google button (`larmu:landingSignIn`: the account's internal number, the names and number of browsers this sign-in signed out, whether it made the account) | Telling the app page that opens next (the signed-out browsers notice, the account made notice) | Read once by the app within 1 minute and deleted at once, or deleted when you close the tab (a value older than 1 minute is not used) |`
-- 9절 표 아래 문단에 덧붙인다.
-  - ko: `첫 페이지의 Google 로그인 버튼은 Google이 자기 쿠키(accounts.google.com)를 읽어 로그인 여부를 확인합니다. 운영자는 그 쿠키를 두거나 읽지 않습니다.`
-  - en: `The Google sign-in button on the home page lets Google read its own cookies (accounts.google.com) to know whether you are signed in. The operator neither sets nor reads them.`
-- 사용자 결정이 더 필요한 점: Google 쿠키를 읽는 위젯이라 EU ePrivacy(단말 정보 접근)를 엄격히 보면 위 결정 9(Cloudflare)보다 동의 요구 해석이 강하다. EEA, 영국, 스위스 방문자에게는 끄거나 동의를 받을지 정해야 한다(지금 코드는 지역을 가리지 않는다).
+브랜치 `group-leave`(PRD 개정 13)가 아직 master에 없어 이번 판에 넣지 않았다. 초안은 그 브랜치의 이 파일 “C”에 있다(필수 개정 아님, 보유 기간보다 일찍 파기하는 쪽). 병합한 뒤 다음 개정 때 넣는다.
 
 ## 알려진 차이와 후속
 

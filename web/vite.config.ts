@@ -3,8 +3,9 @@ import { defineConfig, loadEnv, type ProxyOptions } from 'vite';
 import { SITE_PAGES, sitePages } from './scripts/site-pages.mjs';
 import { thirdPartyNotices } from './scripts/third-party.mjs';
 
-// The web imports the shared UI contract from outside its root (ui-contract/i18n/strings.json, ui-contract/tokens.json).
-// The dev server may read exactly that folder besides web/ itself; builds bundle the JSON.
+// The web imports the shared UI contract from outside its root (ui-contract/i18n/strings.json, ui-contract/tokens.json), and the
+// policies' effective dates (docs/legal/effective.json: the policy versions, src/session/policy.ts). The dev server may read
+// exactly those besides web/ itself; builds bundle the JSON.
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 /** Libraries that change only with the lockfile get chunks of their own, cached across app deploys (W6). */
@@ -39,7 +40,7 @@ function firebaseAuthProxy(upstream: string | undefined): Record<string, ProxyOp
 export default defineConfig(({ mode }) => ({
   appType: 'mpa',
   plugins: [sitePages(), thirdPartyNotices()],
-  server: { fs: { allow: [here('.'), here('../ui-contract')] }, proxy: firebaseAuthProxy(loadEnv(mode, here('.'), 'VITE_').VITE_FIREBASE_AUTH_UPSTREAM) },
+  server: { fs: { allow: [here('.'), here('../ui-contract'), here('../docs/legal/effective.json')] }, proxy: firebaseAuthProxy(loadEnv(mode, here('.'), 'VITE_').VITE_FIREBASE_AUTH_UPSTREAM) },
   preview: { proxy: firebaseAuthProxy(loadEnv(mode, here('.'), 'VITE_').VITE_FIREBASE_AUTH_UPSTREAM) },
   build: {
     rollupOptions: {
