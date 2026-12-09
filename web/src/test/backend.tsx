@@ -79,6 +79,11 @@ export interface BackendOptions {
   invitePreview?: Record<string, unknown>;
   /** More fields of the `POST /sessions/web` answer (`replaced[]`, FR-031). */
   webSession?: Record<string, unknown>;
+  /**
+   * A browser's QR sign-in (web-qr): the state `GET /pairings/{id}` answers (default PENDING: nobody scans). APPROVED lets the
+   * completion make the session, as `POST /sessions/web` does.
+   */
+  pairing?: () => 'PENDING' | 'SCANNED' | 'APPROVED' | 'REJECTED';
 }
 
 export const PHONE = 'd0000000-0000-4000-8000-0000000000a1';
@@ -129,6 +134,23 @@ export function backend(o: BackendOptions = {}) {
       signedIn = true;
       userId = o.signInAs?.() ?? userId;
       return { status: 201, body: { userId, deviceId: 'web-1', csrfToken: `csrf-${session}`, sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z', ...o.webSession } };
+    }
+    if (s.path === '/pairings/web' && s.method === 'POST') {
+      return { status: 201, body: { pairingId: 'p-1', qrToken: 'Q'.repeat(43), pollSecret: 'poll-secret-0123456789abcdef', code: '37',
+        expiresAt: new Date(Date.now() + 120_000).toISOString() } };
+    }
+    const qm = /^\/pairings\/([^/]+)(\/complete|\/cancel)?$/.exec(s.path);
+    if (qm) {
+      const now = o.pairing?.() ?? 'PENDING';
+      if (qm[2] === '/cancel') return { status: 204 };
+      if (qm[2] === '/complete') {
+        if (now !== 'APPROVED') return { status: 409, body: errorBody('PAIRING_NOT_APPROVED') };
+        session++;
+        signedIn = true;
+        userId = o.signInAs?.() ?? userId;
+        return { status: 201, body: { userId, deviceId: 'web-qr', csrfToken: `csrf-${session}`, sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z', ...o.webSession } };
+      }
+      return { body: { status: now, expiresAt: new Date(Date.now() + 120_000).toISOString() } };
     }
     if (!state.signedIn) return { status: 401, body: errorBody('UNAUTHENTICATED') };
     if (s.path === '/sessions/csrf') return { body: { csrfToken: `csrf-${session}` } };
