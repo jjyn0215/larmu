@@ -1,19 +1,23 @@
 #!/usr/bin/env node
 // Token lint for the web's B2 code (web v4 plan 1.1, V0; the static pass of design/web-v4/tools/lint-tokens.mjs): every
 // declaration in the B2 stylesheets takes its colour, spacing, radius, type and motion values from the B2 tokens
-// (`var(--b2-…)`, generated/b2.css) or from a custom property the same file defines, or a neutral keyword (0, auto, inherit,
+// (`var(--b2-…)` naming a real token, generated/b2.css) or from a custom property the same file defines, or a neutral keyword (0, auto, inherit,
 // transparent, …). Sizes (width, height, positions, borders' widths) may be raw, as in the design source. A var() of another
 // token set (the app's --focus, --w-*, …) is a mistake here: B2 code and the old screens share a document until V9.
 //
-// Files: src/site/b2.css (the public site's B2 components) and everything under src/ds/ (the v4 components, V1 on); v4 screen
-// stylesheets join the list as they come. The computed pass (headless Chrome) is e2e work for V8 (plan 1.1).
+// Files: src/site/b2.css (the public site's B2 components), everything under src/ds/ (the v4 components, V1 on) and the v4
+// catalogue's layout; v4 screen stylesheets join the list as they come. The computed pass (headless Chrome) is e2e work for V8 (plan 1.1).
 // Usage: node scripts/lint-b2.mjs   (exit 1 with the list when a value is outside the tokens)
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const WEB = fileURLToPath(new URL('..', import.meta.url));
-export const TARGETS = ['src/site/b2.css', 'src/ds'];
+export const TARGETS = ['src/site/b2.css', 'src/ds', 'src/dev/catalogV4.css'];
+
+/** Every B2 token name (ui-contract/b2-tokens.json): a `var(--b2-…)` that is none of them is a typo or a renamed local. */
+const B2 = JSON.parse(readFileSync(fileURLToPath(new URL('../../ui-contract/b2-tokens.json', import.meta.url)), 'utf8'));
+export const TOKEN_NAMES = new Set(Object.keys({ ...B2.type, ...B2.space, ...B2.radius, ...B2.size, ...B2.motion, ...B2.effect, ...B2.color.light, ...B2.shadow.light }));
 
 const COLOR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|\b(?:white|black|red|green|blue|gray|grey|orange|yellow|purple|pink|silver|navy|teal|maroon)\b/;
 const KEYWORDS = new Set(['0', 'auto', 'inherit', 'initial', 'unset', 'none', 'normal', 'transparent', 'currentcolor', 'linear', 'infinite', 'alternate', 'both', 'forwards']);
@@ -40,7 +44,9 @@ export function lintCss(text) {
     prop = prop.trim().toLowerCase(); value = value.trim().replace(/\s*!important$/, '');
     if (prop.startsWith('--')) return; // a custom property's own definition (a local value for the rules below)
     const decl = `${prop}: ${value}`;
-    for (const [, name] of value.matchAll(/var\(--([\w-]+)/g)) if (!name.startsWith('b2-') && !local.has(name)) problems.push(['foreign token', where, decl]);
+    for (const [, name] of value.matchAll(/var\(--([\w-]+)/g)) {
+      if (name.startsWith('b2-') ? !TOKEN_NAMES.has(name.slice(3)) : !local.has(name)) problems.push([name.startsWith('b2-') ? 'unknown token' : 'foreign token', where, decl]);
+    }
     if (COLOR.test(value.replace(/var\(--[\w-]+\)/g, ''))) problems.push(['colour', where, decl]);
     const parts = splitTop(value.replace(/,/g, ' '));
     if (/^(padding|margin|gap|row-gap|column-gap)(-|$)/.test(prop)) { if (!parts.every(tokenish)) problems.push(['spacing', where, decl]); }

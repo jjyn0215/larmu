@@ -80,3 +80,23 @@ test('two runs write byte-identical CSS, and the build writes what the generator
   assert.match(a, /^\/\* Generated from ui-contract\/b2-tokens\.json by web\/scripts\/b2-tokens\.mjs\. Do not edit\. \*\//);
   assert.doesNotMatch(a, /undefined|NaN|\[object/);
 });
+
+test('the site’s subset: every token the site’s stylesheets and scripts name, with what they refer to, at the same values; nothing of the app only', async () => {
+  const { namesIn, siteSources, siteTokens, subset, writeB2SiteCss } = await import('./b2-tokens.mjs');
+  const sources = siteSources();
+  const site = siteTokens();
+  const flat = (t) => ({ ...shared(t), ...t.color.light, ...t.shadow.light });
+  const all = flat(B2);
+  const kept = flat(site);
+  for (const name of namesIn(sources)) assert.ok(name in kept, `the site names --b2-${name}`);
+  for (const [k, v] of Object.entries(kept)) assert.equal(v, all[k], k);
+  for (const [k, v] of Object.entries(site.color.dark)) assert.equal(v, B2.color.dark[k], `dark ${k}`);
+  // what a kept value refers to is kept too (the shadows read --glass-hi)
+  for (const v of Object.values({ ...kept, ...site.color.dark, ...site.shadow.dark })) for (const ref of namesIn(prefixed(v))) assert.ok(ref in kept, `--b2-${ref}`);
+  assert.ok(!('group-coral' in kept) && !('ring-sky-1' in kept) && !('surface-skeleton' in kept), 'app-only colours stay out');
+  assert.deepEqual(subset(B2, ['glass-hi']).color.light, { 'glass-hi': B2.color.light['glass-hi'] });
+  const css = writeB2SiteCss(join(tmp, 'site.css'));
+  assert.ok(css.length < b2Css().length / 2, `${css.length} of ${b2Css().length}`);
+  assert.match(css, /^\/\* Generated from ui-contract\/b2-tokens\.json/);
+  assert.match(css, /:root\[data-scheme='dark'\] \{/);
+});

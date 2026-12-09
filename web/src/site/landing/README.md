@@ -77,7 +77,7 @@
 랜딩과 정책 페이지의 상단 바, 버튼(주, 보조, 텍스트), 언어 선택, 질문 펼침, 푸터, 포커스 링, 스크롤바를 웹 v4 B2와 같게 했다.
 
 - **출처**: `design/web-v4/b2/{tokens.css,components.css,components.js}`(web-v4-design 브랜치 `ce865c5e`, 지금은 master의 같은 경로). 토큰은 웹 v4 V0(2026-12-10)부터 `ui-contract/b2-tokens.json` 하나가 원본이고 빌드가 `src/generated/b2.css`로 쓴다(`scripts/b2-tokens.mjs`, B2 이름 앞에 `--b2-`, 라이트는 `:root`, 다크는 고정 다크와 고정이 없을 때 시스템 다크). 웹 v4 앱도 같은 파일을 읽는다. 전에 값을 옮겨 적던 `scripts/site-b2.mjs`는 지웠다.
-- **공용 CSS**: 컴포넌트(`site/b2.css`, `site/b2ui.ts`)는 B2 클래스 이름(`.btn.primary`, `.pick`, `.listbox`, `.opt`, `.pop`, `.bsheet`, `.icon-btn`, `.tip`, `.dlg`, `.input`)을 그대로 써서 웹 v4 구현의 공용 CSS로 바꿀 수 있다.
+- **공용 CSS(웹 v4 V1)**: 사이트와 v4 앱이 같이 쓰는 규칙(포커스 링, 스크롤바, 버튼, 아이콘 단추, 링크, 입력, 선택 단추, 팝오버와 목록, 바텀시트, 툴팁)은 `src/ds/b2-base.css`로 옮겼고 `site/b2.css`에는 사이트만의 것(네이티브 `<dialog>`의 `.dlg`, 언어 선택 자리)만 남았다. 스크롤바는 B2 라이브 규칙(평소 4px, 영역에 올리면 6px, 끌면 8px)으로 바뀌었다. 사이트는 B2 토큰 중 사이트 CSS가 쓰는 것만 담은 `generated/b2-site.css`를 읽는다(gzip 약 1.3KB 작음). 컴포넌트(`site/b2.css`, `site/b2ui.ts`)는 B2 클래스 이름(`.btn.primary`, `.pick`, `.listbox`, `.opt`, `.pop`, `.bsheet`, `.icon-btn`, `.tip`, `.dlg`, `.input`)을 그대로 써서 웹 v4 구현의 공용 CSS로 바꿀 수 있다.
 - **언어 선택**: 네이티브 `<details>` 메뉴를 B2 드롭다운(버튼 + `role="listbox"`)으로 바꿨다. 600 이상은 버튼 아래 팝오버, 600 미만은 바텀시트(제목, 닫기)다. 키는 B2와 같다(닫힘 ↑↓ Enter Space, 열림 ↑↓ Home End PageUp PageDown, Enter/Space 고르기, Esc 닫고 버튼으로, Tab 닫고 다음, 글자 이동). 고르면 그 언어 페이지로 가고 앱 언어(`larmu.lang`)로도 저장한다. 스크립트가 없으면 버튼을 숨기고 다른 언어를 링크로 보인다(`<noscript>`).
 - **질문**: B2에는 펼침 요소가 없어서 B2 행(경계선 `--b2-border`, 호버 `--b2-surface-sunken`, 모서리 `--b2-r`)과 B2 아래 화살표(돌아감 `--b2-dur`)로 만들었다.
 
@@ -89,7 +89,6 @@
 | --- | --- | --- | --- |
 | 큰 제목, 시각 숫자 | 화면 제목까지만 정의(`--fs-6xl` 56, `--fw-bold`) | 랜딩의 큰 제목(크기, 굵기 650, 자간 -.03em)과 얇은 숫자는 그대로 | B2에는 마케팅용 표시 크기가 없다. B2 굵기(700)와 자간(-.02em)으로 바꾸면 일본어 히어로 제목이 한 줄 늘어 390 폭에서 버튼이 휴대폰과 겹쳤다 |
 | 글꼴 변수 | `--b2-font-sans` | 랜딩의 `--lp-font`(`theme/lang.css`의 언어별 목록) | 목록은 같다. 랜딩은 자기 변수를 계속 쓴다 |
-| 스크롤바 모양 | 평소 4px, 영역에 올리면 6px, 끌면 8px(`--scroll-size`, `--scroll-gap-*`) | 10px 막대에 3px 테두리 하나 | 사이트는 B2 라이브(46936605) 전의 규칙을 쓴다. 색은 같다 |
 | B2 기본 초기화 | `.v4` 안에서만 `ul, ol` 여백 제거 등 | 읽지 않음 | 정책 페이지의 목록과 표가 그대로여야 한다 |
 
 정책 페이지는 바탕과 글자색(웹 토큰 `--w-*`)을 그대로 두고 상단 바의 로그인 버튼, 언어 선택, 포커스 링, 스크롤바만 B2로 바꿨다.
