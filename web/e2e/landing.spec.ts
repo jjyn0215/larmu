@@ -132,7 +132,8 @@ test('the language picker: a popover under its button on a wide screen, a bottom
   const sheet = page.locator('#pop-root .bsheet');
   await expect(sheet).toBeVisible();
   await expect(sheet.getByRole('heading', { name: '언어' })).toBeVisible();
-  expect((await sheet.boundingBox())!.y + (await sheet.boundingBox())!.height).toBeCloseTo(844, 0);
+  // Once its 260 ms rise has ended: on the bottom edge of the window.
+  await expect.poll(async () => { const r = (await sheet.boundingBox())!; return Math.round(r.y + r.height); }).toBe(844);
   await sheet.getByRole('button', { name: '닫기' }).click();
   await expect(sheet).toHaveCount(0);
   await expect(picker).toBeFocused();

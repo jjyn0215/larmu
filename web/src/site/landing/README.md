@@ -8,7 +8,7 @@
 | --- | --- |
 | `landing.ts` | 상단바, 달 버튼(어둡게), 장마다 바뀌는 하늘, 제목 떠오르기, Lenis 부드러운 스크롤, 3D 시작(한가할 때 또는 첫 스크롤), 라이트/다크 전환(정지 그림의 `<picture>`, 휴대폰 화면) |
 | `stage.ts`, `phone.ts` | three.js 무대. 시제품 `stage3d.js`, `phone.js`를 TypeScript로 옮겼고 키프레임과 타이밍은 같다(포스터가 시제품에서 렌더되므로). 휴대폰 화면은 지금 라이트/다크의 캡처 묶음만 받는다 |
-| `landing.css` | B2 컴포넌트(`../b2.css`), 앱 토큰(`generated/tokens.css`, 하늘 변수 등록), 랜딩 하늘(`generated/landing-sky.css`, `scripts/landing-sky.mjs`), Lenis CSS, 포스터 위치 |
+| `landing.css` | B2 컴포넌트(`../b2.css`), 랜딩 하늘(`generated/landing-sky.css`, `scripts/landing-sky.mjs`, 하늘 변수 등록 포함. 앱 토큰 `generated/tokens.css`는 더 읽지 않는다), Lenis CSS, 포스터 위치 |
 | `../b2.css`, `../b2ui.ts` | 공개 사이트(랜딩과 정책 페이지)의 B2 컴포넌트와 동작: 버튼, 아이콘 버튼, 언어 선택(listbox, 팝오버/바텀시트), 툴팁, 대화상자, 입력, 포커스 링, 스크롤바. 토큰은 `scripts/site-b2.mjs` → `generated/site-b2.css` |
 | `screens/` | 3D 휴대폰과 웹 창에 붙는 화면 캡처. `*-light.webp`가 라이트(앱 낮 하늘 화면) |
 | `posters/` | 3D 장면에서 렌더한 정지 그림. 히어로는 첫 페인트(LCP)용, 나머지는 3D가 없을 때(모션 줄이기, WebGL 없음) 글 옆에 보인다. `*-light.webp`가 라이트(`ch8`은 휴대폰 뒷면이라 하나) |

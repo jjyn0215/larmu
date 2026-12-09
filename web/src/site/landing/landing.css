@@ -2,8 +2,8 @@
    every section, one sticky WebGL stage of phones under the text, one screen per chapter. The bar, buttons, language picker,
    questions, footer, focus ring and scrollbars are the web v4 B2 design system's (site/b2.css on the --b2- tokens,
    scripts/site-b2.mjs); text is B2's too. The sky is scripts/landing-sky.mjs's: the morning sky in light, the app's night sky in
-   dark (generated/landing-sky.css). Nothing here is a hand-picked colour. */
-@import '../../generated/tokens.css';
+   dark (generated/landing-sky.css, which also registers the sky's properties — the app's tokens.css is not loaded here).
+   Nothing here is a hand-picked colour. */
 @import '../../theme/pretendard.css';
 @import '../../theme/lang.css';
 @import '../b2.css';

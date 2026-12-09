@@ -14,43 +14,34 @@ import { fileURLToPath } from 'node:url';
 export const OUTPUT_PATH = fileURLToPath(new URL('../src/generated/site-b2.css', import.meta.url));
 export const B2_SOURCE = 'design/web-v4/b2/tokens.css (web-v4-design ce865c5e)';
 
-/** Type, spacing, radii, sizes and motion: the same in light and dark. */
+/** Type, spacing, radii, sizes and motion: the same in light and dark (only the ones the site uses: they are in its first CSS). */
 export const SHARED = {
-  'fs-xs': '.75rem', 'fs-sm': '.8125rem', 'fs-md': '.875rem', 'fs-base': '1rem', 'fs-lg': '1.125rem', 'fs-xl': '1.25rem', 'fs-2xl': '1.5rem',
-  'fw-regular': '400', 'fw-medium': '500', 'fw-semibold': '600', 'fw-bold': '700',
-  'lh-none': '1', 'lh-tight': '1.15', 'lh-snug': '1.3', 'lh-base': '1.5',
-  'ls-0': '0', 'ls-tight': '-.02em', 'ls-tighter': '-.04em',
-  'sp-0': '0', 'sp-half': '4px', 'sp-1': '8px', 'sp-1h': '12px', 'sp-2': '16px', 'sp-3': '24px', 'sp-4': '32px', 'sp-5': '40px', 'sp-6': '48px', 'sp-8': '64px',
-  'r-panel': '24px', r: '12px', 'r-sm': '8px', 'r-round': '50%', 'r-track': '9999px',
-  hair: '1px', 'focus-w': '3px', 'focus-off': '2px', 'control-h': '40px', 'control-h-sm': '32px', 'control-h-lg': '48px', tap: '48px', icon: '20px',
+  'fs-xs': '.75rem', 'fs-sm': '.8125rem', 'fs-md': '.875rem', 'fs-base': '1rem', 'fs-lg': '1.125rem', 'fs-xl': '1.25rem', 'fw-semibold': '600', 'fw-bold': '700', 'lh-snug': '1.3', 'ls-tighter': '-.04em',
+  'sp-0': '0', 'sp-half': '4px', 'sp-1': '8px', 'sp-1h': '12px', 'sp-2': '16px', 'sp-3': '24px', 'sp-4': '32px', 'sp-6': '48px',
+  'r-panel': '24px', r: '12px', 'r-sm': '8px', 'r-track': '9999px',
+  hair: '1px', 'focus-w': '3px', 'focus-off': '2px', 'control-h': '40px', 'control-h-sm': '32px', 'control-h-lg': '48px', tap: '48px',
   'pop-max-h': '320px', 'sheet-max-h': '80vh',
   'dur-fast': '120ms', dur: '180ms', 'dur-slow': '260ms',
-  'ease-out': 'cubic-bezier(.2, .8, .2, 1)', 'ease-in': 'cubic-bezier(.4, 0, 1, 1)', 'ease-std': 'cubic-bezier(.4, 0, .2, 1)', move: '8px',
-  'glass-blur': 'blur(24px) saturate(1.3)',
-  'shadow-knob': '0 1px 4px rgba(0, 0, 0, .25)', 'shadow-accent': '0 8px 20px -10px rgba(255, 120, 80, .7)',
+  'ease-out': 'cubic-bezier(.2, .8, .2, 1)', 'ease-std': 'cubic-bezier(.4, 0, .2, 1)', move: '8px', 'shadow-accent': '0 8px 20px -10px rgba(255, 120, 80, .7)',
 };
 /** B2's reduced motion: durations to 1ms, no travel. */
 export const REDUCED = { 'dur-fast': '1ms', dur: '1ms', 'dur-slow': '1ms', move: '0px' };
 
-/** The colours the site uses, light (B2 :root) and dark (B2 [data-theme="dark"]). */
-export const LIGHT = {
-  'surface-glass': 'rgba(255, 255, 255, .74)', 'surface-solid': '#FFFBFA', 'surface-sunken': 'rgba(40, 32, 80, .05)', 'surface-pressed': 'rgba(40, 32, 80, .10)',
+/** The colours the site uses, light (B2 :root) and dark (B2 [data-theme="dark"]); only those, as above. */
+export const LIGHT = { 'surface-solid': '#FFFBFA', 'surface-sunken': 'rgba(40, 32, 80, .05)', 'surface-pressed': 'rgba(40, 32, 80, .10)',
   'surface-selected': 'rgba(255, 148, 110, .16)', 'surface-inverse': '#1B1733',
-  'border-glass': 'rgba(40, 32, 80, .10)', border: 'rgba(40, 32, 80, .12)', 'border-strong': 'rgba(40, 32, 80, .32)', 'glass-hi': 'rgba(255, 255, 255, .9)',
+  'border-glass': 'rgba(40, 32, 80, .10)', border: 'rgba(40, 32, 80, .12)', 'border-strong': 'rgba(40, 32, 80, .32)',
   text: '#1B1733', 'text-2': '#47425F', 'text-3': '#5C5779', 'text-inverse': '#FDF4EC', 'text-link': '#A8411A', 'text-disabled': '#8A86A3',
   'accent-a': '#FFBE98', 'accent-b': '#FF946E', 'on-accent': '#2B1406', focus: '#FF946E',
-  danger: '#B3261E', ok: '#1C7148', scrim: 'rgba(27, 23, 51, .32)', 'scroll-thumb': 'rgba(40, 32, 80, .28)', 'sun-2': '#FFB48A', 'sky-1': '#FDF4EC',
-  'shadow-panel': 'inset 0 1px 0 var(--b2-glass-hi), 0 24px 48px -32px rgba(20, 16, 60, .45)',
+  danger: '#B3261E', scrim: 'rgba(27, 23, 51, .32)', 'scroll-thumb': 'rgba(40, 32, 80, .28)', 'sun-2': '#FFB48A', 'sky-1': '#FDF4EC',
   'shadow-pop': '0 16px 40px -12px rgba(20, 16, 60, .32)', 'shadow-overlay': '0 24px 64px -16px rgba(10, 8, 40, .5)',
 };
-export const DARK = {
-  'surface-glass': 'rgba(255, 255, 255, .06)', 'surface-solid': '#151A3C', 'surface-sunken': 'rgba(255, 255, 255, .05)', 'surface-pressed': 'rgba(255, 255, 255, .08)',
+export const DARK = { 'surface-solid': '#151A3C', 'surface-sunken': 'rgba(255, 255, 255, .05)', 'surface-pressed': 'rgba(255, 255, 255, .08)',
   'surface-selected': 'rgba(255, 156, 120, .12)', 'surface-inverse': '#F4F1FB',
-  'border-glass': 'rgba(255, 255, 255, .10)', border: 'rgba(255, 255, 255, .11)', 'border-strong': 'rgba(255, 255, 255, .32)', 'glass-hi': 'rgba(255, 255, 255, .12)',
+  'border-glass': 'rgba(255, 255, 255, .10)', border: 'rgba(255, 255, 255, .11)', 'border-strong': 'rgba(255, 255, 255, .32)',
   text: '#F4F1FB', 'text-2': '#C6C3DC', 'text-3': '#ADAAC8', 'text-inverse': '#0B1030', 'text-link': '#FFB48A', 'text-disabled': '#6F6C8E',
   'accent-a': '#FFC4A0', 'accent-b': '#FF9C78', 'on-accent': '#2B1406', focus: '#FF9C78',
-  danger: '#FF9A90', ok: '#7EDCA8', scrim: 'rgba(0, 0, 0, .55)', 'scroll-thumb': 'rgba(255, 255, 255, .24)', 'sun-2': '#FFB48A', 'sky-1': '#060A1E',
-  'shadow-panel': 'inset 0 1px 0 var(--b2-glass-hi), 0 24px 48px -32px rgba(0, 0, 0, .6)',
+  danger: '#FF9A90', scrim: 'rgba(0, 0, 0, .55)', 'scroll-thumb': 'rgba(255, 255, 255, .24)', 'sun-2': '#FFB48A', 'sky-1': '#060A1E',
   'shadow-pop': '0 16px 40px -12px rgba(0, 0, 0, .6)', 'shadow-overlay': '0 24px 64px -16px rgba(0, 0, 0, .7)',
 };
 /**
