@@ -56,7 +56,7 @@ export function b2Css(t = B2) {
 }
 
 /** The token names [text] refers to as `var(--b2-…)`. */
-export const namesIn = (text) => new Set([...String(text).matchAll(/var\(--b2-([\w-]+)/g)].map((m) => m[1]));
+export const namesIn = (text) => new Set([...String(text).matchAll(/var\(\s*--b2-([\w-]+)/g)].map((m) => m[1])); // `var( --b2-x )` too
 
 /** What the public site's stylesheets and scripts name: everything under src/site, the shared B2 rules, the landing's sky. */
 export function siteSources(src = SRC) {

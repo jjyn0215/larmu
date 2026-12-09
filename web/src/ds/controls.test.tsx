@@ -215,6 +215,39 @@ describe('dialogs, toasts, bands, states', () => {
     expect(TOAST_MS).toBe(6000);
   });
 
+  it('toast: focus inside holds it even when the pointer leaves, the pointer holds it when focus leaves; it goes only when neither is there', () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useToasts());
+    const view = renderUi(<ToastRegion items={result.current.items} onDismiss={result.current.dismiss} />);
+    const again = () => view.rerender(<ToastRegion items={result.current.items} onDismiss={result.current.dismiss} />);
+    const wait = () => { act(() => { vi.advanceTimersByTime(TOAST_MS + 100); }); again(); };
+    act(() => { result.current.show('Deleted', { label: 'Undo', run: () => {} }); });
+    again();
+    const toast = document.querySelector('.toast') as HTMLElement;
+    const undo = screen.getByRole('button', { name: 'Undo' });
+    // focus in, the pointer passes over and leaves: still held
+    fireEvent.focus(undo);
+    fireEvent.pointerEnter(toast);
+    fireEvent.pointerLeave(toast);
+    wait();
+    expect(result.current.items).toHaveLength(1);
+    // the pointer comes back, focus leaves the toast: still held by the pointer
+    fireEvent.pointerEnter(toast);
+    fireEvent.blur(undo, { relatedTarget: document.body });
+    wait();
+    expect(result.current.items).toHaveLength(1);
+    // focus moving inside it (undo → close) is no leaving
+    fireEvent.focus(undo);
+    fireEvent.blur(undo, { relatedTarget: screen.getByRole('button', { name: '닫기' }) });
+    fireEvent.pointerLeave(toast);
+    wait();
+    expect(result.current.items).toHaveLength(1);
+    // neither: the time runs again and it goes
+    fireEvent.blur(screen.getByRole('button', { name: '닫기' }), { relatedTarget: document.body });
+    wait();
+    expect(result.current.items).toHaveLength(0);
+  });
+
   it('bands: one at a time (the first), in a status region or an alert when urgent; states and status with words', () => {
     renderUi(<><Bands items={[{ id: 'a', tone: 'req', icon: 'alert', text: 'Allow notifications', urgent: true }, { id: 'b', tone: 'aux', icon: 'bell', text: 'One missed' }]} />
       <StateBlock kind="error" title="Couldn’t load" onRetry={() => {}} /><StateBlock kind="loading" /><Status tone="ok">Rings</Status></>);
@@ -257,7 +290,7 @@ describe('motion', () => {
     const run = async (reduced: boolean) => {
       document.documentElement.classList.toggle(REDUCED_CLASS, reduced);
       const view = renderUi(<Select label="G" value="a" options={[{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }]} onChange={() => {}} />);
-      fireEvent.click(screen.getByRole('button', { name: 'G' }));
+      fireEvent.click(screen.getByRole('button', { name: 'G A' }));
       fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
       await Promise.resolve();
       const ghost = document.querySelector('#pop-root .exit-ghost');

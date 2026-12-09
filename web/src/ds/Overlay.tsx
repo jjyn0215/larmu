@@ -73,6 +73,30 @@ export function Overlay(props: OverlayProps) {
   return createPortal(props.mode === 'sheet' ? <Sheet {...props} /> : <Popover {...props} />, root);
 }
 
+/** Space kept free at the window's edges, and the least height a popover shortened to fit is allowed before it moves inside. */
+const EDGE = 8;
+const GAP = 4;
+export const MIN_POPOVER = 160;
+
+/**
+ * Where a popover goes: under its button when it fits, else above; when neither side holds it, on the side with more room,
+ * shortened to it (the list scrolls); when that side is under [MIN_POPOVER] too, pulled inside the window over the button
+ * (as tall as the window allows).
+ */
+export function popoverSpot(anchor: { top: number; bottom: number }, natural: number, windowHeight: number): { top: number; height: number; up: boolean } {
+  const below = windowHeight - anchor.bottom - GAP - EDGE;
+  const above = anchor.top - GAP - EDGE;
+  if (natural <= below) return { top: anchor.bottom + GAP, height: natural, up: false };
+  if (natural <= above) return { top: anchor.top - GAP - natural, height: natural, up: true };
+  if (Math.max(below, above) >= MIN_POPOVER) {
+    const up = above > below;
+    const height = up ? above : below;
+    return { top: up ? anchor.top - GAP - height : anchor.bottom + GAP, height, up };
+  }
+  const height = Math.min(natural, windowHeight - 2 * EDGE);
+  return { top: Math.min(Math.max(EDGE, anchor.bottom + GAP), windowHeight - EDGE - height), height, up: false };
+}
+
 /** The latest close handler, read when an event comes (callers pass a new function each render). */
 function useLatest<T>(value: T) {
   const ref = useRef(value);
@@ -95,7 +119,6 @@ function Popover({ onClose, anchor, title, children, foot, trap, initialFocus, d
   const first = useLatest(initialFocus);
   useCloseOnWidthChange('pop', close);
 
-  // Under the button (above it when there is no room below and more above), its start edge kept inside the window.
   const place = useCallback(() => {
     const p = ref.current;
     const a = anchor.current;
@@ -103,13 +126,16 @@ function Popover({ onClose, anchor, title, children, foot, trap, initialFocus, d
     const win = p.ownerDocument.defaultView ?? window;
     const tr = a.getBoundingClientRect();
     p.style.minWidth = `${Math.max(tr.width, 200)}px`;
-    const h = p.offsetHeight;
-    const below = win.innerHeight - tr.bottom;
-    const flip = below < h + 16 && tr.top > below;
-    setUp(flip);
-    p.style.top = `${flip ? tr.top - h - 4 : tr.bottom + 4}px`;
-    p.style.left = `${Math.max(8, Math.min(tr.left, win.innerWidth - p.offsetWidth - 8))}px`;
+    p.style.maxHeight = '';
+    const spot = popoverSpot(tr, p.offsetHeight, win.innerHeight);
+    setUp(spot.up);
+    // Only the list scrolls inside a shortened popover (ds.css: .pop is a column, the search field and the foot stay).
+    p.style.maxHeight = spot.height < p.offsetHeight ? `${spot.height}px` : '';
+    p.style.top = `${spot.top}px`;
+    p.style.left = `${Math.max(EDGE, Math.min(tr.left, win.innerWidth - p.offsetWidth - EDGE))}px`;
   }, [anchor]);
+  // Again on every render: a combobox's list grows and shrinks as it filters.
+  useLayoutEffect(() => { place(); });
   // Once, when it opens: placed, focus inside, a press outside and scrolling watched.
   useLayoutEffect(() => {
     place();

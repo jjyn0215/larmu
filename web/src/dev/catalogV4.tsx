@@ -66,6 +66,12 @@ function Catalogue() {
     { value: 'Asia/Seoul', label: '서울', sub: 'UTC+9', keywords: 'seoul korea' }, { value: 'Asia/Tokyo', label: '도쿄', sub: 'UTC+9', keywords: 'tokyo japan' },
     { value: 'Europe/London', label: '런던', sub: 'UTC+0', keywords: 'london uk' }, { value: 'America/New_York', label: '뉴욕', sub: 'UTC−5', keywords: 'new york usa' },
     { value: 'Asia/Kolkata', label: '뉴델리', sub: 'UTC+5:30', keywords: 'new delhi india kolkata' },
+    { value: 'Asia/Shanghai', label: '상하이', sub: 'UTC+8', keywords: 'shanghai china' }, { value: 'Asia/Singapore', label: '싱가포르', sub: 'UTC+8', keywords: 'singapore' },
+    { value: 'Asia/Bangkok', label: '방콕', sub: 'UTC+7', keywords: 'bangkok' }, { value: 'Asia/Dubai', label: '두바이', sub: 'UTC+4', keywords: 'dubai' },
+    { value: 'Europe/Moscow', label: '모스크바', sub: 'UTC+3', keywords: 'moscow' }, { value: 'Europe/Berlin', label: '베를린', sub: 'UTC+1', keywords: 'berlin germany' },
+    { value: 'Europe/Paris', label: '파리', sub: 'UTC+1', keywords: 'paris france' }, { value: 'America/Sao_Paulo', label: '상파울루', sub: 'UTC−3', keywords: 'sao paulo brazil' },
+    { value: 'America/Chicago', label: '시카고', sub: 'UTC−6', keywords: 'chicago' }, { value: 'America/Los_Angeles', label: '로스앤젤레스', sub: 'UTC−8', keywords: 'los angeles' },
+    { value: 'Pacific/Honolulu', label: '호놀룰루', sub: 'UTC−10', keywords: 'honolulu hawaii' }, { value: 'Australia/Sydney', label: '시드니', sub: 'UTC+11', keywords: 'sydney australia' },
   ];
   const sounds = [{ value: 'bell', label: '맑은 종' }, { value: 'dawn', label: '새벽' }, { value: 'chime', label: '차임' }];
   const bandItems: BandItem[] = band ? [{ id: 'missed', tone: 'aux', icon: 'bell', text: '놓친 알람 1개' }] : [];

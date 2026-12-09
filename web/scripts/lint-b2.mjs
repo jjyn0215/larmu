@@ -44,7 +44,7 @@ export function lintCss(text) {
     prop = prop.trim().toLowerCase(); value = value.trim().replace(/\s*!important$/, '');
     if (prop.startsWith('--')) return; // a custom property's own definition (a local value for the rules below)
     const decl = `${prop}: ${value}`;
-    for (const [, name] of value.matchAll(/var\(--([\w-]+)/g)) {
+    for (const [, name] of value.matchAll(/var\(\s*--([\w-]+)/g)) {
       if (name.startsWith('b2-') ? !TOKEN_NAMES.has(name.slice(3)) : !local.has(name)) problems.push([name.startsWith('b2-') ? 'unknown token' : 'foreign token', where, decl]);
     }
     if (COLOR.test(value.replace(/var\(--[\w-]+\)/g, ''))) problems.push(['colour', where, decl]);

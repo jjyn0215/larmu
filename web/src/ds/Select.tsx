@@ -21,7 +21,7 @@ export interface Option<V extends string = string> {
 interface Labelled {
   /** The control's name (also the sheet's title). */
   label: string;
-  /** Labelled by a visible label instead (its id); the button reads `label` then its value. */
+  /** Labelled by a visible label instead (its id). Either way the button's name is the label, then the value it shows. */
   labelledBy?: string;
   id?: string;
 }
@@ -56,11 +56,13 @@ function PickButton({ refEl, id, label, labelledBy, expanded, controls, popup, i
   onToggle: () => void; onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => void;
 }) {
   return (
+    // The name is the label and the value shown (“Group Home”, “Time zone Seoul UTC+9”): a closed picker says what it holds.
     <button ref={refEl} type="button" id={id} className={size ? `pick ${size}` : 'pick'} aria-haspopup={popup} aria-expanded={expanded}
-      aria-controls={expanded ? controls : undefined} {...(labelledBy ? { 'aria-labelledby': `${labelledBy} ${id}` } : { 'aria-label': label })}
+      aria-controls={expanded ? controls : undefined} aria-labelledby={`${labelledBy ?? `${id}-l`} ${id}-v`}
       aria-invalid={invalid || undefined} disabled={disabled} onClick={onToggle} onKeyDown={onKeyDown}>
+      {labelledBy ? null : <span id={`${id}-l`} className="vh">{label}</span>}
       {icon ? <Icon name={icon} size={18} /> : null}
-      <span className="pv">{value}{sub ? <> <small>{sub}</small></> : null}</span>
+      <span id={`${id}-v`} className="pv">{value}{sub ? <> <small>{sub}</small></> : null}</span>
       <Icon name="chevDown" size={16} className="chev" />
     </button>
   );

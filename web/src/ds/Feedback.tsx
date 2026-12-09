@@ -38,7 +38,10 @@ export function ToastRegion({ items, onDismiss }: { items: readonly ToastItem[];
 function Toast({ item, onDismiss }: { item: ToastItem; onDismiss: () => void }) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
-  const [held, setHeld] = useState(false);
+  // Held while the pointer is on it or focus is in it; the time starts again only when neither is.
+  const [pointer, setPointer] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const held = pointer || focus;
   useEffect(() => {
     if (held) return;
     const timer = window.setTimeout(onDismiss, TOAST_MS);
@@ -49,8 +52,8 @@ function Toast({ item, onDismiss }: { item: ToastItem; onDismiss: () => void }) 
     return () => leave(el, el?.parentNode);
   }, []);
   return (
-    <div ref={ref} className="toast" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}
-      onFocus={() => setHeld(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setHeld(false); }}>
+    <div ref={ref} className="toast" onPointerEnter={() => setPointer(true)} onPointerLeave={() => setPointer(false)}
+      onFocus={() => setFocus(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocus(false); }}>
       <span>{item.message}</span>
       {item.action ? <button type="button" className="toast-act" onClick={() => { item.action!.run(); onDismiss(); }}>{item.action.label}</button> : null}
       <button type="button" className="toast-x" aria-label={t('common.close')} onClick={onDismiss}><Icon name="close" size={16} /></button>

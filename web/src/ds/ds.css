@@ -33,8 +33,8 @@
 /* small controls (36 px: btn.sm, segments, tabs, the time steps, calendar days; the 28 px switch) keep a 44 px press area
    (--b2-tap-min, U5): an invisible hit area reaches past their edges where they are smaller, so the page stays dense and a
    finger still finds them (e2e/layoutChecks.ts measures the press area) */
-:is(.btn.sm, .seg > a, .seg > button, .tab, .tc .step, .switch, .cal-g button) { position: relative; }
-:is(.btn.sm, .seg > a, .seg > button, .tab, .tc .step, .switch, .cal-g button)::after { content: ''; position: absolute; inset: min(0px, (100% - var(--b2-tap-min)) / 2); }
+:is(.btn.sm, .seg > a, .seg > button, .tab, .tc .step, .switch) { position: relative; }
+:is(.btn.sm, .seg > a, .seg > button, .tab, .tc .step, .switch)::after { content: ''; position: absolute; inset: min(0px, (100% - var(--b2-tap-min)) / 2); }
 
 /* link */
 .link:hover, .link.is-hover { text-decoration-thickness: 2px; }
@@ -171,7 +171,7 @@ kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; 
 .tp.sm .spinv { min-width: 56px; font-size: var(--b2-fs-2xl); }
 .tp.sm .tc .step { width: 40px; height: 24px; }
 .tp.sm .tcolon { font-size: var(--b2-fs-xl); }
-.ampm { display: grid; gap: var(--b2-sp-1); margin-inline-start: var(--b2-sp-1); }
+.ampm { display: grid; gap: var(--b2-sp-1h); margin-inline-start: var(--b2-sp-1); } /* 12 apart: the two 44 px press areas do not touch */
 .ampm.seg { display: inline-grid; }
 .days { display: flex; justify-content: space-between; gap: var(--b2-sp-half); }
 .day { display: grid; place-items: center; width: var(--b2-control-h); height: var(--b2-control-h); flex: none; border-radius: var(--b2-r-round); border: var(--b2-hair) solid var(--b2-border-strong); color: var(--b2-text-2); font-size: var(--b2-fs-md); font-weight: var(--b2-fw-semibold); cursor: pointer; }
@@ -181,12 +181,15 @@ kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; 
 .cal { padding: var(--b2-sp-0) var(--b2-sp-1h) var(--b2-sp-half); width: 332px; } /* seven 44 px columns */
 .cal-h { display: flex; align-items: center; gap: var(--b2-sp-half); margin-bottom: var(--b2-sp-1); }
 .cal-h h3 { flex: 1; text-align: center; font-size: var(--b2-fs-md); font-weight: var(--b2-fw-bold); }
-.cal-g { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--b2-sp-1) var(--b2-sp-0); text-align: center; } /* 36 px days 8 apart: 44 px press areas that do not overlap */
+.cal-g { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--b2-sp-0); text-align: center; } /* seven 44 px columns of 44 px days */
 .cal-d { font-size: var(--b2-fs-xs); font-weight: var(--b2-fw-semibold); color: var(--b2-text-3); padding-bottom: var(--b2-sp-half); }
-.cal-g button { justify-self: center; width: 36px; height: 36px; border-radius: var(--b2-r-round); font-size: var(--b2-fs-md); color: var(--b2-text); cursor: pointer; }
-.cal-g button:hover { background: var(--b2-surface-sunken); }
-.cal-g button.today { box-shadow: inset 0 0 0 var(--b2-hair) var(--b2-border-strong); font-weight: var(--b2-fw-bold); }
-.cal-g button[aria-selected="true"] { background: linear-gradient(135deg, var(--b2-accent-a), var(--b2-accent-b)); color: var(--b2-on-accent); font-weight: var(--b2-fw-bold); box-shadow: none; }
+/* a day is a 44 px button that paints a 36 px circle (its content box): the press area is the button itself */
+.cal-g button { position: relative; justify-self: center; width: var(--b2-tap-min); height: var(--b2-tap-min); padding: var(--b2-sp-half); border-radius: var(--b2-r-round); background-clip: content-box; font-size: var(--b2-fs-md); color: var(--b2-text); cursor: pointer; }
+.cal-g button:hover { background-color: var(--b2-surface-sunken); } /* the colour only: the shorthand would reset the content-box clip */
+.cal-g button.today { font-weight: var(--b2-fw-bold); }
+.cal-g button.today::before { content: ''; position: absolute; inset: var(--b2-sp-half); border-radius: var(--b2-r-round); box-shadow: inset 0 0 0 var(--b2-hair) var(--b2-border-strong); }
+.cal-g button[aria-selected="true"] { background: linear-gradient(135deg, var(--b2-accent-a), var(--b2-accent-b)) content-box; color: var(--b2-on-accent); font-weight: var(--b2-fw-bold); }
+.cal-g button[aria-selected="true"]::before { content: none; }
 .cal-g button[disabled] { color: var(--b2-text-disabled); cursor: default; background: transparent; }
 .cal-g button.out { color: var(--b2-text-3); }
 .sl { display: grid; gap: var(--b2-sp-1); }
@@ -356,3 +359,10 @@ kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; 
 .cal-g > [role='row'] { display: contents; }
 .cal-g button[aria-disabled='true'] { color: var(--b2-text-disabled); cursor: default; background: transparent; }
 .li-lead { display: inline-flex; flex: none; }
+
+/* ---------- a popover shortened to the room it has (ds/Overlay.tsx popoverSpot): a column whose list part scrolls; the
+   search field and the foot stay ---------- */
+.pop { display: flex; flex-direction: column; overflow: hidden; }
+.pop > :not(.pop-foot), .pop .combo { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+.pop .listbox, .pop .menu, .pop .snd, .pop .cal-g { min-height: 0; overflow-y: auto; }
+.pop .pop-search, .pop .cal-h, .pop .pop-foot { flex: none; }

@@ -89,7 +89,7 @@ const PAGES: {
   { name: 'no groups', widths: FINAL_WIDTHS, url: '/groups?mock=nogroups', ready: (p) => p.getByRole('heading', { name: '가입한 그룹이 없어요' }).waitFor() },
 ];
 
-test('the check itself finds a page wider than the window, a small control (its press area, not its box) and a nameless one', async ({ page }) => {
+test('the check itself finds a page wider than the window, a small control (its press area, not its box: 43 is short), a covered one and a nameless one', async ({ page }) => {
   await page.setViewportSize(WIDTHS[0]);
   await page.goto('/schedules?mock=out');
   await PAGES[0].ready(page);
@@ -108,13 +108,26 @@ test('the check itself finds a page wider than the window, a small control (its 
     roomy.style.cssText = 'width:80px;height:36px;padding:0;min-height:0;display:flex;margin:24px 0'; // a flex box like B2's buttons
     const tight = Object.assign(document.createElement('button'), { textContent: 'tight' });
     tight.style.cssText = 'width:80px;height:36px;padding:0;min-height:0;display:flex;margin:24px 0';
-    document.querySelector('main')!.append(wide, small, nameless, roomy, tight);
+    // A hit area one pixel short of 44 (43): too small. A 48 px button with something over a part of it: covered.
+    sheet.replaceSync(`${[...sheet.cssRules].map((r) => r.cssText).join(' ')} .hit43 { position: relative; } .hit43::after { content: ""; position: absolute; inset: min(0px, (100% - 43px) / 2) 0; }`);
+    const short = Object.assign(document.createElement('button'), { textContent: 'short', className: 'hit43' });
+    short.style.cssText = 'width:80px;height:36px;padding:0;min-height:0;display:flex;margin:24px 0';
+    const holder = document.createElement('div');
+    holder.style.cssText = 'position:relative;width:48px;margin:24px 0';
+    const under = Object.assign(document.createElement('button'), { textContent: 'under' });
+    under.style.cssText = 'width:48px;height:48px;padding:0;min-height:0;display:flex';
+    const lid = document.createElement('div');
+    lid.style.cssText = 'position:absolute;top:0;right:0;width:16px;height:48px;background:transparent';
+    holder.append(under, lid);
+    document.querySelector('main')!.append(wide, small, nameless, roomy, tight, short, holder);
   });
   const found = (await problems(page)).join('\n');
   expect(found).toMatch(/page scrolls sideways|wider than the window/);
   expect(found).toMatch(/smaller than 44px: button.* “x”/);
   expect(found).toMatch(/smaller than 44px: button.* “tight”/);
   expect(found).not.toMatch(/“hit”/);
+  expect(found).toMatch(/smaller than 44px: button.hit43 “short”/);
+  expect(found).toMatch(/covered: button. “under” 48×48/);
   expect(found).toMatch(/no name: button/);
 });
 

@@ -26,7 +26,7 @@ for (const width of [390, 1440]) {
 
 test('popover (1440): its list fits and is pressable; Tab closes it and goes on from its button', async ({ page }) => {
   await open(page, { width: 1440 });
-  const group = page.getByRole('button', { name: '그룹', exact: true });
+  const group = page.getByRole('button', { name: /^그룹 / });
   await group.click();
   const list = page.getByRole('listbox', { name: '그룹' });
   await expect(list).toBeFocused();
@@ -37,9 +37,39 @@ test('popover (1440): its list fits and is pressable; Tab closes it and goes on 
   await expect(page.locator(':focus')).toHaveCount(1);
 });
 
+for (const height of [400, 300]) {
+  test(`popover in a window ${height} px tall: the long time-zone list fits it, only the list scrolls, the search field stays`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height });
+    await page.goto('/v4-catalog.html?frame=1&scheme=light');
+    await page.getByRole('heading', { level: 1, name: 'Larmu B2 components' }).waitFor();
+    const zone = page.getByRole('button', { name: /^시간대 / });
+    await zone.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await zone.click();
+    const pop = page.locator('.pop');
+    await pop.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished))); // its entrance moves it 8 px
+    const box = (await pop.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(8);
+    expect(box.y + box.height).toBeLessThanOrEqual(height - 8 + 0.5);
+    const search = page.getByRole('combobox');
+    await expect(search).toBeFocused();
+    const s = (await search.boundingBox())!;
+    expect(s.y).toBeGreaterThanOrEqual(box.y);
+    expect(s.y + s.height).toBeLessThanOrEqual(box.y + box.height);
+    const list = pop.getByRole('listbox');
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight + 1)).toBe(true);
+    for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowDown');
+    const last = list.getByRole('option').last();
+    await expect(last).toHaveClass(/active/);
+    const lb = (await list.boundingBox())!;
+    // scrolled into the list's view (smoothly: motion is not reduced here)
+    await expect.poll(async () => { const l = (await last.boundingBox())!; return l.y + l.height <= lb.y + lb.height + 1 && l.y >= lb.y - 1; }).toBe(true);
+    expect(await problems(page, '.pop')).toEqual([]);
+  });
+}
+
 test('sheet (390): a modal dialog; Tab and Shift+Tab stay inside, Escape gives focus back; the calendar and sound list fit', async ({ page }) => {
   await open(page, { width: 390 });
-  const group = page.getByRole('button', { name: '그룹', exact: true });
+  const group = page.getByRole('button', { name: /^그룹 / });
   await group.scrollIntoViewIfNeeded();
   await group.click();
   const sheet = page.getByRole('dialog', { name: '그룹' });
@@ -53,12 +83,12 @@ test('sheet (390): a modal dialog; Tab and Shift+Tab stay inside, Escape gives f
   await page.keyboard.press('Escape');
   await expect(sheet).toHaveCount(0);
   await expect(group).toBeFocused();
-  for (const name of ['Date', '소리']) {
-    const b = page.getByRole('button', { name, exact: true });
+  for (const name of [/^Date /, /^소리 /]) {
+    const b = page.getByRole('button', { name });
     await b.scrollIntoViewIfNeeded();
     await b.click();
     await page.waitForTimeout(400);
-    expect(await problems(page, '.bsheet'), name).toEqual([]);
+    expect(await problems(page, '.bsheet'), String(name)).toEqual([]);
     await page.keyboard.press('Escape');
     await expect(b).toBeFocused();
   }
@@ -67,7 +97,7 @@ test('sheet (390): a modal dialog; Tab and Shift+Tab stay inside, Escape gives f
 test('motion reduced: layers leave at once, no exit copy stays; the durations are the tokens’ 1 ms', async ({ page }) => {
   await open(page, { width: 390, reduce: true });
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--b2-dur').trim())).toBe('1ms');
-  const group = page.getByRole('button', { name: '그룹', exact: true });
+  const group = page.getByRole('button', { name: /^그룹 / });
   await group.scrollIntoViewIfNeeded();
   await group.click();
   await page.keyboard.press('Escape');

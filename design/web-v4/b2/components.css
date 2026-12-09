@@ -36,8 +36,8 @@
 
 /* small controls (36 px: btn.sm, segments, tabs, the time steps, calendar days; the 28 px switch) keep a 44 px press area (--tap-min, U5): an invisible hit
    area reaches past their edges where they are smaller, so the page stays dense and a finger still finds them */
-:is(.btn.sm, .seg > a, .seg > button, .tab, .tc .step, .switch, .cal-g button) { position: relative; }
-:is(.btn.sm, .seg > a, .seg > button, .tab, .tc .step, .switch, .cal-g button)::after { content: ''; position: absolute; inset: min(0px, (100% - var(--tap-min)) / 2); }
+:is(.btn.sm, .seg > a, .seg > button, .tab, .tc .step, .switch) { position: relative; }
+:is(.btn.sm, .seg > a, .seg > button, .tab, .tc .step, .switch)::after { content: ''; position: absolute; inset: min(0px, (100% - var(--tap-min)) / 2); }
 
 /* link */
 .link { color: var(--text-link); font-weight: var(--fw-semibold); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; cursor: pointer; }
@@ -219,7 +219,7 @@ kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; 
 .tp.sm .spinv { min-width: 56px; font-size: var(--fs-2xl); }
 .tp.sm .tc .step { width: 40px; height: 24px; }
 .tp.sm .tcolon { font-size: var(--fs-xl); }
-.ampm { display: grid; gap: var(--sp-1); margin-inline-start: var(--sp-1); }
+.ampm { display: grid; gap: var(--sp-1h); margin-inline-start: var(--sp-1); } /* 12 apart: the two 44 px press areas do not touch */
 .ampm.seg { display: inline-grid; }
 .days { display: flex; justify-content: space-between; gap: var(--sp-half); }
 .day { display: grid; place-items: center; width: var(--control-h); height: var(--control-h); flex: none; border-radius: var(--r-round); border: var(--hair) solid var(--border-strong); color: var(--text-2); font-size: var(--fs-md); font-weight: var(--fw-semibold); cursor: pointer; }
@@ -229,12 +229,15 @@ kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; 
 .cal { padding: var(--sp-0) var(--sp-1h) var(--sp-half); width: 332px; } /* seven 44 px columns */
 .cal-h { display: flex; align-items: center; gap: var(--sp-half); margin-bottom: var(--sp-1); }
 .cal-h h3 { flex: 1; text-align: center; font-size: var(--fs-md); font-weight: var(--fw-bold); }
-.cal-g { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--sp-1) var(--sp-0); text-align: center; } /* 36 px days 8 apart: 44 px press areas that do not overlap */
+.cal-g { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--sp-0); text-align: center; } /* seven 44 px columns of 44 px days */
 .cal-d { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); padding-bottom: var(--sp-half); }
-.cal-g button { justify-self: center; width: 36px; height: 36px; border-radius: var(--r-round); font-size: var(--fs-md); color: var(--text); cursor: pointer; }
-.cal-g button:hover { background: var(--surface-sunken); }
-.cal-g button.today { box-shadow: inset 0 0 0 var(--hair) var(--border-strong); font-weight: var(--fw-bold); }
-.cal-g button[aria-selected="true"] { background: linear-gradient(135deg, var(--accent-a), var(--accent-b)); color: var(--on-accent); font-weight: var(--fw-bold); box-shadow: none; }
+/* a day is a 44 px button that paints a 36 px circle (its content box): the press area is the button itself */
+.cal-g button { position: relative; justify-self: center; width: var(--tap-min); height: var(--tap-min); padding: var(--sp-half); border-radius: var(--r-round); background-clip: content-box; font-size: var(--fs-md); color: var(--text); cursor: pointer; }
+.cal-g button:hover { background-color: var(--surface-sunken); } /* the colour only: the shorthand would reset the content-box clip */
+.cal-g button.today { font-weight: var(--fw-bold); }
+.cal-g button.today::before { content: ''; position: absolute; inset: var(--sp-half); border-radius: var(--r-round); box-shadow: inset 0 0 0 var(--hair) var(--border-strong); }
+.cal-g button[aria-selected="true"] { background: linear-gradient(135deg, var(--accent-a), var(--accent-b)) content-box; color: var(--on-accent); font-weight: var(--fw-bold); }
+.cal-g button[aria-selected="true"]::before { content: none; }
 .cal-g button[disabled] { color: var(--text-disabled); cursor: default; background: transparent; }
 .cal-g button.out { color: var(--text-3); }
 .sl { display: grid; gap: var(--sp-1); }

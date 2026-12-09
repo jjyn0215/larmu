@@ -6,6 +6,7 @@ import { renderUi } from '../test/dom';
 import './testMatchers';
 import { DatePicker } from './DatePicker';
 import { Menu } from './Menu';
+import { MIN_POPOVER, popoverSpot } from './Overlay';
 import { matches, Select, ZoneCombobox, type Option } from './Select';
 import { SoundPicker } from './SoundPicker';
 
@@ -31,13 +32,29 @@ function Picker({ onChange = () => {}, start = 'g1' }: { onChange?: (v: string) 
     </>
   );
 }
-const pickButton = () => screen.getByRole('button', { name: 'Group' });
+const pickButton = () => screen.getByRole('button', { name: /^Group / });
 const active = () => document.getElementById(screen.getByRole('listbox').getAttribute('aria-activedescendant')!)!;
+
+describe('popover placement', () => {
+  it('under its button when it fits, else above; neither: the roomier side, shortened; too little either way: pulled inside the window', () => {
+    expect(popoverSpot({ top: 100, bottom: 144 }, 300, 900)).toEqual({ top: 148, height: 300, up: false });
+    expect(popoverSpot({ top: 700, bottom: 744 }, 300, 900)).toEqual({ top: 396, height: 300, up: true });
+    // a 400 px window, the button in the middle: 176 px below, 164 above
+    expect(popoverSpot({ top: 176, bottom: 212 }, 500, 400)).toEqual({ top: 216, height: 176, up: false });
+    expect(popoverSpot({ top: 200, bottom: 236 }, 500, 400)).toEqual({ top: 8, height: 188, up: true });
+    // a 300 px window: neither side has MIN_POPOVER; inside the window over the button, as tall as it allows
+    const pulled = popoverSpot({ top: 130, bottom: 166 }, 500, 300);
+    expect(MIN_POPOVER).toBe(160);
+    expect(pulled).toEqual({ top: 8, height: 284, up: false });
+    expect(popoverSpot({ top: 130, bottom: 166 }, 200, 300)).toEqual({ top: 92, height: 200, up: false });
+  });
+});
 
 describe('Select (listbox)', () => {
   it('closed: ↓ opens it on the chosen option, focus in the list; the button says it is expanded', () => {
     renderUi(<Picker />);
     const b = pickButton();
+    expect(screen.getByRole('button', { name: 'Group Home' })).toBe(b); // the label, then the value
     expect(b).toHaveAttribute('aria-haspopup', 'listbox');
     expect(b).toHaveAttribute('aria-expanded', 'false');
     b.focus();
@@ -77,6 +94,7 @@ describe('Select (listbox)', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(document.activeElement).toBe(pickButton());
     expect(pickButton()).toHaveTextContent('Hikers');
+    expect(screen.getByRole('button', { name: 'Group Hikers' })).toBe(pickButton()); // closed, its name still says what it holds
     fireEvent.keyDown(pickButton(), { key: 'ArrowUp' });
     fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowDown' });
     fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
@@ -163,7 +181,7 @@ describe('ZoneCombobox', () => {
     const onChange = vi.fn();
     function Z() { const [v, setV] = useState('Asia/Seoul'); return <ZoneCombobox label="Time zone" value={v} options={ZONES} onChange={(x) => { setV(x); onChange(x); }} searchLabel="City, country or UTC" emptyText="No matching time zone." />; }
     renderUi(<Z />);
-    const b = screen.getByRole('button', { name: 'Time zone' });
+    const b = screen.getByRole('button', { name: 'Time zone 서울 UTC+9' });
     expect(b).toHaveTextContent('서울');
     fireEvent.click(b);
     const input = screen.getByRole('combobox', { name: 'City, country or UTC' });
@@ -230,7 +248,7 @@ describe('SoundPicker', () => {
     const stop = vi.fn();
     function S() { const [v, setV] = useState('bell'); return <SoundPicker label="Sound" value={v} onChange={(x) => { setV(x); onChange(x); }} options={[{ value: 'bell', label: 'Bell' }, { value: 'dawn', label: 'Dawn' }]} preview={preview} stop={stop} />; }
     renderUi(<S />);
-    const b = screen.getByRole('button', { name: 'Sound' });
+    const b = screen.getByRole('button', { name: 'Sound Bell' });
     expect(b).toHaveAttribute('aria-haspopup', 'dialog');
     fireEvent.click(b);
     const pop = screen.getByRole('dialog', { name: 'Sound' });
@@ -265,7 +283,7 @@ describe('DatePicker', () => {
   it('opens on the chosen day; ← → a day, ↑ ↓ a week, PageUp PageDown a month, Home End the week; past days are not chosen; Enter chooses', async () => {
     const onChange = vi.fn();
     renderUi(<D onChange={onChange} />);
-    const b = screen.getByRole('button', { name: 'Date' });
+    const b = screen.getByRole('button', { name: /^Date 12/ });
     fireEvent.click(b);
     const grid = screen.getByRole('grid');
     await waitFor(() => expect(focused()).toHaveAttribute('aria-selected', 'true'));
@@ -296,13 +314,13 @@ describe('DatePicker', () => {
 
   it('Escape closes without choosing; the month buttons move the view', async () => {
     renderUi(<D />);
-    fireEvent.click(screen.getByRole('button', { name: 'Date' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Date / }));
     fireEvent.click(screen.getByRole('button', { name: '다음 달' }));
     expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent(/2027/);
     fireEvent.click(screen.getByRole('button', { name: '이전 달' }));
     expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent(/2026/);
     fireEvent.keyDown(screen.getByRole('grid'), { key: 'Escape' });
     expect(screen.queryByRole('grid')).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Date' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Date / }));
   });
 });

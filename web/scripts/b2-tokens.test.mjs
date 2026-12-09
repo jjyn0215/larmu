@@ -88,7 +88,12 @@ test('the site’s subset: every token the site’s stylesheets and scripts name
   const flat = (t) => ({ ...shared(t), ...t.color.light, ...t.shadow.light });
   const all = flat(B2);
   const kept = flat(site);
-  for (const name of namesIn(sources)) assert.ok(name in kept, `the site names --b2-${name}`);
+  // Checked against every mention of a token name in the site's sources, not only what the generator's var() pattern finds:
+  // a reference written another way (spaces inside var(), a fallback) still has to be in the subset.
+  const mentioned = new Set([...sources.matchAll(/--b2-([a-z0-9]+(?:-[a-z0-9]+)*)/g)].map((m) => m[1]));
+  for (const name of mentioned) assert.ok(name in kept || !(name in all), `the site names --b2-${name}`);
+  assert.ok(mentioned.size >= namesIn(sources).size);
+  assert.deepEqual([...namesIn('a { color: var( --b2-text ); b: var(--b2-sp-1, 8px) }')], ['text', 'sp-1']);
   for (const [k, v] of Object.entries(kept)) assert.equal(v, all[k], k);
   for (const [k, v] of Object.entries(site.color.dark)) assert.equal(v, B2.color.dark[k], `dark ${k}`);
   // what a kept value refers to is kept too (the shadows read --glass-hi)
