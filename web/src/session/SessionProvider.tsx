@@ -20,7 +20,8 @@ import { navigate } from '../router/router';
 import { forgetSignInReturn, rememberSignInReturn, takeSignInReturn } from './signInReturn';
 import { parseSessionHint, SESSION_HINT_KEY, setSessionHint } from './sessionHint';
 import { askCookie, SessionCore, type SessionChange, type SessionState } from './sessionCore';
-import { regionTag, siteBase, type Lang } from '../i18n/languages';
+import { siteBase } from '../i18n/languages';
+import { browserPreferences, enrollNotice, replacedOf, signInNotice, takeLandingSignIn, type ReplacedBrowsers } from './webSignIn';
 
 export type { SessionState } from './sessionCore';
 
@@ -93,22 +94,7 @@ export interface SessionValue {
   unreachable: boolean;
 }
 
-/**
- * What `POST /sessions/web` signed out to stay within the plan's web sign-ins (`replaced[]`, s1-verification 14.8): the named
- * browsers, how many there were, and whether one of them was ringing (its ringing is off).
- */
-export type ReplacedBrowsers = { names: string[]; count: number; ringing: boolean };
-
-export function replacedOf(session: WebSession): ReplacedBrowsers | null {
-  const list = session.replaced ?? [];
-  if (!list.length) {
-    // A server before `replaced[]` gives the number only: no names, nothing known about ringing.
-    const n = session.replacedWebSessions ?? 0;
-    return n > 0 ? { names: [], count: n, ringing: false } : null;
-  }
-  const names = list.map((r) => r.deviceName?.trim() ?? '').filter((n) => n !== '');
-  return { names, count: list.length, ringing: list.some((r) => r.wasRinging) };
-}
+export { replacedOf, type ReplacedBrowsers } from './webSignIn';
 
 export type DeletionJob = { jobId: string; statusToken: string | null };
 
@@ -121,11 +107,6 @@ const SessionContext = createContext<SessionValue | null>(null);
  * here. The server keeps it only when it meets the G3 rule.
  */
 const sentBrowserName = () => browserDeviceName();
-
-/** Server answers to `POST /sessions/web` that the login page explains (others: generic failure). */
-const SIGN_IN_CODES: Record<string, StringKey> = {
-  ACCOUNT_DELETION_PENDING: 'web.deletionPending',
-};
 
 /**
  * 401s that end the session for a reason the person should read instead of a “sign in again” prompt (S1-d 14.2): a newer web
@@ -166,23 +147,18 @@ type Exchanged = { profile: Profile; replaced?: ReplacedBrowsers | null; adopted
 /** A 401's body, as far as the session reads it. */
 type Ended = { code?: string; reason?: string | null } | undefined;
 
-/** What the browser says about the person's formats, for a new account (changed later in the app's settings). */
-function browserPreferences(lang: Lang) {
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  const tag = typeof navigator !== 'undefined' && /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/.test(navigator.language) ? navigator.language : regionTag(lang);
-  const cycle = new Intl.DateTimeFormat(tag, { hour: 'numeric' }).resolvedOptions().hourCycle;
-  return { uiLanguage: lang, formatLocale: tag, displayZoneId: zone, hourCycle: cycle === 'h11' || cycle === 'h12' ? 'H12' as const : 'H23' as const };
-}
-
 const FAILURE_NOTICE: Record<SignInError['reason'], StringKey | null> = {
   cancelled: null,
   popupBlocked: 'web.popupBlocked',
   network: 'offline.login',
   unavailable: 'web.signInUnavailable',
   failed: 'web.signInFailed',
+  noChooser: null,
 };
 /** Back from Google without an account (the person went back or said no): the page says so in one line. */
 const RETURN_NOTICE: Record<SignInError['reason'], StringKey | null> = { ...FAILURE_NOTICE, cancelled: 'web.signInCancelled' };
+/** The browser's account chooser closed (or nothing shown: no line, Google's page follows at once). */
+const CHOOSER_NOTICE: Record<SignInError['reason'], StringKey | null> = { ...FAILURE_NOTICE, cancelled: 'web.signInCancelled' };
 
 export interface SessionProviderProps {
   children: ReactNode;
@@ -298,6 +274,11 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   /** This page load comes back from Google's sign-in (signInReturn.ts; taken before any page renders: the invite token). */
   const [returned] = useState(() => { const r = takeSignInReturn(); return r && source.redirectResult ? r : null; });
   const [arriving, setArriving] = useState(returned !== null);
+  /** A sign-in just made on the landing's Google button (webSignIn.ts): what only its answer knew, for this account. */
+  const landed = useRef(takeLandingSignIn());
+  /** For the session listener (made once per client): the words and toasts of now. */
+  const sayRef = useRef({ t, toast });
+  sayRef.current = { t, toast };
   const [accessExpired, setAccessExpired] = useState(false);
   const [unreachable, setUnreachableState] = useState(false);
   /** [unreachable] as last set, for listeners that outlive a render (the `online` one). */
@@ -462,6 +443,14 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       setEnded(null); // a tab on its way out (leaving) is back: its “session ended” dialog goes, and so does the landing
       if (was) void forgetAccount(was, 'followed'); // the tab that signed in drops other accounts' data; here only this page's memory
       setAccountKey(userId);
+      // Signed in on the landing a moment ago (this tab): the browsers that sign-in signed out (FR-031), and the new account.
+      const fromLanding = landed.current;
+      landed.current = null;
+      if (fromLanding?.userId === userId) {
+        void welcomeAccount(userId); // other accounts' settings and ledgers here go, as after a sign-in on this page (W13)
+        setReplaced(fromLanding.replaced);
+        if (fromLanding.signedUp) sayRef.current.toast.show(sayRef.current.t('web.signup.done'));
+      }
       return;
     }
     if (before.status !== 'signedIn') return;
@@ -529,7 +518,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     if (!session.ok) {
       const code = session.code;
       if (code === 'ENROLLMENT_REQUIRED') return { signup: { idToken, suggestedName: suggestedDisplayName(googleName) } };
-      return { notice: SIGN_IN_CODES[code] ?? (code === NO_ANSWER && !isOnline() ? 'offline.login' : 'web.signInFailed') };
+      return { notice: signInNotice(code) };
     }
     return madeSession(session.value);
   }, [api, core, madeSession, source]);
@@ -568,8 +557,31 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   }, [exchange]);
   /** On the way to Google (whole page): the browser's back button may bring this very page back from its cache. */
   const leavingForGoogle = useRef(false);
+  /** The browser's account chooser was closed here, or gave nothing that signs in: Google's page from the next press on. */
+  const chooserDone = useRef(false);
   const signIn = useCallback(async () => {
     if (core.state.status === 'signedIn') return true;
+    // The browser's own Google account chooser first (FedCM, user decision 2026-12-09), opened in this very press — nothing is
+    // awaited before it. The account picked makes the session as the popup's does (signed in meanwhile elsewhere: that session).
+    // Closed: one line, and the next press goes to Google's page. None shown (FedCM off here): Google's page now.
+    const fedCm = source.fedCm;
+    if (fedCm && !chooserDone.current && source.canFedCm?.()) {
+      if (signingIn.current) return false;
+      if (!isOnline()) { setNotice('offline.login'); return false; }
+      let shown = true;
+      const done = await signInWith(async () => {
+        try {
+          return await fedCm();
+        } catch (error) {
+          const reason = error instanceof SignInError ? error.reason : 'failed';
+          if (reason === 'noChooser') shown = false;
+          else if (reason !== 'network') chooserDone.current = true;
+          throw error;
+        }
+      }, CHOOSER_NOTICE);
+      if (shown) return done;
+      chooserDone.current = true;
+    }
     // The popup where the page cannot leave and come back (it opens inside this click: nothing is awaited before it).
     if (!source.redirect || !source.canRedirect?.()) return signInWith();
     if (signingIn.current) return false;
@@ -705,14 +717,13 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       const enrolled = await api.enroll({ idToken, termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, displayName: name,
         ...browserPreferences(lang) });
       if (!enrolled.ok) {
-        if (enrolled.code === 'INVALID_DISPLAY_NAME') { setNotice('web.signup.nameRule'); return false; }
-        cancelSignup();
-        setNotice(enrolled.status === 401 ? 'web.signup.expired' : enrolled.code === 'ACCOUNT_DELETION_PENDING' ? 'web.deletionPending'
-          : enrolled.code === NO_ANSWER && !isOnline() ? 'offline.login' : 'web.signInFailed');
+        const why = enrollNotice(enrolled);
+        if (why !== 'web.signup.nameRule') cancelSignup();
+        setNotice(why);
         return false;
       }
       const session = await api.signIn(idToken, sentBrowserName());
-      const result: Exchanged = session.ok ? await madeSession(session.value) : { notice: SIGN_IN_CODES[session.code] ?? 'web.signInFailed' };
+      const result: Exchanged = session.ok ? await madeSession(session.value) : { notice: signInNotice(session.code) };
       cancelSignup();
       if (!('profile' in result)) { setNotice('notice' in result ? result.notice : 'web.signInFailed'); return false; }
       if (!result.adopted) setReplaced(result.replaced ?? null);

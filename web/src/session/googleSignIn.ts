@@ -3,14 +3,19 @@
  * no token: Firebase runs with in-memory persistence and is signed out right after the token is read; the server session is
  * the HttpOnly cookie. Firebase is loaded on demand (its own chunk).
  *
- * Signing in leaves the page for Google's own sign-in and comes back (`signInWithRedirect`, user decision 2026-12-02): the
- * auth domain is this site (`larmu.app/__/auth`, proxied to Firebase Hosting), so the way back reads nothing from another
+ * Signing in asks the browser's own Google account chooser first where it has one (FedCM, user decision 2026-12-09, fedcm.ts):
+ * Google's ID token from it becomes a Firebase ID token (`signInWithCredential`), the page never leaves. Elsewhere, or once the
+ * chooser was closed, the page leaves for Google's own sign-in and comes back (`signInWithRedirect`, user decision 2026-12-02):
+ * the auth domain is this site (`larmu.app/__/auth`, proxied to Firebase Hosting), so the way back reads nothing from another
  * site's storage (Safari ITP, Chrome without third-party cookies). Firebase keeps only its “a redirect is under way” mark in
- * this tab's sessionStorage until the result is read. Where the auth domain is another host, the popup instead.
+ * this tab's sessionStorage until the result is read. Where the auth domain is another host, the popup instead. The landing's
+ * Google button (GIS, gis.ts) hands over a Google ID token the same way ([IdTokenSource.fromGoogle]).
  */
 import type { FirebaseOptions } from 'firebase/app';
+import { fedCmBroken, FedCmError, googleFedCm, type FedCmFailure, type FedCmPort } from './fedcm';
 
-export type SignInFailure = 'cancelled' | 'popupBlocked' | 'network' | 'unavailable' | 'failed';
+/** `noChooser`: the browser showed no account chooser (FedCM): Google's page instead, at once and without a word. */
+export type SignInFailure = 'cancelled' | 'popupBlocked' | 'network' | 'unavailable' | 'failed' | 'noChooser';
 
 export class SignInError extends Error {
   constructor(readonly reason: SignInFailure, cause?: unknown) {
@@ -39,6 +44,15 @@ export interface IdTokenSource {
   redirect?(): Promise<void>;
   /** Back from Google: the account, null when none came back (the person went back), or throws [SignInError]. */
   redirectResult?(): Promise<GoogleAccount | null>;
+  /** Whether the browser's own Google account chooser can be asked for here ([fedCm]); absent: never. */
+  canFedCm?(): boolean;
+  /**
+   * The browser's account chooser (FedCM), opened inside the press — nothing is awaited before it: the account picked, made a
+   * Firebase sign-in. Throws [SignInError]: `noChooser` (none was shown), `cancelled` (closed), or another reason.
+   */
+  fedCm?(): Promise<GoogleAccount>;
+  /** A Google ID token from Google's own button (GIS, the landing) made a Firebase sign-in, or throws [SignInError]. */
+  fromGoogle?(googleIdToken: string): Promise<GoogleAccount>;
 }
 
 /** Only the four values sign-in needs, read one by one so the build inlines just these (not every `VITE_*`). */
@@ -64,6 +78,10 @@ const FAILURES: Record<string, SignInFailure> = {
   'auth/network-request-failed': 'network',
 };
 
+/** Firebase refusing the token the chooser gave: Google's answer is not what this page expects (fedcm.ts gives up on it). */
+const REFUSED_TOKEN = new Set(['auth/invalid-credential', 'auth/invalid-idp-response', 'auth/missing-or-invalid-nonce']);
+const FEDCM_FAILURE: Record<FedCmFailure, SignInFailure> = { unavailable: 'noChooser', cancelled: 'cancelled', failed: 'failed' };
+
 export function signInFailureOf(error: unknown): SignInFailure {
   const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code: unknown }).code) : '';
   return FAILURES[code] ?? 'failed';
@@ -82,7 +100,8 @@ function sessionStorageWorks(): boolean {
   }
 }
 
-export function firebaseIdTokenSource(config: FirebaseOptions | null = firebaseConfigFromEnv()): IdTokenSource {
+export function firebaseIdTokenSource(config: FirebaseOptions | null = firebaseConfigFromEnv(),
+  fedcm: FedCmPort | null = googleFedCm()): IdTokenSource {
   type Loaded = { auth: import('firebase/auth').Auth; mod: typeof import('firebase/auth') };
   let loading: Promise<Loaded> | null = null;
   const load = () => {
@@ -104,6 +123,17 @@ export function firebaseIdTokenSource(config: FirebaseOptions | null = firebaseC
   /** The Firebase ID token and name of a sign-in just made; Firebase is signed out right after (nothing stays). */
   const accountOf = async (credential: import('firebase/auth').UserCredential): Promise<GoogleAccount> =>
     ({ idToken: await credential.user.getIdToken(), displayName: credential.user.displayName });
+  /** Google's ID token (the chooser's, GIS's) as a Firebase sign-in; Firebase checks the token, the caller its nonce. */
+  const fromGoogle = async (googleIdToken: string): Promise<GoogleAccount> => {
+    const { auth, mod } = await load();
+    try {
+      return await accountOf(await mod.signInWithCredential(auth, mod.GoogleAuthProvider.credential(googleIdToken)));
+    } catch (error) {
+      throw asSignInError(error);
+    } finally {
+      await mod.signOut(auth).catch(() => {});
+    }
+  };
   return {
     prepare() {
       load().catch(() => {});
@@ -142,5 +172,24 @@ export function firebaseIdTokenSource(config: FirebaseOptions | null = firebaseC
         await mod.signOut(auth).catch(() => {});
       }
     },
+    canFedCm() {
+      return config !== null && fedcm !== null && fedcm.available();
+    },
+    async fedCm() {
+      if (!config || !fedcm) throw new SignInError('noChooser');
+      let googleIdToken: string;
+      try {
+        googleIdToken = await fedcm.request(); // the browser is asked now, inside the press
+      } catch (error) {
+        throw new SignInError(error instanceof FedCmError ? FEDCM_FAILURE[error.reason] : 'failed', error);
+      }
+      try {
+        return await fromGoogle(googleIdToken);
+      } catch (error) {
+        if (error instanceof SignInError && REFUSED_TOKEN.has(String((error.cause as { code?: unknown } | undefined)?.code))) fedCmBroken();
+        throw error;
+      }
+    },
+    fromGoogle,
   };
 }

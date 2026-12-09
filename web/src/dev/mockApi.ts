@@ -12,7 +12,7 @@ import { webAudio } from '../ringing/sound';
 import { browserChannel, browserLocks, browserStore, browserSupportsRinging, RING_SOUND_AND_NOTIFICATIONS, workerTimer, type RingingEnv } from '../ringing/env';
 import { browserNotify, type Notify } from '../ringing/output';
 import type { AudioPort } from '../ringing/sound';
-import type { IdTokenSource } from '../session/googleSignIn';
+import { SignInError, type IdTokenSource } from '../session/googleSignIn';
 
 type Json = Record<string, unknown>;
 const USER = '00000000-0000-4000-8000-00000000a11c';
@@ -338,6 +338,9 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
  * this same path, the answer waiting in sessionStorage — so the way back runs as after Google: a new page, memory gone. The
  * load keeps the query the page was opened with (the invite page drops it from the address), so this mock comes back too.
  * `?google=cancel`: back without an account. `?redirect=off`: the page cannot leave (the popup instead, at once).
+ * The browser's account chooser (FedCM, user decision 2026-12-09) only with `?fedcm=`: `on` (an account is picked), `cancel`
+ * (closed), `none` (no chooser shown: Google's page at once), `fail` (an answer that does not sign in). Asked on
+ * `window.__larmuFedCm`.
  */
 function mockGoogle(): IdTokenSource {
   const opened = window.location.search;
@@ -345,8 +348,20 @@ function mockGoogle(): IdTokenSource {
   const ANSWER = 'larmu:mockGoogle';
   const account = { idToken: 'mock-id-token', displayName: '지민' };
   const later = () => new Promise((r) => setTimeout(r, 200));
+  const fedcm = query.get('fedcm');
+  const chooser = { asked: 0 };
+  (window as unknown as { __larmuFedCm?: typeof chooser }).__larmuFedCm = chooser;
   return {
     prepare() {},
+    canFedCm: () => fedcm !== null,
+    async fedCm() {
+      chooser.asked += 1;
+      if (fedcm === 'none') throw new SignInError('noChooser');
+      await later();
+      if (fedcm === 'cancel') throw new SignInError('cancelled');
+      if (fedcm === 'fail') throw new SignInError('failed');
+      return account;
+    },
     googleAccount: async () => { await later(); return account; },
     canRedirect: () => query.get('redirect') !== 'off',
     async redirect() {
