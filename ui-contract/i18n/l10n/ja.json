@@ -1173,6 +1173,8 @@
   "web.dev.resyncDone": { "t": "{name}にもう一度確認するよう送りました", "src": "4e03862a" },
   "web.dev.resyncLimit": { "t": "端末ごとに10分間で3回までもう一度送れます。しばらくしてからお試しください。", "src": "4e0e1af3" },
   "web.dev.resyncOff": { "t": "その端末は今アラームを受け取っていません。一覧を読み込み直しました。", "src": "9fbf0db9" },
+  "web.ds.nextMonth": { "t": "次の月", "src": "74e53211" },
+  "web.ds.prevMonth": { "t": "前の月", "src": "6a276950" },
   "web.empty.alarms": { "t": "まだ予定がありません", "src": "3264b63e" },
   "web.end.deleted": { "t": "アカウントの削除を始めました", "src": "54d2f556" },
   "web.end.generic": { "t": "ログアウトしました", "src": "7f2602cb" },

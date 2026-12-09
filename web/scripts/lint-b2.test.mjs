@@ -37,6 +37,8 @@ test('raw colours, spacing, radii, type and motion are found, and another token 
   assert.deepEqual(kinds('.a { animation-timing-function: cubic-bezier(.2, .8, .2, 1); }'), ['motion']);
   assert.deepEqual(kinds('.a { color: var(--focus); }'), ['foreign token']); // the app's old tokens
   assert.deepEqual(kinds('.a { padding: var(--w-pad); }'), ['foreign token']);
+  assert.deepEqual(kinds('.a { background: linear-gradient(90deg, var(--b2-accent-b) var(--b2-val), transparent); }'), ['unknown token']); // a local renamed to a token
+  assert.deepEqual(kinds('.a { color: var(--b2-txt); }'), ['unknown token']);
 });
 
 test('the targets: every stylesheet under src/ds and site/b2.css; a missing folder is no file', () => {

@@ -148,6 +148,19 @@ V8 뒤 한 번은 `?ui=v3` 되돌리기를 남겨 두고, 운영 1주 동안 문
 - 전후 비교(플래그 꺼짐, LXC 헤드리스 Chrome, 모션 줄이기): 랜딩 ko/en/ja, 약관, 처리방침, 지원, 앱 로그인/일정/기기/계정을 1440과 390, 라이트와 다크로(언어 선택 열림과 닫힘, 키보드 포커스, 스크롤 포함 60개 상태) 열어 모든 요소의 계산값 39가지를 master와 비교했다. 요소 차이 0, 루트 변수 차이는 `--b2-control-h-sm` 하나. 스크린숏은 56장이 같은 바이트, 4장은 로고와 히어로 사진 안의 픽셀 29~136개(채널 차 34 이하, 이미지 래스터 차이). 사진: `~/device-runs/web-v4/v0/compare/`, 시안 확인(그룹 6색, 시트, 위 막대): `~/device-runs/web-v4/v0/b2smoke/`.
 - 번들 기준(gzip, V0 빌드, 6.2): 앱 첫 진입 JS 176.6KB(`app` 90.2, `react` 58.2, `zod` 26.4, `schemeCore` 1.1, `preload-helper` 0.7), `app.css` 27.5KB. 화면별: `SchedulesPage` 5.9, `SchedulePeek` 4.0, `ScheduleTable` 3.3, `GroupsPage` 8.3, `DevicesPage` 4.2, `AccountPage` 5.5, `InvitePage` 2.0, `RingRuntime` 11.0KB. 랜딩 JS(`landing` 2.1, `common` 3.0)는 그대로이고 V0 전과 모든 JS 청크가 같은 바이트다. 사이트 CSS는 생성물에 B2 토큰 전부가 들어가서 늘었다(`landing.css` 20.5 → 21.7KB, `site.css` 18.1 → 19.4KB).
 
+
+### 3.4 V1 구현 기록 (2026-12-10, 브랜치 `web-v4`)
+
+- 컴포넌트(`web/src/ds/`, C0~C8): `Icon`(B2 아이콘, 이름은 지금 `IconName`과 같은 뜻이면 같은 이름: close, chev, chevDown, back, sync, wifiOff…), `Logo`, `motion.ts`(`reducedMotion`, `leave`, `useGlassIdle`, `compactWidth`), `Button`/`IconButton`/`Tooltip`, `Field`/`Input`/`Textarea`/`TextField`, `Switch`/`Checkbox`/`Radio`, `Segmented`/`Tabs`/`DayPicker`, `Overlay`(겹침 엔진), `Select`/`ZoneCombobox`/`Menu`/`SoundPicker`/`DatePicker`, `TimeField`/`Slider`, `Dialog`/`AlertDialog`, `ToastRegion`/`useToasts`/`Bands`/`Banner`, `Skeleton`/`StateBlock`/`Status`, `Orb`/`Avatar`/`LimitRing`/`Kbd`/`List`/`ListItem`. C9(틀)과 C10은 V2 이후. 페이지는 아직 쓰지 않는다.
+- CSS: `ds/b2-base.css`(사이트와 앱 공용: 포커스 링, 스크롤바, 버튼, 아이콘 단추, 링크, 입력, 선택 단추, 팝오버와 목록, 바텀시트, 툴팁), `ds/ds.css`(앱: `.v4` 범위 초기화, 나머지 컴포넌트, 하늘과 유리, 목록, 띠, 한도 고리, 닫힘 애니메이션). `site/b2.css`에는 사이트만의 것(네이티브 `<dialog>`, 언어 선택 자리)만 남았다.
+- 카탈로그: 계획의 `dev/Catalog.tsx`(`/_catalog`) 대신 별도 문서 `web/v4-catalog.html` + `src/dev/catalogV4.tsx`(개발 서버만, 빌드 입력이 아님). 라이트와 다크를 두 프레임으로 나란히, `?lang=`, 600 미만이면 시트. 옛 앱 페이지 안에 두지 않은 이유는 아래 클래스 충돌이다.
+- 사이트 스크롤바는 B2 라이브 규칙으로 맞췄다(V0에서 넘긴 것). 사이트 CSS 증가는 줄였다: 사이트는 사이트 CSS가 쓰는 토큰만 담은 `generated/b2-site.css`를 읽는다(`landing.css` gzip 22.0 → 21.0KB, `site.css` 19.4 → 18.3KB). 앱 번들은 문구 두 키만큼(`app.js` +31B)만 달라졌다.
+- 누르는 영역(U5): `e2e/layoutChecks.ts`(responsive.spec.ts에서 뺀 검사)가 두 가지를 잰다. 크기는 기하로 정확히(상자와 `::before`/`::after` 상자를 합친 누르는 영역이 44 이상, 43은 실패), 실제 누름은 그 영역 중심과 ±20px(가장자리 2px 안쪽)을 `elementFromPoint`로 눌러 모두 그 컨트롤에 닿는지(일부가 가려지면 크기와 상관없이 실패). 열린 겹침(`within`)이나 모달 `<dialog>`가 있으면 그 안만 잰다. 카탈로그 검사에서 B2 스위치(28)와 슬라이더(28)가 44에 못 미쳐 스위치는 투명 영역을, 슬라이더는 입력 높이 44를 주었다. 달력 날짜는 44 단추가 36 원을 그리게(내용 상자 배경), 오전/오후는 간격 12로 두 누르는 영역이 맞닿지 않게 했다. B2 원본(`components.css`)에도 같이 고쳤다.
+- 문구: 새 키 `web.ds.prevMonth`, `web.ds.nextMonth`(ja 포함). 나머지는 기존 키(`common.close`, `common.done`, `snack.undo`, `exp.retry`, `web.loading`, `edit.unit.h/m`, `time.am/pm`, `tone.preview`, `app.tz.search`, `app.tz.none`).
+- 그룹 색은 `ui-contract/b2-tokens.json` `groups.order`와 `--b2-group-<이름>`만 읽는다(`Identity.tsx`). U8 확인 뒤 색을 바꿔도 토큰만 고치면 된다. 색 번호 해석은 `groups/Orb.tsx` `orbIndex`를 그대로 쓴다(V9에 ds로 옮김).
+- 그 밖: 토스트는 6초(`--dur-toast`) 뒤 사라지되 포인터나 초점 중 하나라도 있으면 멈추고 둘 다 없을 때만 다시 센다(WCAG 2.2.1). 팝오버는 아래, 위 어디에도 들어가지 않으면 더 넓은 쪽에 맞춰 줄이고 목록만 스크롤하며(검색 칸과 아래 단추는 남음), 양쪽 다 160px 미만이면 화면 안으로 끌어온다(`popoverSpot`). 선택기 단추의 이름은 라벨과 지금 값이다(`aria-labelledby`, 예: “그룹 우리집”). 달력은 B2처럼 모든 언어에서 월요일부터. 닫힘 애니메이션은 시안의 `.leaving`(morph.js) 대신 `components/exitGhost.ts`의 마지막 프레임 사본 + `[data-state='closing']`, 모션 줄이기면 사본 없음.
+- **V2 선결 과제(클래스 충돌)**: 옛 앱 CSS가 B2와 같은 이름을 전역으로 쓴다: `.btn`, `.icon-btn`, `.field`, `.seg`, `.toast`, `.num`(base.css), `.panel`(layout.css), `.day`, `.days`(schedules.css), `.orb`, `.opt`(groups.css), `.dlg-layer`, `.scrim`(components.css). 같은 문서에 둘 다 있으면 서로 섞인다. V2에서 플래그가 켜졌을 때 옛 CSS를 읽지 않게 하거나(옛 화면을 v4 셸 안에 띄우는 계획 V2와 충돌) 옛 CSS를 레이어(`@layer legacy`)나 범위로 묶는 방법을 정해야 한다.
+
 ---
 
 ## 4. 테스트 전략

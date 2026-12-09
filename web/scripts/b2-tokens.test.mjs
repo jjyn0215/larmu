@@ -80,3 +80,33 @@ test('two runs write byte-identical CSS, and the build writes what the generator
   assert.match(a, /^\/\* Generated from ui-contract\/b2-tokens\.json by web\/scripts\/b2-tokens\.mjs\. Do not edit\. \*\//);
   assert.doesNotMatch(a, /undefined|NaN|\[object/);
 });
+
+test('the site’s subset: every token the site’s stylesheets and scripts name, with what they refer to, at the same values; nothing of the app only', async () => {
+  const { namesIn, siteSources, siteTokens, subset, writeB2SiteCss } = await import('./b2-tokens.mjs');
+  const sources = siteSources();
+  const site = siteTokens();
+  const flat = (t) => ({ ...shared(t), ...t.color.light, ...t.shadow.light });
+  const all = flat(B2);
+  const kept = flat(site);
+  // Every var(--b2-…) the site writes is a real token and in the subset (a typo is not, and fails here).
+  const unresolved = (src, t) => { const k = flat(t); return [...namesIn(src)].filter((n) => !(n in k)); };
+  assert.deepEqual(unresolved(sources, site), []);
+  const typo = `${sources}\n.x { color: var(--b2-txet); }`;
+  assert.deepEqual(unresolved(typo, siteTokens(B2, typo)), ['txet']);
+  // Also checked against every mention of a token name in the site's sources, not only what the generator's var() pattern finds:
+  // a reference written another way (spaces inside var(), a fallback) still has to be in the subset.
+  const mentioned = new Set([...sources.matchAll(/--b2-([a-z0-9]+(?:-[a-z0-9]+)*)/g)].map((m) => m[1]));
+  for (const name of mentioned) assert.ok(name in kept || !(name in all), `the site names --b2-${name}`);
+  assert.ok(mentioned.size >= namesIn(sources).size);
+  assert.deepEqual([...namesIn('a { color: var( --b2-text ); b: var(--b2-sp-1, 8px) }')], ['text', 'sp-1']);
+  for (const [k, v] of Object.entries(kept)) assert.equal(v, all[k], k);
+  for (const [k, v] of Object.entries(site.color.dark)) assert.equal(v, B2.color.dark[k], `dark ${k}`);
+  // what a kept value refers to is kept too (the shadows read --glass-hi)
+  for (const v of Object.values({ ...kept, ...site.color.dark, ...site.shadow.dark })) for (const ref of namesIn(prefixed(v))) assert.ok(ref in kept, `--b2-${ref}`);
+  assert.ok(!('group-coral' in kept) && !('ring-sky-1' in kept) && !('surface-skeleton' in kept), 'app-only colours stay out');
+  assert.deepEqual(subset(B2, ['glass-hi']).color.light, { 'glass-hi': B2.color.light['glass-hi'] });
+  const css = writeB2SiteCss(join(tmp, 'site.css'));
+  assert.ok(css.length < b2Css().length / 2, `${css.length} of ${b2Css().length}`);
+  assert.match(css, /^\/\* Generated from ui-contract\/b2-tokens\.json/);
+  assert.match(css, /:root\[data-scheme='dark'\] \{/);
+});
