@@ -218,6 +218,23 @@ POST /pairings/{id}/complete ──▶ 기기 행 생성/재사용, NATIVE 세�
 | 승인한 휴대폰 로그아웃/철회 | 데스크톱 세션은 독립이라 유지. 계정 전체 로그아웃(account epoch)이면 함께 끝남 |
 | 데스크톱 철회 | 기기 목록 삭제 → 기존 `revokeDevice`, SSE `session-revoked`(L3에서 DESKTOP 이벤트 추가) |
 
+### 웹 QR 로그인(사용자 결정 2026-12-09, 브랜치 `web-qr`, PRD 개정 13 FR-032)
+
+웹 로그인 화면에도 PC와 같은 QR을 보인다. 휴대폰 Larmu의 기기 화면 '웹이나 PC에서 로그인'으로 스캔하고 숫자를 골라 승인하면 그 브라우저가 로그인된다. Google 로그인(FedCM → 리디렉트)은 그대로 두고 그 아래에 둔다.
+
+| 항목 | 결정 |
+|---|---|
+| 생성 | 새 경로 `POST /pairings/web`(본문 `WebPairingCreate{deviceName?}`, 세션 없음). `POST /sessions/web`처럼 웹 Origin 허용 목록 필수(다른 사이트가 이 브라우저의 로그인을 시작 못 함). 이름은 G3 규칙(어기면 버림). PC 경로 `POST /pairings`는 그대로 DESKTOP만(WEB 400) |
+| 저장 | Flyway **V13**: `device_pairings.platform` CHECK에 WEB 추가(그 밖 변경 없음). `installation_id`는 완료 때 만들 웹 기기 행의 설치 ID(`web-` + 난수), `registration`은 `WebPairingCreate` JSON. 마이그레이션 없이 DESKTOP 행에 표시를 숨기는 방법은 감사·만료·미리보기가 모두 그 표시를 읽어야 해서 버림 |
+| 한도 | PC와 같은 네트워크 한도를 함께 씀(생성 10회/10분, 열린 요청 3개, 세션 없는 호출 300회/10분). 승인 계정 한도도 같음 |
+| 승인 | 승인자는 그대로 Android 앱 세션만. 브라우저 요청은 알람을 받지 않으므로 승인의 `alarmEnabled`를 읽지 않고(0.2.3 앱은 스위치를 켠 채 보냄) 플랜 기기 한도·설치 ID 검사도 하지 않음. 감사 `PAIRING_APPROVE:WEB` |
+| 완료 | 같은 `POST /pairings/{id}/complete`가 행의 플랫폼으로 갈림. WEB 행은 웹 Origin 필수(상태를 바꾸기 전에 검사), `Accounts.loginWeb`(= `POST /sessions/web`의 세션 부분: 만료된 웹 행 정리, 새 WEB 기기 행, 쿠키 세션, FR-031 교체, 기기 화면 갱신 힌트)으로 HttpOnly·SameSite=Strict 쿠키와 `WebSessionResponse`(`replaced[]` 포함). 감사 `WEB_LOGIN:QR`, `PAIRING_COMPLETE:WEB` |
+| 웹 흐름 | `web/src/session/qrSignIn.ts`(데스크톱 `QrSignIn`과 같은 규칙): pollSecret은 객체 메모리에만, 20초 long-poll, 상태가 그대로면 2초 간격, 429·5xx·무응답은 2초부터 두 배(최대 1분, Retry-After가 길면 그 값). 탭이 숨으면 대기 중인 poll을 끊고 아무것도 묻지 않으며, 돌아오면 남은 시간이 있는 같은 QR로 이어 감. 스캔 전 QR은 만료 10초 전에 한 번 더 보고 새것으로(스캔된 것은 만료까지 유지). 아무도 스캔하지 않은 QR이 3개 이어지면 '새 QR 보기'를 누르거나 탭이 다시 보일 때까지 쉼. 페이지를 떠나면(언마운트·pagehide) 쓰지 않은 요청을 keepalive로 취소. 2분은 서버 `expiresAt`이 아니라 생성 응답을 받은 시각부터 셈(PC 시계가 틀려도 됨) |
+| 세션 연결 | 완료 응답을 받으면 `SessionProvider.qrSignedIn`이 Google 로그인의 세션 응답과 똑같이 처리(다른 탭에 알림, 쿠키 재확인, 다른 계정 데이터 정리, `replaced[]` 띠). 그 사이 다른 방법으로 로그인됐으면 승인된 요청을 취소하고 완료하지 않음 |
+| 화면 | 로그인 화면 Google 버튼 아래 얇은 선, '휴대폰으로 로그인' 제목, 흰 바탕 QR(오류 정정 M, 여백 4모듈, SVG 경로), 큰 두 자리 숫자, 남은 시간 막대, 상태 한 줄('휴대폰 Larmu에서 스캔하세요' → '휴대폰에서 확인 중'). QR 라이브러리는 `uqr` 0.1.3(MIT, 의존성 없음, 번들). 휴대폰 브라우저(자기 화면을 찍을 수 없음)·앱 내 브라우저·가입 단계에는 보이지 않음. 웹 재디자인(web-v4)이 진행 중이라 구조만 둠 |
+| Android | 승인 화면이 브라우저 요청을 구분: 지구본 아이콘, '이 브라우저에 로그인할까요?', 브라우저 이름(없으면 '이름 없는 브라우저'), OS 줄 없음, 알람 스위치 없음(항상 받지 않음으로 승인), 완료 문구 '브라우저에 로그인했어요'. 진입 문구 'PC에서 로그인' → '웹이나 PC에서 로그인'(가운데 점 금지라 '웹·PC' 대신). PC와 브라우저에 같이 쓰는 문구는 'PC'를 빼고 '화면'으로(스캔 안내, 숫자 고르기, 만료·불일치 안내). 다른 네트워크 경고는 그대로 |
+| 남은 것 | 휴대폰 카메라 앱으로 QR을 찍었는데 앱이 없거나 App Links가 확인되지 않으면 `https://larmu.app/pair#…` 웹 페이지가 없다(지금도 PC QR과 같음). 초대 페이지(로그인 전)에는 QR을 두지 않음 |
+
 ### PRD 개정 필요(개정 10 후보, README에 결정 기록)
 
 | 위치 | 내용 |
