@@ -114,3 +114,18 @@ test('the card’s foot: the language (the page and its title follow, kept for t
   expect(await page.evaluate(() => document.documentElement.getAttribute('data-scheme'))).not.toBe(before);
   expect(await problems(page)).toEqual([]);
 });
+
+test('[V7 review] a page change before signing in: the new page’s heading takes focus once its chunk is there (loaded late)', async ({ page }) => {
+  await page.route(/\/src\/v4\/InviteScreen\.tsx/, async (route) => { await new Promise((r) => setTimeout(r, 1_500)); await route.continue(); });
+  await page.goto('/login?mock=out&ui=v4');
+  await expect(page.getByRole('heading', { level: 1, name: 'Larmu 로그인' })).toBeVisible();
+  // The browser goes to an invite page (history), whose screen is not loaded yet.
+  await page.evaluate(() => { history.pushState(null, '', '/invite#e2e-token-0123456789'); dispatchEvent(new PopStateEvent('popstate')); });
+  const invite = page.getByRole('heading', { level: 1, name: '초대' });
+  await expect(invite).toBeVisible({ timeout: 10_000 });
+  await expect(invite).toBeFocused();
+  await page.goBack();
+  const login = page.getByRole('heading', { level: 1, name: 'Larmu 로그인' });
+  await expect(login).toBeVisible();
+  await expect(login).toBeFocused();
+});

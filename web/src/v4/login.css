@@ -49,8 +49,8 @@
 .lc-f .pick { width: auto; }
 .lc-f .lc-links { margin-inline-start: auto; }
 
-/* sign-up, under the invite's title */
-.lc-sub { display: grid; gap: var(--b2-sp-2); }
+/* sign-up under the invite's title: its heading one step down */
+.lc-a h1 ~ h2 { margin: var(--b2-sp-1) var(--b2-sp-0) var(--b2-sp-0); font-size: var(--b2-fs-2xl); }
 
 @media (max-width: 599px) {
   .pub4 { padding: var(--b2-sp-1); align-items: start; }

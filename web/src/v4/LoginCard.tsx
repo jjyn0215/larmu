@@ -25,7 +25,8 @@ export function LoginCard({ title, extra }: { title?: string; extra?: ReactNode 
   const { signup } = useSession();
   const form = useSignInForm();
   const qr = useQrSignInShown();
-  if (signup) return <SignupCard />;
+  // The sign-up step keeps what the page is about on top (the invite's title, 앱에서 열기), as the old invite page did.
+  if (signup) return <SignupCard head={title ? <><h1 tabIndex={-1}>{title}</h1>{extra}</> : undefined} />;
   return (
     <main id="main" tabIndex={-1} className={qr ? 'panel lcard' : 'panel lcard one'}>
       <div className="lc-a">
@@ -150,37 +151,41 @@ function useDark(scheme: 'light' | 'dark' | 'system'): boolean {
 /**
  * Sign-up in web v4: the display name (the Google name by default, the server's rule checked first), where it shows, what
  * creating it agrees to with the terms and the privacy policy (in a new tab: leaving would lose the Google sign-in, the name
- * and an invite kept in memory), cancel or create. [level]: 2 under the invite page's title.
+ * and an invite kept in memory), cancel or create. [head]: what the page is about, above it (the invite's title and 앱에서
+ * 열기) — then the sign-up's own heading is an h2 under that h1.
  */
-export function SignupCard({ level = 1 }: { level?: 1 | 2 }) {
+export function SignupCard({ head }: { head?: ReactNode }) {
   const { t, lang } = useI18n();
   const site = policyBase(lang);
   const s = useSignup();
-  const Heading = level === 1 ? 'h1' : 'h2';
-  const body = (
-    <div className="lc-a">
-      <Brand />
-      <Heading ref={s.heading} tabIndex={-1}>{t('web.signup.head')}</Heading>
-      <Field label={t('web.signup.nameLabel')} id={s.fieldId} help={t('web.signup.nameHint')} error={s.shown ? t(s.shown) : undefined}>
-        {(ids) => (
-          <input ref={s.field} id={ids.id} className="input" value={s.name} autoComplete="name" maxLength={80} placeholder={t('inv.displayPh')}
-            aria-invalid={ids.invalid || undefined} aria-describedby={ids.describedBy}
-            onChange={(e) => s.setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') s.submit(); }} />
-        )}
-      </Field>
-      {s.shown ? <p className="vh" role="alert">{t(s.shown)}</p> : null}
-      <p className="lc-policy">{t('web.signup.policy')}</p>
-      <p className="lc-links">
-        <a href={`${site}/terms/`} target="_blank" rel="noopener noreferrer">{t('web.site.footer.terms')}</a>
-        <a href={`${site}/privacy/`} target="_blank" rel="noopener noreferrer">{t('web.site.footer.privacy')}</a>
-      </p>
-      <div className="lc-acts">
-        <Button onClick={s.cancel} disabled={s.busy}>{t('common.cancel')}</Button>
-        <Button variant="primary" onClick={s.submit} loading={s.busy} disabled={s.busy}>{t(s.busy ? 'web.signup.creating' : 'web.signup.create')}</Button>
+  const Heading = head ? 'h2' : 'h1';
+  return (
+    <main id="main" tabIndex={-1} className="panel lcard one signup">
+      <div className="lc-a">
+        <Brand />
+        {head}
+        <Heading ref={s.heading} tabIndex={-1}>{t('web.signup.head')}</Heading>
+        <Field label={t('web.signup.nameLabel')} id={s.fieldId} help={t('web.signup.nameHint')} error={s.shown ? t(s.shown) : undefined}>
+          {(ids) => (
+            <input ref={s.field} id={ids.id} className="input" value={s.name} autoComplete="name" maxLength={80} placeholder={t('inv.displayPh')}
+              aria-invalid={ids.invalid || undefined} aria-describedby={ids.describedBy}
+              onChange={(e) => s.setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') s.submit(); }} />
+          )}
+        </Field>
+        {s.shown ? <p className="vh" role="alert">{t(s.shown)}</p> : null}
+        <p className="lc-policy">{t('web.signup.policy')}</p>
+        <p className="lc-links">
+          <a href={`${site}/terms/`} target="_blank" rel="noopener noreferrer">{t('web.site.footer.terms')}</a>
+          <a href={`${site}/privacy/`} target="_blank" rel="noopener noreferrer">{t('web.site.footer.privacy')}</a>
+        </p>
+        <div className="lc-acts">
+          <Button onClick={s.cancel} disabled={s.busy}>{t('common.cancel')}</Button>
+          <Button variant="primary" onClick={s.submit} loading={s.busy} disabled={s.busy}>{t(s.busy ? 'web.signup.creating' : 'web.signup.create')}</Button>
+        </div>
       </div>
-    </div>
+      <CardFoot links={false} />
+    </main>
   );
-  return level === 1 ? <main id="main" tabIndex={-1} className="panel lcard one signup">{body}<CardFoot links={false} /></main> : <section className="lc-sub">{body}</section>;
 }
 
 /**

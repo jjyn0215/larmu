@@ -16,6 +16,7 @@ import { SessionDialogsV4 } from './SessionDialogs';
  */
 const KAKAO = 'Mozilla/5.0 (Linux; Android 14; SM-S926N Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.39 Mobile Safari/537.36;KAKAOTALK 2411150';
 const TOKEN = 'tok_ABCDEFGHIJKLMNOPQRSTUV';
+const CHROME_ANDROID = 'Mozilla/5.0 (Linux; Android 14; SM-S926N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 const realUa = navigator.userAgent;
 afterEach(() => {
   document.documentElement.classList.remove('v4');
@@ -168,6 +169,21 @@ describe('v4 invite, signed out', () => {
     expect(c.classList.contains('lcard')).toBe(true);
     await act(async () => { fireEvent.click(within(c).getByRole('button', { name: 'Google로 계속하기' })); });
     expect(await screen.findByRole('button', { name: '가입하기' })).toBeInTheDocument();
+  });
+
+  it('[V7 review] Android, a Google account without Larmu: the sign-up step keeps the invite’s title and 앱에서 열기 above the form', async () => {
+    Object.defineProperty(navigator, 'userAgent', { value: CHROME_ANDROID, configurable: true });
+    const b = open(`/invite#${TOKEN}`, { enrolled: false });
+    await screen.findByRole('heading', { level: 1, name: '초대' });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 계속하기' })); });
+    const step = await screen.findByRole('heading', { level: 2, name: '계정 만들기' });
+    const c = step.closest('main')!;
+    expect(within(c).getByRole('heading', { level: 1, name: '초대' })).toBeInTheDocument();
+    expect(within(c).getByRole('link', { name: '앱에서 열기' }).getAttribute('href')).toContain(`intent://larmu.app/invite#${TOKEN}`);
+    expect(within(c).getByRole('textbox', { name: '표시 이름' })).toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toBe(step));
+    expect(within(c).getByRole('heading', { level: 1, name: '초대' }).compareDocumentPosition(step) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(b.seen.some((r) => r.path === '/account/enroll')).toBe(false);
   });
 
   it('a link that is no invite: why, on the card', async () => {
