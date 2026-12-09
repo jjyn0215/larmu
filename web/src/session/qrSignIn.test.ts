@@ -63,6 +63,33 @@ function flow(s: ReturnType<typeof server>, extra: Partial<ConstructorParameters
 
 const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
+type Outage = 'offline' | '5xx' | '429';
+const refusal = (kind: Outage) => (kind === 'offline' ? fail(null, 'NO_ANSWER') : kind === '5xx' ? fail(503, 'UNAVAILABLE') : fail(429, 'RATE_LIMITED', 30_000));
+
+/**
+ * The server out of reach or refusing while [down]: every status and create gets [kind]'s answer. Requests are counted, and one
+ * sent inside the last refusal's wait (its Retry-After, or the 2 s every backoff starts from) is noted as early. Past 200 nothing
+ * is answered any more: the flood the code before review H made (no wait in its loop) ends there, so that the test can say so.
+ */
+function outage(kind: Outage) {
+  const s = server();
+  const o = { s, down: false, sent: 0, early: [] as string[], notBefore: 0 };
+  const status = s.mocks.pairingStatus.getMockImplementation()!;
+  const create = s.mocks.createPairing.getMockImplementation()!;
+  const gate = <T>(what: string, real: () => Promise<T>): Promise<T> => {
+    o.sent++;
+    if (o.sent > 200) return new Promise<T>(() => undefined);
+    if (Date.now() < o.notBefore) o.early.push(`${what} ${o.notBefore - Date.now()} ms early`);
+    if (!o.down) return real();
+    s.log.push(`${what} refused`);
+    o.notBefore = Date.now() + (kind === '429' ? 30_000 : 2_000);
+    return Promise.resolve(refusal(kind) as T);
+  };
+  s.mocks.pairingStatus.mockImplementation((...a: Parameters<typeof status>) => gate('status', () => status(...a)));
+  s.mocks.createPairing.mockImplementation((...a: Parameters<typeof create>) => gate('create', () => create(...a)));
+  return o;
+}
+
 describe('QR sign-in (web-qr)', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-09T00:00:00Z')); });
   afterEach(() => { vi.useRealTimers(); });
@@ -282,9 +309,16 @@ describe('QR sign-in (web-qr)', () => {
     await tick(10_000);
     expect(s.log.filter((l) => l.startsWith('complete'))).toEqual(['complete p-1']);
     s.state = 'PENDING';
-    await tick(11_000); // its end: a new QR, no second completion
+    await tick(11_000); // its end: closed, no second completion
     expect(s.log.filter((l) => l.startsWith('complete'))).toEqual(['complete p-1']);
+    // Nor a new QR inside the 429's Retry-After (asked at 110 s, 5 min): the expiry ended the pairing, not the wait (review H).
+    expect(s.mocks.createPairing).toHaveBeenCalledTimes(1);
+    expect(f.last()).toEqual({ kind: 'waiting' });
+    await tick(410_000 - 121_000 - 1);
+    expect(s.mocks.createPairing).toHaveBeenCalledTimes(1);
+    await tick(1);
     expect(s.mocks.createPairing).toHaveBeenCalledTimes(2);
+    expect(f.last()).toMatchObject({ kind: 'showing', code: '32' });
     f.qr.stop();
 
     const t = server();
@@ -300,6 +334,89 @@ describe('QR sign-in (web-qr)', () => {
     await tick(5 * 60_000);
     expect(t.log.length).toBe(asked);
     expect(t.log.filter((l) => l.startsWith('complete'))).toEqual(['complete p-1']);
+  });
+
+  describe.each<Outage>(['offline', '5xx', '429'])('the server %s as the pairing runs out (review H)', (kind) => {
+    it('backing off at its end: closed there, not asked about again; the next one only after the rest of the wait', async () => {
+      const o = outage(kind);
+      const f = flow(o.s);
+      f.qr.start();
+      await tick(0);
+      o.down = true; // from the first long-poll's answer (20 s) on
+      await tick(PAIRING_TTL_MS);
+      expect(o.sent).toBeLessThan(12); // was: no wait once its end was reached — the same request again and again, the page stuck
+      expect(f.last()).toEqual({ kind: 'waiting' }); // not the QR that ran out
+      const atEnd = o.sent;
+      await tick(10 * 60_000);
+      expect(o.sent - atEnd).toBeLessThanOrEqual(11); // a new pairing tried once a minute at most (the backoff's top)
+      expect(o.s.log.slice(atEnd).every((l) => l === 'create refused')).toBe(true); // the old one is never asked about again
+      expect(o.early).toEqual([]); // every wait kept: the backoff and the Retry-After across the expiry included
+      o.down = false;
+      await tick(60_000);
+      expect(f.last()).toMatchObject({ kind: 'showing', code: '32' });
+      f.qr.stop();
+    });
+
+    it('the tab shown again after its end: one more look, closed, and the next one only after that answer’s wait', async () => {
+      const o = outage(kind);
+      const f = flow(o.s);
+      f.qr.start();
+      await tick(1_000);
+      f.qr.setVisible(false); // the long-poll dropped
+      o.down = true;
+      await tick(PAIRING_TTL_MS + 30_000);
+      expect(o.sent).toBe(2); // the create and the dropped poll: nothing while hidden
+      f.qr.setVisible(true);
+      await tick(0);
+      expect(o.sent).toBe(3); // was: the one look again and again with no wait (the page stuck)
+      expect(o.s.log.at(-1)).toBe('status refused');
+      expect(f.last()).toEqual({ kind: 'waiting' });
+      const wait = kind === '429' ? 30_000 : 2_000;
+      await tick(wait - 1);
+      expect(o.sent).toBe(3);
+      await tick(1);
+      expect(o.s.log.at(-1)).toBe('create refused');
+      await tick(10 * 60_000);
+      expect(o.sent).toBeLessThan(20); // the backoff doubling from 2 s to a minute: some fourteen in 10 minutes
+      expect(o.early).toEqual([]);
+      o.down = false;
+      await tick(60_000);
+      expect(f.last()).toMatchObject({ kind: 'showing', code: '32' });
+      f.qr.stop();
+    });
+  });
+
+  it('a backstop on every path: whatever the rules say, four requests at once at most, then one a second (review H)', async () => {
+    // A server whose answer changes each time (a change is asked about again at once).
+    const s = server();
+    let flip = false;
+    s.mocks.pairingStatus.mockImplementation(async (id: string, _secret: string, seen: string, wait: number) => {
+      s.log.push(`status ${id} ${seen} ${wait}`);
+      if (s.log.length > 200) return new Promise<never>(() => undefined);
+      flip = !flip;
+      return ok({ status: flip ? 'SCANNED' : 'PENDING', expiresAt: '2026-12-09T00:02:00Z' });
+    });
+    const f = flow(s);
+    f.qr.start();
+    await tick(0);
+    expect(s.log).toHaveLength(4); // the create and three looks at once
+    await tick(10_000);
+    expect(s.log).toHaveLength(14); // then one a second
+    f.qr.stop();
+
+    // No waits of its own at all (none between answers, no backoff) and a server that is always 503 without a Retry-After.
+    const t = server();
+    t.mocks.createPairing.mockImplementation(async () => {
+      t.log.push('create');
+      return t.log.length > 200 ? new Promise<never>(() => undefined) : fail(503, 'UNAVAILABLE');
+    });
+    const g = flow(t, { retryAfterMs: 0, maxBackoffMs: 0 });
+    g.qr.start();
+    await tick(0);
+    expect(t.mocks.createPairing).toHaveBeenCalledTimes(4);
+    await tick(10_000);
+    expect(t.mocks.createPairing).toHaveBeenCalledTimes(14);
+    g.qr.stop();
   });
 
   it('one sign-in at a time: the completion is held from before it is asked until its session is taken; another under way is waited for (review L3)', async () => {

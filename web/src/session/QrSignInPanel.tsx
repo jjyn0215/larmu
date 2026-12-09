@@ -31,10 +31,11 @@ export function QrSignInArea() {
 /** The QR flow of this page (qrSignIn.ts): started when shown, paused while the tab is hidden, cancelled when it goes. */
 export function QrSignInPanel() {
   const t = useT();
-  const { api, qrClaim, qrSignedIn, state } = useSession();
+  const { api, qrClaim, qrSignedIn, qrSuperseded } = useSession();
   const [view, setView] = useState<QrView>({ kind: 'starting' });
-  const signedIn = useRef(state.status === 'signedIn');
-  signedIn.current = state.status === 'signedIn';
+  /** Signed in or at the sign-up step as the session is now, not as this page last rendered (review M). */
+  const superseded = useRef(qrSuperseded);
+  superseded.current = qrSuperseded;
   const take = useRef(qrSignedIn);
   take.current = qrSignedIn;
   const claim = useRef(qrClaim);
@@ -49,7 +50,7 @@ export function QrSignInPanel() {
   }, []);
   useEffect(() => {
     const made = new QrSignIn({
-      api, deviceName: browserDeviceName, onView: setView, onSession: (session) => take.current(session), signedIn: () => signedIn.current,
+      api, deviceName: browserDeviceName, onView: setView, onSession: (session) => take.current(session), signedIn: () => superseded.current(),
       claim: () => claim.current(),
     });
     flow.current = made;

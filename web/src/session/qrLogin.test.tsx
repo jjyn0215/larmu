@@ -1,10 +1,19 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { TOUCH_ONLY } from '../platform/media';
 import { backend, renderApp, tokens } from '../test/backend';
 import { media } from '../test/dom';
-import { qrPath } from './QrSignInPanel';
+import { QrSignInPanel, qrPath } from './QrSignInPanel';
+import { useSession } from './SessionProvider';
+
+type Session = ReturnType<typeof useSession>;
+/** The session as the page first rendered it (signed out): what a QR flow that has not seen the next render yet works with. */
+function FirstRender({ into }: { into: { first?: Session } }) {
+  const session = useSession();
+  into.first ??= session;
+  return null;
+}
 
 /*
  * web-qr (user decision 2026-12-09): the sign-in page shows a QR under Google's button; a signed-in phone approves it and this
@@ -66,6 +75,54 @@ describe('sign-in page: QR', () => {
     answer();
     await waitFor(() => expect(button.disabled).toBe(false));
     expect(b.seen.filter((r) => r.path === '/pairings/p-1/complete')).toHaveLength(1);
+  }, 15_000);
+
+  it('a Google sign-in that just ended, before the page shows it: the QR’s completion is not held, the approval is cancelled (review M)', async () => {
+    window.history.replaceState(null, '', '/login');
+    const b = backend({ signedIn: false });
+    const page: { first?: Session } = {};
+    renderApp({ fetcher: b.fetcher, children: <FirstRender into={page} /> });
+    expect(await screen.findByText('37')).toBeTruthy();
+    const before = page.first!;
+    expect(before.qrSuperseded()).toBe(false);
+    act(() => {
+      const free = before.qrClaim();
+      expect(free).not.toBeNull();
+      free!();
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 계속하기' })); });
+    await waitFor(() => expect(window.location.pathname).toBe('/schedules'));
+    // Asked through what the page rendered before the sign-in (signed out): the session as it is now answers (was: held, completed).
+    expect(before.qrSuperseded()).toBe(true);
+    expect(before.qrClaim()).toBeNull();
+    expect(b.seen.filter((r) => r.path === '/pairings/p-1/complete')).toHaveLength(0);
+  });
+
+  it('at Google’s sign-up step: an approval seen meanwhile is cancelled, never completed (review M)', async () => {
+    window.history.replaceState(null, '', '/login');
+    let approved = false;
+    const b = backend({ signedIn: false, enrolled: false, pairing: () => (approved ? 'APPROVED' : 'PENDING') });
+    const page: { first?: Session } = {};
+    // A second panel stays through the step (the page's own goes with it): a flow that has not seen the step's render yet.
+    renderApp({ fetcher: b.fetcher, children: <><FirstRender into={page} /><QrSignInPanel /></> });
+    await waitFor(() => expect(screen.getAllByText('37')).toHaveLength(2));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 계속하기' })); });
+    const step = (await screen.findByRole('heading', { name: '계정 만들기' })).closest('section')!;
+    expect(page.first!.qrSuperseded()).toBe(true);
+    expect(page.first!.qrClaim()).toBeNull();
+    const cancels = () => b.seen.filter((r) => r.path === '/pairings/p-1/cancel').length;
+    approved = true;
+    // The page's own panel went with the step (one cancel); the other one's approval is the second.
+    await waitFor(() => expect(cancels()).toBe(2), { timeout: 5_000 });
+    expect(b.seen.filter((r) => r.path === '/pairings/p-1/complete')).toHaveLength(0);
+    expect(b.state.signedIn).toBe(false);
+    // The step cancelled: a QR completion may be held again.
+    act(() => { fireEvent.click(within(step).getByRole('button', { name: '취소' })); });
+    act(() => {
+      const free = page.first!.qrClaim();
+      expect(free).not.toBeNull();
+      free!();
+    });
   }, 15_000);
 
   it('not on a phone’s own browser (it cannot scan its own screen)', async () => {

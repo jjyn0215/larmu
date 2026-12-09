@@ -64,9 +64,15 @@ export interface SessionValue {
   qrSignedIn(session: WebSession): Promise<boolean>;
   /**
    * The QR's completion is about to be asked (web-qr review L3): from then this is the page's one sign-in under way ([busy], no
-   * Google press) until the returned release. Null: another sign-in is under way (the approval waits for it).
+   * Google press) until the returned release. Null: another sign-in is under way (the approval waits for it), or there is nothing
+   * to sign in for ([qrSuperseded]).
    */
   qrClaim(): (() => void) | null;
+  /**
+   * A QR approval is not to be used (web-qr review M): this page is signed in or at Google's sign-up step, as the session is now —
+   * not as the page last rendered it (a Google sign-in that just ended is not on screen yet). The approval is then cancelled.
+   */
+  qrSuperseded(): boolean;
   /** Make the account with [displayName] (16+ was confirmed before Google), then the session. False: see [notice]. */
   completeSignup(displayName: string): Promise<boolean>;
   cancelSignup(): void;
@@ -581,12 +587,14 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       dropBusy(owner);
     }
   }, [dropBusy, exchange, holdBusy]);
+  /** The session core's state, not the last render's, and the sign-up step's token (set before its step is shown): review M. */
+  const qrSuperseded = useCallback(() => core.state.status === 'signedIn' || pendingSignup.current !== null, [core]);
   /**
    * The QR's completion (web-qr): held as the one sign-in under way from before it is asked until its session is taken (or not),
    * as a Google press is — Google's button waits meanwhile, and an approval waits for a press already under way.
    */
   const qrClaim = useCallback((): (() => void) | null => {
-    if (signingIn.current) return null;
+    if (signingIn.current || qrSuperseded()) return null;
     signingIn.current = true;
     const owner = holdBusy();
     setNotice(null);
@@ -597,7 +605,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       signingIn.current = false;
       dropBusy(owner);
     };
-  }, [dropBusy, holdBusy]);
+  }, [dropBusy, holdBusy, qrSuperseded]);
   /** The QR's completion set the cookie (web-qr): the same handling as a Google sign-in's session answer (inside [qrClaim]). */
   const qrSignedIn = useCallback(async (session: WebSession): Promise<boolean> => {
     const result = await madeSession(session);
@@ -908,9 +916,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const dismissReplaced = useCallback(() => setReplaced(null), []);
 
   const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity,
-    signup, qrSignedIn, qrClaim, completeSignup, cancelSignup, sessionGeneration, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion,
+    signup, qrSignedIn, qrClaim, qrSuperseded, completeSignup, cancelSignup, sessionGeneration, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion,
     ringingStopped, replaced, dismissReplaced, accessExpired, unreachable }),
-  [state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, qrSignedIn, qrClaim, completeSignup, cancelSignup,
+  [state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, qrSignedIn, qrClaim, qrSuperseded, completeSignup, cancelSignup,
     sessionGeneration, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced, dismissReplaced,
     accessExpired, unreachable]);
 

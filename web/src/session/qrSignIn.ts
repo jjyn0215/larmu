@@ -15,7 +15,9 @@ import type { PairingStateName } from '../api/schemas';
  *   (`paused`) until asked for a new one, or until the tab is shown again: a forgotten page does not make pairings forever.
  * - Answers that changed nothing are at least [retryAfterMs] apart; 429, 5xx and no answer back off (doubling to [maxBackoffMs],
  *   the server's Retry-After when longer). Switching tabs does not cut these waits short: only their time, the pairing's expiry
- *   or a stop does. An approval is kept until its completion is answered or its time is up.
+ *   or a stop does. A pairing whose time runs out while backing off is closed there (not asked about again), and the next one is
+ *   made only after the rest of that wait. An approval is kept until its completion is answered or its time is up.
+ * - Whatever the path, at most [REQUEST_BURST] requests go at once, then one a second: a backstop the rules above stay under.
  * - One sign-in at a time ([QrSignInOptions.claim]): the completion holds the page's sign-in from before it is asked until its
  *   session is taken; an approval that finds a Google press under way waits for it.
  * - Stopped (the page signs in another way, leaves, closes), an unused pairing is cancelled (keepalive: also as the tab closes).
@@ -49,7 +51,10 @@ export interface QrSignInOptions {
   onView: (view: QrView) => void;
   /** The completion's answer (the cookie is set): the page takes the session. False: it did not (a new QR follows). */
   onSession: (session: WebSession) => Promise<boolean>;
-  /** Signed in meanwhile (another tab, Google): an approved pairing is cancelled instead of completed. */
+  /**
+   * Signed in meanwhile (another tab, Google) or at Google's sign-up step: an approved pairing is cancelled instead of completed.
+   * Asked of the session as it is now (SessionProvider.qrSuperseded), not of the page's last render.
+   */
   signedIn: () => boolean;
   /**
    * The page's one sign-in at a time: taken before the completion is asked and released once its session is taken (or not).
@@ -85,6 +90,9 @@ type Step =
   | { kind: 'over' };
 
 const MAX_SERVER_WAIT_MS = 5 * 60_000;
+/** The backstop over every path (none of the waits above comes near it): this many requests at once, then one each second. */
+const REQUEST_BURST = 4;
+const REQUEST_REFILL_MS = 1000;
 
 export class QrSignIn {
   private readonly api: QrApi;
@@ -106,6 +114,14 @@ export class QrSignIn {
   /** A spacing or backoff sleep: woken by [stop] only — never by the tab shown or hidden (its wait still stands). */
   private sleepers = new Set<() => void>();
   private poll: AbortController | null = null;
+  /**
+   * No request before this (this browser's clock): the last busy answer's backoff or Retry-After. It outlives the pairing it was
+   * about — one whose time ran out meanwhile is closed, and the next is made only after it (review H: never at once).
+   */
+  private quietUntil = 0;
+  /** Requests that may go now ([REQUEST_BURST] at most, one more each [REQUEST_REFILL_MS]), as of [budgetAt]. */
+  private budget = REQUEST_BURST;
+  private budgetAt: number;
 
   constructor(options: QrSignInOptions) {
     this.options = options;
@@ -116,6 +132,7 @@ export class QrSignIn {
     this.renewBeforeMs = options.renewBeforeMs ?? 10_000;
     this.maxBackoffMs = options.maxBackoffMs ?? 60_000;
     this.maxQrs = options.maxQrs ?? 3;
+    this.budgetAt = this.now();
   }
 
   /** Runs until signed in or [stop]ped. */
@@ -177,6 +194,31 @@ export class QrSignIn {
     });
   }
 
+  /**
+   * Before each request (status, create, completion; not a cancel): waits for the request budget, then takes one of it. A
+   * backstop only — a path that would ask again at once, again and again, asks once a second at most. False: stopped meanwhile.
+   */
+  private async paced(): Promise<boolean> {
+    for (;;) {
+      if (this.stopped) return false;
+      const now = this.now();
+      this.budget = Math.min(REQUEST_BURST, this.budget + Math.max(now - this.budgetAt, 0) / REQUEST_REFILL_MS);
+      this.budgetAt = now;
+      if (this.budget >= 1) {
+        this.budget -= 1;
+        return true;
+      }
+      await this.sleep(Math.ceil((1 - this.budget) * REQUEST_REFILL_MS));
+    }
+  }
+
+  /** A busy answer (no answer, 429, 5xx): the next wait, also kept by whatever is asked next. */
+  private backOff(previous: number, serverWaitMs?: number): number {
+    const backoff = this.next(previous, serverWaitMs);
+    this.quietUntil = Math.max(this.quietUntil, this.now() + backoff);
+    return backoff;
+  }
+
   private async until(ready: () => boolean): Promise<void> {
     while (!this.stopped && !ready()) await new Promise<void>((resolve) => this.wakers.add(resolve));
   }
@@ -204,6 +246,14 @@ export class QrSignIn {
           await this.until(() => this.unscanned < this.maxQrs && this.visible);
           continue;
         }
+        // What the last busy answer asked for still stands (the pairing it was about may have run out first): not before it.
+        if (this.quietUntil > this.now()) {
+          this.view({ kind: 'waiting' });
+          await this.sleep(this.quietUntil - this.now());
+          continue;
+        }
+        if (!(await this.paced())) return;
+        if (!this.visible) continue;
         const made = await this.api.createPairing(this.options.deviceName());
         if (this.stopped) {
           if (made.ok) void this.api.cancelPairing(made.value.pairingId, made.value.pollSecret, { keepalive: true }).catch(() => undefined);
@@ -211,9 +261,8 @@ export class QrSignIn {
         }
         if (!made.ok) {
           this.view({ kind: 'waiting' });
-          backoff = this.next(backoff, made.retryAfterMs);
-          await this.sleep(backoff);
-          continue;
+          backoff = this.backOff(backoff, made.retryAfterMs);
+          continue; // the wait above
         }
         backoff = 0;
         this.unscanned++;
@@ -240,10 +289,18 @@ export class QrSignIn {
         case 'closed':
           this.current = null;
           break;
-        case 'busy':
-          backoff = this.next(backoff, step.serverWaitMs);
-          await this.sleep(backoff, this.current?.expiresAt);
+        case 'busy': {
+          backoff = this.backOff(backoff, step.serverWaitMs);
+          const p = this.current;
+          await this.sleep(backoff, p?.expiresAt);
+          // Its time is up (while backing off, or already as the tab came back): closed here, not asked about again — and the
+          // next one waits for the rest of this backoff (above), whatever cut this sleep short (review H).
+          if (!this.stopped && p && this.current === p && this.now() >= p.expiresAt) {
+            this.current = null;
+            this.view({ kind: 'waiting' });
+          }
           break;
+        }
         case 'dropped':
           break;
       }
@@ -270,6 +327,7 @@ export class QrSignIn {
   }
 
   private async status(p: Current, wait: number): Promise<Step> {
+    if (!(await this.paced()) || !this.visible) return { kind: 'dropped' };
     const seen: PairingStateName = p.scanned ? 'SCANNED' : 'PENDING';
     const poll = new AbortController();
     this.poll = poll;
@@ -329,6 +387,7 @@ export class QrSignIn {
     this.view({ kind: 'signingIn' });
     let backoff = 0;
     while (!this.stopped) {
+      if (!(await this.paced())) break;
       const r = await this.api.completePairing(p.id, p.secret);
       if (r.ok) {
         // Used: nothing to cancel any more. The cookie is set — the page takes the session even if this QR was stopped meanwhile.
@@ -338,8 +397,9 @@ export class QrSignIn {
       if (this.stopped) return { kind: 'dropped' };
       if (r.status === 409) { this.show(p); return { kind: 'again', changed: false }; } // not approved after all: keep waiting on it
       const busy = r.status === null || r.status === 429 || r.status >= 500;
+      // Busy, its wait stands for the next pairing too when this one closes first (its Retry-After is not cut by the expiry).
+      if (busy) backoff = this.backOff(backoff, r.retryAfterMs);
       if (!busy || this.now() >= p.expiresAt) return { kind: 'closed' }; // 410: the approval ended (expired, the phone signed out)
-      backoff = this.next(backoff, r.retryAfterMs);
       await this.sleep(backoff, p.expiresAt);
       if (!this.stopped && this.now() >= p.expiresAt) return { kind: 'closed' }; // its time is up while backing off
     }
