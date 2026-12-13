@@ -1,7 +1,7 @@
 # 백로그
 
 결정 대기, 진행 중, 사용자 할 일, 나중에 할 일을 한곳에 모은다. 결정이 나거나 작업이 끝나면 오케스트레이터가 바로 고친다.
-끝난 항목은 지우고, 결정 내용은 해당 문서(PRD, 계획서, README 기록)에 남긴다. 마지막 갱신: 2026-12-13.
+끝난 항목은 지우고, 결정 내용은 해당 문서(PRD, 계획서, README 기록)에 남긴다. 마지막 갱신: 2026-12-14.
 
 ## 결정 대기
 
@@ -28,7 +28,10 @@
 
 ## 진행 중
 - **CI로 무거운 검증 이전** (브랜치 `ci-offload`): 작업 브랜치 push 도구(presentation/ 제외), `tools/ci-status.sh`,
-  워크플로 정비(desktopTest CI 전용 실패, e2e 15분 초과), AGENTS.md 검증 흐름.
+  워크플로 정비(desktopTest CI 전용 실패, e2e 15분 초과), AGENTS.md 검증 흐름. CI 초록, 리뷰 2회 반려 뒤 Hard problems가
+  개인정보·비밀 검사 빈틈 수정 중.
+- **공개 main 이력 정리(승인됨 2026-12-14):** ci-offload 통과·병합 뒤 `tools/push-branch.sh --main --rewrite-main`으로
+  1a2870c0 이후 커밋의 학번을 `<redacted>`로 바꿔 force push, 원격 `ci-offload` 삭제.
 - **다음 순서(CI 뒤):** 문서 구조 정리, 커밋 전 가벼운 검사(문구·토큰·lint-b2·gitleaks), 미리보기 서버 고정(systemd user).
 
 ## 승인 대기 (준비 완료)
