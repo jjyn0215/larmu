@@ -22,12 +22,13 @@ runs:
       run: |
         mkdir -p ~/.gradle/init.d
         cp .github/ci/test-logging.init.gradle.kts ~/.gradle/init.d/
-        # ~/.gradle/gradle.properties wins over the project's (sized for the shared LXC): a runner has 4 cores and 16 GB.
+        # ~/.gradle/gradle.properties wins over the project's (sized for the shared LXC): a runner has 4 cores and 16 GB. The
+        # build cache is kept with the Gradle state: a test whose inputs did not change comes FROM-CACHE (off: ci.yaml's input).
         cat > ~/.gradle/gradle.properties <<'PROPS'
         org.gradle.workers.max=4
         org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8
         kotlin.daemon.jvmargs=-Xmx3g
-        org.gradle.caching=true
+        org.gradle.caching=${{ github.event.inputs.build_cache != 'false' }}
         PROPS
     - if: inputs.android == 'true'
       shell: bash

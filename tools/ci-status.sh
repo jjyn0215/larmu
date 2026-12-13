@@ -8,6 +8,8 @@
 # The commit is origin <branch>'s head unless --sha names one (the filtered id push-branch.sh prints). Exit 0: every run
 # succeeded; 1: a run failed or was cancelled; 2: still running (--no-wait) or the timeout passed; 3: no run for the commit.
 set -euo pipefail
+# Read whole before it runs ({ … }): a checkout or merge while it waits must not change the running script.
+{
 repo=jjyn0215/larmu
 branch= sha= wait=1 timeout=90 tail=80
 while [ $# -gt 0 ]; do
@@ -36,12 +38,14 @@ if [ -n "$branch" ] && [ -n "$src" ] && [ -f "$src/larmu-pushed/$branch" ]; then
 fi
 echo "commit ${sha:0:10}${branch:+ (origin $branch)}"
 
-runs() { gh api "repos/$repo/actions/runs?head_sha=$sha&per_page=100" --jq '.workflow_runs[] | [.id, .name, .status, (.conclusion // "-"), .run_number, .html_url] | @tsv'; }
+# The newest run of each workflow for the commit (a manual run after a push one replaces it; the API lists newest first).
+runs() { gh api "repos/$repo/actions/runs?head_sha=$sha&per_page=100" --jq '.workflow_runs[] | [.id, .name, .status, (.conclusion // "-"), .run_number, .html_url] | @tsv' | awk -F'\t' '!seen[$2]++'; }
 deadline=$(( $(date +%s) + timeout * 60 ))
 appear=$(( $(date +%s) + 180 ))
 last=
 while :; do
-  list=$(runs)
+  # A failed API call (network, rate limit) is retried, not taken for "no run".
+  list=$(runs) || { echo "$(date +%H:%M:%S) GitHub API call failed, retrying" >&2; sleep 30; continue; }
   if [ -z "$list" ]; then
     if [ "$wait" = 0 ] || [ "$(date +%s)" -ge "$appear" ]; then echo "no workflow run for ${sha:0:10}"; exit 3; fi
     sleep 15; continue
@@ -52,7 +56,7 @@ while :; do
   if [ "$(date +%s)" -ge "$deadline" ]; then echo "timeout after $timeout minutes"; break; fi
   # One line when something changed: each run's jobs done/total.
   line=$(while IFS=$'\t' read -r id name status _; do
-    gh api "repos/$repo/actions/runs/$id/jobs?per_page=100" --jq "\"$name \" + ([.jobs[] | select(.status == \"completed\")] | length | tostring) + \"/\" + (.jobs | length | tostring)"
+    gh api "repos/$repo/actions/runs/$id/jobs?per_page=100" --jq "\"$name \" + ([.jobs[] | select(.status == \"completed\")] | length | tostring) + \"/\" + (.jobs | length | tostring)" || true
   done <<<"$list" | paste -sd ' ' -)
   [ "$line" = "$last" ] || { echo "$(date +%H:%M:%S) waiting: $line"; last=$line; }
   sleep 30
@@ -83,9 +87,11 @@ while IFS=$'\t' read -r id name status conclusion number url; do
   done
   arts=$(gh api "repos/$repo/actions/runs/$id/artifacts" --jq '.artifacts[] | "\(.name) (\(.size_in_bytes / 1048576 | floor) MB)"' 2>/dev/null || true)
   [ -z "$arts" ] || { echo "  artifacts (gh run download $id -R $repo -n <name> -D <dir>):"; sed 's/^/    /' <<<"$arts"; }
-done <<<"$(runs)"
+done <<<"$list"
 
 echo
 if [ "$failed" = 1 ]; then echo "result: FAILED"; exit 1; fi
 if [ "$running" = 1 ]; then echo "result: still running"; exit 2; fi
 echo "result: all green"
+exit
+}

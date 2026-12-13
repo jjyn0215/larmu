@@ -6,7 +6,13 @@ on:
   push:
     branches: ['**']
   pull_request:
+  # gh workflow run ci.yaml -R jjyn0215/larmu --ref <branch> -f build_cache=false: every Gradle task and test runs again.
   workflow_dispatch:
+    inputs:
+      build_cache:
+        description: Use the Gradle build cache (tests whose inputs did not change come FROM-CACHE)
+        type: boolean
+        default: true
 permissions:
   contents: read
 # A newer push to the same branch replaces the run (main's runs always finish).
@@ -43,8 +49,10 @@ jobs:
         with:
           android: 'true'
       - run: ./gradlew -PenableIos=false :shared:jvmTest :shared:testAndroidHostTest :shared:storage:jvmTest :shared:client:jvmTest :server:test
-      # P9 web contract: the goldens :server:test just wrote (WebContractTest → server/build/web-contract) read with the web's zod
-      # schemas. Same job, right after the server tests, so the goldens are never from another run.
+      # P9 web contract: the goldens WebContractTest writes (server/build/web-contract) read with the web's zod schemas, right
+      # after it in the same job. It runs again here (--rerun): with the build cache :server:test may come from an earlier run,
+      # and test:contract fails goldens older than the checked-out sources.
+      - run: ./gradlew -PenableIos=false :server:test --tests app.larmu.server.WebContractTest --rerun
       - uses: ./.github/actions/web
       - run: pnpm -C web test:contract
       # Server-only configuration must keep building without the Android SDK or SQLDelight.

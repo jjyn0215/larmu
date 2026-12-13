@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 log=$(mktemp)
-if pnpm -C web build:release > "$log" 2>&1; then
+if NO_COLOR=1 pnpm -C web build:release > "$log" 2>&1; then
   echo "release build passes as the tree is"
 else
   if ! grep -q 'the terms or privacy policy are not ready to publish' "$log"; then
@@ -18,7 +18,7 @@ else
   if grep -E '^docs/legal/' "$log" | grep -v '{EFFECTIVE_DATE} is still open' | grep -qv 'is not after the previous version'; then
     cat "$log"; echo "::error::release build: an open placeholder in the policies"; exit 1
   fi
-  grep -E '^docs/legal/' "$log" | sed 's/^/::warning title=release guard (expected between releases)::/'
+  grep -E '^docs/legal/' "$log" | sed -E 's/\x1b\[[0-9;]*m//g; s/^/::warning title=release guard (expected between releases)::/'
 fi
 cp docs/legal/effective.json "$log.effective"
 trap 'cp "$log.effective" docs/legal/effective.json' EXIT

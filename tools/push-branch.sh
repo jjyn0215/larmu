@@ -13,6 +13,8 @@
 # Rules (user decision 2026-12-13): work branches may be pushed without asking, main only on the user's request; a force push
 # or a deletion only ever touches a work branch, never main or master.
 set -euo pipefail
+# Read whole before it runs ({ … }): a checkout or merge while it waits must not change the running script.
+{
 url=https://github.com/jjyn0215/larmu.git
 usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 protected() { case "$1" in main | master | HEAD | refs/*) return 0 ;; *) return 1 ;; esac; }
@@ -88,3 +90,5 @@ mkdir -p "$src/larmu-pushed/$(dirname "$target")"
 echo "$local_sha $sha $(date -u +%FT%TZ)" > "$src/larmu-pushed/$target"
 echo "pushed $branch $local_sha → origin $target $sha"
 echo "CI: tools/ci-status.sh $target"
+exit
+}
