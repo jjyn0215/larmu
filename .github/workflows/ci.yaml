@@ -1,82 +1,179 @@
 name: CI
+# The AGENTS.md verification set on every push (work branches too: tools/push-branch.sh, then tools/ci-status.sh), in parallel
+# jobs: web and contract checks, the JVM tests, Android, the shared UI in three shards, desktop, the web e2e in shards, and the
+# server image on amd64 and arm64 (native runners, no emulation). The .deb/.rpm checks are package.yaml.
 on:
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
+# A newer push to the same branch replaces the run (main's runs always finish).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
-  kotlin:
+  checks:
+    name: web and contract checks
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: android-actions/setup-android@v3
-        with:
-          # The default 'tools' package no longer exists in the SDK repository.
-          packages: platform-tools
-      - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/checkout@v7
       # Shared fixture expectations come from an independent Python reference (zoneinfo/uuid/hashlib).
       - run: python3 -I shared/fixtures/tools/reference.py && git diff --exit-code -- shared/fixtures
-      # AGENTS.md verification set; storage and Android unit tests were missing from the M0 draft.
+      - uses: ./.github/actions/web
+      # UI contract: strings.json rules + design snapshot inclusion, tokens.json = tokens.css/motion.js; test:gen has the web CSS
+      # generator, the B2 tokens (= design/web-v4/b2/tokens.css) and the B2 CSS lint.
+      - run: node ui-contract/scripts/strings.mjs --check && node ui-contract/scripts/check-tokens.mjs
+      - run: pnpm -C web test:gen
+      - run: pnpm -C web test
+      - run: pnpm -C web build
+      # build:release: the policy date guard may stop it as the tree is (a warning), with a made-up date it must pass.
+      - run: .github/ci/release-build.sh
+      - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
+
+  jvm:
+    name: shared, storage, client, server, web contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/gradle
+        with:
+          android: 'true'
       - run: ./gradlew -PenableIos=false :shared:jvmTest :shared:testAndroidHostTest :shared:storage:jvmTest :shared:client:jvmTest :server:test
       # P9 web contract: the goldens :server:test just wrote (WebContractTest → server/build/web-contract) read with the web's zod
       # schemas. Same job, right after the server tests, so the goldens are never from another run.
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.11.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: pnpm -C web install --frozen-lockfile
+      - uses: ./.github/actions/web
       - run: pnpm -C web test:contract
-      - run: ./gradlew -PenableIos=false :androidApp:testDebugUnitTest :androidApp:assembleDebug
-      # P10 shared UI: desktop JVM Compose UI test + ui-contract strings round trip (checkUiBoundary runs before compiling).
-      - run: ./gradlew -PenableIos=false :shared:ui:desktopTest
       # Server-only configuration must keep building without the Android SDK or SQLDelight.
       - run: ./gradlew -PenableAndroid=false -PenableIos=false :server:installDist
-  web:
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: jvm-test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/**/*.xml
+          retention-days: 7
+
+  android:
+    name: android
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/gradle
         with:
-          version: 10.11.0
-      - uses: actions/setup-node@v4
+          android: 'true'
+      # No google-services.json in CI: the debug build without Firebase (-PlarmuFirebase=false). The instrumented test APKs are
+      # built, not run (no device here).
+      - run: >-
+          ./gradlew -PenableIos=false -PlarmuFirebase=false :androidApp:testDebugUnitTest :androidApp:assembleDebug
+          :androidApp:assembleDebugAndroidTest :shared:assembleAndroidDeviceTest
+      - if: failure()
+        uses: actions/upload-artifact@v7
         with:
-          node-version: '22'
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: pnpm -C web install --frozen-lockfile
-      # UI contract: strings.json rules + design snapshot inclusion, tokens.json = tokens.css/motion.js, web CSS generator.
-      - run: node ui-contract/scripts/strings.mjs --check && node ui-contract/scripts/check-tokens.mjs
-      - run: pnpm -C web test:gen
-      # P9 web API client unit tests (vitest; the contract goldens run in the kotlin job).
-      - run: pnpm -C web test
+          name: android-test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/**/*.xml
+          retention-days: 7
+
+  ui:
+    name: shared UI ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      # Split by package, about the same time each (≈16 minutes in one job). The last shard runs everything the others do not,
+      # so a new package is never left out: keep its exclusions the union of the other shards' --tests.
+      matrix:
+        include:
+          - shard: today, settings
+            filter: --tests 'app.larmu.ui.today.*' --tests 'app.larmu.ui.settings.*'
+          - shard: components, editor, start
+            filter: --tests 'app.larmu.ui.components.*' --tests 'app.larmu.ui.editor.*' --tests 'app.larmu.ui.start.*'
+          - shard: the rest
+            filter: -Plarmu.testExclude=app.larmu.ui.today.*,app.larmu.ui.settings.*,app.larmu.ui.components.*,app.larmu.ui.editor.*,app.larmu.ui.start.*
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/ci/install-cjk-font.sh
+      - uses: ./.github/actions/gradle
+      # P10 shared UI: desktop JVM Compose UI tests, ui-contract strings round trip (checkUiBoundary runs before compiling).
+      - run: ./gradlew -PenableAndroid=false -PenableDesktop=true :shared:ui:desktopTest ${{ matrix.filter }}
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-test-reports-${{ strategy.job-index }}
+          path: |
+            shared/ui/build/reports/tests/
+            shared/ui/build/test-results/**/*.xml
+          retention-days: 7
+
+  desktop:
+    name: desktop
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/gradle
+      # M10: the engine, the desktop app's tests and its boundary, without the Android SDK.
+      - run: ./gradlew -PenableAndroid=false -PenableDesktop=true :shared:engine:jvmTest :desktopApp:test :desktopApp:checkDesktopBoundary
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/**/*.xml
+          retention-days: 7
+
+  e2e:
+    # Browser tests of the web (web/e2e, Playwright) on the runner's Google Chrome (playwright.config.ts `channel: 'chrome'`, no
+    # download), sharded by file; e2e/caddy.spec.ts checks the deploy Caddyfile's headers on the built app with the pinned Caddy.
+    name: web e2e ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/web
+      - run: google-chrome --version
       - run: pnpm -C web build
-      - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
+      - run: .github/ci/install-caddy.sh
+      - run: pnpm -C web exec playwright test --shard=${{ matrix.shard }}/4 --reporter=list,html --trace=retain-on-failure
+        env:
+          LARMU_CADDY: /tmp/caddy
+          PLAYWRIGHT_HTML_OPEN: never
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-${{ matrix.shard }}
+          path: |
+            web/test-results/
+            web/playwright-report/
+          retention-days: 7
+
   image:
-    runs-on: ubuntu-latest
+    # deploy/server.Dockerfile (Gradle inside) and the PostgreSQL + pgBackRest image (M3 PITR) for the A1 VM's arm64 and for
+    # amd64, each on its own architecture's runner.
+    name: image ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: deploy/server.Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: false
-      # M3: PostgreSQL + pgBackRest image for PITR (same pinned base, amd64+arm64 for the A1 VM).
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: deploy/postgres-pitr.Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: false
+      - uses: actions/checkout@v7
+      - run: docker build -f deploy/server.Dockerfile --build-arg GRADLE_MAX_WORKERS=4 -t lets-alarm-server:local .
+      - run: docker build -f deploy/postgres-pitr.Dockerfile -t lets-alarm-postgres:local .
