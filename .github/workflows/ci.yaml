@@ -38,6 +38,9 @@ jobs:
       # build:release: the policy date guard may stop it as the tree is (a warning), with a made-up date it must pass.
       - run: .github/ci/release-build.sh
       - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
+      # The push and CI tools (tools/push-branch.sh, push_check.py, ci-status.sh) on temporary repositories and a fake gh.
+      - run: python3 -m venv /tmp/gfr-venv && /tmp/gfr-venv/bin/pip install -q git-filter-repo==2.47.0
+      - run: tools/push-tools-test.sh
 
   jvm:
     name: shared, storage, client, server, web contract
