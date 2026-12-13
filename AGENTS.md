@@ -4,7 +4,7 @@
 로컬 커밋은 작업 단위로 알아서 한다(2026-10-22 사용자 지시). 커밋 전 비밀 파일이 gitignore로 빠졌는지 확인한다.
 원격은 공개 저장소 github.com/jjyn0215/larmu 하나(2026-12-13 사용자 결정): 작업 브랜치는 묻지 않고 `tools/push-branch.sh <branch>`로 push해도 된다. main 반영(`tools/push-branch.sh --main`, master→main)은 사용자 요청 때만.
 force push·원격 브랜치 삭제는 작업 브랜치에서만. 로컬 이력에는 개인정보(presentation/ 등)가 있으므로 `git push`를 직접 쓰지 않고 언제나 이 도구로만 올린다.
-도구는 클론을 presentation/ 없이, 개인정보 패턴을 `<redacted>`로 바꿔 필터하고, 도달 가능한 모든 객체(병합 포함)에 패턴·presentation/·비밀 파일이 0건일 때만 push한다. 패턴은 필드마다 따로 대조한다(커밋·태그 메시지, 작성자·커미터·태거 이름과 이메일, ref 이름, 파일·폴더 전체 경로, 내용). 비밀 파일은 .gitignore의 비밀 줄을 git check-ignore로 판정한다.
+도구는 클론을 presentation/ 없이, 개인정보 패턴을 `<redacted>`로 바꿔 필터하고, 도달 가능한 모든 객체(병합 포함)에 패턴·presentation/·비밀 파일이 0건일 때만 push한다. 패턴은 필드마다 따로 대조한다(커밋·태그 메시지, 작성자·커미터·태거 이름과 이메일, ref 이름, 파일·폴더 전체 경로, 내용). 비밀 파일은 .gitignore의 비밀 구역(`# >>> secrets`~`# <<< secrets`, 비밀 규칙은 이 안에만 둔다)을 git check-ignore로 판정한다.
 개인정보 패턴은 저장소 밖 `~/.config/larmu/private-patterns`(600, 한 줄에 정규식 하나)에만 두고, 내용은 저장소·로그·보고·커밋 메시지·검사 코드에 쓰지 않는다. 파일이 없거나 비면 push하지 않는다. 오류는 줄 번호로만 알린다.
 push 전에 같은 명령에 `--dry-run`을 붙여 먼저 확인한다. 원격 main 이력 교체(`--main --rewrite-main`, force)는 사용자 승인 때만. 도구를 고치면 `tools/push-tools-test.sh`(임시 저장소·가짜 gh)를 돌린다.
 oracle-test3(100.89.229.73)는 기존 서비스와 공용 VM. 우리 앱(~/letsalarm, Compose 프로젝트 letsalarm)만 배포/변경. 기존 컨테이너·포트·방화벽·호스트 패키지 변경 금지, 전역 prune 금지. sudo·파괴적 작업은 사용자 승인 후에만.

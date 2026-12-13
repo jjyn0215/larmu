@@ -7,8 +7,8 @@ the log's tail, plus the run's artifacts and how to download them.
 Runs are the ones for the commit on that branch (both must match; a manual run replaces the push run of the same workflow).
 The commit is origin <branch>'s head unless --sha names one (the filtered id push-branch.sh prints). The workflow named CI
 must be among them. Exit 0: CI ran and every run succeeded; 1: a run failed or was cancelled; 2: still running (--no-wait),
-the timeout passed, or GitHub's API kept failing until then (each call gets only the time left); 3: no CI run for the commit
-on the branch (or no such branch). A manual run (gh workflow run --ref <branch>) is of the branch's head: tools/ci-status.sh
+the timeout passed (each API call gets only the time left, none is made after it), or GitHub's API kept failing until then;
+3: no CI run for the commit on the branch (or no such branch). Errors are fixed messages (no branch name, no gh output). A manual run (gh workflow run --ref <branch>) is of the branch's head: tools/ci-status.sh
 <branch> once it is listed.
 LARMU_GH_REPO and LARMU_CI_POLL (seconds between polls) are for tests.
 """
@@ -38,17 +38,23 @@ def gh(path, raw=False, timeout=120.0):
     try:
         out = subprocess.run(['gh', 'api', path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise ApiError(f'gh api {path}: {type(e).__name__}')
-    if out.returncode != 0:
-        err = out.stderr.decode(errors='replace').strip()
-        raise ApiError(f'gh api {path}: {err[:200]}', not_found='HTTP 404' in err)
+        raise ApiError(type(e).__name__)
+    if out.returncode != 0:  # only the status: gh's message holds the path, with the branch's name
+        err = out.stderr.decode(errors='replace')
+        status = re.search(r'HTTP \d{3}', err)
+        raise ApiError(status.group(0) if status else f'gh exit {out.returncode}', not_found='HTTP 404' in err)
     text = out.stdout.decode(errors='replace')
     if raw:
         return text
     try:
         return json.loads(text)
     except ValueError:
-        raise ApiError(f'gh api {path}: not JSON')
+        raise ApiError('not JSON')
+
+
+def timed_out():
+    print('\nresult: timeout (still running; no GitHub API call after --timeout)')
+    sys.exit(2)
 
 
 def seconds(start, end):
@@ -71,9 +77,12 @@ class Status:
     def expired(self):
         return time.monotonic() >= self.deadline
 
-    def left(self):
-        """How long one API call may take: the time left until --timeout (at least a second, at most two minutes)."""
-        return max(1.0, min(120.0, self.deadline - time.monotonic()))
+    def api(self, path, raw=False):
+        """One GitHub API call, given only the time left until --timeout (two minutes at most); none after it."""
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            timed_out()
+        return gh(path, raw, timeout=min(120.0, left))
 
     def pause(self, secs=POLL):
         time.sleep(max(0, min(secs, self.deadline - time.monotonic())))
@@ -87,13 +96,13 @@ class Status:
                 if e.not_found:
                     raise
                 if not self.wait or self.expired():
-                    print(f'GitHub API failed: {e}')
+                    print(f'GitHub API failed ({e})')
                     sys.exit(2)
                 print(f'{time.strftime("%H:%M:%S")} GitHub API failed, retrying', file=sys.stderr)
                 self.pause()
 
     def runs(self):
-        data = gh(f'repos/{REPO}/actions/runs?head_sha={self.sha}&branch={self.branch}&per_page=100', timeout=self.left())
+        data = self.api(f'repos/{REPO}/actions/runs?head_sha={self.sha}&branch={self.branch}&per_page=100')
         mine = [r for r in data.get('workflow_runs', []) if r.get('head_sha') == self.sha and r.get('head_branch') == self.branch]
         mine.sort(key=lambda r: (r.get('created_at') or '', r.get('id') or 0), reverse=True)
         newest = {}
@@ -102,15 +111,15 @@ class Status:
         return list(newest.values())
 
     def jobs(self, run):
-        return gh(f'repos/{REPO}/actions/runs/{run["id"]}/jobs?per_page=100', timeout=self.left()).get('jobs', [])
+        return self.api(f'repos/{REPO}/actions/runs/{run["id"]}/jobs?per_page=100').get('jobs', [])
 
     def resolve(self):
         if self.sha:
             return
         try:
-            self.sha = self.retry(lambda: gh(f'repos/{REPO}/branches/{self.branch}', timeout=self.left())['commit']['sha'])
+            self.sha = self.retry(lambda: self.api(f'repos/{REPO}/branches/{self.branch}')['commit']['sha'])
         except ApiError:
-            print(f'no branch {self.branch} on origin')
+            print('no such branch on origin')
             sys.exit(3)
 
     def note_local(self):
@@ -133,6 +142,8 @@ class Status:
         while True:
             runs = self.retry(self.runs)
             if not any(r.get('name') == REQUIRED for r in runs):
+                if self.wait and self.expired():
+                    return runs, 'timeout'
                 if not self.wait or time.monotonic() >= self.appear:
                     return runs, 'no-ci'
                 self.pause(min(POLL, 15))
@@ -156,7 +167,7 @@ class Status:
 
     def failed_log(self, job):
         try:
-            text = gh(f'repos/{REPO}/actions/jobs/{job["id"]}/logs', raw=True, timeout=self.left())
+            text = self.api(f'repos/{REPO}/actions/jobs/{job["id"]}/logs', raw=True)
         except ApiError:
             print('    (log not available)')
             return
@@ -194,7 +205,7 @@ class Status:
                     failed = True
                     self.failed_log(j)
             try:
-                arts = gh(f'repos/{REPO}/actions/runs/{r["id"]}/artifacts', timeout=self.left()).get('artifacts', [])
+                arts = self.api(f'repos/{REPO}/actions/runs/{r["id"]}/artifacts').get('artifacts', [])
             except ApiError:
                 arts = []
             if arts:
@@ -237,6 +248,10 @@ def main(argv):
     s.note_local()
     print(f'commit {s.sha[:10]} on {branch}')
     runs, why = s.watch()
+    if why == 'timeout':  # the runs as last seen, no API call after --timeout
+        for r in runs:
+            print(f'\n== {r.get("name")} #{r.get("run_number")}: {r.get("conclusion") or r.get("status")} {r.get("html_url")}')
+        timed_out()
     failed, running = s.summarize(runs) if runs else (False, False)
     print()
     if why == 'no-ci':
@@ -245,8 +260,8 @@ def main(argv):
     if failed:
         print('result: FAILED')
         return 1
-    if running or why == 'timeout':
-        print('result: still running' + (' (timeout)' if why == 'timeout' else ''))
+    if running:
+        print('result: still running')
         return 2
     print('result: all green')
     return 0

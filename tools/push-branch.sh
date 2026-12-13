@@ -14,18 +14,21 @@
 # temporary files are under /tmp, whatever TMPDIR says). Missing or empty: nothing is pushed.
 # A fresh clone of the branch is filtered with git-filter-repo (presentation/ out, each pattern → <redacted> in files and commit
 # messages) and checked by tools/push_check.py: every object reachable from it (merges included) free of the patterns (each
-# field on its own: names and emails, messages, ref names, full paths, contents), of presentation/ and of secret files (as
-# .gitignore reads its secret lines). Any failure stops before the push. The local repository is never rewritten. The filter is
+# field on its own: names and emails, messages, ref names, full paths, contents), of presentation/ and of secret files
+# (.gitignore's secrets block, as git reads it). Any failure stops before the push. The local repository is never rewritten. The filter is
 # deterministic, so the same commits give the same ids on each push (main fast-forwards) while the patterns stay the same.
 # Rules (user decisions 2026-12-13): work branches may be pushed without asking, main only on the user's request, a force push
 # or a deletion only ever touches a work branch; replacing main's history is the user's call.
 set -euo pipefail
 # Read whole before it runs ({ … }): a checkout or merge while it waits must not change the running script.
 {
+# git works only on what each command names (-C): nothing from the environment points it at another repository.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 url=${LARMU_PUSH_URL:-https://github.com/jjyn0215/larmu.git}
 patterns=${LARMU_PRIVATE_PATTERNS:-$HOME/.config/larmu/private-patterns}
 usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 protected() { case "$1" in main | master | HEAD | refs/* | -*) return 0 ;; *) return 1 ;; esac; }
+# Errors are fixed messages: no ref name given, nothing git prints (it can name refs and paths).
 stop() { echo "stop: $*" >&2; exit 1; }
 
 mode= dry=0 rewrite=0 branch=
@@ -38,7 +41,7 @@ while [ $# -gt 0 ]; do
     --rewrite-main) rewrite=1 ;;
     --dry-run) dry=1 ;;
     -h | --help) usage ;;
-    -*) echo "unknown option $1" >&2; usage ;;
+    -*) echo "unknown option" >&2; usage ;;
     *) [ -z "$branch" ] || usage; branch=$1 ;;
   esac
   shift
@@ -53,23 +56,24 @@ case "$mode" in
     exit 0 ;;
   delete)
     [ -n "$branch" ] || usage
-    protected "$branch" && stop "refusing to delete $branch (only work branches)"
+    protected "$branch" && stop "refusing to delete main, master or a ref path (only work branches)"
     if [ "$dry" = 1 ]; then echo "dry run: would delete origin $branch"; exit 0; fi
-    git push --no-follow-tags "$url" ":refs/heads/$branch"
+    git push --no-follow-tags "$url" ":refs/heads/$branch" 2> /dev/null || stop "origin did not delete the branch"
+    echo "deleted origin $branch"
     exit 0 ;;
   main)
     [ -z "$branch" ] || [ "$branch" = master ] || stop "--main publishes master only"
     branch=master target=main ;;
   branch)
     [ -n "$branch" ] || usage
-    protected "$branch" && stop "refusing to push $branch as a work branch (main is published with --main, on the user's request)"
+    protected "$branch" && stop "refusing to push main, master or a ref path as a work branch (main: --main, on the user's request)"
     target=$branch ;;
 esac
 
 here=$(cd "$(dirname "$0")" && pwd)
 src=${LARMU_PUSH_SOURCE:-$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)}
 python3 -I "$here/push_check.py" patterns "$patterns" || stop "no usable private patterns file"
-local_sha=$(git -C "$src" rev-parse --verify -q "refs/heads/$branch^{commit}") || stop "no local branch $branch"
+local_sha=$(git -C "$src" rev-parse --verify -q "refs/heads/$branch^{commit}") || stop "no such local branch"
 # A worktree on this branch with changes not committed: they are not part of the push.
 worktrees=$(git -C "$src" worktree list --porcelain)
 while read -r line; do
@@ -96,31 +100,35 @@ work=$(mktemp -d /tmp/larmu-push.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 [ "$(git -C "$work" rev-parse --is-inside-work-tree 2> /dev/null)" != true ] || stop "$work is inside a git work tree"
 export TMPDIR=$work
-git clone -q --no-local --no-tags --single-branch --branch "$branch" "$src" "$work/r"
+# The filter, the check and the push all name this clone.
+clone=$work/r
+git clone -q --no-local --no-tags --single-branch --branch "$branch" "$src" "$clone" 2> /dev/null || stop "could not clone the branch"
 python3 -I "$here/push_check.py" replacements "$patterns" > "$work/replace" || stop "replacements"
-(cd "$work/r" && git-filter-repo --force --path presentation/ --invert-paths \
-  --replace-text "$work/replace" --replace-message "$work/replace" > /dev/null) || stop "git-filter-repo failed"
+git -C "$clone" filter-repo --force --path presentation/ --invert-paths \
+  --replace-text "$work/replace" --replace-message "$work/replace" > /dev/null 2>&1 || stop "git-filter-repo failed"
 rm -f "$work/replace"
-# Only what this check passes is pushed: every ref, commit (message included), tree and blob of the filtered clone.
-python3 -I "$here/push_check.py" verify "$patterns" "$work/r" || stop "the filtered history did not pass the checks; nothing pushed"
-cd "$work/r"
-sha=$(git rev-parse --verify "HEAD^{commit}")
+sha=$(git -C "$clone" rev-parse --verify -q "HEAD^{commit}") || stop "the filtered clone has no commit"
+# Only what this check passes is pushed: every ref, commit (message included), tree and blob of the filtered clone, and the
+# commit pushed (sha) among those it read.
+python3 -I "$here/push_check.py" verify "$patterns" "$clone" "$sha" || stop "the filtered history did not pass the checks; nothing pushed"
 
 if [ "$mode" = main ]; then
-  remote=$(git ls-remote "$url" refs/heads/main) || stop "could not read origin main"
+  remote=$(git ls-remote "$url" refs/heads/main 2> /dev/null) || stop "could not read origin main"
   lease=${remote%%$'\t'*}
   if [ "$dry" = 1 ]; then echo "dry run: master $local_sha → main $sha (origin main ${lease:-absent}; not pushed)"; exit 0; fi
   if [ "$rewrite" = 1 ]; then
-    git push --no-follow-tags --force-with-lease="refs/heads/main:$lease" "$url" "$sha:refs/heads/main"
+    git -C "$clone" push --no-follow-tags --force-with-lease="refs/heads/main:$lease" "$url" "$sha:refs/heads/main" 2> /dev/null ||
+      stop "origin main was not replaced (it changed since it was read, or no access)"
   else
-    git push --no-follow-tags "$url" "$sha:refs/heads/main" ||
-      stop "origin main did not take a fast-forward; replacing its history (--rewrite-main) is the user's decision"
+    git -C "$clone" push --no-follow-tags "$url" "$sha:refs/heads/main" 2> /dev/null ||
+      stop "origin main did not take a fast-forward (or no access); replacing its history (--rewrite-main) is the user's decision"
   fi
 else
-  remote=$(git ls-remote "$url" "refs/heads/$target") || stop "could not read origin $target"
+  remote=$(git ls-remote "$url" "refs/heads/$target" 2> /dev/null) || stop "could not read the branch on origin"
   lease=${remote%%$'\t'*}
   if [ "$dry" = 1 ]; then echo "dry run: $branch $local_sha → $target $sha (origin ${lease:-absent}; not pushed)"; exit 0; fi
-  git push --no-follow-tags --force-with-lease="refs/heads/$target:$lease" "$url" "$sha:refs/heads/$target"
+  git -C "$clone" push --no-follow-tags --force-with-lease="refs/heads/$target:$lease" "$url" "$sha:refs/heads/$target" 2> /dev/null ||
+    stop "origin did not take the branch (it changed since it was read, or no access)"
 fi
 # For tools/ci-status.sh: which local commit the pushed one is.
 mkdir -p "$src/larmu-pushed/$(dirname "$target")"

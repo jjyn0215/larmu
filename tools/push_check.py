@@ -3,17 +3,18 @@
   push_check.py patterns <file>            the private patterns file is usable (a regular file of ours, mode 600, at least
                                            one regular expression, each compiles); prints how many, never what
   push_check.py replacements <file>        git-filter-repo --replace-text/--replace-message lines: each pattern → <redacted>
-  push_check.py verify <file> <repo>       every object reachable from every ref of <repo> (commits, trees, blobs, tags):
+  push_check.py verify <file> <repo> [<commit>]
+                                           every object reachable from every ref of <repo> (commits, trees, blobs, tags):
                                            no private pattern in any field, no presentation/ at the top, no secret file in
-                                           any commit's tree, merges included
+                                           any commit's tree, merges included; <commit> (the one to push) among those read
 
 The patterns live outside the repository (default ~/.config/larmu/private-patterns, one Python regular expression per line,
 '#' lines ignored): this file and its output never contain them, and an error names a pattern by its line in the file only.
 Each pattern is matched against every field on its own, so that ^ and $ anchor to the field: a ref's name (whole and without
 refs/<kind>/), each header of a commit or tag (an author's, committer's or tagger's name and email apart), its message, each
 tree entry's name, the full path of every file and folder, a blob's content, and every object whole. Secret files are what
-.gitignore's secret lines keep out, as git itself reads them (git check-ignore). Findings name the object kind and the field,
-a path only when no pattern is in it.
+.gitignore's secrets block keeps out, as git itself reads it (git check-ignore). Findings name the object kind and the field,
+a path only when no pattern is in it; errors are fixed messages (git's own are not passed on).
 """
 import os
 import re
@@ -23,32 +24,11 @@ import sys
 import tempfile
 
 REDACTED = b'<redacted>'
-# What .gitignore keeps out as secrets (2026-12-13 review), as its own lines. git check-ignore reads them as .gitignore does:
-# a * stays within its folder, a folder that matches keeps everything in it out, a later ! takes a path back. Tracked on
-# purpose: the example environments (fake values) and the repository's pinned public key, directly in its folder.
-SECRET_RULES = b'''\
-local.properties
-.env
-.env.*
-!.env.example
-*.jks
-*.keystore
-**/google-services.json
-**/GoogleService-Info.plist
-**/*service-account*.json
-**/firebase-admin*.json
-**/firebase.env
-*.p12
-*.pk8
-*.pem
-*.key
-keystore.properties
-.larmu-signing/
-*.gpg
-!desktopApp/packaging/linux/*.gpg
-*.asc
-!desktopApp/packaging/linux/*.asc
-'''
+# What never is tracked or pushed: .gitignore's secrets block (from "# >>> secrets" to "# <<< secrets"), the one list, read
+# from the .gitignore beside tools/. git check-ignore reads it as .gitignore does: a * stays within its folder, a folder that
+# matches keeps everything in it out, a later ! takes a path back (the example environments, the pinned public key).
+GITIGNORE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.gitignore')
+SECRETS_BEGIN, SECRETS_END = b'# >>> secrets', b'# <<< secrets'
 # git works on the repository it is given, never on one the environment names.
 GIT_ENV = {k: v for k, v in os.environ.items() if k not in (
     'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
@@ -138,14 +118,32 @@ def fields(data):
     return out
 
 
+def secret_rules():
+    """.gitignore's secrets block, its lines as they are."""
+    try:
+        with open(GITIGNORE, 'rb') as f:
+            lines = f.read().splitlines()
+    except OSError:
+        raise Stop('no .gitignore beside tools/') from None
+    begins = [i for i, l in enumerate(lines) if l.startswith(SECRETS_BEGIN)]
+    ends = [i for i, l in enumerate(lines) if l.startswith(SECRETS_END)]
+    if len(begins) != 1 or len(ends) != 1 or begins[0] > ends[0]:
+        raise Stop('.gitignore has no single secrets block ("# >>> secrets" … "# <<< secrets")')
+    block = lines[begins[0] + 1:ends[0]]
+    if not any(l.strip() and not l.startswith(b'#') for l in block):
+        raise Stop(".gitignore's secrets block has no rule")
+    return b''.join(l + b'\n' for l in block)
+
+
 def secret_files(paths):
-    """The paths .gitignore's secret lines keep out, by git's own reading of them (check-ignore in an empty repository)."""
+    """The paths .gitignore's secrets block keeps out, by git's own reading of it (check-ignore in an empty repository)."""
+    rules_text = secret_rules()
     if not paths:
         return set()
     with tempfile.TemporaryDirectory() as d:
         rules, work = os.path.join(d, 'rules'), os.path.join(d, 'w')
         with open(rules, 'wb') as f:
-            f.write(SECRET_RULES)
+            f.write(rules_text)
         if subprocess.run(['git', 'init', '-q', '--template=', work], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                           env=GIT_ENV).returncode != 0:
             raise Stop('git init failed')
@@ -162,8 +160,9 @@ def secret_files(paths):
     return found
 
 
-def verify(patterns_file, repo):
+def verify(patterns_file, repo, commit=None):
     _, regexes = load_patterns(patterns_file)
+    secret_rules()  # a .gitignore without its secrets block stops the check before anything is read
 
     def hit(data):
         return any(r.search(data) for r in regexes)
@@ -183,12 +182,13 @@ def verify(patterns_file, repo):
     ids = git(repo, 'rev-list', '--objects', '--no-object-names', '--all').split()
     if not ids:
         raise Stop('no object to check')
-    trees, roots, blob_hits, counts = {}, set(), set(), {'commit': 0, 'tree': 0, 'blob': 0, 'tag': 0}
+    trees, roots, commits, blob_hits = {}, set(), set(), set()
+    counts = {'commit': 0, 'tree': 0, 'blob': 0, 'tag': 0}
     with tempfile.TemporaryFile() as idfile:
         idfile.write(b'\n'.join(ids) + b'\n')
         idfile.seek(0)
         proc = subprocess.Popen(['git', '-C', repo, 'cat-file', '--batch'], stdin=idfile, stdout=subprocess.PIPE,
-                                env=GIT_ENV)
+                                stderr=subprocess.DEVNULL, env=GIT_ENV)
         out = proc.stdout
         seen = 0
         while True:
@@ -212,6 +212,8 @@ def verify(patterns_file, repo):
                 target = data.split(b'\n', 1)[0].split(b' ')[1].decode()
                 if kind == 'commit' or ('type', b'tree') in parsed:
                     roots.add(target)
+                if kind == 'commit':
+                    commits.add(sha)
             elif kind == 'tree':
                 trees[sha] = parse_tree(data)
                 where = ["a tree entry's name" for _, name, _ in trees[sha] if hit(name)]
@@ -222,6 +224,8 @@ def verify(patterns_file, repo):
             raise Stop('git cat-file failed')
         if seen != len(ids):
             raise Stop(f'read {seen} of {len(ids)} objects')
+    if commit is not None and commit not in commits:
+        raise Stop('the commit to push is not one the check read from the refs')
     # Every path of every commit's tree (a tree reached at the same path twice is walked once).
     paths, files, blob_path, done = set(), set(), {}, set()
     stack = [(root, b'') for root in roots]
@@ -260,7 +264,8 @@ def verify(patterns_file, repo):
         for f in sorted(set(findings)):
             print(f'  {f} ({findings.count(f)})', file=sys.stderr)
         return 1
-    print(f'checked {summary} and {len(paths)} paths from {len(refs)} ref(s): no private pattern, no presentation/, '
+    among = f', commit {commit} among them' if commit else ''
+    print(f'checked {summary} and {len(paths)} paths from {len(refs)} ref(s){among}: no private pattern, no presentation/, '
           'no secret file')
     return 0
 
@@ -274,8 +279,8 @@ def main(argv):
         sources, _ = load_patterns(argv[2])
         sys.stdout.buffer.write(b''.join(b'regex:' + s + b'==>' + REDACTED + b'\n' for s in sources))
         return 0
-    if len(argv) == 4 and argv[1] == 'verify':
-        return verify(argv[2], argv[3])
+    if len(argv) in (4, 5) and argv[1] == 'verify':
+        return verify(*argv[2:])
     print(__doc__, file=sys.stderr)
     return 2
 

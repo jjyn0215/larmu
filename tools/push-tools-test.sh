@@ -58,12 +58,18 @@ grep -q 'a commit' "$t/out" || fail "verify finds the commit message"
 grep -q "$secret_text" "$t/out" && fail "verify printed the matching text"
 ok "verify does not print the matching text"
 expect 0 "push of a matching commit: replaced in files and messages, then checked clean" "$tools/push-branch.sh" leak
+grep -q "commit $(git --git-dir="$t/origin.git" rev-parse refs/heads/leak) among them" "$t/out" || fail "the pushed commit is not the one checked"
+ok "the pushed commit is the one the check was given"
 git clone -q --no-local "$t/origin.git" "$t/check-leak" --branch leak
 grep -q '<redacted>' "$t/check-leak/notes.txt" || fail "the file is redacted"
 git -C "$t/check-leak" log -1 --format=%B | grep -q '<redacted>' || fail "the message is redacted"
 expect 0 "the pushed branch has no pattern, no presentation/, no secret" python3 -I "$tools/push_check.py" verify "$pat" "$t/check-leak"
 [ -e "$t/check-leak/presentation" ] && fail "presentation/ pushed"
 ok "presentation/ is not pushed"
+# Given a commit, the check also answers for it: one it read from the refs, nothing else.
+expect 0 "verify: the commit it checked" python3 -I "$tools/push_check.py" verify "$pat" "$t/check-leak" "$(git -C "$t/check-leak" rev-parse HEAD)"
+expect 2 "verify: a commit it did not check" python3 -I "$tools/push_check.py" verify "$pat" "$t/check-leak" "$(printf '0%.0s' {1..40})"
+expect 2 "verify: a tree is not a commit" python3 -I "$tools/push_check.py" verify "$pat" "$t/check-leak" "$(git -C "$t/check-leak" rev-parse 'HEAD^{tree}')"
 
 # What a replacement cannot fix stops the push: the pattern in a path, in an author.
 git checkout -q -b leak-path clean
@@ -133,7 +139,7 @@ git cat-file -e HEAD^2:.env 2> /dev/null && fail "setup: .env in a parent"
 expect 1 "a secret file only in a merge commit's tree stops the push" "$tools/push-branch.sh" --dry-run evil
 grep -q 'secret file .env' "$t/out" || fail "names .env"
 grep -q 'secret file keys/.larmu-signing/' "$t/out" || fail "names the signing folder"
-for name in local.properties firebase-admin-x.json firebase.env app.pk8 keystore.properties upload.jks release.keystore c.p12 c.pem c.key a.gpg x-service-account-y.json GoogleService-Info.plist .env.local; do
+for name in local.properties firebase-admin-x.json firebase.env app.pk8 keystore.properties upload.jks release.keystore c.p12 c.pem c.key a.gpg x-service-account-y.json GoogleService-Info.plist .env.local notes.bak notes.bak-1; do
   git checkout -q -b "s-$name" clean
   echo x > "$name"
   commit "add $name"
@@ -153,6 +159,17 @@ for path in desktopApp/packaging/linux/sub/demo.gpg desktopApp/packaging/linux/s
   expect 1 "secret file $path stops the push" "$tools/push-branch.sh" --dry-run "s-${path//\//_}"
   grep -q "secret file $path" "$t/out" || fail "names $path"
 done
+# The rules are .gitignore's own secrets block (one list): a rule added there is checked, no block stops the check.
+mkdir -p "$t/copy/tools"
+cp "$tools/push_check.py" "$t/copy/tools/"
+awk '/^# <<< secrets/ { print "*.extra-secret" } { print }' "$tools/../.gitignore" > "$t/copy/.gitignore"
+git init -q -b master "$t/extra"
+(cd "$t/extra" && echo x > a.extra-secret && git add -A && git commit -q -m extra)
+expect 0 "verify: a file no secret rule names" python3 -I "$tools/push_check.py" verify "$pat" "$t/extra"
+expect 1 "verify: the same file once .gitignore's secrets block names it" python3 -I "$t/copy/tools/push_check.py" verify "$pat" "$t/extra"
+grep -q 'secret file a.extra-secret' "$t/out" || fail "names a.extra-secret"
+grep -v '^# >>> secrets' "$tools/../.gitignore" > "$t/copy/.gitignore"
+expect 2 "verify: no secrets block in .gitignore stops the check" python3 -I "$t/copy/tools/push_check.py" verify "$pat" "$t/extra"
 
 # The patterns file: missing, open to others, empty, matching the replacement.
 expect 1 "no patterns file: nothing pushed" env LARMU_PRIVATE_PATTERNS="$t/none" "$tools/push-branch.sh" --dry-run clean
@@ -226,12 +243,56 @@ case "$used/" in "$(cd "$t/src" && pwd -P)"/*) fail "the replacement expressions
 rm -rf "$t/src/tmp-inside"
 ok "temporary files outside the repository, mode 700, removed"
 
+# The environment cannot point git elsewhere: GIT_DIR and the like are unset first, and the filter, the check and the push
+# name the temporary clone.
+git init -q -b master "$t/elsewhere"
+(cd "$t/elsewhere" && echo e > e.txt && git add -A && git commit -q -m elsewhere)
+elsewhere=$(git -C "$t/elsewhere" for-each-ref)
+e="$t/elsewhere/.git"
+expect 0 "a dry run with GIT_DIR and the like naming another repository" env GIT_DIR="$e" GIT_WORK_TREE="$t/elsewhere" \
+  GIT_INDEX_FILE="$e/index" GIT_OBJECT_DIRECTORY="$e/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$e/objects" GIT_COMMON_DIR="$e" \
+  "$tools/push-branch.sh" --dry-run clean
+grep -q "^dry run: clean $(git rev-parse clean) " "$t/out" || fail "not a dry run of the local clean"
+[ "$(git -C "$t/elsewhere" for-each-ref)" = "$elsewhere" ] || fail "the other repository changed"
+ok "GIT_DIR and the like do not reach git"
+
+# Errors are fixed messages: no ref name given, nothing git-filter-repo, git push or cat-file print.
+says_nothing_of() { ! grep -q "$1" "$t/out" || fail "printed $1 ($2)"; }
+expect 1 "no such local branch" "$tools/push-branch.sh" --dry-run no-such-PRIVATEREF
+says_nothing_of PRIVATEREF "no such local branch"
+expect 1 "deleting a ref path is refused" "$tools/push-branch.sh" --delete refs/heads/PRIVATEREF
+says_nothing_of PRIVATEREF "a refused deletion"
+expect 2 "an unknown option" "$tools/push-branch.sh" --PRIVATEREF
+says_nothing_of PRIVATEREF "an unknown option"
+mkdir -p "$t/badgfr"
+printf '#!/bin/sh\necho "PRIVATEREF from git-filter-repo" >&2\nexit 1\n' > "$t/badgfr/git-filter-repo"
+chmod +x "$t/badgfr/git-filter-repo"
+expect 1 "git-filter-repo failing" env PATH="$t/badgfr:$PATH" "$tools/push-branch.sh" --dry-run clean
+says_nothing_of PRIVATEREF "git-filter-repo's message"
+git init -q --bare "$t/refuse.git"
+printf '#!/bin/sh\nexit 1\n' > "$t/refuse.git/hooks/pre-receive"
+chmod +x "$t/refuse.git/hooks/pre-receive"
+git branch -q PRIVATEREF-push clean
+expect 1 "a push origin refuses" env LARMU_PUSH_URL="$t/refuse.git" "$tools/push-branch.sh" PRIVATEREF-push
+says_nothing_of PRIVATEREF "git push's message"
+expect 1 "a deletion origin refuses" env LARMU_PUSH_URL="$t/refuse.git" "$tools/push-branch.sh" --delete PRIVATEREF-gone
+says_nothing_of PRIVATEREF "git push's message on a deletion"
+git init -q -b master "$t/corrupt"
+(cd "$t/corrupt" && echo content > a.txt && git add -A && git commit -q -m base)
+blob=$(git -C "$t/corrupt" rev-parse HEAD:a.txt)
+chmod u+w "$t/corrupt/.git/objects/${blob:0:2}/${blob:2}"
+printf garbage > "$t/corrupt/.git/objects/${blob:0:2}/${blob:2}"
+expect 2 "verify: an object git cannot read" python3 -I "$tools/push_check.py" verify "$pat" "$t/corrupt"
+! grep -qv '^stop: ' "$t/out" || fail "verify printed git's own message: $(cat "$t/out")"
+ok "error messages are fixed"
+
 # ---------------------------------------------------------------- ci-status.sh with a fake gh
 mkdir -p "$t/bin" "$t/gh"
 cat > "$t/bin/gh" <<'EOF'
 #!/bin/sh
 # Fake gh: `gh api <path>` answers from $FAKE_GH/<path with every other character than [A-Za-z0-9] as _>.
 [ "$1" = api ] || exit 1
+[ -z "${FAKE_GH_LOG:-}" ] || printf '%s\n' "$2" >> "$FAKE_GH_LOG"
 key=$(printf '%s' "$2" | tr -c 'A-Za-z0-9' '_')
 [ -e "$FAKE_GH/$key.fail" ] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
 [ -e "$FAKE_GH/$key.hang" ] && exec sleep 40
@@ -260,7 +321,7 @@ jobs 2 '"success"'
 
 answer "$runs" "{\"workflow_runs\":[$(run 1 'Linux packages' completed '"success"' feat)]}"
 expect 3 "ci-status: only the package run (no CI) is not green" "$tools/ci-status.sh" feat --no-wait
-expect 3 "ci-status: waiting, no CI run turns up" "$tools/ci-status.sh" feat --timeout 0.05
+expect 2 "ci-status: waiting, no CI run turns up before the timeout" "$tools/ci-status.sh" feat --timeout 0.05
 answer "$runs" "{\"workflow_runs\":[$(run 1 'Linux packages' completed '"success"' feat),$(run 2 CI completed '"success"' other)]}"
 expect 3 "ci-status: a CI run of the same commit on another branch does not count" "$tools/ci-status.sh" feat --no-wait
 answer "$runs" "{\"workflow_runs\":[$(run 1 'Linux packages' completed '"success"' feat),$(run 2 CI completed '"success"' feat)]}"
@@ -298,6 +359,15 @@ start=$(date +%s)
 expect 2 "ci-status: an API call that does not answer, until the timeout" "$tools/ci-status.sh" feat --timeout 0.05
 [ $(( $(date +%s) - start )) -lt 15 ] || fail "a call that did not answer kept it past --timeout"
 ok "an API call that does not answer keeps --timeout"
-expect 3 "ci-status: no such branch" "$tools/ci-status.sh" nobranch --no-wait
+# Once --timeout has passed no API call is made: a call that does not answer is cut at the deadline and is the last one.
+rm "$FAKE_GH/$(key "$runs").hang"
+answer "$runs" "{\"workflow_runs\":[$(run 2 CI in_progress null feat)]}"
+: > "$FAKE_GH/$(key "repos/o/r/actions/runs/2/jobs?per_page=100").hang"
+: > "$t/calls"
+expect 2 "ci-status: the deadline passes during a call" env FAKE_GH_LOG="$t/calls" "$tools/ci-status.sh" feat --sha "$sha" --timeout 0.05
+[ "$(cat "$t/calls")" = "$runs"$'\n'"repos/o/r/actions/runs/2/jobs?per_page=100" ] || fail "API calls after --timeout: $(cat "$t/calls")"
+ok "no API call after --timeout"
+expect 3 "ci-status: no such branch" "$tools/ci-status.sh" no-such-PRIVATEREF --no-wait
+says_nothing_of PRIVATEREF "ci-status, no such branch"
 
 echo "all $pass passed"
