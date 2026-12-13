@@ -1,6 +1,6 @@
 # Play 출시 체크리스트
 
-작성 2026-12-09. 앱 Larmu(`app.larmu`), 지금 0.2.3(versionCode 7), 다음 0.2.4(versionCode 8: 그룹 나가기와 삭제, 웹 QR 승인 화면).
+작성 2026-12-09, 앱 서명 키 결정(2.2) 2026-12-10. 앱 Larmu(`app.larmu`), 지금 0.2.3(versionCode 7), 다음 0.2.4(versionCode 8: 그룹 나가기와 삭제, 웹 QR 승인 화면).
 콘솔 작업과 업로드는 사용자가 한다. 에이전트 몫(빌드, 검증, 문서와 코드 수정)은 “(에이전트)”로 표시했다.
 
 공식 근거:
@@ -38,11 +38,11 @@
 - Google 로그인(Credential Manager)과 FCM은 Firebase 프로젝트의 Android 앱 `app.larmu`에 등록된 서명 지문에 기대는 것으로 안다(**확인 필요**: Firebase 콘솔의 등록 지문 목록).
 - 재설치 판별 값(`DeviceIdentity.installKey`)은 SSAID 기반이고 SSAID는 서명 키마다 다르다. 서명 키가 바뀌면 같은 휴대폰도 새 기기로 보인다(기능 영향은 작음).
 
-### 2.2 결정할 것: 앱 서명 키 (사용자 결정)
+### 2.2 앱 서명 키: A로 결정 (사용자 결정 2026-12-10)
 
 새 앱은 기본으로 Google이 만든 키(양자 내성 하이브리드: 고전 키 2개 + PQC 키 1개, 지문 3개)로 등록된다. 공개 테스트나 프로덕션에 출시하기 **전에** “키 변경”에서 자기 키 사본을 올릴 수 있다(PEPK).
 
-| | A. 지금 릴리스 키를 Play 앱 서명 키로 올림(제안) | B. Google 생성 키(기본값) |
+| | A. 지금 릴리스 키를 Play 앱 서명 키로 올림(결정) | B. Google 생성 키(기본값, 택하지 않음) |
 |---|---|---|
 | 직접 받은 APK 이용자 | Play 업데이트를 그대로 받음 | 서명이 달라 업데이트 불가. 지우고 다시 설치(로그인 안 한 알람은 잃음) |
 | assetlinks.json | 그대로 | Play 지문 3개를 더해 웹 배포 |
@@ -51,20 +51,22 @@
 | 양자 내성 서명(Android 17+) | 자기 키로도 되는지 **확인 필요** | 됨 |
 | 앱 밖 배포(개발자 확인 2026-09 일부 국가, 2027 전 세계) | 같은 키로 Play와 APK를 함께 낼 수 있음 | APK 직접 배포를 계속하면 다른 키가 됨. Play에서 받은 범용 APK를 쓸 수는 있음 |
 
-제안은 A다. 이미 실사용자에게 같은 키 APK가 나가 있고, App Links와 로그인 설정을 바꾸지 않아도 된다. B를 고르면 2.4의 지문 등록을 모두 해야 한다.
+결정은 A다(2026-12-10): Play App Signing에 지금 릴리스 키를 앱 서명 키로 올린다. Google이 새 키를 만들지 않는다. 이미 실사용자에게 같은 키 APK가 나가 있고, App Links와 로그인 설정을 바꾸지 않아도 된다. 표의 B 열은 비교로만 남긴다(B였다면 2.4의 지문 등록을 모두 해야 했다).
 
-### 2.3 업로드 키
+### 2.3 업로드 키(선택)
+
+업로드 키를 앱 서명 키와 따로 둘지는 선택이다. 따로 두지 않으면 지금 릴리스 키로 AAB에 서명해 올린다(업로드 키 = 앱 서명 키). 따로 두면(공식 권장) 아래를 한다.
 
 - [ ] (에이전트, 사용자 승인 뒤) 새 업로드 키스토어를 만든다: RSA 2048 이상(4096 제안), `~/.larmu-secrets/` 아래, 600 권한, 비밀번호는 출력하지 않음. 앱 서명 키와 다른 키(공식 권장).
 - [ ] 업로드 키용 properties 파일을 따로 만든다(예: `~/.larmu-secrets/upload-keystore.properties`, 같은 네 키 `storeFile`, `storePassword`, `keyAlias`, `keyPassword`). 빌드는 `-PlarmuKeystore=`로 고른다(build.gradle.kts 그대로).
-- [ ] 키스토어 두 개(앱 서명 키 원본, 업로드 키)를 LXC 밖에도 백업한다(리눅스 저장소 서명 키와 같은 원칙).
+- [ ] 키스토어 두 개(앱 서명 키 원본, 업로드 키)를 LXC 밖에도 백업한다(리눅스 저장소 서명 키와 같은 원칙). 업로드 키를 따로 두지 않아도 앱 서명 키 원본은 백업한다.
 - [ ] 콘솔: 업로드 키 인증서 등록(A안에서 앱 서명 키 사본을 올리면서, 또는 첫 AAB 서명 키가 업로드 키로 등록됨). 업로드 키를 잃으면 콘솔에서 재설정을 요청할 수 있다.
 
 ### 2.4 지문 일치 확인 절차
 
-1. 콘솔 > 앱 무결성(Play 앱 서명) 화면에서 **앱 서명 키 인증서**의 SHA-256(B안은 3개)과 SHA-1을 적는다.
+1. 콘솔 > 앱 무결성(Play 앱 서명) 화면에서 **앱 서명 키 인증서**의 SHA-256과 SHA-1을 적는다.
 2. A안: SHA-256이 `31:29:69:DD:BB:26:4E:50:37:EC:8D:EA:ED:BF:01:A8:11:5F:EB:4F:77:44:CD:AC:42:DA:6C:22:BD:A6:9C:01`과 같은지 본다(assetlinks.json 값). 다르면 출시하지 않는다.
-   B안: 지문 3개를 `assetlinks.json`의 `app.larmu` `sha256_cert_fingerprints` 배열에 더하고(기존 값은 직접 받은 APK용으로 남김) 웹을 배포한다. Firebase의 Android 앱에 SHA-1, SHA-256을 더한다.
+   (참고, B안은 택하지 않음) B안이었다면: 지문 3개를 `assetlinks.json`의 `app.larmu` `sha256_cert_fingerprints` 배열에 더하고(기존 값은 직접 받은 APK용으로 남김) 웹을 배포한다. Firebase의 Android 앱에 SHA-1, SHA-256을 더한다.
 3. 공개 확인: `https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://larmu.app&relation=delegate_permission/common.handle_all_urls`에 새 지문이 보인다.
 4. 내부 테스트 트랙에서 받은 앱을 설치하고 `adb shell pm get-app-links app.larmu`에서 `larmu.app`이 `verified`인지 본다. `https://larmu.app/invite#…` 링크가 앱으로 열리는지 본다.
 5. 같은 설치에서 Google 로그인과 FCM(다른 기기에서 알람을 바꿔 바로 반영되는지)을 확인한다.
@@ -74,7 +76,7 @@
 AGP의 `bundleRelease`가 있고, 빌드 뒤 `checkReleaseBundleLanguages`(출시 언어 문자열만 들었는지)가 자동으로 돈다(build.gradle.kts). 지금까지는 APK만 만들었다.
 
 ```bash
-# (에이전트) larmu-heavy 대기열로, 깨끗한 master 작업 트리에서. 업로드 키로 서명.
+# (에이전트) larmu-heavy 대기열로, 깨끗한 master 작업 트리에서. 업로드 키로 서명(따로 두지 않으면 -PlarmuKeystore 줄 없이 기본 릴리스 키로).
 ANDROID_HOME=$HOME/android-sdk larmu-heavy ./gradlew :androidApp:bundleRelease --max-workers=2 \
   -PlarmuKeystore=$HOME/.larmu-secrets/upload-keystore.properties
 # → androidApp/build/outputs/bundle/release/androidApp-release.aab
@@ -112,8 +114,8 @@ keytool -printcert -jarfile androidApp/build/outputs/bundle/release/androidApp-r
 
 ### 서명
 
-- [ ] 2.2 결정(A 또는 B). A면 첫 출시 전에 Play 앱 서명 > 키 변경 > 앱 서명 키 사본 제공(PEPK 안내대로)
-- [ ] 업로드 키 인증서 등록 확인
+- [ ] 첫 출시 전에 Play 앱 서명 > 키 변경 > 지금 릴리스 키의 사본 제공(PEPK 안내대로, 2.2 결정 A)
+- [ ] 업로드 키 인증서 등록 확인(따로 둘 때는 그 키, 아니면 릴리스 키)
 - [ ] 2.4 지문 확인 절차
 
 ### 스토어 등록정보(listing.md)

@@ -38,7 +38,7 @@
 ## 사용자 할 일
 - GitGuardian 경고 1건(`web/src/dev/mockApi.ts` 샘플 토큰)을 Test credential로 닫기.
 - 실기기 확인: 로그인 전 네트워크 실측(`docs/play/data-safety.md` 7.3), 생체 권한 뺀 빌드에서 Google 로그인.
-- Play: 그래픽, FGS·전체 화면 알림 시연 영상, 데모 계정, 테스터 12명 14일, 기존 릴리스 키를 업로드 키로.
+- Play: 그래픽, FGS·전체 화면 알림 시연 영상, 데모 계정, 테스터 12명 14일, 기존 릴리스 키를 Play 앱 서명 키로 올리기(2026-12-10 결정, Google 생성 키 쓰지 않음, 업로드 키 분리는 선택).
 - Firebase 데이터 처리 약관 수락 확인.
 - 데스크톱 Google OAuth 클라이언트 생성 → `desktopApp/local.properties`.
 
