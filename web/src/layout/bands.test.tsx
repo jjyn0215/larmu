@@ -104,7 +104,8 @@ describe('the stack on the page: one at a time for the others, the required ones
       }
       unmount();
     }
-  });
+    // 256 renders: past vitest's 5 s default on a CI runner (2026-12-13, GitHub Actions), well inside on the dev LXC.
+  }, 30_000);
 
   it('a required band that comes later still shows at once, and one that goes leaves the others as they were', async () => {
     const view = (kinds: BandKind[]) => (

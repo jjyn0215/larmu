@@ -93,6 +93,9 @@ test('390: the strip — arrows move the day, the day’s alarms open the editor
 
 // V4 review.
 test('[P1] a narrow main column in a window from 600 (the strip): the page scrolls to its last alarm; “오늘” is there at every width', async ({ page }) => {
+  // A Wednesday: the sample's alarms are Monday to Friday, so on a weekend today's list is empty and nothing scrolls (CI,
+  // Sunday 2026-12-13).
+  await page.clock.setFixedTime(new Date('2026-12-16T10:00:00'));
   await open(page, 700, 360);
   await expect(page.locator('.wk-day')).toBeVisible();
   const main = page.locator('#main');

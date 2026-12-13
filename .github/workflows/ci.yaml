@@ -132,21 +132,22 @@ jobs:
 
   e2e:
     # Browser tests of the web (web/e2e, Playwright) on the runner's Google Chrome (playwright.config.ts `channel: 'chrome'`, no
-    # download), sharded by file; e2e/caddy.spec.ts checks the deploy Caddyfile's headers on the built app with the pinned Caddy.
-    name: web e2e ${{ matrix.shard }}/4
+    # download), sharded by test (--fully-parallel: responsive.spec.ts alone holds half the tests; one worker per shard, as
+    # locally, so each file's tests still run in order); e2e/caddy.spec.ts checks the deploy Caddyfile's headers on the built app with the pinned Caddy.
+    name: web e2e ${{ matrix.shard }}/6
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/web
       - run: google-chrome --version
       - run: pnpm -C web build
       - run: .github/ci/install-caddy.sh
-      - run: pnpm -C web exec playwright test --shard=${{ matrix.shard }}/4 --reporter=list,html --trace=retain-on-failure
+      - run: pnpm -C web exec playwright test --fully-parallel --shard=${{ matrix.shard }}/6 --reporter=list,html --trace=retain-on-failure
         env:
           LARMU_CADDY: /tmp/caddy
           PLAYWRIGHT_HTML_OPEN: never
@@ -175,5 +176,10 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
-      - run: docker build -f deploy/server.Dockerfile --build-arg GRADLE_MAX_WORKERS=4 -t lets-alarm-server:local .
+      # One retry, flagged: Gradle inside the build once could not reach Maven Central from an amd64 runner (2026-12-13).
+      - run: |
+          docker build -f deploy/server.Dockerfile --build-arg GRADLE_MAX_WORKERS=4 -t lets-alarm-server:local . || {
+            echo "::warning title=image ${{ matrix.arch }}::server image build failed once, retrying"
+            docker build -f deploy/server.Dockerfile --build-arg GRADLE_MAX_WORKERS=4 -t lets-alarm-server:local .
+          }
       - run: docker build -f deploy/postgres-pitr.Dockerfile -t lets-alarm-postgres:local .
