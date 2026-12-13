@@ -9,10 +9,10 @@ force push·원격 브랜치 삭제는 작업 브랜치에서만. 로컬 이력�
 push 전에 같은 명령에 `--dry-run`을 붙여 먼저 확인한다. 원격 main 이력 교체(`--main --rewrite-main`, force)는 사용자 승인 때만. 도구를 고치면 `tools/push-tools-test.sh`(임시 저장소·가짜 gh)를 돌린다.
 oracle-test3(100.89.229.73)는 기존 서비스와 공용 VM. 우리 앱(~/letsalarm, Compose 프로젝트 letsalarm)만 배포/변경. 기존 컨테이너·포트·방화벽·호스트 패키지 변경 금지, 전역 prune 금지. sudo·파괴적 작업은 사용자 승인 후에만.
 teamproject1 코드 복사 금지.
-결정은 docs/adr에 새 ADR로(기존 ADR을 조용히 뒤집지 말고 대체 ADR로), 작업 기록은 docs/dev-log.md, 할 일·결정 대기는 TASKS.md에 기록하고, 보고에도 적는다. 비밀/env/토큰/키 원문 출력 금지.
+결정은 docs/adr에 새 ADR로(기존 ADR을 조용히 뒤집지 말고 대체 ADR로), 작업 기록은 docs/worklog.md, 할 일·결정 대기는 TASKS.md에 기록하고, 보고에도 적는다. 비밀/env/토큰/키 원문 출력 금지.
 하위 폴더의 AGENTS.md가 그 폴더 안에서는 더 구체적이다: 웹 전용 규칙은 [web/AGENTS.md](web/AGENTS.md), 데스크톱 패키지·rpm·Linux 저장소(`deploy/linux-repo` 포함)는 [desktopApp/AGENTS.md](desktopApp/AGENTS.md).
 
-문서 지도: [TASKS.md](TASKS.md)(결정 대기·진행 중·사용자 할 일), [docs/adr/](docs/adr/README.md)(지금 유효한 결정), 작업 기록(위 줄의 파일, 시간순),
+문서 지도: [TASKS.md](TASKS.md)(결정 대기·진행 중·사용자 할 일), [docs/adr/](docs/adr/README.md)(지금 유효한 결정), [docs/worklog.md](docs/worklog.md)(작업 기록, 시간순),
 [docs/PRD-SRS.md](docs/PRD-SRS.md)(기준), [CHANGELOG.md](CHANGELOG.md)(릴리스), [deploy/README.md](deploy/README.md)(배포·운영 기록), 계획서 [m4-m5](docs/m4-m5-plan.md)·[m10-linux](docs/m10-linux-plan.md)·[web-v4](docs/web-v4-plan.md)·[i18n](docs/i18n-plan.md)·[sound](docs/sound-plan.md)·[web-ringing](docs/web-ringing-plan.md)·[deploy](docs/deploy-plan.md),
 법률 [docs/legal/README.md](docs/legal/README.md), Play [docs/play/](docs/play/release-checklist.md), UI 계약 [ui-contract/README.md](ui-contract/README.md).
 

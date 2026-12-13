@@ -62,7 +62,7 @@ pnpm -C web install --frozen-lockfile && pnpm -C web test && pnpm -C web build
 |---|---|
 | [docs/PRD-SRS.md](docs/PRD-SRS.md) | 요구사항·정책·아키텍처의 기준(변경 이력 포함) |
 | [docs/adr/](docs/adr/README.md) | 지금 유효한 결정, 특히 PRD와 다르게 정한 것 |
-| [docs/dev-log.md](docs/dev-log.md) | 작업 기록(시간순, 2026-12-14까지의 README 본문) |
+| [docs/worklog.md](docs/worklog.md) | 작업 기록(시간순, 2026-12-14까지의 README 본문) |
 | [TASKS.md](TASKS.md) | 결정 대기, 진행 중, 사용자 할 일 |
 | [CHANGELOG.md](CHANGELOG.md) | 릴리스별 변경 |
 | [AGENTS.md](AGENTS.md) | 저장소 규칙과 검증 명령(에이전트·사람 공용) |

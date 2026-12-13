@@ -19,14 +19,13 @@
 - `?ui=v3` 되돌리기 유지 기간과 V9(옛 코드 삭제) 시점: 2주 뒤 권장.
 
 ### 그 밖
-- 작업 기록 파일 이름(지금은 임시 이름, 사용자가 정함): 정해지면 `git mv`와 AGENTS.md 규칙 줄, README 문서 지도 한 줄만 고친다.
 - `CHANGELOG.md` 자동화(release-please 등, GitHub 설정 필요).
 - Android 앱 B2 적용: 웹 v4 완료 뒤 비교해서 결정(권장: 색·글자색 단계·포커스만).
 - 순서만 정하면 되는 것: 다국어 zh-Hans·zh-Hant·es·de·fr, `larmu.app/pair` 웹 페이지,
   데스크톱 작은 수정(트레이 메뉴 언어, RSS 약 615MB 측정, JBR 제목 표시줄 시험) — 기본은 웹 v4 뒤 데스크톱 넓은 배치와 함께.
 
 ## 진행 중
-- **문서 구조 정리** (브랜치 `docs-structure`): `docs/backlog.md` → 저장소 최상위 `TASKS.md`(2026-12-14 사용자 결정), README 짧게, 본문은 작업 기록 파일로, 유효한 결정만 `docs/adr/`(2026-12-14 권장안 (1)),
+- **문서 구조 정리** (브랜치 `docs-structure`): `docs/backlog.md` → 저장소 최상위 `TASKS.md`(2026-12-14 사용자 결정), README 짧게, 본문은 `docs/worklog.md`(이름은 2026-12-14 사용자 결정), 유효한 결정만 `docs/adr/`(2026-12-14 권장안 (1)),
   `CHANGELOG.md`, AGENTS.md 허브 + `web/`·`desktopApp/` AGENTS.md. CLAUDE.md·GEMINI.md는 만들지 않음.
 - **다음 순서:** 커밋 전 가벼운 검사(문구·토큰·lint-b2·gitleaks), 미리보기 서버 고정(systemd user).
 
