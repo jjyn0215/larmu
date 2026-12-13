@@ -17,7 +17,7 @@ AppImage는 시스템에 등록되지 않고 시스템 업데이트에도 나오
 
 ## 결과
 
-- 저장소 반영은 `deploy/linux-repo/publish.sh`와 `vm-sync.sh`, 검증은 `test-publish.sh`와 `check-clients.sh`(desktopApp/AGENTS.md).
+- 저장소 반영은 `deploy/linux-repo/publish.sh`와 `vm-sync.sh`, 검증은 `test-publish.sh`와 `check-clients.sh`(루트 AGENTS.md).
 - 첫 운영 배포는 2026-12-09(데스크톱 0.1.1, deploy/README.md 운영 기록 (15)).
 
 ## 출처

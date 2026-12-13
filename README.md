@@ -43,7 +43,8 @@
 
 ## 빌드와 검증
 
-필요한 것: JDK 17, Android SDK 35(build-tools 35), Node 22 이상과 pnpm 10.11.0, Docker.
+필요한 것: JDK 17, Android SDK(플랫폼과 build-tools 버전은 [androidApp/build.gradle.kts](androidApp/build.gradle.kts)의 `compileSdk`와 CI의 [.github/actions/gradle/action.yml](.github/actions/gradle/action.yml) `sdkmanager` 줄을 따른다),
+Node(CI 버전은 [.github/actions/web/action.yml](.github/actions/web/action.yml))와 [web/package.json](web/package.json)의 `packageManager`에 적힌 pnpm, Docker.
 Android SDK는 `ANDROID_HOME` 또는 `local.properties`의 `sdk.dir`로 알려 준다. 빌드와 테스트는 메모리 때문에 하나씩 순차로 돌린다.
 
 ```bash
@@ -53,7 +54,7 @@ pnpm -C web install --frozen-lockfile && pnpm -C web test && pnpm -C web build
 ```
 
 검증 명령 전체, 플래그(서버만, 데스크톱, iOS), CI 흐름(`tools/push-branch.sh` → `tools/ci-status.sh`)은 [AGENTS.md](AGENTS.md)가 원본이다.
-웹과 데스크톱에만 해당하는 규칙은 [web/AGENTS.md](web/AGENTS.md), [desktopApp/AGENTS.md](desktopApp/AGENTS.md).
+`web/`과 `desktopApp/` 안에만 해당하는 규칙은 [web/AGENTS.md](web/AGENTS.md), [desktopApp/AGENTS.md](desktopApp/AGENTS.md).
 모든 브랜치 push마다 GitHub Actions(`.github/workflows/ci.yaml`)가 같은 검증을 돌린다.
 
 ## 문서 지도
