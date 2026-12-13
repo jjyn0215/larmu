@@ -90,6 +90,9 @@ if (enableDesktop) tasks.named<Test>("desktopTest") {
     System.getenv("LARMU_SHEETS")?.let { environment("LARMU_SHEETS", it) }
     System.getenv("LARMU_SHEET_LANGS")?.let { environment("LARMU_SHEET_LANGS", it) }
     systemProperty("java.awt.headless", "true")
+    // CI shards (.github/workflows/ci.yaml): -Plarmu.testExclude=<pattern>,… leaves out what the other shards run with --tests.
+    providers.gradleProperty("larmu.testExclude").orNull?.split(',')?.map(String::trim)?.filter(String::isNotEmpty)
+        ?.forEach { filter.excludeTestsMatching(it) }
     maxHeapSize = "1g"
     // A deadlock must not hold the shared build lock (2026-11-30: 39 minutes). The whole suite takes about 10 minutes;
     // each test also has its own 5-minute limit (TestUi.kt hangGuard).

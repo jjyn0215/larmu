@@ -2,29 +2,10 @@
 .gradle/
 .kotlin/
 .idea/
-local.properties
-.env
-.env.*
-!.env.example
 **/node_modules/
 web/dist/
-*.jks
-*.keystore
 *.log
 *.tsbuildinfo
-**/google-services.json
-**/GoogleService-Info.plist
-**/*service-account*.json
-**/firebase-admin*.json
-**/firebase.env
-# Signing keys/certs and local backups (2026-10-22, before the first local commit)
-*.p12
-*.pk8
-*.pem
-*.key
-keystore.properties
-*.bak
-*.bak-*
 # Build/debug artifacts outside build/
 *.apk
 *.aab
@@ -53,9 +34,32 @@ Thumbs.db
 coverage/
 .cache/
 .pytest_cache/
+
+# >>> secrets: never tracked, never pushed. tools/push_check.py checks every pushed path against this block
+# (git check-ignore): a secret rule goes here, a path taken back (!) right after its rule.
+local.properties
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+**/google-services.json
+**/GoogleService-Info.plist
+**/*service-account*.json
+**/firebase-admin*.json
+**/firebase.env
+# Signing keys/certs and local backups (2026-10-22, before the first local commit)
+*.p12
+*.pk8
+*.pem
+*.key
+keystore.properties
+*.bak
+*.bak-*
 # Local signing and repository keys never live in the tree
 .larmu-signing/
 *.gpg
 !desktopApp/packaging/linux/*.gpg
 *.asc
 !desktopApp/packaging/linux/*.asc
+# <<< secrets

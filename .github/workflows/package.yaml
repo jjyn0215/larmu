@@ -1,0 +1,50 @@
+name: Linux packages
+# The desktop app's .deb and .rpm (M10; AGENTS.md: packageDeb, packageRpm, packageChecksums, dpkg-deb -I/-c, the unpacked
+# package's --self-check) and the repository script's own test (deploy/linux-repo/test-publish.sh, a throwaway key). Heavier than
+# CI and only about packaging: by hand, on a version tag, or when the desktop app or its packaging changes. The packages stay an
+# artifact for a week (unsigned: the repository signs them). Installing them in real distributions is check-clients.sh, locally.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    tags: ['v*']
+    paths:
+      - 'desktopApp/**'
+      - 'deploy/linux-repo/**'
+      - '.github/workflows/package.yaml'
+permissions:
+  contents: read
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  linux:
+    name: deb and rpm
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      # jpackage's .deb needs fakeroot; packageRpm needs rpmbuild; publish.sh apt-ftparchive, rpmsign and createrepo_c.
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends fakeroot rpm createrepo-c apt-utils
+      - uses: ./.github/actions/gradle
+      - run: ./gradlew -PenableAndroid=false -PenableDesktop=true :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:packageChecksums
+      - name: Look inside and self-check
+        working-directory: desktopApp/build/compose/binaries/main
+        run: |
+          cat SHA256SUMS
+          deb=$(ls deb/*.deb) rpm=$(ls rpm/*.rpm)
+          dpkg-deb -I "$deb"
+          echo "deb files: $(dpkg-deb -c "$deb" | wc -l)"
+          rpm -qip "$rpm"
+          echo "rpm files: $(rpm -qlp "$rpm" | wc -l)"
+          mkdir /tmp/unpacked && dpkg-deb -x "$deb" /tmp/unpacked
+          /tmp/unpacked/opt/larmu/bin/larmu --self-check
+      - run: deploy/linux-repo/test-publish.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-packages
+          path: |
+            desktopApp/build/compose/binaries/main/deb/*.deb
+            desktopApp/build/compose/binaries/main/rpm/*.rpm
+            desktopApp/build/compose/binaries/main/SHA256SUMS
+          retention-days: 7

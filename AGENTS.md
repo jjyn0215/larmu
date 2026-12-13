@@ -1,7 +1,12 @@
 # 저장소 규칙
 
 역할은 구현 담당. 기준 docs/PRD-SRS.md 개정 16, 특히6/9/10절을 우선한다.
-로컬 커밋은 작업 단위로 알아서 한다(2026-10-22 사용자 지시). 원격 추가·push는 사용자 지시 전까지 금지. 커밋 전 비밀 파일이 gitignore로 빠졌는지 확인한다.
+로컬 커밋은 작업 단위로 알아서 한다(2026-10-22 사용자 지시). 커밋 전 비밀 파일이 gitignore로 빠졌는지 확인한다.
+원격은 공개 저장소 github.com/jjyn0215/larmu 하나(2026-12-13 사용자 결정): 작업 브랜치는 묻지 않고 `tools/push-branch.sh <branch>`로 push해도 된다. main 반영(`tools/push-branch.sh --main`, master→main)은 사용자 요청 때만.
+force push·원격 브랜치 삭제는 작업 브랜치에서만. 로컬 이력에는 개인정보(presentation/ 등)가 있으므로 `git push`를 직접 쓰지 않고 언제나 이 도구로만 올린다.
+도구는 클론을 presentation/ 없이, 개인정보 패턴을 `<redacted>`로 바꿔 필터하고, 도달 가능한 모든 객체(병합 포함)에 패턴·presentation/·비밀 파일이 0건일 때만 push한다. 패턴은 필드마다 따로 대조한다(커밋·태그 메시지, 작성자·커미터·태거 이름과 이메일, ref 이름, 파일·폴더 전체 경로, 내용). 비밀 파일은 .gitignore의 비밀 구역(`# >>> secrets`~`# <<< secrets`, 비밀 규칙은 이 안에만 둔다)을 git check-ignore로 판정한다.
+개인정보 패턴은 저장소 밖 `~/.config/larmu/private-patterns`(600, 한 줄에 정규식 하나)에만 두고, 내용은 저장소·로그·보고·커밋 메시지·검사 코드에 쓰지 않는다. 파일이 없거나 비면 push하지 않는다. 오류는 줄 번호로만 알린다.
+push 전에 같은 명령에 `--dry-run`을 붙여 먼저 확인한다. 원격 main 이력 교체(`--main --rewrite-main`, force)는 사용자 승인 때만. 도구를 고치면 `tools/push-tools-test.sh`(임시 저장소·가짜 gh)를 돌린다.
 oracle-test3(100.89.229.73)는 기존 서비스와 공용 VM. 우리 앱(~/letsalarm, Compose 프로젝트 letsalarm)만 배포/변경. 기존 컨테이너·포트·방화벽·호스트 패키지 변경 금지, 전역 prune 금지. sudo·파괴적 작업은 사용자 승인 후에만.
 teamproject1 코드 복사 금지.
 문서와 다른 결정은 README와 보고에 기록한다. 비밀/env/토큰/키 원문 출력 금지.
@@ -42,3 +47,17 @@ KMP 모듈은 `com.android.kotlin.multiplatform.library`(P11): Android 단위는
 API 경로: 제품 API는 `/api/v1/...`, 프로세스 health는 `/api/health`.
 Caddy `handle /api/*`는 prefix를 보존한다. 웹 API base는 `/api/v1`.
 저장소 검증에는 `./gradlew :shared:storage:jvmTest`를 포함한다. 서버만 플래그에서는 이 태스크가 없으므로 플래그 없이 따로 실행한다(예: `./gradlew :shared:jvmTest :shared:storage:jvmTest :server:test` 또는 `./gradlew :shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false` 후 `./gradlew :shared:storage:jvmTest`).
+
+CI 검증 흐름(2026-12-13): 무거운 검증은 LXC의 larmu-heavy 대신 GitHub Actions에서 한다.
+- 가벼운 검사(문구·토큰 스크립트, vitest 일부 파일, 단일 테스트 클래스 등)는 로컬에서 바로 한다.
+- 무거운 것(Gradle 전체, shared UI desktopTest, e2e, docker build, 패키징)은 커밋 → `tools/push-branch.sh <branch>` → `tools/ci-status.sh <branch>` → 초록이면 병합.
+  ci-status는 그 브랜치의 그 커밋 실행만 골라 끝날 때까지 기다리고, 잡별 결과·시간, 실패 스텝, 실패 줄(Gradle은 CI에서 실패 테스트 메시지 전체를 찍음)과 로그 꼬리, 아티팩트를 보여 준다.
+  종료 0은 `CI` 워크플로가 돌았고 모두 초록일 때만, 1 실패, 2 진행 중·시간 초과·API 실패 지속, 3 `CI` 실행 없음.
+  실패 리포트(테스트 결과 XML·HTML, Playwright trace)는 `gh run download <run-id> -R jjyn0215/larmu -n <artifact> -D <dir>`. 같은 브랜치에 새로 push하면 이전 run은 취소된다.
+- `.github/workflows/ci.yaml`이 위 검증 목록 전부를 모든 브랜치 push마다 병렬로 돌린다: 웹·계약 검사(fixtures, 문구·토큰, test:gen, test, build, build:release 가드, compose config),
+  JVM 테스트 바로 뒤 test:contract, Android 단위·assembleDebug·계측 APK 빌드(`-PlarmuFirebase=false`), shared UI 3샤드(LXC와 같은 Noto Sans JP), 데스크톱, e2e 6샤드(테스트 단위), 서버 이미지 amd64·arm64, push·CI 도구 시험(`tools/push-tools-test.sh`).
+  Gradle 빌드 캐시를 쓰므로 입력이 그대로인 테스트는 FROM-CACHE로 끝난다. 캐시가 의심되면 `gh workflow run ci.yaml -R jjyn0215/larmu --ref <branch> -f build_cache=false`(결과는 그 run이 목록에 뜬 뒤 `tools/ci-status.sh <branch>`: 같은 커밋의 새 run이 그 워크플로의 이전 run을 대신한다).
+  build:release는 시행일 가드에 걸리면 경고로만 두고 가짜 날짜로 다시 빌드해 나머지를 확인한다. shared UI 샤드는 패키지로 나누며 마지막 샤드가 나머지 전부를 돈다(샤드를 바꾸면 제외 목록을 함께 고친다).
+- 패키지(.deb/.rpm, dpkg-deb, 풀어서 `--self-check`, test-publish.sh)는 `.github/workflows/package.yaml`(수동, `v*` 태그, desktopApp·deploy/linux-repo 변경 때), 패키지는 아티팩트 `linux-packages`.
+- 로컬 larmu-heavy는 CI에서 못 하는 것에만 쓴다: 실기기·에뮬레이터용 APK(Firebase 설정 필요), 패키지 설치 시험(check-clients.sh), 서버 운영 검증. 보고에는 CI run 링크와 결과를 로컬 결과와 나눠 적는다.
+- 병합 뒤 원격 작업 브랜치는 `tools/push-branch.sh --delete <branch>`로 지운다(`--list`로 확인).
