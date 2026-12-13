@@ -15,7 +15,7 @@ import app.larmu.ui.platform.ParticipationResult
  * (FR-008), cancelling an opt-out not sent yet, how it rings here, a provisional consent. Joining, scopes, the snooze length
  * and a new consent are the server's (`PUT participation`): queued (저장 대기, online or not) and applied with its answer; without
  * an account there is none to write to: [ParticipationResult.NeedsConnection], nothing of that save applied. Refused for good,
- * the server's value just stands: no reason in its refusals is the person's to act on (README). Every change republishes the alarms.
+ * the server's value just stands: no reason in its refusals is the person's to act on (docs/worklog.md). Every change republishes the alarms.
  * M10 L9: shared by Android and the desktop.
  */
 class EngineParticipationPort(

@@ -1,7 +1,7 @@
-# 백로그
+# 할 일
 
 결정 대기, 진행 중, 사용자 할 일, 나중에 할 일을 한곳에 모은다. 결정이 나거나 작업이 끝나면 오케스트레이터가 바로 고친다.
-끝난 항목은 지우고, 결정 내용은 해당 문서(PRD, 계획서, README 기록)에 남긴다. 마지막 갱신: 2026-12-14.
+끝난 항목은 지우고, 결정 내용은 해당 문서(PRD, 계획서, `docs/adr`의 ADR, 작업 기록)에 남긴다. 마지막 갱신: 2026-12-14.
 
 ## 결정 대기
 
@@ -25,7 +25,7 @@
   데스크톱 작은 수정(트레이 메뉴 언어, RSS 약 615MB 측정, JBR 제목 표시줄 시험) — 기본은 웹 v4 뒤 데스크톱 넓은 배치와 함께.
 
 ## 진행 중
-- **문서 구조 정리** (브랜치 `docs-structure`): README 짧게, 본문은 `docs/dev-log.md`, 유효한 결정만 `docs/adr/`(2026-12-14 권장안 (1)),
+- **문서 구조 정리** (브랜치 `docs-structure`): `docs/backlog.md` → 저장소 최상위 `TASKS.md`(2026-12-14 사용자 결정), README 짧게, 본문은 `docs/worklog.md`(이름은 2026-12-14 사용자 결정), 유효한 결정만 `docs/adr/`(2026-12-14 권장안 (1)),
   `CHANGELOG.md`, AGENTS.md 허브 + `web/`·`desktopApp/` AGENTS.md. CLAUDE.md·GEMINI.md는 만들지 않음.
 - **다음 순서:** 커밋 전 가벼운 검사(문구·토큰·lint-b2·gitleaks), 미리보기 서버 고정(systemd user).
 
@@ -38,7 +38,7 @@
 ## 사용자 할 일
 - GitGuardian 경고 1건(`web/src/dev/mockApi.ts` 샘플 토큰)을 Test credential로 닫기.
 - 실기기 확인: 로그인 전 네트워크 실측(`docs/play/data-safety.md` 7.3), 생체 권한 뺀 빌드에서 Google 로그인.
-- Play: 그래픽, FGS·전체 화면 알림 시연 영상, 데모 계정, 테스터 12명 14일, 기존 릴리스 키를 업로드 키로.
+- Play: 그래픽, FGS·전체 화면 알림 시연 영상, 데모 계정, 테스터 12명 14일, 기존 릴리스 키를 Play 앱 서명 키로 올리기(2026-12-10 결정, Google 생성 키 쓰지 않음, 업로드 키 분리는 선택).
 - Firebase 데이터 처리 약관 수락 확인.
 - 데스크톱 Google OAuth 클라이언트 생성 → `desktopApp/local.properties`.
 

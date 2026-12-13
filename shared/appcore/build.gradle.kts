@@ -2,7 +2,7 @@ import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
 
 // M10 L5: the app layer both apps share between the engine (:shared:engine) and the shared screens (:shared:ui) — what turns
 // the engine's state into the screens' models. :shared:ui may not see the engine and the engine may not see the UI, so this
-// sits above both (docs/m10-linux-plan.md §1, a module the plan did not have: README M10). No Android SDK (android.*, androidx.*)
+// sits above both (docs/m10-linux-plan.md §1, a module the plan did not have: docs/worklog.md M10). No Android SDK (android.*, androidx.*)
 // and no server in any source set, imported or written out (checkAppcoreBoundary, as the engine's and the UI's checks).
 plugins {
     alias(libs.plugins.kotlin.multiplatform)

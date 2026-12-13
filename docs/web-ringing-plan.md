@@ -216,7 +216,7 @@
 | M4(Android) | 거의 없음. A5 울림 화면은 웹 SELF 해제로도 멈춰야 하는데 이것은 기존 “내 다른 기기 SELF 해제” 경로와 같다. A8 기기 화면에 웹 행 문구 1줄 |
 | **S1-a/P8(진행 중)** | **지금 바꾸지 않는다.** 웹 action·acks 403과 D9 `WEB_GRANT_NOT_SUPPORTED`는 그대로 두고 커밋한다(D9는 계속 유효, action 403은 S1-c에서 SELF만 풀기). 진행 중인 `Groups.kt`·`S1aTest`·conformance·storage v4 작업과 파일이 겹치지 않는다. P8 동결 뒤라 C6 DTO 추가는 오케스트레이터 직렬 작업 |
 | S1-b | G11 `/plan`과 C1 `ring-plan`의 계산 함수를 같이 만들면 싸다 → S1-c를 S1-b와 같은 창에서 하는 것을 권장 |
-| 문서 | PRD(1절 표), README(웹 정의·FR-029 변경 기록), design/final README·i18n(5절), m4-api-gap 1.7 “웹 해제/스누즈 차단” 행 갱신 |
+| 문서 | PRD(1절 표), README(지금 worklog.md, 웹 정의·FR-029 변경 기록), design/final README·i18n(5절), m4-api-gap 1.7 “웹 해제/스누즈 차단” 행 갱신 |
 | 운영 | oracle-test3 변경 없음(새 포트·컨테이너 없음). 실제 확인은 I4(`https://larmu.app`, Secure 컨텍스트 필요 — 알림·Web Locks는 HTTPS 또는 localhost에서만 동작) 뒤 |
 
 ---

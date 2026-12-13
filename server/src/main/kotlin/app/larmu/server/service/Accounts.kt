@@ -175,7 +175,7 @@ class Accounts(private val app: App) {
      * app still sends `age16Confirmed = true` with its policy version: kept as sent — on a new account, and on an existing one that
      * has none yet (review 3) — so that app reads its profile with the field. Anything else about age is neither required nor
      * stored, and values an account already has are never changed or cleared. An older app is not otherwise supported (not yet
-     * released): test devices get the new app before the server is deployed (README).
+     * released): test devices get the new app before the server is deployed (docs/worklog.md).
      */
     suspend fun enroll(req: EnrollRequest, ip: String, requestId: String): ProfileDto {
         limitIp(ip, "enroll")

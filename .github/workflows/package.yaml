@@ -1,5 +1,5 @@
 name: Linux packages
-# The desktop app's .deb and .rpm (M10; AGENTS.md: packageDeb, packageRpm, packageChecksums, dpkg-deb -I/-c, the unpacked
+# The desktop app's .deb and .rpm (M10; desktopApp/AGENTS.md: packageDeb, packageRpm, packageChecksums, dpkg-deb -I/-c, the unpacked
 # package's --self-check) and the repository script's own test (deploy/linux-repo/test-publish.sh, a throwaway key). Heavier than
 # CI and only about packaging: by hand, on a version tag, or when the desktop app or its packaging changes. The packages stay an
 # artifact for a week (unsigned: the repository signs them). Installing them in real distributions is check-clients.sh, locally.

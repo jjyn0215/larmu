@@ -1,6 +1,6 @@
 /**
  * A small History API router. The web has a handful of flat pages plus URL state such as `?peek=<id>` (W2: back/forward
- * and shareable links), so a store over `history` + `popstate` is enough and keeps a router dependency out (README).
+ * and shareable links), so a store over `history` + `popstate` is enough and keeps a router dependency out (docs/worklog.md P6).
  */
 import { useCallback, useSyncExternalStore } from 'react';
 

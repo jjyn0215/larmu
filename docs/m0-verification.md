@@ -5,7 +5,7 @@
 **M0를 완료로 처리한다.** 근거: KMP 골격·CI·검증 명령 통과, oracle-test3 ARM64 재배포 검증, redroid 스파이크로 FGS 타입 정책·
 권한 회수/fallback·DE 재예약 경로의 실패 계약 확정(아래 섹션들). 실기기/에뮬레이터 항목
 (Direct Boot·잠금화면·API29~35·실제 소리/진동·OEM)은 **M2 완료 조건으로 이동**했다.
-PRD 10절 M0/M2 행과 변경 이력(개정 5 보완), README, 스파이크 문서에 반영했다(문서와 다른 결정).
+PRD 10절 M0/M2 행과 변경 이력(개정 5 보완), README(지금 [worklog.md](worklog.md)), 스파이크 문서에 반영했다(문서와 다른 결정).
 
 ### 공식 에뮬레이터 M2 사전 증거 (10.0.11.3, 상세: [m0-emulator-container.md](spikes/m0-emulator-container.md))
 

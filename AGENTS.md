@@ -9,7 +9,12 @@ force push·원격 브랜치 삭제는 작업 브랜치에서만. 로컬 이력�
 push 전에 같은 명령에 `--dry-run`을 붙여 먼저 확인한다. 원격 main 이력 교체(`--main --rewrite-main`, force)는 사용자 승인 때만. 도구를 고치면 `tools/push-tools-test.sh`(임시 저장소·가짜 gh)를 돌린다.
 oracle-test3(100.89.229.73)는 기존 서비스와 공용 VM. 우리 앱(~/letsalarm, Compose 프로젝트 letsalarm)만 배포/변경. 기존 컨테이너·포트·방화벽·호스트 패키지 변경 금지, 전역 prune 금지. sudo·파괴적 작업은 사용자 승인 후에만.
 teamproject1 코드 복사 금지.
-문서와 다른 결정은 README와 보고에 기록한다. 비밀/env/토큰/키 원문 출력 금지.
+결정은 docs/adr에 새 ADR로(기존 ADR을 조용히 뒤집지 말고 대체 ADR로), 작업 기록은 docs/worklog.md, 할 일·결정 대기는 TASKS.md에 기록하고, 보고에도 적는다. 비밀/env/토큰/키 원문 출력 금지.
+하위 폴더의 AGENTS.md가 그 폴더 안에서는 더 구체적이다: `web/` 안의 규칙(v4 화면·컴포넌트·CSS)은 [web/AGENTS.md](web/AGENTS.md), 데스크톱 패키지 명령은 [desktopApp/AGENTS.md](desktopApp/AGENTS.md). 폴더 밖에도 걸리는 규칙(B2 토큰 원본, Linux 저장소, 패키지 워크플로 등)은 이 파일에 둔다.
+
+문서 지도: [TASKS.md](TASKS.md)(결정 대기·진행 중·사용자 할 일), [docs/adr/](docs/adr/README.md)(지금 유효한 결정), [docs/worklog.md](docs/worklog.md)(작업 기록, 시간순),
+[docs/PRD-SRS.md](docs/PRD-SRS.md)(기준), [CHANGELOG.md](CHANGELOG.md)(릴리스), [deploy/README.md](deploy/README.md)(배포·운영 기록), 계획서 [m4-m5](docs/m4-m5-plan.md)·[m10-linux](docs/m10-linux-plan.md)·[web-v4](docs/web-v4-plan.md)·[i18n](docs/i18n-plan.md)·[sound](docs/sound-plan.md)·[web-ringing](docs/web-ringing-plan.md)·[deploy](docs/deploy-plan.md),
+법률 [docs/legal/README.md](docs/legal/README.md), Play [docs/play/](docs/play/release-checklist.md), UI 계약 [ui-contract/README.md](ui-contract/README.md).
 
 - shared/domain: UI/OS 비의존 공통 시간·회차·reducer·epoch·프로토콜. 플랫폼에 복제 금지.
 - shared/storage: SQLDelight 로컬 원장. 서버에는 로컬 DB 드라이버/UI/인증 SDK 의존 금지.
@@ -34,14 +39,13 @@ teamproject1 코드 복사 금지.
 `pnpm -C web test:contract`(`:server:test` 또는 `--tests app.larmu.server.WebContractTest` 바로 뒤, 골든이 소스보다 오래되면 실패),
 `docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet`,
 `docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .`.
-데스크톱(M10): `./gradlew :shared:engine:jvmTest :desktopApp:test :desktopApp:checkDesktopBoundary`(Android SDK 없이 `-PenableAndroid=false -PenableDesktop=true`),
-패키지 `./gradlew :desktopApp:packageDeb :desktopApp:packageChecksums` 후 `dpkg-deb -I/-c`, 풀어서 `opt/larmu/bin/larmu --self-check`.
+데스크톱(M10): `./gradlew :shared:engine:jvmTest :desktopApp:test :desktopApp:checkDesktopBoundary`(Android SDK 없이 `-PenableAndroid=false -PenableDesktop=true`).
 rpm `:desktopApp:packageRpm`(시스템 rpmbuild·createrepo_c, 이 LXC에 설치됨), Linux 저장소 스크립트는 `deploy/linux-repo/test-publish.sh`(VM 반영은 `vm-sync.sh`, VM에 rsync 없음), 클라이언트 검증 `larmu-heavy deploy/linux-repo/check-clients.sh`(docker). 저장소 서명 키는 `~/.larmu-signing/`에만. 실기 결과는 `docs/m10-linux-verification.md`에 LXC 결과와 나눠 적는다.
 서버만: `-PenableAndroid=false -PenableIos=false`. iOS는 Mac에서 `-PenableIos=true`.
 KMP 모듈은 `com.android.kotlin.multiplatform.library`(P11): Android 단위는 `:shared:testAndroidHostTest`, 계측 APK는 `:shared:assembleAndroidDeviceTest`·`:androidApp:assembleDebugAndroidTest`.
 공유 UI·UI 계약(P4·P10): `./gradlew :shared:ui:desktopTest`(Android SDK 없이: `-PenableAndroid=false -PenableDesktop=true`),
 `node ui-contract/scripts/strings.mjs --check && node ui-contract/scripts/check-tokens.mjs && pnpm -C web test:gen`.
-웹 v4 B2 토큰 원본은 `ui-contract/b2-tokens.json`(`design/web-v4/b2/tokens.css`와 같아야 함, `node ui-contract/scripts/check-b2-tokens.mjs`, test:gen에 포함), 생성물 `web/src/generated/b2.css`(`--b2-*`), B2 CSS 날값 검사 `node web/scripts/lint-b2.mjs`(test:gen에 포함). 웹 v4 화면은 `?ui=v4` 플래그 뒤(docs/web-v4-plan.md). v4 컴포넌트는 `web/src/ds`(개발 서버 `/v4-catalog.html`에서 상태별로 봄, e2e `e2e/v4/catalog.spec.ts`), 사이트 공용 규칙은 `ds/b2-base.css`. 옛 앱 CSS는 `theme/legacy.css`(`@layer legacy`)로만 읽고 새 규칙은 넣지 않는다. v4 화면은 `web/src/v4`, 옛 UI를 v4에 띄울 때는 `data-v3`로 감싼다(`v4/v4.css`). 문구 원본은 `ui-contract/i18n/strings.json`(ko/en, 추가 절차는 ui-contract/README).
+웹 v4 B2 토큰 원본은 `ui-contract/b2-tokens.json`(`design/web-v4/b2/tokens.css`와 같아야 함, `node ui-contract/scripts/check-b2-tokens.mjs`, test:gen에 포함), 생성물 `web/src/generated/b2.css`(`--b2-*`), B2 CSS 날값 검사 `node web/scripts/lint-b2.mjs`(test:gen에 포함). 문구 원본은 `ui-contract/i18n/strings.json`(ko/en, 추가 절차는 ui-contract/README).
 언어 목록은 `ui-contract/i18n/languages.json`(draft/shipped), 번역은 `ui-contract/i18n/l10n/<id>.json`(키 단위 en 폴백, docs/i18n-plan.md). 키 추가·en 수정은 strings.json에서만, 번역 파일은 그 언어 작업만 쓴다.
 
 API 경로: 제품 API는 `/api/v1/...`, 프로세스 health는 `/api/health`.

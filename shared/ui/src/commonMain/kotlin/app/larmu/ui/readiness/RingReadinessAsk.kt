@@ -20,7 +20,7 @@ import app.larmu.ui.platform.ReadinessState
  * - [Step.PROMPT]: Android's notification prompt while it can still show (허용 필요, Android 13+), as soon as an alarm rings
  *   here or right after sign-in — once nothing else is open (no sheet or dialog, the account path's sheets included). PRD 5.2
  *   asks in the context of a first test or an alarm turned on; signing in counts as one (the account's alarms come to this
- *   device then — README, 2026-12-02).
+ *   device then — docs/worklog.md, 2026-12-02).
  * - [Step.SHEET]: the readiness sheet for an alarm the account brought ([arrived]) while notifications or full-screen alerts
  *   were off, once the app is on a tab root with nothing else open: once per session, and not in a session where the prompt
  *   was just shown (its answer was the user's say). One that arrives on another screen waits for the root; a save made here

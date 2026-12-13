@@ -67,7 +67,7 @@ M1 shared(`OccurrencePlanner`·`OccurrenceId`·`Reconciler`·`MemberReducer`·`E
 | 3. 단위/Robolectric 테스트 | 완료 (androidApp 36: EngineCore 17·Robolectric 11·Manifest 5·RingingPolicy 3) |
 | 4. 계측·프로브 스크립트 | 완료 (`:shared` commonTest·`EngineDeviceTest` 단말 계측, `m2_probe.py`·`m2_emulator_run.sh`) |
 | 5. redroid·에뮬레이터 시험 | 완료 (redroid 15케이스, 에뮬레이터 API29/31/32/33/34/35. 결함 2건 수정 후 재시험) |
-| 6. 검증 명령·m2-verification.md·README | 완료 (2026-10-16) |
+| 6. 검증 명령·m2-verification.md·README(지금 worklog.md) | 완료 (2026-10-16) |
 
 실제 소리/진동 출력·OEM·실기기는 미검증으로 남고, monotonic 스누즈 보정은 리뷰 반영에서 구현되어 에뮬레이터 API35에서 검증되었다([m2-verification.md](m2-verification.md) 8절).
 

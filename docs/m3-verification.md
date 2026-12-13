@@ -1,7 +1,7 @@
 # M3 검증 기록 — 서버 API/동기화/전달/백업 (2026-10-18)
 
 범위: PRD 개정5 §10 M3(§6.2·6.4·6.6·6.7·7.1~7.3·8·9). 계획·API 매핑·인가 매트릭스·워커 설계는 [m3-plan.md](m3-plan.md),
-문서와 다른 결정은 README "M3" 절. 1~6절은 로컬 LXC(amd64, JDK17, Docker 29)에서만 실행했다. oracle-test3 재배포는 사용자 승인 후 7절에 따로 기록했다(커밋/push 없음).
+문서와 다른 결정은 [worklog.md](worklog.md) "M3" 절. 1~6절은 로컬 LXC(amd64, JDK17, Docker 29)에서만 실행했다. oracle-test3 재배포는 사용자 승인 후 7절에 따로 기록했다(커밋/push 없음).
 로컬 Compose·Testcontainers 결과는 운영(ARM64 공용 VM) 검증이 아니다. 실제 사용자 Google 로그인 token 검증과 실제 FCM 기기 전송은 아직 하지 않았다(M4).
 Firebase 콘솔/CLI 설정(Google 공급자 활성화, 2026-10-19)은 4.1절, 운영 Firebase 모드 전환은 8절(실패·롤백)과 9절(수정 후 성공)에 있다.
 
@@ -353,7 +353,7 @@ release `20261018T084254Z`, 묶음 SHA256 `8b947088…`(server installDist + web
 | 주요 1: 되돌리기 안내가 `dc up`을 쓰는데 `dc`는 `firebase.env`를 자동 포함 → disabled 전환 불가, 이전 이미지에서는 재시작 반복 | deploy/README 전환 코드 블록 주석이 `(= dc up …)`이었다 | 되돌리기를 env 파일을 명시한 명령으로 통일했다. disabled / Firebase 유지 직전 release / `20261018T084254Z`(firebase.env 없이) 세 경우다. 당시의 "이하" 표현은 11절에서 이 release로 한정했다. 더 이전 M0는 DB 복원이 필요하다. 일반 롤백 절과 상단 안내에 "되돌리기에 `dc` 금지"를 적었다 |
 | 주요 2: Google 공개키 조회 실패(`CERTIFICATE_FETCH_FAILED`)가 401 `INVALID_ID_TOKEN`이 됨 | `publicKeyFetchFailureIs503WhileTokenErrorsStay401`(키 서버 500·연결 거부를 in-memory transport로 주입)이 **401로 실패**했다. 라우트 테스트 `loginRouteAnswers503WhenKeysAreUnreachable`도 401로 실패했다 | `Identity.kt`: `CERTIFICATE_FETCH_FAILED`와 오류 코드가 없는 SDK 장애를 **503 `AUTH_UNAVAILABLE`**로 분류했다(PRD 7.2 "503 일시 장애", 응답은 code/messageKey/requestId만). WARN 로그에는 SDK 코드만 남는다. garbage/만료/다른 aud는 키 조회 없이 401이다(요청 0건 확인). 키를 받았는데 맞는 키가 없는 위조 서명도 401이다 |
 | 경미: BoundaryTest가 runtimeClasspath 이름만 보면서 주석은 installDist/이미지라고 함 | 새 `installDistLibIsTheRuntimeClasspath`가 속성 미설정으로 실패했다 | 주석을 실제 범위(Gradle runtimeClasspath jar 이름)로 고쳤다. `:server:test`가 `installDist`에 의존하고 `build/install/server/lib`를 넘기게 했다. 테스트는 실제 디렉터리 = runtimeClasspath + server.jar인지, jackson2가 있는지 검사한다 |
-| 확인: `com.google.api.gax.paging.Page` 누락 | jdeps(installDist lib 기준) 누락 참조 25건 중 Firestore/Storage 래퍼를 뺀 것은 `gax.paging.Page`(목록 API 4개)와 `FirestoreOptions`(Firestore 설정 메서드)뿐이었다 | 우리 호출 경로는 verifyIdToken·deleteUser·send이고, gax는 테스트 classpath에도 없다. `accountDeletionPathRunsOnRuntimeClasspath`(성공→true, USER_NOT_FOUND→true, 403→false)를 추가했고 **수정 전부터 통과**했다. 의존성은 추가하지 않고 근거를 README 결정 기록에 남겼다 |
+| 확인: `com.google.api.gax.paging.Page` 누락 | jdeps(installDist lib 기준) 누락 참조 25건 중 Firestore/Storage 래퍼를 뺀 것은 `gax.paging.Page`(목록 API 4개)와 `FirestoreOptions`(Firestore 설정 메서드)뿐이었다 | 우리 호출 경로는 verifyIdToken·deleteUser·send이고, gax는 테스트 classpath에도 없다. `accountDeletionPathRunsOnRuntimeClasspath`(성공→true, USER_NOT_FOUND→true, 403→false)를 추가했고 **수정 전부터 통과**했다. 의존성은 추가하지 않고 근거를 README(지금 worklog.md) 결정 기록에 남겼다 |
 
 수정 전 실행: 대상 12개 중 3개 실패(위 2건+installDist). 수정 후 12개 통과. 운영에서 공개키 조회 실패 503은 재현하지 않았다(테스트로만).
 
@@ -486,7 +486,7 @@ Planning 교차 리뷰가 11절 재분류(Hard problems)를 승인했고, 선택
 | `failedIdTokenVerificationIs401WithoutNetwork` 정리 | 수동 `assertFailsWith`+비교를 `expectFailure`로 통일. 원인·suppressed 미노출과 메시지=코드 검사가 추가로 적용된다 | 통과 |
 
 문서: 11.1에 SDK 업그레이드 시 재대조를 적었다. 11.2에는 "공개키 200 객체, 맞는 키 없음 → 401" 행과 잔여 위험을, SDK parse·서명·삭제 사용자 행에는 새 테스트를 추가했다.
-deploy/README에는 상단 현재 상태, "`20261018T084254Z` 및 그 이전" 명확화, Firebase SDK 업그레이드 체크리스트를 반영했다. README에는 잔여 위험과 현재 release를 적었다.
+deploy/README에는 상단 현재 상태, "`20261018T084254Z` 및 그 이전" 명확화, Firebase SDK 업그레이드 체크리스트를 반영했다. README(지금 worklog.md)에는 잔여 위험과 현재 release를 적었다.
 
 ### 12.2 로컬 검증 (LXC, 운영 검증 아님, `nice -n 10`·`--max-workers=2`, load < 8 확인, 끝나면 `--stop`)
 

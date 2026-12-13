@@ -139,7 +139,7 @@ Android 10以降で使えます。スマートフォンの電源が切れてい�
 
 | 항목 | 값 | 비고 |
 |---|---|---|
-| 이메일(필수) | `web/src/operator.json`의 `email` | 웹과 앱의 문의 주소와 같은 값(README: 공개 게시 지시). 사이트 `/support/`와 같다 |
+| 이메일(필수) | `web/src/operator.json`의 `email` | 웹과 앱의 문의 주소와 같은 값(docs/worklog.md: 공개 게시 지시). 사이트 `/support/`와 같다 |
 | 웹사이트 | `https://larmu.app/` | 로그인 없이 열림(2026-12-09 200 확인) |
 | 전화 | 비움 | 선택 항목 |
 | 개인정보처리방침(앱 콘텐츠, 칸 1개) | `https://larmu.app/en/privacy/` 제안 | 심사자와 대부분의 언어가 en. ko 원본 `https://larmu.app/privacy/`와 서로 링크됨(hreflang ko/en/x-default 확인). ko로 넣어도 요건은 같다 |

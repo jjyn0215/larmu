@@ -187,7 +187,7 @@ private fun Preview(ref: String, token: String, accountName: String, onClose: ()
             val p = l.preview
             val days = ((p.expiresAt - clock.now()).inWholeHours + 23) / 24
             Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                GroupOrb(p.orb, p.groupName, 104.dp) // the server's colour (S1-d8); an older server's preview has none, no group ID either (README)
+                GroupOrb(p.orb, p.groupName, 104.dp) // the server's colour (S1-d8); an older server's preview has none, no group ID either (docs/worklog.md)
                 AppText(p.groupName, Modifier.padding(top = 14.dp).semantics { heading() }, style = type.titleM, textAlign = TextAlign.Center)
                 // Who invited, then the size and expiry: two lines, no dot (copy-diet 3 B).
                 p.inviterName?.let { AppText(LarmuText.app_inv_by(name = it).resolve(), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center) }
