@@ -106,10 +106,10 @@ WayDroid는 알림 권한을 묻지 않은 채 첫 화면에서 멈춰 두었다
 | DI-02 | F3-16, S24+ | 울림 중 알림을 본다 | 화면과 같은 말 / 알림 버튼은 “해제”·“5분 스누즈”, 화면은 “끄기”·“N분 뒤 다시”. 시험 울림 화면엔 스누즈가 없는데 알림엔 “5분 스누즈”가 있다 | F3-01.png, F11-03-ring.png |
 | DI-03 | F3-02·03, S24+ | ① Larmu를 열었다가 홈으로 ② 정시에 헤드업 없이 울림 화면이 바로 뜸(`ALARM_UI_ENTRY(from=MAIN)`) ③ 끄기 | 원래 있던 홈으로 / Larmu 오늘 화면이 남음(작업이 살아 있을 때만, 작업이 없으면 헤드업→끄기 뒤 홈으로 정상) | F3-02a.png, dumpsys topResumedActivity |
 | DI-04 | F3-05, S24+ | ① 한 번 알람을 1분 스누즈 3회로 소진 ② 10분 자동 종료 | 원래 화면 / 종료 뒤 오늘 위에 “울림 준비 상태” 시트가 열려 있었다. 그 사이(17:01:13) 오늘 화면 빈 곳을 4번 누른 적이 있어 원인 미확인, 재현 시도 필요 | F3-05.png |
-| DI-05 | F2-04, S24+ | ① 한 번 알람이 울리고 끄기(또는 자동 종료) ② 오늘 목록 | 지난 한 번 알람은 꺼짐으로 보임 / 스위치가 켜진 채인데 OS 예약은 없고 머리는 “켜진 알람 없음”. README “지난 한 번 알람을 켜면 오늘(지났으면 내일)로 옮긴다”는 켤 수 있어야 의미가 있다 | today3.png, F2-04-off.png, `dumpsys alarm`(예약 1건) |
+| DI-05 | F2-04, S24+ | ① 한 번 알람이 울리고 끄기(또는 자동 종료) ② 오늘 목록 | 지난 한 번 알람은 꺼짐으로 보임 / 스위치가 켜진 채인데 OS 예약은 없고 머리는 “켜진 알람 없음”. worklog.md “지난 한 번 알람을 켜면 오늘(지났으면 내일)로 옮긴다”는 켤 수 있어야 의미가 있다 | today3.png, F2-04-off.png, `dumpsys alarm`(예약 1건) |
 | DI-06 | F10-06, S24+ | ① 앱을 띄운 채(또는 백그라운드) 기기 시간대를 LA로 ② 홈→앱 다시 열기 ③ 서울로 되돌린 뒤 새 알람 | 현지 표시가 바뀜 / 오늘 머리·카드가 계속 서울 시각(“오후 5시 32분”, 시간대 줄 없음), 프로세스를 다시 띄워야 “오전 12시 32분 · 서울 기준”. 서울로 되돌린 뒤에도 그 프로세스의 새 알람 기본 시각이 LA 시각(오전 12:39). 예약(atMs)은 맞음 | F10-06b.png, F10-06d.png, DI-06-editor-stale-zone.png |
 | DI-07 | F2-03·10·11, S24+ | ① 알람 저장·삭제 ② 스낵바 `실행 취소`를 3~4초 뒤 누름 | 실행 취소 / 스낵바가 약 4초 만에 사라지고, 같은 자리를 누른 탭이 아래 카드의 켜기 스위치를 눌러 23:05 평일 알람이 꺼졌다(`ALARM_SWITCH(enabled=false)`) | e2.xml, 로그 17:42:56 |
-| DI-08 | F11-03, S24+ | 글자 크기 200% → 새 알람 → 울림 방식 | 단어를 끊지 않음(README dial ⑪) / “소리+진동”이 “소리+진 / 동”으로 줄바꿈 | F11-03-edit2.png |
+| DI-08 | F11-03, S24+ | 글자 크기 200% → 새 알람 → 울림 방식 | 단어를 끊지 않음(worklog.md dial ⑪) / “소리+진동”이 “소리+진 / 동”으로 줄바꿈 | F11-03-edit2.png |
 | DI-09 | F3-11, S24+(A17) | ① 소리+진동 알람이 울리는 중 ② 전원 버튼 1번 | 해제·스누즈 전까지 소리·진동 계속(D1) / 시스템이 진동을 `cancelled_by_screen_off`로 끊고 소리만 계속. 앱은 진동을 다시 걸지 않고 엔진 기록에 흔적이 없다. 진동은 `VibrationAttributes.USAGE_ALARM`으로 요청한다(`AlarmRingingService.startVibration`) — ‘USAGE_ALARM이 아니어서’ 가설은 아님. 이전 설치에서도 같은 끊김 기록(02:56, uid 10151). 화면은 약 3초 뒤 다시 켜져 잠금 위 울림 화면 | pwr/*-vibrator-full.txt(Recent vibrations ALARM), pwr/*-audio.txt, engine.log |
 
 점검표 기대 로그 갱신 필요(실패 아님): `FOREGROUND_UI_DISPATCH`(notif-perm-fix 뒤 MainActivity가 직접 넘김, `ALARM_UI_ENTRY(from=MAIN)`), `DISMISSED_HERE`, `SNOOZE_ARMED`(대신 `ACTION`의 `snoozeUntilMs`), `ALARM_EDITED`(대신 `ALARM_SAVED`)는 0.2.1에서 나오지 않는다. 해제는 `RING_STOPPED`가 `ACTION`보다 약 50ms 먼저 찍힌다.

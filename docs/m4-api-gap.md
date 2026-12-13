@@ -153,7 +153,7 @@ envelope 종류(`Msg:50-62`): `ALARM_UPSERT`, `ALARM_DELETE`, `MEMBER_STATE_CHAN
 
 ### 2.1 서버 추가 항목(확정 13개 + D1 결정분 G9b, 2026-10-22 G9 교체)
 
-규모: S ≤1일, M 2~4일. “계약”은 shared `protocol/Api.kt`·`Messages.kt`에 **선택 필드로만** 추가한다(서버 strict / 클라 tolerant, README 호환 규칙). Flyway가 필요한 항목은 사용자 승인 대상이다.
+규모: S ≤1일, M 2~4일. “계약”은 shared `protocol/Api.kt`·`Messages.kt`에 **선택 필드로만** 추가한다(서버 strict / 클라 tolerant, worklog.md 호환 규칙, [ADR 0005](adr/0005-protocol-compatibility.md)). Flyway가 필요한 항목은 사용자 승인 대상이다.
 
 | ID | 우선 | 규모 | 내용 | 계약 변경 | Flyway | 쓰는 화면 |
 |---|---|---|---|---|---|---|
@@ -176,7 +176,7 @@ envelope 종류(`Msg:50-62`): `ALARM_UPSERT`, `ALARM_DELETE`, `MEMBER_STATE_CHAN
 
 ### 2.2 사용자 결정(서버 추가 여부가 결정에 달린 것 4개 + 정책 5개) — 2026-10-22 결정 완료
 
-결정 결과는 [PRD 개정 6](PRD-SRS.md)(3.1 그룹 소유권·FR-006·4·5.3·7.1·7.2·8절)과 README 결정 기록에 반영했다. D1은 두 선택지 모두 아닌 **자동 승계** 모델로 정했다.
+결정 결과는 [PRD 개정 6](PRD-SRS.md)(3.1 그룹 소유권·FR-006·4·5.3·7.1·7.2·8절)과 README(지금 worklog.md) 결정 기록에 반영했다. D1은 두 선택지 모두 아닌 **자동 승계** 모델로 정했다.
 
 | ID | 질문 | 선택지 | 권장 | 결정(2026-10-22) |
 |---|---|---|---|---|

@@ -1,6 +1,6 @@
 # M1 검증 기록 — 2026-10-15
 
-범위: PRD 개정5 §10 M1(shared 도메인+fixture). 계획은 [m1-plan.md](m1-plan.md), 결정/차이는 README "M1" 절.
+범위: PRD 개정5 §10 M1(shared 도메인+fixture). 계획은 [m1-plan.md](m1-plan.md), 결정/차이는 [worklog.md](worklog.md) "M1" 절.
 로컬 LXC(amd64, JDK17)에서만 실행했다. 원격 VM(oracle-test3)·redroid 접속, 커밋/push 없음. **실기기·서버 운영 검증이 아니다.**
 
 ## 리뷰(Gemini) 반영 — 2026-10-15 12:49 UTC

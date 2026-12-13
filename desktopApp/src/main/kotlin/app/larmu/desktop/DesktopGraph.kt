@@ -259,7 +259,7 @@ class DesktopGraph(
 
     /**
      * U2: start at login is on by default — set once, at the first start of an installed app (the person turns it off in settings);
-     * the plan's first-run question is this default without the question (README M10).
+     * the plan's first-run question is this default without the question (docs/worklog.md M10).
      */
     private fun firstStart() {
         if (appPrefs.get(AUTOSTART_SET) != null || !autostart.available) return

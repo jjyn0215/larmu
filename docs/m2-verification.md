@@ -1,7 +1,7 @@
 # M2 검증 기록 — Android 알람 엔진 (2026-10-16)
 
 범위: PRD 개정5 §10 M2(§6.3 1~10·§6.4 오프라인 행동·§9.1/9.2, M0에서 이동한 Direct Boot·PIN 잠금 FSI·API29~35). 계획·진행은 [m2-plan.md](m2-plan.md),
-결정/문서와 다른 점은 README "M2" 절. 로컬 LXC(amd64, JDK17)·redroid 15(10.0.11.3:5555)·공식 에뮬레이터 컨테이너(10.0.11.3:5557)에서만 실행했다.
+결정/문서와 다른 점은 [worklog.md](worklog.md) "M2" 절. 로컬 LXC(amd64, JDK17)·redroid 15(10.0.11.3:5555)·공식 에뮬레이터 컨테이너(10.0.11.3:5557)에서만 실행했다.
 커밋/push, oracle-test3 접속 없음.
 **에뮬레이터·redroid 결과는 실기기 결과가 아니다. 예약 성공·FGS 시작·진동 요청·`MediaPlayer` 시작·`AUDIO_STARTED`는 실제 소리/진동 출력 증거가 아니다.**
 에뮬레이터는 `-no-audio`·진동기 없음, redroid는 `hasVibrator=false`이며 둘 다 출력 장치를 확인할 수 없다.

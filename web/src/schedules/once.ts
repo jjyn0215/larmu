@@ -46,7 +46,7 @@ export const shownOn = (a: Alarm, now: number): boolean => a.definition.schedule
 
 /**
  * [c] switched on: a one-time alarm whose time has passed moves to that time today in its zone or, if that passed too,
- * tomorrow — so on means it rings (Android `EngineCore.setAlarmEnabled`, README 개인 알람 스위치).
+ * tomorrow — so on means it rings (Android `EngineCore.setAlarmEnabled`, docs/worklog.md 개인 알람 스위치).
  */
 export function onAgain(c: Content, now: number): Content {
   const on = { ...c, enabled: true };

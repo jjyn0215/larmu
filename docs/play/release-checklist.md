@@ -33,7 +33,7 @@
 
 ### 2.1 지금 상태
 
-- 릴리스 키: `~/.larmu-secrets/keystore.properties`가 가리키는 키스토어(저장소 밖, gitignore). 0.2.3 APK 서명은 RSA 4096, 인증서 SHA-256 `31:29:69:DD:…:9C:01`(apksigner로 확인). 이 키로 0.1.0~0.2.3 APK를 직접 나눠 줬다(README “릴리스 APK”).
+- 릴리스 키: `~/.larmu-secrets/keystore.properties`가 가리키는 키스토어(저장소 밖, gitignore). 0.2.3 APK 서명은 RSA 4096, 인증서 SHA-256 `31:29:69:DD:…:9C:01`(apksigner로 확인). 이 키로 0.1.0~0.2.3 APK를 직접 나눠 줬다(docs/worklog.md “릴리스 APK”).
 - 이 지문은 `web/public/.well-known/assetlinks.json`의 `app.larmu`에 있다(App Links `/invite`, `/pair`). 운영 `https://larmu.app/.well-known/assetlinks.json` 200.
 - Google 로그인(Credential Manager)과 FCM은 Firebase 프로젝트의 Android 앱 `app.larmu`에 등록된 서명 지문에 기대는 것으로 안다(**확인 필요**: Firebase 콘솔의 등록 지문 목록).
 - 재설치 판별 값(`DeviceIdentity.installKey`)은 SSAID 기반이고 SSAID는 서명 키마다 다르다. 서명 키가 바뀌면 같은 휴대폰도 새 기기로 보인다(기능 영향은 작음).
@@ -86,7 +86,7 @@ keytool -printcert -jarfile androidApp/build/outputs/bundle/release/androidApp-r
 - [ ] versionCode가 이전보다 큰지(0.2.4는 8). 한 번 올린 versionCode는 다시 못 쓴다
 - [ ] 로컬 설치 시험이 필요하면 bundletool로 범용 APK를 만들어 본다(이 LXC에 bundletool 없음, 필요할 때 설치). Play가 실제로 주는 것은 내부 테스트나 내부 앱 공유로 확인
 - [ ] AAB와 sha256을 `~/larmu-apks/`에 APK와 같은 규칙의 이름으로 둔다
-- R8은 꺼져 있다(README). 크기 한도 문제는 없을 것으로 보지만(0.2.3 APK 50.6MB, ABI 4종) 콘솔이 보여 주는 다운로드 크기를 본다
+- R8은 꺼져 있다(docs/worklog.md, ADR 0027). 크기 한도 문제는 없을 것으로 보지만(0.2.3 APK 50.6MB, ABI 4종) 콘솔이 보여 주는 다운로드 크기를 본다
 
 ## 4. 제출 전 고칠 것(앱, 웹, 문서)
 
@@ -96,7 +96,7 @@ keytool -printcert -jarfile androidApp/build/outputs/bundle/release/androidApp-r
 | F2 | 공개 계정 삭제 안내(`/support/#delete`) 웹 배포. 코드는 `play-fixes` | 배포 승인 | data-safety.md 4절 |
 | F3 | `USE_BIOMETRIC`, `USE_FINGERPRINT` 제거(`play-fixes`), Google 로그인 실기기 재확인 | 사용자(실기기) | permissions.md P1 |
 | F4 | 앱 문구 “운영 로그 14일”과 방침 4절 맞추기. 앱 문구를 고침(`play-fixes`) | 끝 | data-safety.md D3 |
-| F5 | README의 App Links 문장(`/invite` 하나) 고치기(`play-fixes`) | 끝 | permissions.md P2 |
+| F5 | README(지금 docs/worklog.md)의 App Links 문장(`/invite` 하나) 고치기(`play-fixes`) | 끝 | permissions.md P2 |
 | F6 | 앱 아이콘 512, 그래픽 이미지 1024×500, 스크린숏(언어별 6장) | 사용자(시드와 캡처는 에이전트 가능) | screenshots.md |
 | F7 | 스크린숏용 시드 스크립트(로컬 스택) | 에이전트 | screenshots.md 2절 |
 | F8 | FGS와 FSI 영상 촬영, 비공개 링크 | 사용자(실기기) | permissions.md 4절 |

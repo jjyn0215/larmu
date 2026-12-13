@@ -6,7 +6,7 @@
 3. 방향 변경: "합성음 자체가 별로다. 사용 가능한 음원을 찾아서 하는 게 낫겠다." 상업 앱에 넣어 재배포할 수 있는 라이선스의 기존 음원에서 후보를 골랐다.
 4. 확정(2026-12-01): "시스템 기본 소리 + CC0 위주로 다 넣고 나머지는 권장." CC0 7개 전부 채택, 기본음과 대체음은 풍경, AOSP 후보와 합성 톤은 저장소에서 제거, D1~D7, D9, D10, D12는 권장안대로(14절).
 
-PRD 4절(알람 편집 "개인 소리", 그룹은 "참여자별 설정이 분리됨"), 6.3-4(울림), 7.1(Participation), NFR-003/010, README의 울림 방식 기록, [m10-linux-plan](m10-linux-plan.md) 3절(L7b 오디오)을 따른다. 구현은 브랜치 `sound`(worktree `../alarm-sound`)에서 13절 단계별 커밋으로 한다. 서버 Flyway는 V10(V9는 m10-qr), 데스크톱 재생 연결은 m10-desktop(L7b) 몫이라 여기서는 :shared의 소리 id와 자원 경로 계약까지만 한다.
+PRD 4절(알람 편집 "개인 소리", 그룹은 "참여자별 설정이 분리됨"), 6.3-4(울림), 7.1(Participation), NFR-003/010, worklog.md의 울림 방식 기록, [m10-linux-plan](m10-linux-plan.md) 3절(L7b 오디오)을 따른다. 구현은 브랜치 `sound`(worktree `../alarm-sound`)에서 13절 단계별 커밋으로 한다. 서버 Flyway는 V10(V9는 m10-qr), 데스크톱 재생 연결은 m10-desktop(L7b) 몫이라 여기서는 :shared의 소리 id와 자원 경로 계약까지만 한다.
 
 ## 0. 요약
 
@@ -242,7 +242,7 @@ B의 세부:
 | C7 | Android 휴대폰 소리 고르기(기기 로컬): C6과 같은 포트라 한 커밋 |
 | C8 | 설정 > 정보 > 오픈소스 라이선스 화면(알람음, 글꼴, 라이브러리). 라이브러리 목록은 AboutLibraries 15.3.0 `:androidApp:exportLibraryDefinitions`(따로 실행, release 의존성 178개)로 만들어 커밋 |
 | C9 | 웹: 참여 설정의 알람음, 미리 듣기, 파일 기반 울림과 램프, 합성 비프 대체, 시험 소리, 알람음 출처 |
-| C10 | 문서: README 결정 기록, PRD 개정 11(7.1 Participation `sound`, 7.2 참여 쓰기와 이전, 7.3 ALARM_UPSERT) |
+| C10 | 문서: README(지금 worklog.md) 결정 기록, PRD 개정 11(7.1 Participation `sound`, 7.2 참여 쓰기와 이전, 7.3 ALARM_UPSERT) |
 | C11 | OGG 압축: 사용자 범위 venv의 soundfile로 `prep.py`가 함께 생성, Android와 웹은 OGG |
 
 엔진 이동(M10 L1~L2)과 겹치는 C5는 병합 순서를 오케스트레이터가 조율한다.

@@ -131,7 +131,7 @@ VM=<ssh 래퍼> PROBE=p2_probe.py EMU_RAM_MB=2048 KEEP_SYSIMG=1 [EXTRA_APKS=<tar
 | SQLDelight | 2.1.0 | **2.3.2** | **AGP 9 new DSL 완전 호환(#6140)·built-in Kotlin 호환 수정(#6139)이 2.3.2**([CHANGELOG](https://github.com/sqldelight/sqldelight/blob/master/CHANGELOG.md); 2.2.0·2.3.0·2.3.1은 실패 릴리스). android-driver minSdk 23(앱 29). 생성 코드 차이 1건: `IS NOT NULL` 조건 열을 non-null로 추론 → `LocalLedger.kt` `selectRevocationErrors`의 `last_error!!`가 "불필요한 `!!`" 경고(동작 같음, 코드 미변경). **런타임 변경(리뷰 지적, 2026-10-23 확인)**: android-driver가 끌어오는 `androidx.sqlite`·`sqlite-framework`가 **2.5.1 → 2.6.2**(APK `META-INF` 버전 파일로 확인). 2.6.2의 `androidx.sqlite.driver` 패키지는 `AndroidSQLiteStatement`가 빠지고 `SupportSQLite{Driver,Connection,Statement}`가 들어왔다. SQLDelight `AndroidSqliteDriver` 자체는 2.1.0·2.3.2 모두 `SupportSQLiteOpenHelper` + `FrameworkSQLiteOpenHelperFactory`(→ `FrameworkSQLite*`) 구조로 같다(클래스 javap 비교). WorkManager의 Room 2.6.1도 같은 androidx.sqlite 2.6.2 위에서 돈다. **로컬 테스트의 SQLDelight는 JDBC(`sqlite-driver`)라 ART의 android-driver·androidx.sqlite 2.6.2 경로는 미검증**(Robolectric의 WorkManager 시험은 JVM이라 ART 증거가 아님) → 아래 완료 조건 |
 | Ktor 3.3.0 / Exposed 0.61.0 / serialization 1.9.0 / coroutines 1.10.2 / datetime 0.6.2 / activity / WorkManager / Robolectric | — | **변경 없음** | Kotlin 2.4 컴파일러가 이전 라이브러리를 그대로 읽고 테스트 통과. 서버 runtime은 `kotlin-stdlib-2.4.20`. `kotlin-reflect`는 Ktor 3.3.0이 2.2.10을 가져오는데(2.2.10도 2.4 메타데이터를 읽는 것은 따로 확인), **리뷰 반영으로 서버에 `constraints { implementation(libs.kotlin.reflect) }`(카탈로그 `kotlin-reflect`, version.ref `kotlin`)를 두어 2.4.20으로 맞췄다** |
 
-**태스크 이름 변경**(AGENTS.md·README 빌드 명령·CI 갱신)
+**태스크 이름 변경**(AGENTS.md·README(지금 worklog.md) 빌드 명령·CI 갱신)
 
 | 용도 | 이전 | 이후 |
 |---|---|---|
@@ -168,4 +168,4 @@ iOS(`-PenableIos=true`)는 Mac 전용이라 실행하지 않았다(KMP iOS 타�
 P11 뒤에 빌드한 APK(새 플러그인의 shared 계측 APK, SQLDelight android-driver 2.3.2·androidx.sqlite 2.6.2)로 실행해 ART의 저장소·DE 경로를 확인한다. 그 전까지 P11은 **로컬 완료·기기 검증 대기**다.
 **P11 기기 검증 결과(2026-10-23, 5절)**: P11 뒤 빌드의 `instrumented`는 API35(run1·run4)·API36(b1)에서 통과했다(shared 계측 APK 28·`EngineDeviceTest` 3, ART에서 SQLDelight android-driver 2.3.2). `direct_boot`은 미완이다. API35는 재부팅 중 VM 메모리 가드로 중단됐고, API36은 첫 해제 전 DE 대사·울림까지 확인한 뒤 중단됐으며, API37은 이 VM에서 실행할 수 없다. 따라서 **완료 조건 미충족**이다.
 
-**바뀐 파일**: `build.gradle.kts`, `gradle.properties`, `gradle/libs.versions.toml`, `shared`·`shared/storage`·`shared/conformance`·`androidApp`·`server`(리뷰 반영, reflect constraint)의 `build.gradle.kts`, `.github/workflows/ci.yaml`, `AGENTS.md`, README(빌드 명령·결정 기록), 이 문서, m4-m5-plan P11 상태.
+**바뀐 파일**: `build.gradle.kts`, `gradle.properties`, `gradle/libs.versions.toml`, `shared`·`shared/storage`·`shared/conformance`·`androidApp`·`server`(리뷰 반영, reflect constraint)의 `build.gradle.kts`, `.github/workflows/ci.yaml`, `AGENTS.md`, README(지금 worklog.md)(빌드 명령·결정 기록), 이 문서, m4-m5-plan P11 상태.

@@ -150,9 +150,9 @@ V3 이전의 `delivery_acks`는 세션을 알 수 없어 옮기지 않았다: �
 | 6 | 내보내기에 승계 정보가 섞이지 않는지 회귀 검사 | (2번으로 필드 자체가 없음) | `1a7a349` | `successionPreview…NeverExported`(내보내기 본문에 `autoSuccessor`·다른 멤버 ID 없음), `RightsTest` |
 | 7 | 문서 | 이 문서 3.1·4·6·7절 | — | — |
 
-## 7. README 반영 필요 (오케스트레이터)
+## 7. README(지금 worklog.md) 반영 필요 (오케스트레이터)
 
-README 결정 기록에 아래를 옮겨 적어야 한다(이 작업은 README를 고치지 않았다).
+README(지금 worklog.md) 결정 기록에 아래를 옮겨 적어야 한다(이 작업은 README를 고치지 않았다).
 
 - G1 적용 상태에 `UNKNOWN` 추가(3.1의 정의), 스냅숏 적용 보고 `AckBatch.alarms`, 증거는 기기 현재 세션 기준.
 - G6 실패한 내보내기는 202가 아니라 **422 `EXPORT_FAILED`**, 상태 전용 `GET /account/export/{jobId}/status`, 다운로드 응답 헤더 `X-Export-Expires-At`.
@@ -432,7 +432,7 @@ androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
 
 `lock_timeout`(리뷰 alt2 1c): **V4에 넣지 않았다.** 마이그레이션은 서버가 기동할 때 `Db.open`에서 워커·LISTEN·HTTP보다 먼저 돌고, 서버는 컨테이너 하나(단일 JVM)이며 Compose가 이전 컨테이너를 내린 뒤 새 컨테이너를 띄운다. 그래서 V4가 잠금을 기다릴 상대는 운영자 세션(백업 `pg_dump`·psql)뿐이고, 그때는 기다리는 쪽이 맞다(백업이 끝나야 함). 대기 중에 막히는 앱 트래픽도 없다. `lock_timeout`을 두면 이 정상 대기가 기동 실패 → `restart: unless-stopped` 재시작 반복으로 바뀐다. 대상 테이블이 작아 잠금을 잡은 뒤의 작업도 짧다. 서버를 두 개 이상 동시에 띄우는 배포(롤링)로 바뀌면 그때 마이그레이션 첫 줄에 `SET LOCAL lock_timeout`을 넣는다.
 
-README 결정 기록 반영 필요(오케스트레이터): 11.3 표 전체, G12 응답·한도, D5 이름은 실시간 응답에만.
+README(지금 worklog.md) 결정 기록 반영 필요(오케스트레이터): 11.3 표 전체, G12 응답·한도, D5 이름은 실시간 응답에만.
 
 ### 11.6 리뷰 alt2 조건부 승인 반영 (커밋 `e8182e7`, 문서)
 
@@ -520,10 +520,10 @@ README 결정 기록 반영 필요(오케스트레이터): 11.3 표 전체, G12 
 
 ### 12.5 남은 이슈
 
-1. ~~TTL 뒤에 돌아온 탭의 그룹 해제~~ → **현행 TTL 규칙 유지**(오케스트레이터 결정 2026-10-23), 한계는 12.2에 기록, README W-D1 문구는 오케스트레이터가 넣는다.
+1. ~~TTL 뒤에 돌아온 탭의 그룹 해제~~ → **현행 TTL 규칙 유지**(오케스트레이터 결정 2026-10-23), 한계는 12.2에 기록, README(지금 worklog.md) W-D1 문구는 오케스트레이터가 넣는다.
 2. ~~G11 `truncated` 명시 필드~~ → 12.6 L1로 추가.
 3. 웹 쪽 계약 반영(W 작업): zod 스키마·골든, 스누즈 요청의 `snoozeUntil = clientActionAt + snoozeMinutes`(항목의 `snoozeMinutes`), **`truncated`면 즉시 `from = to`로 이어 받아 병합하고 SSE는 첫 페이지 `cursor`부터**, `actionId`는 차수마다 새로(재사용 금지), 응답 `userId`가 로그인 계정과 다르면 버리기.
-4. README 결정 기록 반영(오케스트레이터): 12.2 표, ring-plan·`/plan` 상한값, 웹 action 오류 코드(`CSRF_REQUIRED`·`NOT_STARTED`·`OCCURRENCE_CLOSED`·`CLIENT_TIME_RANGE`).
+4. README(지금 worklog.md) 결정 기록 반영(오케스트레이터): 12.2 표, ring-plan·`/plan` 상한값, 웹 action 오류 코드(`CSRF_REQUIRED`·`NOT_STARTED`·`OCCURRENCE_CLOSED`·`CLIENT_TIME_RANGE`).
 5. 운영 검증 없음: 실제 브라우저 울림은 I4(https), 이 서버 변경은 Flyway가 없어 V3·V4 승인과 독립으로 배포할 수 있지만 s1c 브랜치는 V3·V4가 든 master 기준이다.
 
 ### 12.6 리뷰 alt2 조건부 승인 반영 (2026-10-23)
@@ -730,7 +730,7 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
   - 401 `SESSION_REVOKED`이고 `reason`이 `REPLACED_BY_NEW_WEB_SESSION`이면 **재로그인 대화상자 대신 사유를 안내한다**(“다른 브라우저에서 로그인해서 로그아웃됐어요”). 다시 로그인하면 **그 다른 브라우저가 로그아웃된다**는 문구를 함께 띄운다(무료는 웹 세션 1개). `client.ts`의 `/sessions/reauth` 판정은 지금 401 `UNAUTHENTICATED`만 세션 종료로 보므로 `SESSION_REVOKED`도 세션 종료로 넣는다. SSE `event: session-revoked`의 `reason`도 같은 안내로 처리한다.
   - 기기 화면 “n/5” → `alarmDeviceLimit`(n이 한도보다 클 수 있음), 웹 행 울림 표시·끄기. 문구 키는 `ui-contract`.
 - **Android(M4)**: 기기 화면 한도 표시를 `alarmDeviceLimit`로, 웹 행 “울림 끄기”(`PUT ringer {"enabled":false}`, shared/client에 메서드 추가 필요).
-- **문서(다른 에이전트)**: PRD FR-004, 3.1 기기 참여, 3.2 끝 문단(초기 상한), FR-030, 6.4(최대 플랜 5기기 예산), 6.5 Web 행, 7.1 User(`plan`)·Device/DeviceSession(울림 등록·철회 사유), 7.2 `POST /devices`·`POST /sessions/web`·`GET /ring-plan`·새 `PUT /devices/{id}/ringer`·오류(401 `SESSION_REVOKED`), 9.1 “동시6번째 등록”, 10·11(유료 값·결제 수단 미정), web-ringing-plan W-D6·W-D7, README 결정 기록, design/final “기기 5대” 화면.
+- **문서(다른 에이전트)**: PRD FR-004, 3.1 기기 참여, 3.2 끝 문단(초기 상한), FR-030, 6.4(최대 플랜 5기기 예산), 6.5 Web 행, 7.1 User(`plan`)·Device/DeviceSession(울림 등록·철회 사유), 7.2 `POST /devices`·`POST /sessions/web`·`GET /ring-plan`·새 `PUT /devices/{id}/ringer`·오류(401 `SESSION_REVOKED`), 9.1 “동시6번째 등록”, 10·11(유료 값·결제 수단 미정), web-ringing-plan W-D6·W-D7, README(지금 worklog.md) 결정 기록, design/final “기기 5대” 화면.
 - 유료 플랜 값·결제 수단은 미정이다. 정해지면 `PlanTable.PAID`만 바꾼다(기기 5 초과는 6.4 재검증).
 
 ### 14.8 S1-d2 후속: 교체된 웹 세션 알려 주기 (2026-10-24, 브랜치 `s1d2`, PRD 개정 8 리뷰 주요 2)
@@ -1058,10 +1058,10 @@ NOT NULL은 다시 걸지 않는다(옛 코드는 NULL 허용 열에서도 동�
 
 Gemini 리뷰 1회차 반려 반영:
 1. [높음] `PolicyVersionsTest`가 웹에서 지운 `AGE_POLICY_VERSION`을 검사해 `--rerun`에서 실패했다(캐시로 통과). 테스트는 이제 “웹에 연령 정책 버전 없음”과 약관·개인정보 버전 일치를 본다. `shared/build.gradle.kts`가 `web/src/session/policy.ts`를 `jvmTest` 입력으로 둔다(수정 전 `--rerun` 실패 확인).
-2. [높음] V8 순서·롤백 제약을 위와 README에 기록했다.
-3. [높음] 이전 앱 호환은 보장하지 않고 배포 순서로 해결한다(README·PRD 7.2·개정 9 기록). 연령 값이 없는 기존 계정에 이전 앱이 true+버전을 보내면 채운다.
+2. [높음] V8 순서·롤백 제약을 위와 README(지금 worklog.md)에 기록했다.
+3. [높음] 이전 앱 호환은 보장하지 않고 배포 순서로 해결한다(README(지금 worklog.md)·PRD 7.2·개정 9 기록). 연령 값이 없는 기존 계정에 이전 앱이 true+버전을 보내면 채운다.
 4. [중간] `purgeUser`가 연령 두 열도 NULL로 지운다(PRD 5.3 “계정 삭제 때 함께 삭제”).
-5. [중간] `u16.*`(`u16.title`·`u16.body`·`u16.ok`)를 Android 정리 대상 키에 더했다(README·시안 README).
+5. [중간] `u16.*`(`u16.title`·`u16.body`·`u16.ok`)를 Android 정리 대상 키에 더했다(README(지금 worklog.md)·시안 README).
 6. [낮음] PRD 남은 문구 3곳(M4 온보딩, 배포 체크리스트, OQ 정리 문단의 “글로벌 배포/16+”)을 고쳤다.
 7. [중간] 테스트를 더했다.
    - `RightsTest.ageFieldsInDataAndExportAndAfterDeletion`: 새 계정은 `/account/data`·export에 연령 필드가 없고, 기존 계정은 그대로이며, 삭제 뒤에는 NULL이다.

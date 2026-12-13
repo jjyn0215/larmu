@@ -31,7 +31,7 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     // Release signing (A안 2026-12-01: release APKs handed out directly). The key stays outside the repository: a properties
     // file (storeFile, storePassword, keyAlias, keyPassword) at -PlarmuKeystore, default ~/.larmu-secrets/keystore.properties.
-    // Without it the release APK is built unsigned, as before; with it, apksigner shows the release certificate (README).
+    // Without it the release APK is built unsigned, as before; with it, apksigner shows the release certificate (docs/adr/0027-android-release-apk.md).
     val releaseKey = releaseKeystore(providers.gradleProperty("larmuKeystore").getOrElse("~/.larmu-secrets/keystore.properties"))
     if (releaseKey != null) signingConfigs.create("release") {
         storeFile = releaseKey.storeFile; storePassword = releaseKey.storePassword

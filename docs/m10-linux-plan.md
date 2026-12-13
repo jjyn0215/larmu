@@ -235,7 +235,7 @@ POST /pairings/{id}/complete ──▶ 기기 행 생성/재사용, NATIVE 세�
 | Android | 승인 화면이 브라우저 요청을 구분: 지구본 아이콘, '이 브라우저에 로그인할까요?', 브라우저 이름(없으면 '이름 없는 브라우저'), OS 줄 없음, 알람 스위치 없음(항상 받지 않음으로 승인), 완료 문구 '브라우저에 로그인했어요'. 진입 문구 'PC에서 로그인' → '웹이나 PC에서 로그인'(가운데 점 금지라 '웹·PC' 대신). PC와 브라우저에 같이 쓰는 문구는 'PC'를 빼고 '화면'으로(스캔 안내, 숫자 고르기, 만료·불일치 안내). 다른 네트워크 경고는 그대로 |
 | 남은 것 | 휴대폰 카메라 앱으로 QR을 찍었는데 앱이 없거나 App Links가 확인되지 않으면 `https://larmu.app/pair#…` 웹 페이지가 없다(지금도 PC QR과 같음). 초대 페이지(로그인 전)에는 QR을 두지 않음 |
 
-### PRD 개정 필요(개정 10 후보, README에 결정 기록)
+### PRD 개정 필요(개정 10 후보, README(지금 worklog.md)에 결정 기록)
 
 | 위치 | 내용 |
 |---|---|
@@ -252,7 +252,7 @@ POST /pairings/{id}/complete ──▶ 기기 행 생성/재사용, NATIVE 세�
 | 항목 | 결정 |
 |---|---|
 | 형식 | Compose `nativeDistributions` **Deb**(이 LXC에서 `dpkg-deb`, `fakeroot`로 빌드 가능). **rpm**은 6.1(2026-12-09, deb와 같은 파일 트리를 `rpmbuild`로). **AppImage**는 Compose `AppImage`(앱 이미지 디렉터리) + `appimagetool` 포장 별도 태스크(도구는 버전/해시 고정해 받아 격리 디렉터리에서 실행), 저장소를 못 쓰는 배포판용 보조 |
-| 런타임 | jlink 최소 모듈(`java.desktop`, `java.sql`, `java.naming`, `jdk.unsupported`, `jdk.crypto.ec`, `java.net.http` 등 `suggestRuntimeModules`로 확정). 예상 deb 70~100MB(Skiko 포함), L11에서 실측해 README 기록 |
+| 런타임 | jlink 최소 모듈(`java.desktop`, `java.sql`, `java.naming`, `jdk.unsupported`, `jdk.crypto.ec`, `java.net.http` 등 `suggestRuntimeModules`로 확정). 예상 deb 70~100MB(Skiko 포함), L11에서 실측해 README(지금 worklog.md) 기록 |
 | 아이콘 | `design/icon/v3-gemini/dawn-bell` SVG → 16~512px PNG. LXC에 SVG 변환 도구가 없으므로 desktopApp 내부 Gradle 태스크에서 Compose/Skia로 렌더(새 외부 도구 없음) |
 | .desktop | `Name=Larmu`, `Categories=Utility;Clock;`, `StartupWMClass` 일치, `Exec=… %U`, 아이콘 hicolor. autostart 파일은 앱이 사용자 디렉터리에 씀(패키지가 전역 autostart 설치 안 함) |
 | 서명 | 베타: `SHA256SUMS` 동봉. 출시: 저장소 GPG 키(6.1)로 apt 색인(InRelease)·rpm 패키지·rpm 색인 서명 |
@@ -358,7 +358,7 @@ Gradle은 한 번에 하나, `--max-workers=2`. 각 단계 끝에 표의 검증 
 | L9 | 동기화: `:shared:client` `EventStream`, 데스크톱 SyncLoop(SSE, REST 백업, 410, acks/실행 보고, outbox), DESKTOP 기기 등록과 한도 처리 | `./gradlew :shared:client:jvmTest :desktopApp:test`. 선택: 로컬 서버(dev 인증) 대상 수동 e2e | M |
 | L10 | 상주, 자동 시작: 창 닫기 동작, 트레이(없을 때 안내), XDG autostart 토글, `--background` | `./gradlew :desktopApp:test` | S |
 | L11 | 패키징: 아이콘 렌더 태스크, `.desktop`, Deb, AppImage 태스크, `SHA256SUMS`, `--self-check`, 크기 실측 | `./gradlew :desktopApp:packageDeb`, `dpkg-deb -I/-c`, 풀어서 `--self-check` | M |
-| L12 | 문서: README M10 절(결정, 한계, 크기), AGENTS.md(모듈 규칙, 검증 명령), `docs/m10-linux-verification.md` 실기 체크리스트, PRD 다른 결정 기록 | 문서 검토 | S |
+| L12 | 문서: README(지금 worklog.md) M10 절(결정, 한계, 크기), AGENTS.md(모듈 규칙, 검증 명령), `docs/m10-linux-verification.md` 실기 체크리스트, PRD 다른 결정 기록 | 문서 검토 | S |
 
 순서: L1 → L2 → L3 → **Q1(서버 페어링 API) → Q2(Android 승인)** → L4 → L5 → L6 → L7a → L7b → L8 → **Q3(데스크톱 QR 화면)** → L9 → L10 → L11 → L12. Q1은 L1, L2와 독립이라 L3 바로 뒤에 두고, Q2는 Q1의 DTO와 서버 테스트가 끝난 뒤, Q3는 데스크톱 골격(L5)과 토큰 저장(L8) 뒤. 서버 운영 반영(L3 + Q1, Flyway V9 실행 포함)은 Q3 실기 왕복 전에 사용자 승인으로 한 번.
 

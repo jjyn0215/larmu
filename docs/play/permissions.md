@@ -39,12 +39,12 @@ debug 매니페스트의 진단 화면, 스파이크, 프로브는 릴리스에 
 
 - 무엇을 쓰나: Android 13 이상은 `USE_EXACT_ALARM`(설치 때 허용, 이용자가 끌 수 없음). Android 12와 12L은 `USE_EXACT_ALARM`이 없으므로 `SCHEDULE_EXACT_ALARM`(maxSdk 32, 이용자가 “알람 및 리마인더”에서 허용). Android 10, 11은 권한이 필요 없다.
 - 정책: `USE_EXACT_ALARM`은 제한 권한이고 “앱의 핵심 기능이 알람 또는 타이머 앱”이면 허용된다. 콘솔 신고로 앱 기능을 밝힌다. 요건을 못 맞추면 게시가 막힌다(정책 원문 “The app is an alarm or timer app”, “Complete Play Console declaration to indicate app functionality”).
-- Larmu의 근거: 앱의 유일한 핵심 기능이 이용자가 정한 시각에 울리는 알람이다(등록 문구 첫 문장, PRD 1절). 알람은 기기 안에서 `setAlarmClock` 계열 정확 알람으로 예약된다(README 결정/한계, PRD 5.2).
+- Larmu의 근거: 앱의 유일한 핵심 기능이 이용자가 정한 시각에 울리는 알람이다(등록 문구 첫 문장, PRD 1절). 알람은 기기 안에서 `setAlarmClock` 계열 정확 알람으로 예약된다(docs/worklog.md 결정/한계, PRD 5.2).
 - 콘솔 화면과 선택지 이름은 **확인 필요**(정책은 “Play Console declaration”만 말함). 앱 콘텐츠에 정확 알람 항목이 뜨면 “알람 시계 또는 타이머”에 해당하는 선택지를 고른다.
 - 제출 문구:
   - ko: `Larmu는 알람 앱입니다. 이용자가 직접 정한 시각(개인 알람과, 그룹이 함께 정한 그룹 알람)에 정확히 울리는 것이 앱의 핵심 기능입니다. 알람은 기기 안에 정확 알람으로 예약되어 네트워크 없이도 정한 시각에 울립니다. 정확 알람은 이용자가 만든 알람 회차에만 쓰고, 동기화나 그 밖의 작업에는 쓰지 않습니다.`
   - en: `Larmu is an alarm clock app. Its core function is ringing at the exact time the user sets, for personal alarms and for group alarms agreed in a group. Alarms are scheduled on the device as exact alarms so they ring on time without a network connection. Exact alarms are used only for the alarm occurrences the user created, never for sync or other background work.`
-- 거부 시 흐름(Android 12, 12L에서 허용하지 않았을 때): 울림 준비 화면에 “정확한 알람” 항목과 “설정 열기”(시스템의 알람 및 리마인더 화면)가 뜬다. 허용 전에는 울림 서비스를 시작하지 않고 “알림으로만 울려요” 제한 알림으로 알린다(`app.ring.limited`). 무음 오디오로 우회하지 않는다(README).
+- 거부 시 흐름(Android 12, 12L에서 허용하지 않았을 때): 울림 준비 화면에 “정확한 알람” 항목과 “설정 열기”(시스템의 알람 및 리마인더 화면)가 뜬다. 허용 전에는 울림 서비스를 시작하지 않고 “알림으로만 울려요” 제한 알림으로 알린다(`app.ring.limited`). 무음 오디오로 우회하지 않는다(docs/worklog.md, ADR 0016).
 
 ### 2.2 전체 화면 인텐트: `USE_FULL_SCREEN_INTENT`
 
@@ -58,7 +58,7 @@ debug 매니페스트의 진단 화면, 스파이크, 프로브는 릴리스에 
 ### 2.3 포그라운드 서비스(FGS): `AlarmRingingService` 하나, 유형 `systemExempted|mediaPlayback`
 
 - 매니페스트: `android:foregroundServiceType="systemExempted|mediaPlayback"`. 병합된 릴리스 매니페스트에서 FGS 유형을 가진 서비스는 이것뿐이다(WorkManager의 서비스는 유형 없음).
-- 동작: 알람이 울리는 동안에만 돈다. Android 14+는 진동만이면 `systemExempted`, 소리를 내면 `systemExempted|mediaPlayback`으로 시작한다. Android 10~13은 `systemExempted`를 넘기지 않는다. 끄기, 다시 울림, 그 회차의 마감(최대 10분 또는 회차 만료)에 멈춘다. 알림(끄기, N분 뒤 다시)이 늘 보인다(README 결정/한계, `AlarmRingingService` 주석).
+- 동작: 알람이 울리는 동안에만 돈다. Android 14+는 진동만이면 `systemExempted`, 소리를 내면 `systemExempted|mediaPlayback`으로 시작한다. Android 10~13은 `systemExempted`를 넘기지 않는다. 끄기, 다시 울림, 그 회차의 마감(최대 10분 또는 회차 만료)에 멈춘다. 알림(끄기, N분 뒤 다시)이 늘 보인다(docs/worklog.md 결정/한계, `AlarmRingingService` 주석).
 - 정책: 신고는 targetSdk 34+ 앱이 쓰는 유형마다 한다. 유형마다 기능 설명, 시스템이 미루면 생기는 영향, 중단하면 생기는 영향, **기능을 보여 주는 영상 링크**, 용도 선택이 필요하다(13392821). `systemExempted`는 FGS 사용 기준의 예외 유형이다(9888379 “exempt … systemExempted”). Android 문서상 `systemExempted`는 `SCHEDULE_EXACT_ALARM` 또는 `USE_EXACT_ALARM`을 가진 앱이 쓸 수 있다.
 - **확인 필요**: 콘솔 신고 목록에 `systemExempted`가 따로 나오는지, 나오면 영상도 요구하는지. 공식 표의 용도 목록에는 없다(비완전 목록이라 직접 입력 가능). 아래 문구와 영상을 두 유형에 같이 쓰도록 준비한다.
 - mediaPlayback 용도: 목록의 “미디어 재생(Media Playback)”이 가장 가깝지만 공식 설명은 “백그라운드에서 오디오, 영상 재생을 이어감”이고 영상 요건은 “이용자가 재생을 시작하는 장면”이다. 알람 소리는 이용자가 미리 예약한 재생이므로 **용도를 직접 입력**(“알람 울림 소리”)하는 쪽을 제안한다. 반려되면 문구를 보완한다.
@@ -84,7 +84,7 @@ debug 매니페스트의 진단 화면, 스파이크, 프로브는 릴리스에 
 | # | 내용 | 제안 |
 |---|---|---|
 | P1 | `USE_BIOMETRIC`, `USE_FINGERPRINT`가 APK에 들어 있지만 앱은 생체 인증을 쓰지 않는다. 방침 10절에도 없다 | **고침**(`play-fixes`): 출처는 androidx.credentials 1.6.0 → androidx.biometric 1.1.0의 매니페스트. 메인 매니페스트에 `tools:node="remove"` 두 줄, APK 검사가 병합 매니페스트에 다시 생기면 실패. 앱 코드에 생체 인증 호출이 없고 Google 로그인은 `GetGoogleIdOption`(화면은 Play 서비스 프로세스)이라 영향 없다고 봄. 실기기 Google 로그인 한 번 확인은 남음 |
-| P2 | README “매니페스트의 자동 확인 경로는 `/invite` 하나”는 옛 문장이다. 지금 매니페스트는 `/pair`도 자동 확인한다 | **고침**(`play-fixes`, README App Links 줄) |
+| P2 | README(지금 docs/worklog.md) “매니페스트의 자동 확인 경로는 `/invite` 하나”는 옛 문장이다. 지금 매니페스트는 `/pair`도 자동 확인한다 | **고침**(`play-fixes`, README App Links 줄, 지금 docs/worklog.md) |
 | P3 | 콘솔의 정확 알람 신고 화면, FGS 목록의 systemExempted 표시는 실제 콘솔에서 확인해야 한다 | 첫 AAB 업로드 뒤 앱 콘텐츠의 “조치 필요” 탭을 보고 이 문서를 고친다 |
 
 ## 4. FGS와 FSI 영상 시나리오

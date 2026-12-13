@@ -232,7 +232,7 @@ VM 기록은 `~/letsalarm/records/20261209T041822Z-*`(스크립트 `snap.sh`·`p
 
 앱 산출물(같은 커밋 `68b709e`, 실기기 설치는 사용자):
 - Android `~/larmu-apks/larmu-0.2.3-7-68b709e.apk`(sha256 `87171d67…`, `.sha256` 함께): `app.larmu` versionCode 7 / 0.2.3, 서명 SHA-256이 assetlinks의 `app.larmu` 지문(`31:29:69:DD:…:9C:01`)과 같다, API `https://larmu.app/api/v1`, ABI 4종, 공용 문구는 기본(en)·ko·ja(배포 언어), `checkReleaseApkBoundary` 통과, debuggable 아님. 릴리스 `google-services.json`이 있어 Google 로그인·FCM 포함.
-- Linux `~/larmu-apks/larmu-0.1.0-1-amd64-68b709e.deb`(sha256 `7fc65212…`, 빌드의 `SHA256SUMS`와 같음): 첫 배포라 패키지 버전 0.1.0 그대로(README 결정). `dpkg-deb -I` Package `larmu` 0.1.0-1 amd64, `Recommends: fonts-noto-cjk`, 파일 284개, 풀어서 `opt/larmu/bin/larmu --self-check` 통과(ledger v15, engine, timer, 알람음, runtime 17.0.19). **`desktopApp/local.properties`가 없어 Google 로그인 없이 빌드됐다**(데스크톱 OAuth 클라이언트 ID·Firebase 키가 비어 있음): PC 로그인은 QR(휴대폰 승인)뿐이다. API는 기본값 `https://larmu.app/api/v1`.
+- Linux `~/larmu-apks/larmu-0.1.0-1-amd64-68b709e.deb`(sha256 `7fc65212…`, 빌드의 `SHA256SUMS`와 같음): 첫 배포라 패키지 버전 0.1.0 그대로(docs/worklog.md 결정). `dpkg-deb -I` Package `larmu` 0.1.0-1 amd64, `Recommends: fonts-noto-cjk`, 파일 284개, 풀어서 `opt/larmu/bin/larmu --self-check` 통과(ledger v15, engine, timer, 알람음, runtime 17.0.19). **`desktopApp/local.properties`가 없어 Google 로그인 없이 빌드됐다**(데스크톱 OAuth 클라이언트 ID·Firebase 키가 비어 있음): PC 로그인은 QR(휴대폰 승인)뿐이다. API는 기본값 `https://larmu.app/api/v1`.
 
 ## 운영 기록 2026-12-02 (13) — release `20261202T133315Z` (서버·웹, today-fixes·ring-fixes, DB 변경 없음, 사용자 승인 2026-12-02)
 
@@ -266,7 +266,7 @@ VM 기록은 `~/letsalarm/records/20261202T133315Z-*`, 스냅숏은 `records/sna
 - DB: 사전 기록과 모든 수가 같다(Flyway `1~9, 11, 12`).
 - 자원: server 125MiB, caddy 12MiB, backup 1MiB, postgres 108MiB, cloudflared 19MiB.
 
-앱은 0.2.2(versionCode 6, `5173fdb` + 버전 줄 = master `ae4472f`의 버전 커밋, README 릴리스)로 이어진다. `~/larmu-apks/larmu-0.2.2-6-5173fdb.apk`(sha256 `bd070f25…`),
+앱은 0.2.2(versionCode 6, `5173fdb` + 버전 줄 = master `ae4472f`의 버전 커밋, docs/worklog.md 릴리스 APK)로 이어진다. `~/larmu-apks/larmu-0.2.2-6-5173fdb.apk`(sha256 `bd070f25…`),
 서명 SHA-256이 assetlinks의 `app.larmu` 지문과 같고, API는 `https://larmu.app/api/v1`, ABI 4종, 앱 문자열·Compose 리소스는 기본(en)·ko뿐(en-XA·draft 언어 없음), `checkReleaseApkBoundary` 통과.
 설치(`install -r`): WayDroid 13·J2 Pro(Lineage 11)는 0.2.1→0.2.2, `RECONCILE(MY_PACKAGE_REPLACED)`·`FOREGROUND` decisions 전후 같음(WayDroid 0, J2 2), 크래시 0. 둘 다 로그인 전 상태라 서버 동기화는 없다.
 S24+는 설치하지 않았다: 22:33 KST에 휴대폰 화면의 제거 창(`UninstallerActivity`)으로 `app.larmu`가 지워진 상태였다(사람이 지움, 교체 아님).
@@ -304,7 +304,7 @@ VM 기록은 `~/letsalarm/records/20261202T063056Z-*`, 스냅숏 스크립트는
 - DB: Flyway `1~9, 11, 12`, `participations.sound` 있음. 감사 215→216, 기기 22→23, 세션 33→34(배포 중 들어온 실제 기기 등록), 나머지 수는 같다.
 - 자원: server 154MiB, caddy 13MiB, backup 1MiB, postgres 110MiB, cloudflared 19MiB.
 
-남은 것(사용자 몫): 로그인한 웹에서 알람음 고르기·미리듣기, 수신자의 참여 소리 선택이 서버에 남는지. 앱은 0.2.1(아래 README 릴리스)로 이어진다.
+남은 것(사용자 몫): 로그인한 웹에서 알람음 고르기·미리듣기, 수신자의 참여 소리 선택이 서버에 남는지. 앱은 0.2.1(docs/worklog.md 릴리스 APK)로 이어진다.
 
 ## 운영 기록 2026-12-02 (11) — release `20261202T043514Z` (웹·Caddyfile, 리디렉션 로그인, 사용자 승인 2026-12-02)
 

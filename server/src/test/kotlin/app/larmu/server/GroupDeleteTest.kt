@@ -119,7 +119,7 @@ class GroupDeleteTest {
             }
             for (table in listOf("participations", "occurrences", "alarm_versions")) assertEquals(0, env.count(table, "alarm_id", a), table)
             assertTrue("MEMBERSHIP_ENDED GROUP_DELETED" in env.journal(), "${env.journal()}")
-            // The Owner's other phone reads the closing participation (then re-reads its groups and takes a snapshot, README).
+            // The Owner's other phone reads the closing participation (then re-reads its groups and takes a snapshot, docs/worklog.md).
             val closing = own2.get("/sync?cursor=0&limit=100").decode<SyncPage>().events.filter {
                 it["type"]!!.jsonPrimitive.content == "PARTICIPATION_CHANGED" && it["aggregateId"]!!.jsonPrimitive.content == a
             }

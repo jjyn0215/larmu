@@ -32,13 +32,13 @@
 | S1-d + **V5** | 플랜 한도(FREE: 알람 기기 3, 웹 세션 1, 웹 울림 브라우저 1), `PUT /devices/{id}/ringer`, `/ring-plan`은 등록된 브라우저만(403 `RINGER_NOT_ENABLED`), 웹 세션 상한(가장 오래된 것부터 철회, 401 `SESSION_REVOKED`+사유) | `users.plan`(모두 FREE), `devices.ringer_enabled_at`+CHECK, `sessions.revoked_reason`+CHECK. 기존 행 의미 그대로, 3대를 넘는 계정도 그대로 받음(새 활성화만 422) | 14.1·14.2·14.6 |
 | S1-d2 | 웹 로그인 응답 `replaced[]`(교체된 내 브라우저 이름·마지막 접속·울리던지) | 없음 | 14.8 |
 | S1-d3 | 웹 로그인 `deviceName`(“Chrome · Windows”), G3 이름 규칙 강화 | 없음. **이전 서버는 모르는 키에 400** → 서버 먼저(2.5) | 14.9 |
-| 웹 전체 | W1~W13(로그인·가입·일정·그룹·초대·기기·계정·내보내기·삭제·보조 울림·다중 탭·놓친 알람·세션 탭 공유·반응형) + HTTP 출처 쓰기 수정(`62d38e9`) | 없음(정적 파일) | [m4-m5-plan](m4-m5-plan.md) W 상태, README |
+| 웹 전체 | W1~W13(로그인·가입·일정·그룹·초대·기기·계정·내보내기·삭제·보조 울림·다중 탭·놓친 알람·세션 탭 공유·반응형) + HTTP 출처 쓰기 수정(`62d38e9`) | 없음(정적 파일) | [m4-m5-plan](m4-m5-plan.md) W 상태, worklog.md |
 | deploy | `compose.oracle.yaml`: `LARMU_FIREBASE_AUTH_DOMAIN` **필수값**. `Caddyfile`: CSP·`Referrer-Policy`·`nosniff`, `/assets/*` 1년·`/fonts/*` 30일·페이지 `no-cache`, 없는 정적 파일 404 | `.env`에 새 값 1개 | deploy/README, W13 |
 
 배포 직후 사용자에게 보이는 변화:
 - 무료 계정은 **웹 세션 1개**다. 두 번째 브라우저로 로그인하면 첫 브라우저가 로그아웃된다.
 - 알람 받는 기기 한도는 3대다. 기존 초과 계정은 그대로 두고, 새로 켜는 것만 막는다.
-- HTTP 주소(`http://100.89.229.73`)에서는 **웹 보조 울림을 켤 수 없다**. secure context가 아니라 브라우저가 Web Locks와 알림을 막는다. 화면은 그 이유를 안내한다. 관리 화면의 읽기·쓰기는 된다(README “HTTP 출처에서 되는 것·안 되는 것”).
+- HTTP 주소(`http://100.89.229.73`)에서는 **웹 보조 울림을 켤 수 없다**. secure context가 아니라 브라우저가 Web Locks와 알림을 막는다. 화면은 그 이유를 안내한다. 관리 화면의 읽기·쓰기는 된다(worklog.md “HTTP 출처에서 되는 것·안 되는 것”).
 - 웹 Google 로그인이 HTTP·IP 주소에서 되는지는 확인되지 않았다(위험 R3). 확인은 5.4 경로나 HTTPS 뒤에 한다.
 
 ## 2. 사전 조건
@@ -498,7 +498,7 @@ Play 개인정보처리방침 URL, 초대 App Links(`https://larmu.app/invite`, 
 | M1 | 웹 Google 로그인 | 5.4 또는 HTTPS에서 로그인 → 기기 화면 | 팝업이 CSP 아래에서 열림(콘솔 CSP 위반 0), 웹 행 이름이 “Chrome · Windows” 형식 | 2.3 auth 도메인, (HTTPS면) 승인 도메인 |
 | M2 | 웹 쓰기·세션 | 알람 만들기·수정, 초대 링크 만들기·복사, 다른 탭 로그아웃 따라가기, 두 번째 브라우저 로그인 | 쓰기 성공. 첫 브라우저에 “다른 브라우저에서 로그인해서 로그아웃됐어요”, 새 브라우저에 “이전 브라우저(이름)에서 로그아웃됐어요” | M1 |
 | M3 | 보조 울림 T1·T11·T12·T12b·T17 | [web-ringing-plan](web-ringing-plan.md) 6.1 표(알림 `tag`·`requireInteraction`·클릭 포커스, 탭 3개·리더 닫기, freeze·절전·5분 숨김·bfcache, 로그아웃) | 한 번만 울림, 중복 없음, 이어 울림, 로그아웃 시 정지 | secure context(5.4 또는 HTTPS) |
-| M4 | Safari·Firefox | 같은 화면을 최신 Safari·Firefox(가능하면 ESR)에서 | 레이아웃·모션 대체·글꼴 조각 로드, Safari 팝업 로그인, 알림 권한 흐름. 지원 하한은 README(Chrome·Edge 111, Safari 15.4, Firefox 121) | M1 |
+| M4 | Safari·Firefox | 같은 화면을 최신 Safari·Firefox(가능하면 ESR)에서 | 레이아웃·모션 대체·글꼴 조각 로드, Safari 팝업 로그인, 알림 권한 흐름. 지원 하한은 worklog.md(Chrome·Edge 111, Safari 15.4, Firefox 121) | M1 |
 | M5 | 휴대폰·태블릿 브라우저 | 실제 휴대폰·태블릿·2-in-1에서 | 휴대폰·태블릿 배너, 울림 설정 숨김(O2), 관리 화면 동작 | — |
 | M6 | Android 실기기 연결 | I1(Credential Manager → Firebase → `POST /account/enroll`·`/devices`) 이후. 운영 서버 주소는 HTTPS 결정에 따름 | 로그인·기기 등록 200, 기기 3대 한도(4번째 켜기 422), G1 적용 상태, 웹 행 울림 끄기 | I1(필요하면 I2 FCM) |
 | M7 | 운영 하루 뒤 | backup 새 dump·checksum, 봉인 평문 0 유지, `docker stats`, 서버 로그 오류·비밀 흔적 | 정상 | — |

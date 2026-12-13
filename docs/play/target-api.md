@@ -18,7 +18,7 @@
 
 - 2026-08-31부터 새 앱과 업데이트는 **Android 16(API 36) 이상**을 대상으로 해야 한다(휴대폰 앱 기준, 2026-11-01까지 연장 신청 가능했음). targetSdk 37이므로 **충족**.
 - minSdk에는 Play 하한이 없다. minSdk 29는 PRD의 Android 10+ 결정과 같다.
-- versionCode 상한 2,100,000,000([Create and set up your app](https://support.google.com/googleplay/android-developer/answer/9859152?hl=en)). 릴리스마다 1씩 올린다(README).
+- versionCode 상한 2,100,000,000([Create and set up your app](https://support.google.com/googleplay/android-developer/answer/9859152?hl=en)). 릴리스마다 1씩 올린다(docs/worklog.md, ADR 0027).
 - 새 앱은 AAB로만 올린다(APK는 2021년 8월 전에 만든 앱만, [Prepare and roll out a release](https://support.google.com/googleplay/android-developer/answer/9859348?hl=en)). release-checklist.md 3절.
 
 ## targetSdk 37에서 Play 쪽으로 볼 것

@@ -51,7 +51,7 @@
 | group-new | group-new.png, group-new-invite-sheet.png | 일치 | — | — | — |
 | leave-owner | leave-owner.png | 일치 | — | — | — |
 | owner-new | owner-new.png | 일치 | `다른 멤버에게 넘기기` 버튼 채움색이 조금 다름 | 낮음 | — |
-| settings | settings.png, settings-signed-out.png, settings-day.png | 수정 | 프로필 카드에 가린 이메일(`an•••@dev.invalid`, 시험 주소), 세그먼트 최대 240dp(결정 5). 이미 로그인한 기기는 다음 로그인까지 주소가 없다. settings-signed-out·settings-day는 이 수정 전 캡처. `지역 형식` 줄 없음은 README의 기존 결정 | 낮음 | 수정 |
+| settings | settings.png, settings-signed-out.png, settings-day.png | 수정 | 프로필 카드에 가린 이메일(`an•••@dev.invalid`, 시험 주소), 세그먼트 최대 240dp(결정 5). 이미 로그인한 기기는 다음 로그인까지 주소가 없다. settings-signed-out·settings-day는 이 수정 전 캡처. `지역 형식` 줄 없음은 docs/worklog.md의 기존 결정 | 낮음 | 수정 |
 | readiness | readiness.png | 일치 | 로그인 전이라 기기별 적용 상태 칸 없음 | — | — |
 | (권한) | permission-notifications.png | 일치 | 시스템 알림 권한 대화상자 | — | — |
 | devices | devices.png | 수정 | `적용 상태 읽는 법` 범례 카드가 없었고 큰 숫자가 작았다(`.dev-count .big-n`) | 낮음 | 수정 |

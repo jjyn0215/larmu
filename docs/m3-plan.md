@@ -136,7 +136,7 @@ repo1=로컬 볼륨(리허설), repo2=OCI S3(자격증명 있을 때 env로 활�
 | 6. 테스트(통합/인가/동시성/워커) | 완료 (서버 48, 인가 매트릭스 90케이스) |
 | 7. Android 인터페이스 맞춤 | 완료 (ServerContract 2) |
 | 8. 백업/PITR 이미지·스크립트·리허설, Compose smoke | 완료 (로컬 리허설 PASS) |
-| 9. 검증 명령·m3-verification·README | 완료 |
+| 9. 검증 명령·m3-verification·README(지금 worklog.md) | 완료 |
 | 10. 공식 리뷰(Gemini) 반영 C-1·M-1~7·m-1~5 | 완료 (ReviewFixesTest 14, m3-verification 6절) |
 
 ## 9. 후속(이연)
