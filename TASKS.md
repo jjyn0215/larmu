@@ -25,8 +25,6 @@
   데스크톱 작은 수정(트레이 메뉴 언어, RSS 약 615MB 측정, JBR 제목 표시줄 시험) — 기본은 웹 v4 뒤 데스크톱 넓은 배치와 함께.
 
 ## 진행 중
-- **문서 구조 정리** (브랜치 `docs-structure`): `docs/backlog.md` → 저장소 최상위 `TASKS.md`(2026-12-14 사용자 결정), README 짧게, 본문은 `docs/worklog.md`(이름은 2026-12-14 사용자 결정), 유효한 결정만 `docs/adr/`(2026-12-14 권장안 (1)),
-  `CHANGELOG.md`, AGENTS.md 허브 + `web/`·`desktopApp/` AGENTS.md. CLAUDE.md·GEMINI.md는 만들지 않음.
 - **다음 순서:** 커밋 전 가벼운 검사(문구·토큰·lint-b2·gitleaks), 미리보기 서버 고정(systemd user).
 
 ## 승인 대기 (준비 완료)
