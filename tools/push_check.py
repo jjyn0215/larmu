@@ -3,15 +3,18 @@
   push_check.py patterns <file>            the private patterns file is usable (a regular file of ours, mode 600, at least
                                            one regular expression, each compiles); prints how many, never what
   push_check.py replacements <file>        git-filter-repo --replace-text/--replace-message lines: each pattern → <redacted>
-  push_check.py verify <file> <repo>       every object reachable from every ref of <repo> (commits with their messages,
-                                           trees, blobs, tags): no private pattern anywhere, no presentation/ at the top,
-                                           no secret file (.gitignore's secrets) in any commit's tree, merges included
+  push_check.py verify <file> <repo>       every object reachable from every ref of <repo> (commits, trees, blobs, tags):
+                                           no private pattern in any field, no presentation/ at the top, no secret file in
+                                           any commit's tree, merges included
 
 The patterns live outside the repository (default ~/.config/larmu/private-patterns, one Python regular expression per line,
-'#' lines ignored): this file and its output never contain them. Findings name the object kind and its path, a path itself
-only when no pattern is in it.
+'#' lines ignored): this file and its output never contain them, and an error names a pattern by its line in the file only.
+Each pattern is matched against every field on its own, so that ^ and $ anchor to the field: a ref's name (whole and without
+refs/<kind>/), each header of a commit or tag (an author's, committer's or tagger's name and email apart), its message, each
+tree entry's name, the full path of every file and folder, a blob's content, and every object whole. Secret files are what
+.gitignore's secret lines keep out, as git itself reads them (git check-ignore). Findings name the object kind and the field,
+a path only when no pattern is in it.
 """
-import fnmatch
 import os
 import re
 import stat
@@ -20,13 +23,40 @@ import sys
 import tempfile
 
 REDACTED = b'<redacted>'
-# What .gitignore keeps out as secrets (2026-12-13 review): by file name anywhere, and the signing folder by its name.
-SECRET_NAMES = ['local.properties', '.env', '.env.*', '*.jks', '*.keystore', 'google-services.json', 'GoogleService-Info.plist',
-                '*service-account*.json', 'firebase-admin*.json', 'firebase.env', '*.p12', '*.pk8', '*.pem', '*.key',
-                'keystore.properties', '*.gpg', '*.asc']
-SECRET_DIRS = ['.larmu-signing']
-# Tracked on purpose: the example environments (fake values) and the repository's pinned public key.
-ALLOWED = ['.env.example', '*/.env.example', 'desktopApp/packaging/linux/*.gpg', 'desktopApp/packaging/linux/*.asc']
+# What .gitignore keeps out as secrets (2026-12-13 review), as its own lines. git check-ignore reads them as .gitignore does:
+# a * stays within its folder, a folder that matches keeps everything in it out, a later ! takes a path back. Tracked on
+# purpose: the example environments (fake values) and the repository's pinned public key, directly in its folder.
+SECRET_RULES = b'''\
+local.properties
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+**/google-services.json
+**/GoogleService-Info.plist
+**/*service-account*.json
+**/firebase-admin*.json
+**/firebase.env
+*.p12
+*.pk8
+*.pem
+*.key
+keystore.properties
+.larmu-signing/
+*.gpg
+!desktopApp/packaging/linux/*.gpg
+*.asc
+!desktopApp/packaging/linux/*.asc
+'''
+# git works on the repository it is given, never on one the environment names.
+GIT_ENV = {k: v for k, v in os.environ.items() if k not in (
+    'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE')}
+# Headers a finding may name (any other is "a header": its name comes from the object).
+HEADERS = {b'tree', b'parent', b'author', b'committer', b'encoding', b'gpgsig', b'gpgsig-sha256', b'mergetag', b'object',
+           b'type', b'tag', b'tagger'}
+IDENTITY = re.compile(rb'(.*?) ?<(.*)>(.*)', re.S)
 
 
 class Stop(Exception):
@@ -46,42 +76,33 @@ def load_patterns(path):
         raise Stop(f'{path} must be mode 600 (it is {stat.S_IMODE(st.st_mode):o})')
     with open(path, 'rb') as f:
         lines = [l.rstrip(b'\r\n') for l in f]
-    sources = [l for l in lines if l.strip() and not l.lstrip().startswith(b'#')]
+    sources, compiled = [], []
+    # A problem is named by the line's number only: Python's own message can quote the pattern.
+    for n, source in enumerate(lines, 1):
+        if not source.strip() or source.lstrip().startswith(b'#'):
+            continue
+        if b'==>' in source:
+            raise Stop(f'line {n} has "==>" (git-filter-repo expressions use it)')
+        try:
+            regex = re.compile(source)
+        except Exception:
+            raise Stop(f'line {n} is not a valid regular expression') from None
+        if regex.search(b''):
+            raise Stop(f'line {n} matches empty text')
+        if regex.search(REDACTED):
+            raise Stop(f'line {n} matches the replacement {REDACTED.decode()}')
+        sources.append(source)
+        compiled.append(regex)
     if not sources:
         raise Stop(f'{path} has no pattern')
-    compiled = []
-    for i, source in enumerate(sources, 1):
-        if b'==>' in source:
-            raise Stop(f'pattern {i} contains "==>" (git-filter-repo expressions use it)')
-        try:
-            compiled.append(re.compile(source))
-        except re.error as e:
-            raise Stop(f'pattern {i} does not compile: {e.msg}')
-        if compiled[-1].search(b''):
-            raise Stop(f'pattern {i} matches empty text')
-        if compiled[-1].search(REDACTED):
-            raise Stop(f'pattern {i} matches the replacement {REDACTED.decode()}')
     return sources, compiled
 
 
-def hit(regexes, data):
-    return any(r.search(data) for r in regexes)
-
-
-def git(repo, *args, stdin=None):
-    out = subprocess.run(['git', '-C', repo, *args], stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if out.returncode != 0:
-        raise Stop(f'git {args[0]} failed: {out.stderr.decode(errors="replace").strip()}')
+def git(repo, *args):
+    out = subprocess.run(['git', '-C', repo, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=GIT_ENV)
+    if out.returncode != 0:  # git's message can hold a ref's or path's name
+        raise Stop(f'git {args[0]} failed (exit {out.returncode})')
     return out.stdout
-
-
-def secret_path(path):
-    if any(fnmatch.fnmatchcase(path, a) for a in ALLOWED):
-        return False
-    parts = path.split('/')
-    if any(d in parts[:-1] for d in SECRET_DIRS):
-        return True
-    return any(fnmatch.fnmatchcase(parts[-1], n) for n in SECRET_NAMES)
 
 
 def parse_tree(data):
@@ -94,59 +115,116 @@ def parse_tree(data):
     return entries
 
 
+def fields(data):
+    """A commit's or tag's fields, each to be matched on its own: (what it is, its value)."""
+    head, _, message = data.partition(b'\n\n')
+    headers = []
+    for line in head.split(b'\n'):
+        if line.startswith(b' ') and headers:  # a header's next line (a signature, a merged tag)
+            headers[-1][1] += b'\n' + line[1:]
+        else:
+            key, _, value = line.partition(b' ')
+            headers.append([key, value])
+    out = [('message', message)]
+    for key, value in headers:
+        name = 'tag name' if key == b'tag' else key.decode() if key in HEADERS else 'header'
+        out.append((name, value))
+        if key in (b'author', b'committer', b'tagger'):
+            m = IDENTITY.fullmatch(value)
+            if m:
+                out += [(f'{name} name', m.group(1)), (f'{name} email', m.group(2))]
+        elif key == b'mergetag':
+            out += [(f'mergetag {n}', v) for n, v in fields(value)]
+    return out
+
+
+def secret_files(paths):
+    """The paths .gitignore's secret lines keep out, by git's own reading of them (check-ignore in an empty repository)."""
+    if not paths:
+        return set()
+    with tempfile.TemporaryDirectory() as d:
+        rules, work = os.path.join(d, 'rules'), os.path.join(d, 'w')
+        with open(rules, 'wb') as f:
+            f.write(SECRET_RULES)
+        if subprocess.run(['git', 'init', '-q', '--template=', work], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          env=GIT_ENV).returncode != 0:
+            raise Stop('git init failed')
+        # ./ in front: no pathspec magic in a name (check-ignore takes no --literal-pathspecs); it is given back as sent.
+        out = subprocess.run(['git', '-C', work, '-c', f'core.excludesFile={rules}', '-c', 'core.ignoreCase=false',
+                              'check-ignore', '--no-index', '--stdin', '-z'],
+                             input=b''.join(b'./' + p + b'\0' for p in paths), stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, env=GIT_ENV)
+    if out.returncode not in (0, 1):  # 0 some ignored, 1 none
+        raise Stop(f'git check-ignore failed (exit {out.returncode})')
+    found = {p[2:] for p in out.stdout.split(b'\0') if p}
+    if not found <= paths:
+        raise Stop('git check-ignore answered with paths it was not given')
+    return found
+
+
 def verify(patterns_file, repo):
     _, regexes = load_patterns(patterns_file)
-    refs = git(repo, 'for-each-ref', '--format=%(refname)').decode().split()
+
+    def hit(data):
+        return any(r.search(data) for r in regexes)
+
+    def private(path):
+        """A pattern in a path: whole, in any folder of it or in any name in it."""
+        parts = path.split(b'/')
+        return any(hit(p) for p in parts) or any(hit(b'/'.join(parts[:i])) for i in range(2, len(parts) + 1))
+
+    findings = []
+    refs = git(repo, 'for-each-ref', '--format=%(refname)').splitlines()
     if not refs:
         raise Stop('the repository has no ref')
-    findings = []
     for ref in refs:
-        if hit(regexes, ref.encode()):
+        if hit(ref) or hit(ref.split(b'/', 2)[-1]):  # whole and as the branch or tag is called
             findings.append('a ref name')
-    listing = git(repo, 'rev-list', '--objects', '--all')
-    ids = [line.split(b' ', 1)[0] for line in listing.splitlines() if line]
+    ids = git(repo, 'rev-list', '--objects', '--no-object-names', '--all').split()
     if not ids:
         raise Stop('no object to check')
-    paths = {}
-    for line in listing.splitlines():
-        sha, _, path = line.partition(b' ')
-        if path:
-            paths[sha.decode()] = path
-    trees, roots, counts = {}, set(), {'commit': 0, 'tree': 0, 'blob': 0, 'tag': 0}
+    trees, roots, blob_hits, counts = {}, set(), set(), {'commit': 0, 'tree': 0, 'blob': 0, 'tag': 0}
     with tempfile.TemporaryFile() as idfile:
         idfile.write(b'\n'.join(ids) + b'\n')
         idfile.seek(0)
-        proc = subprocess.Popen(['git', '-C', repo, 'cat-file', '--batch'], stdin=idfile, stdout=subprocess.PIPE)
+        proc = subprocess.Popen(['git', '-C', repo, 'cat-file', '--batch'], stdin=idfile, stdout=subprocess.PIPE,
+                                env=GIT_ENV)
         out = proc.stdout
         seen = 0
         while True:
             header = out.readline()
             if not header:
                 break
-            fields = header.split()
-            if len(fields) != 3:
-                raise Stop(f'object {fields[0].decode()} could not be read')
-            sha, kind, size = fields[0].decode(), fields[1].decode(), int(fields[2])
+            parts = header.split()
+            if len(parts) != 3:
+                raise Stop('an object could not be read')
+            sha, kind, size = parts[0].decode(), parts[1].decode(), int(parts[2])
             data = out.read(size)
             if len(data) != size or out.read(1) != b'\n':
                 raise Stop('cat-file output ended early')
             seen += 1
             counts[kind] = counts.get(kind, 0) + 1
-            if hit(regexes, data):
-                where = paths.get(sha, b'')
-                label = '' if not where or hit(regexes, where) else f' {where.decode(errors="replace")}'
-                findings.append(f'a {kind}{label}' + (' (its path has a pattern)' if where and not label else ''))
-            if kind == 'commit':
-                roots.add(data.split(b'\n', 1)[0].split(b' ')[1].decode())
+            if kind in ('commit', 'tag'):
+                parsed = fields(data)
+                where = [name for name, value in parsed if hit(value)] or (['whole object'] if hit(data) else [])
+                findings += [f"a {kind}'s {name}" for name in where]
+                # The first line names the tree of a commit, the object of a tag; a tag of a tree: its paths too.
+                target = data.split(b'\n', 1)[0].split(b' ')[1].decode()
+                if kind == 'commit' or ('type', b'tree') in parsed:
+                    roots.add(target)
             elif kind == 'tree':
                 trees[sha] = parse_tree(data)
+                where = ["a tree entry's name" for _, name, _ in trees[sha] if hit(name)]
+                findings += where or (['a tree'] if hit(data) else [])
+            elif hit(data):
+                blob_hits.add(sha)
         if proc.wait() != 0:
             raise Stop('git cat-file failed')
         if seen != len(ids):
             raise Stop(f'read {seen} of {len(ids)} objects')
     # Every path of every commit's tree (a tree reached at the same path twice is walked once).
-    secrets, done = set(), set()
-    stack = [(root, '') for root in roots]
+    paths, files, blob_path, done = set(), set(), {}, set()
+    stack = [(root, b'') for root in roots]
     while stack:
         tree, prefix = stack.pop()
         if (tree, prefix) in done:
@@ -155,24 +233,35 @@ def verify(patterns_file, repo):
         if tree not in trees:
             raise Stop(f'tree {tree} was not read')
         for mode, name, sha in trees[tree]:
-            path = prefix + name.decode(errors='replace')
-            if prefix == '' and name == b'presentation':
+            path = prefix + name
+            paths.add(path)
+            if prefix == b'' and name == b'presentation':
                 findings.append('presentation/ at the top of a tree')
             if mode == b'40000':
-                if name.decode(errors='replace') in SECRET_DIRS:
-                    secrets.add(path + '/')
-                stack.append((sha, path + '/'))
-            elif secret_path(path):
-                secrets.add(path)
-    for path in sorted(secrets):
-        findings.append(f'secret file {path}' if not hit(regexes, path.encode()) else 'a secret file (its path has a pattern)')
+                stack.append((sha, path + b'/'))
+            else:
+                files.add(path)
+                blob_path.setdefault(sha, path)
+
+    def named(path):
+        return path.decode(errors='replace') if not private(path) else None
+
+    for sha in blob_hits:
+        where = blob_path.get(sha)
+        label = named(where) if where else None
+        findings.append(f'a blob {label}' if label else 'a blob' + (' (its path has a pattern)' if where else ''))
+    findings += ["a file's or folder's full path" for path in paths if hit(path)]
+    for path in sorted(secret_files(files)):
+        label = named(path)
+        findings.append(f'secret file {label}' if label else 'a secret file (its path has a pattern)')
     summary = ', '.join(f'{v} {k}s' for k, v in counts.items() if v)
     if findings:
         print(f'checked {summary}: {len(findings)} finding(s)', file=sys.stderr)
         for f in sorted(set(findings)):
             print(f'  {f} ({findings.count(f)})', file=sys.stderr)
         return 1
-    print(f'checked {summary} from {len(refs)} ref(s): no private pattern, no presentation/, no secret file')
+    print(f'checked {summary} and {len(paths)} paths from {len(refs)} ref(s): no private pattern, no presentation/, '
+          'no secret file')
     return 0
 
 

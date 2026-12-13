@@ -7,7 +7,9 @@ the log's tail, plus the run's artifacts and how to download them.
 Runs are the ones for the commit on that branch (both must match; a manual run replaces the push run of the same workflow).
 The commit is origin <branch>'s head unless --sha names one (the filtered id push-branch.sh prints). The workflow named CI
 must be among them. Exit 0: CI ran and every run succeeded; 1: a run failed or was cancelled; 2: still running (--no-wait),
-the timeout passed, or GitHub's API kept failing until then; 3: no CI run for the commit on the branch (or no such branch).
+the timeout passed, or GitHub's API kept failing until then (each call gets only the time left); 3: no CI run for the commit
+on the branch (or no such branch). A manual run (gh workflow run --ref <branch>) is of the branch's head: tools/ci-status.sh
+<branch> once it is listed.
 LARMU_GH_REPO and LARMU_CI_POLL (seconds between polls) are for tests.
 """
 import json
@@ -32,9 +34,9 @@ class ApiError(Exception):
         self.not_found = not_found
 
 
-def gh(path, raw=False):
+def gh(path, raw=False, timeout=120.0):
     try:
-        out = subprocess.run(['gh', 'api', path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        out = subprocess.run(['gh', 'api', path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise ApiError(f'gh api {path}: {type(e).__name__}')
     if out.returncode != 0:
@@ -69,6 +71,10 @@ class Status:
     def expired(self):
         return time.monotonic() >= self.deadline
 
+    def left(self):
+        """How long one API call may take: the time left until --timeout (at least a second, at most two minutes)."""
+        return max(1.0, min(120.0, self.deadline - time.monotonic()))
+
     def pause(self, secs=POLL):
         time.sleep(max(0, min(secs, self.deadline - time.monotonic())))
 
@@ -87,7 +93,7 @@ class Status:
                 self.pause()
 
     def runs(self):
-        data = gh(f'repos/{REPO}/actions/runs?head_sha={self.sha}&branch={self.branch}&per_page=100')
+        data = gh(f'repos/{REPO}/actions/runs?head_sha={self.sha}&branch={self.branch}&per_page=100', timeout=self.left())
         mine = [r for r in data.get('workflow_runs', []) if r.get('head_sha') == self.sha and r.get('head_branch') == self.branch]
         mine.sort(key=lambda r: (r.get('created_at') or '', r.get('id') or 0), reverse=True)
         newest = {}
@@ -96,13 +102,13 @@ class Status:
         return list(newest.values())
 
     def jobs(self, run):
-        return gh(f'repos/{REPO}/actions/runs/{run["id"]}/jobs?per_page=100').get('jobs', [])
+        return gh(f'repos/{REPO}/actions/runs/{run["id"]}/jobs?per_page=100', timeout=self.left()).get('jobs', [])
 
     def resolve(self):
         if self.sha:
             return
         try:
-            self.sha = self.retry(lambda: gh(f'repos/{REPO}/branches/{self.branch}')['commit']['sha'])
+            self.sha = self.retry(lambda: gh(f'repos/{REPO}/branches/{self.branch}', timeout=self.left())['commit']['sha'])
         except ApiError:
             print(f'no branch {self.branch} on origin')
             sys.exit(3)
@@ -150,7 +156,7 @@ class Status:
 
     def failed_log(self, job):
         try:
-            text = gh(f'repos/{REPO}/actions/jobs/{job["id"]}/logs', raw=True)
+            text = gh(f'repos/{REPO}/actions/jobs/{job["id"]}/logs', raw=True, timeout=self.left())
         except ApiError:
             print('    (log not available)')
             return
@@ -188,7 +194,7 @@ class Status:
                     failed = True
                     self.failed_log(j)
             try:
-                arts = gh(f'repos/{REPO}/actions/runs/{r["id"]}/artifacts').get('artifacts', [])
+                arts = gh(f'repos/{REPO}/actions/runs/{r["id"]}/artifacts', timeout=self.left()).get('artifacts', [])
             except ApiError:
                 arts = []
             if arts:

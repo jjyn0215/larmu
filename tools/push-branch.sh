@@ -10,10 +10,12 @@
 #   --dry-run                                     everything up to the push (filter, checks) or the deletion, nothing sent
 #
 # Private patterns: ~/.config/larmu/private-patterns (LARMU_PRIVATE_PATTERNS), outside the repository, mode 600, one Python
-# regular expression per line; never printed, never written into the repository. Missing or empty: nothing is pushed.
+# regular expression per line; never printed (an error names a line number), never written into the repository (the
+# temporary files are under /tmp, whatever TMPDIR says). Missing or empty: nothing is pushed.
 # A fresh clone of the branch is filtered with git-filter-repo (presentation/ out, each pattern → <redacted> in files and commit
-# messages) and checked by tools/push_check.py: every object reachable from it (merges included) free of the patterns, of
-# presentation/ and of secret files. Any failure stops before the push. The local repository is never rewritten. The filter is
+# messages) and checked by tools/push_check.py: every object reachable from it (merges included) free of the patterns (each
+# field on its own: names and emails, messages, ref names, full paths, contents), of presentation/ and of secret files (as
+# .gitignore reads its secret lines). Any failure stops before the push. The local repository is never rewritten. The filter is
 # deterministic, so the same commits give the same ids on each push (main fast-forwards) while the patterns stay the same.
 # Rules (user decisions 2026-12-13): work branches may be pushed without asking, main only on the user's request, a force push
 # or a deletion only ever touches a work branch; replacing main's history is the user's call.
@@ -22,7 +24,7 @@ set -euo pipefail
 {
 url=${LARMU_PUSH_URL:-https://github.com/jjyn0215/larmu.git}
 patterns=${LARMU_PRIVATE_PATTERNS:-$HOME/.config/larmu/private-patterns}
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 protected() { case "$1" in main | master | HEAD | refs/* | -*) return 0 ;; *) return 1 ;; esac; }
 stop() { echo "stop: $*" >&2; exit 1; }
 
@@ -88,8 +90,12 @@ if ! command -v git-filter-repo >/dev/null; then
 fi
 
 umask 077
-work=$(mktemp -d)
+# The clone and the replacement expressions in a folder of their own (mode 700) under /tmp, gone on exit: not under TMPDIR,
+# which may point into a work tree. The checks' own temporary files go there too.
+work=$(mktemp -d /tmp/larmu-push.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
+[ "$(git -C "$work" rev-parse --is-inside-work-tree 2> /dev/null)" != true ] || stop "$work is inside a git work tree"
+export TMPDIR=$work
 git clone -q --no-local --no-tags --single-branch --branch "$branch" "$src" "$work/r"
 python3 -I "$here/push_check.py" replacements "$patterns" > "$work/replace" || stop "replacements"
 (cd "$work/r" && git-filter-repo --force --path presentation/ --invert-paths \

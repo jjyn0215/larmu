@@ -78,6 +78,35 @@ expect 1 "a pattern in an author stops the push" "$tools/push-branch.sh" --dry-r
 git --git-dir="$t/origin.git" rev-parse -q --verify refs/heads/leak-path > /dev/null && fail "leak-path reached origin"
 ok "nothing of a stopped push reached origin"
 
+# Each field on its own, so that ^ and $ anchor to it (2026-12-14 review): an author's or committer's name or email, a commit's
+# or a tag's message, a tagger, a ref's name, the full path of a file or of a folder. Each pattern matches only that field.
+(umask 077; printf '%s\n' '^Hidden Person$' '^hidden@example\.invalid$' '^Hidden message$' '^outer/inner$' 'mid/leaf\.txt' \
+  '^hidden-branch$' > "$t/pfields")
+author_name() { git commit -q --allow-empty -m a --author 'Hidden Person <a@example.invalid>'; }
+author_email() { git commit -q --allow-empty -m a --author 'A <hidden@example.invalid>'; }
+committer_name() { GIT_COMMITTER_NAME='Hidden Person' git commit -q --allow-empty -m c; }
+committer_email() { GIT_COMMITTER_EMAIL=hidden@example.invalid git commit -q --allow-empty -m c; }
+commit_message() { git commit -q --allow-empty -m 'Hidden message'; }
+tag_message() { git tag -a v1 -m 'Hidden message'; }
+tagger() { GIT_COMMITTER_NAME='Hidden Person' git tag -a v1 -m tagged; }
+folder_path() { mkdir -p outer/inner && echo x > outer/inner/f.txt && git add -A && git commit -q -m folder; }
+file_path() { mkdir -p x/mid && echo x > x/mid/leaf.txt && git add -A && git commit -q -m file; }
+ref_name() { git branch hidden-branch; }
+git init -q -b master "$t/fields"
+(cd "$t/fields" && echo base > base.txt && git add -A && git commit -q -m base)
+expect 0 "verify: no field pattern matches the base" python3 -I "$tools/push_check.py" verify "$t/pfields" "$t/fields"
+for case in author_name author_email committer_name committer_email commit_message tag_message tagger folder_path file_path ref_name; do
+  git clone -q "$t/fields" "$t/f-$case"
+  (cd "$t/f-$case" && "$case")
+  expect 1 "verify: a pattern matching only the $case is found" python3 -I "$tools/push_check.py" verify "$t/pfields" "$t/f-$case"
+  grep -qiE 'hidden|outer|leaf' "$t/out" && fail "verify printed what matched ($case)"
+done
+ok "verify prints no matched field"
+git checkout -q -b anchored-author clean
+git commit -q --allow-empty -m authored --author 'Hidden Person <a@example.invalid>'
+expect 1 "an author name only an anchored pattern matches stops the push" \
+  env LARMU_PRIVATE_PATTERNS="$t/pfields" "$tools/push-branch.sh" --dry-run anchored-author
+
 # Secret files: on a merged side branch, and only in a merge commit (in neither parent).
 git checkout -q -b side clean
 mkdir -p androidApp/src/release
@@ -111,6 +140,19 @@ for name in local.properties firebase-admin-x.json firebase.env app.pk8 keystore
   expect 1 "secret file $name stops the push" "$tools/push-branch.sh" --dry-run "s-$name"
 done
 expect 0 ".env.example and the pinned key are allowed" python3 -I "$tools/push_check.py" verify "$pat" "$t/check-leak"
+# As .gitignore reads them (git check-ignore): the pinned keys' * stays in their folder, a folder named like a secret keeps
+# everything in it out.
+git checkout -q -b pinned-gpg clean
+echo k > desktopApp/packaging/linux/larmu.gpg
+commit "the pinned key as .gpg"
+expect 0 "the pinned key's folder takes a .gpg" "$tools/push-branch.sh" --dry-run pinned-gpg
+for path in desktopApp/packaging/linux/sub/demo.gpg desktopApp/packaging/linux/sub/demo.asc certs.pem/notes.txt; do
+  git checkout -q -b "s-${path//\//_}" clean
+  mkdir -p "$(dirname "$path")" && echo x > "$path"
+  commit "add $path"
+  expect 1 "secret file $path stops the push" "$tools/push-branch.sh" --dry-run "s-${path//\//_}"
+  grep -q "secret file $path" "$t/out" || fail "names $path"
+done
 
 # The patterns file: missing, open to others, empty, matching the replacement.
 expect 1 "no patterns file: nothing pushed" env LARMU_PRIVATE_PATTERNS="$t/none" "$tools/push-branch.sh" --dry-run clean
@@ -120,6 +162,14 @@ expect 1 "a patterns file readable by others: nothing pushed" env LARMU_PRIVATE_
 expect 1 "an empty patterns file: nothing pushed" env LARMU_PRIVATE_PATTERNS="$t/pempty" "$tools/push-branch.sh" --dry-run clean
 (umask 077; printf 'redact\n' > "$t/predact")
 expect 1 "a pattern that matches <redacted>: nothing pushed" env LARMU_PRIVATE_PATTERNS="$t/predact" "$tools/push-branch.sh" --dry-run clean
+# A pattern that does not compile is named by its line in the file only (Python's message can quote the pattern).
+(umask 077; printf '# a comment\n\n%s\n(?P=PRIVATEGROUP)\n' "$fake" > "$t/pbad")
+expect 2 "a pattern that does not compile stops the check" python3 -I "$tools/push_check.py" patterns "$t/pbad"
+grep -q 'line 4' "$t/out" || fail "the error names the line"
+grep -q PRIVATEGROUP "$t/out" && fail "the error quoted the pattern"
+expect 1 "a pattern that does not compile: nothing pushed" env LARMU_PRIVATE_PATTERNS="$t/pbad" "$tools/push-branch.sh" --dry-run clean
+grep -q PRIVATEGROUP "$t/out" && fail "push-branch.sh quoted the pattern"
+ok "a pattern that does not compile is named by its line only"
 # A failing check command stops it too (fail closed): git that cannot read the clone.
 expect 2 "verify on a broken repository fails closed" python3 -I "$tools/push_check.py" verify "$pat" "$t/none"
 
@@ -153,6 +203,29 @@ expect 0 "--main then fast-forwards" "$tools/push-branch.sh" --main
 [ "$(git --git-dir="$t/origin.git" tag -l | wc -l)" = 1 ] || fail "tags pushed"
 ok "no tag is pushed"
 
+# Temporary files (the replacement expressions git-filter-repo reads among them) outside the repository even with TMPDIR in
+# its work tree: in a folder only we can open, gone afterwards. A wrapper notes where git-filter-repo is given them.
+real_gfr=$(command -v git-filter-repo || echo /tmp/gfr-venv/bin/git-filter-repo)
+mkdir -p "$t/wrap" "$t/src/tmp-inside"
+cat > "$t/wrap/git-filter-repo" <<EOF
+#!/bin/sh
+prev=
+for a; do
+  if [ "\$prev" = --replace-text ]; then d=\$(dirname "\$a"); echo "\$(cd "\$d" && pwd -P) \$(stat -c %a "\$d")" >> "$t/gfr-log"; fi
+  prev=\$a
+done
+exec "$real_gfr" "\$@"
+EOF
+chmod +x "$t/wrap/git-filter-repo"
+expect 0 "a dry run with TMPDIR inside the work tree" env PATH="$t/wrap:$PATH" TMPDIR="$t/src/tmp-inside" "$tools/push-branch.sh" --dry-run clean
+read -r used mode < "$t/gfr-log" || fail "git-filter-repo did not run through the wrapper"
+case "$used/" in "$(cd "$t/src" && pwd -P)"/*) fail "the replacement expressions were inside the repository ($used)" ;; esac
+[ "$mode" = 700 ] || fail "the temporary folder is mode $mode"
+[ ! -e "$used" ] || fail "the temporary folder was left behind"
+[ -z "$(ls -A "$t/src/tmp-inside")" ] || fail "something was left under TMPDIR"
+rm -rf "$t/src/tmp-inside"
+ok "temporary files outside the repository, mode 700, removed"
+
 # ---------------------------------------------------------------- ci-status.sh with a fake gh
 mkdir -p "$t/bin" "$t/gh"
 cat > "$t/bin/gh" <<'EOF'
@@ -161,6 +234,7 @@ cat > "$t/bin/gh" <<'EOF'
 [ "$1" = api ] || exit 1
 key=$(printf '%s' "$2" | tr -c 'A-Za-z0-9' '_')
 [ -e "$FAKE_GH/$key.fail" ] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+[ -e "$FAKE_GH/$key.hang" ] && exec sleep 40
 [ -e "$FAKE_GH/$key" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }
 cat "$FAKE_GH/$key"
 EOF
@@ -192,6 +266,15 @@ expect 3 "ci-status: a CI run of the same commit on another branch does not coun
 answer "$runs" "{\"workflow_runs\":[$(run 1 'Linux packages' completed '"success"' feat),$(run 2 CI completed '"success"' feat)]}"
 expect 0 "ci-status: CI and packages green" "$tools/ci-status.sh" feat --no-wait
 expect 0 "ci-status: --sha" "$tools/ci-status.sh" feat --sha "$sha" --no-wait
+# The calls AGENTS.md shows are ones it takes.
+grep -o '`tools/ci-status\.sh[^`]*`' "$tools/../AGENTS.md" | tr -d '`' | sort -u > "$t/documented"
+[ -s "$t/documented" ] || fail "AGENTS.md shows no tools/ci-status.sh call"
+while IFS= read -r call; do
+  read -ra words <<< "${call#tools/ci-status.sh}"
+  args=()
+  for w in "${words[@]}"; do case "$w" in '<branch>') args+=(feat) ;; '<sha>') args+=("$sha") ;; *) args+=("$w") ;; esac; done
+  expect 0 "ci-status as AGENTS.md shows it: $call" "$tools/ci-status.sh" "${args[@]}" --no-wait < /dev/null
+done < "$t/documented"
 jobs 2 '"failure"'
 answer "$runs" "{\"workflow_runs\":[$(run 2 CI completed '"failure"' feat)]}"
 expect 1 "ci-status: a failed CI run" "$tools/ci-status.sh" feat --no-wait
@@ -208,6 +291,13 @@ expect 2 "ci-status: the API failing with --no-wait" "$tools/ci-status.sh" feat 
 expect 2 "ci-status: the API failing until the timeout" "$tools/ci-status.sh" feat --timeout 0.05
 [ $(( $(date +%s) - start )) -lt 30 ] || fail "the timeout was not kept"
 ok "a failing API keeps --no-wait and --timeout"
+# A call that never answers gets only the time left (gh waits 40 s here).
+rm "$FAKE_GH/$(key "$runs").fail"
+: > "$FAKE_GH/$(key "$runs").hang"
+start=$(date +%s)
+expect 2 "ci-status: an API call that does not answer, until the timeout" "$tools/ci-status.sh" feat --timeout 0.05
+[ $(( $(date +%s) - start )) -lt 15 ] || fail "a call that did not answer kept it past --timeout"
+ok "an API call that does not answer keeps --timeout"
 expect 3 "ci-status: no such branch" "$tools/ci-status.sh" nobranch --no-wait
 
 echo "all $pass passed"
