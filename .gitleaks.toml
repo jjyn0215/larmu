@@ -1,0 +1,17 @@
+# gitleaks for the pre-commit hook (tools/hooks/pre-commit, ADR 0030): its default rules, and the paths GitGuardian ignores
+# (.gitguardian.yaml ignored_paths: fixtures, tests and the dev-only mock API hold fake credentials only), each glob written as
+# the regular expression it means. Keep the two lists the same: tools/hooks/test.sh compares them.
+title = "larmu"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "fake credentials only: the paths .gitguardian.yaml ignores"
+paths = [
+  '''^web/src/dev/.*$''',
+  '''^(?:.*/)?src/test/.*$''',
+  '''^(?:.*/)?src/[^/]*Test/.*$''',
+  '''^web/e2e/.*$''',
+  '''^deploy/\.env\.example$''',
+]

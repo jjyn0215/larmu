@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# git pre-commit hook (core.hooksPath=tools/hooks: tools/hooks/install.sh). Checks the staged changes in seconds: private
+# patterns, secret files, gitleaks, syntax, and the strings, tokens, B2 CSS and fixtures checks when staged paths call for
+# them (tools/hooks/precommit.py has the list). Heavy verification stays in CI (AGENTS.md "CI 검증 흐름", ADR 0030).
+hooks=$(cd "$(dirname "$0")" && pwd) || exit 1
+command -v python3 > /dev/null || { echo "pre-commit: python3 not found; install it to commit here" >&2; exit 1; }
+exec python3 -I "$hooks/precommit.py" "$@"
