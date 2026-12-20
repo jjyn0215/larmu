@@ -14,8 +14,8 @@
 ## 진행 중
 - **0.2.4 배포: 멈춤**(2026-12-21 사용자 "웹 빼고 전부 중단"). `release-0.2.4`(워크트리 `../alarm-release`): 릴리스 준비 `006233c4`(CI 초록), 랜딩 Google 버튼 화면 튐 수정 `cf5dbf15`(로컬, CI 전). 운영은 그대로. 다시 시작하면 push·CI·병합, 날짜가 바뀌었으면 시행일 두 곳과 CHANGELOG 날짜 다시 씀.
 - **멈춤:** 데스크톱 넓은 배치 W0(착수 직후, 변경 없음), 커밋 전 훅 리뷰(`precommit` 브랜치, CI 초록, 미병합).
-- **스택 변경(2026-12-21 사용자 결정):** Android 일반 네이티브 Kotlin + Jetpack Compose, iOS·macOS SwiftUI 네이티브, 웹 React·서버 Ktor 그대로. Compose Multiplatform 화면 공유 철회.
-  Android는 **완전 새로 작성**(2026-12-21 사용자 결정, 알람 핵심 포함 빈 프로젝트에서, 실기기 검증 다시). 공유 로직은 **플랫폼마다 따로**(2026-12-21 사용자 결정): 서버는 지금 Kotlin 로직 유지, Android 새 앱·iOS·macOS는 각자 로직, 일치는 `shared/fixtures`(언어 무관 입력) 판정을 각 CI에서 돌려 보장. ADR 0002(로직 한 벌) 대체 ADR 필요. 계획서 개정 중.
+- **스택 변경(2026-12-21 사용자 결정):** Android 일반 네이티브 Kotlin + Jetpack Compose, iOS·macOS SwiftUI 네이티브, Compose Multiplatform 화면 공유 철회. 서버 스택은 미정(결정 대기, 사용자는 유지한다고 한 적 없음).
+  Android는 **완전 새로 작성**(2026-12-21 사용자 결정, 알람 핵심 포함 빈 프로젝트에서, 실기기 검증 다시). 공유 로직은 **플랫폼마다 따로**(2026-12-21 사용자 결정): 서버(스택 미정)·Android 새 앱·iOS·macOS는 각자 로직, 일치는 `shared/fixtures`(언어 무관 입력) 판정을 각 CI에서 돌려 보장. ADR 0002(로직 한 벌) 대체 ADR 필요. 계획서 개정 중.
   계획: `docs/native-migration-plan.md`(Planning, 브랜치 `native-plan`) — 공유 로직(KMP 유지 vs Swift 재작성) 결정 포함. 리눅스·윈도우는 `docs/desktop-platform-review.md`(Codex, 브랜치 `desktop-review`)로 재검토.
 - **배포 뒤 랜딩 휴대폰 그림:** 언어별(ko·en·ja)·테마별 스크린샷으로 교체, 다크=밤·라이트=아침 하늘(2026-12-21 사용자). 시계는 제목과 함께 바로 나오게 앞당김(결정). 단 사용자가 하늘 그라데이션 자체가 어색하다고 해서 4단계 실제 캡처(`~/device-runs/sky-stages`)를 보고 하늘을 먼저 판단한 뒤 착수.
 - **데스크톱 넓은 배치** W0부터(D1~D11 결정 2026-12-21, `docs/desktop-layout-plan.md`): 에이전트 자리가 나면 착수.
