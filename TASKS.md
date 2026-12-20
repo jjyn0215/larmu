@@ -14,7 +14,8 @@
 ## 진행 중
 - **0.2.4 배포: 멈춤**(2026-12-21 사용자 "웹 빼고 전부 중단"). `release-0.2.4`(워크트리 `../alarm-release`): 릴리스 준비 `006233c4`(CI 초록), 랜딩 Google 버튼 화면 튐 수정 `cf5dbf15`(로컬, CI 전). 운영은 그대로. 다시 시작하면 push·CI·병합, 날짜가 바뀌었으면 시행일 두 곳과 CHANGELOG 날짜 다시 씀.
 - **멈춤:** 데스크톱 넓은 배치 W0(착수 직후, 변경 없음), 커밋 전 훅 리뷰(`precommit` 브랜치, CI 초록, 미병합).
-- **아키텍처 재검토(제안, 사용자 확인 대기):** (A) 유지 (B) Android 일반 네이티브 Kotlin으로 정리 + 웹 기반 데스크톱 (C) React Native + 웹 기반 데스크톱. 코드 변경 없이 Planning과 Codex가 따로 비교 문서.
+- **스택 변경(2026-12-21 사용자 결정):** Android 일반 네이티브 Kotlin + Jetpack Compose, iOS·macOS SwiftUI 네이티브, 웹 React·서버 Ktor 그대로. Compose Multiplatform 화면 공유 철회.
+  계획: `docs/native-migration-plan.md`(Planning, 브랜치 `native-plan`) — 공유 로직(KMP 유지 vs Swift 재작성) 결정 포함. 리눅스·윈도우는 `docs/desktop-platform-review.md`(Codex, 브랜치 `desktop-review`)로 재검토.
 - **배포 뒤 랜딩 휴대폰 그림:** 언어별(ko·en·ja)·테마별 스크린샷으로 교체, 다크=밤·라이트=아침 하늘(2026-12-21 사용자). 시계는 제목과 함께 바로 나오게 앞당김(결정). 단 사용자가 하늘 그라데이션 자체가 어색하다고 해서 4단계 실제 캡처(`~/device-runs/sky-stages`)를 보고 하늘을 먼저 판단한 뒤 착수.
 - **데스크톱 넓은 배치** W0부터(D1~D11 결정 2026-12-21, `docs/desktop-layout-plan.md`): 에이전트 자리가 나면 착수.
 - **다음 순서:** 커밋 전 가벼운 검사(문구·토큰·lint-b2·gitleaks), 미리보기 서버 고정(systemd user).
