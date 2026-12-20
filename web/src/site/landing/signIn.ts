@@ -57,7 +57,9 @@ export const WELCOME_WAIT_MS = 1_500;
 
 /**
  * Shows Google's button in [root] (the landing's `.lp-gsi`) once GIS starts and Google drew it; resolves whether it shows.
- * The caller starts this only for a browser that is not signed in (site/common.ts).
+ * [root]'s place is laid out from the first paint, unseen (`data-wait`, landing.css): showing it moves nothing, and when Google
+ * never draws the button it stays unseen in its place (release 0.2.4). The caller starts this only for a browser that is not
+ * signed in (site/common.ts).
  */
 export async function startGoogleButton(root: HTMLElement, lang: Lang, deps: LandingSignInDeps): Promise<boolean> {
   const gis = deps.gis;
@@ -210,9 +212,8 @@ export async function startGoogleButton(root: HTMLElement, lang: Lang, deps: Lan
   };
 
   if (!(await gis.start((credential) => { void onCredential(credential); }))) return false;
-  root.hidden = false;
-  // Google's white button on the hero's night sky, as wide as the column allows (Google's 200–400 px).
+  // Google's white button on the hero's night sky, as wide as the column allows (Google's 200–400 px), drawn in its unseen place.
   const shown = await gis.renderButton(slot, { theme: 'outline', lang, width: Math.min(400, slot.clientWidth || 400) });
-  if (!shown) root.hidden = true;
+  if (shown) root.removeAttribute('data-wait');
   return shown;
 }

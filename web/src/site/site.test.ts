@@ -207,7 +207,7 @@ describe('public site pages', () => {
 
 /*
  * Google's sign-in button on the landing (user decision 2026-12-09), only in a build with VITE_LANDING_GIS=1 (the release build
- * has it since the privacy policy names it, deploy/README): hidden until the script shows it, the free plan's limit right before it (FR-031), the words it
+ * has it since the privacy policy names it, deploy/README): unseen in its laid-out place until the script shows it, the free plan's limit right before it (FR-031), the words it
  * may need and the sign-up dialog built with the page; the landing alone then hands Google its origin (strict-origin). Without
  * it the landing is as before — no button, no referrer — and so is every other page either way.
  */
@@ -219,10 +219,10 @@ describe('the landing’s Google button', () => {
     expect(meta(html, 'name', 'referrer')).toBe('no-referrer');
   });
 
-  it.each(pages.filter((p) => p.page === 'landing').map((p) => [p.path, p] as const))('%s, with the button: in the hero after the actions, hidden, limit first', (_path, p) => {
+  it.each(pages.filter((p) => p.page === 'landing').map((p) => [p.path, p] as const))('%s, with the button: in the hero after the actions, unseen in its place, limit first', (_path, p) => {
     const html: string = renderSitePage(p.page, p.lang, { landingGis: true });
     const hero = html.slice(html.indexOf('class="lp-section lp-hero"'), html.indexOf('</section>', html.indexOf('class="lp-section lp-hero"')));
-    expect(hero).toMatch(/<div class="lp-gsi" hidden><p class="lp-gsi-limit">[^<]+<\/p><div class="lp-gsi-slot"><\/div><p class="lp-gsi-note" aria-live="polite"><\/p>/);
+    expect(hero).toMatch(/<div class="lp-gsi" data-wait><p class="lp-gsi-limit">[^<]+<\/p><div class="lp-gsi-slot"><\/div><p class="lp-gsi-note" aria-live="polite"><\/p>/);
     expect(hero.indexOf('class="lp-actions"')).toBeLessThan(hero.indexOf('class="lp-gsi"'));
     expect(hero).toContain('<template class="lp-gsi-words"><p data-key="web.signingIn">');
     expect(hero).toMatch(/<template class="lp-gsi-signup"><dialog class="lp-signup dlg" aria-labelledby="lp-signup-title">/);

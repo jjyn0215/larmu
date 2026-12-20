@@ -78,8 +78,11 @@ const opened = (went: string[]) => vi.waitFor(() => expect(went).toEqual([APP_HO
 describe('the landing’s Google button', () => {
   it('shows once Google drew it: the free plan’s limit right before it, Google’s white pill in the page’s language', async () => {
     const s = setUp();
-    expect(s.root.hidden).toBe(true);
+    // Unseen in its place from the start (landing.css: laid out, not gone), so showing it moves nothing.
+    expect(s.root.hasAttribute('data-wait')).toBe(true);
+    expect(s.root.hidden).toBe(false);
     expect(await s.start()).toBe(true);
+    expect(s.root.hasAttribute('data-wait')).toBe(false);
     expect(s.root.hidden).toBe(false);
     expect(s.gis.seen.rendered[0]).toMatchObject({ theme: 'outline', lang: 'ko' });
     const children = [...s.root.children].map((c) => c.className);
@@ -87,12 +90,16 @@ describe('the landing’s Google button', () => {
     expect(s.root.querySelector('.lp-gsi-limit')?.textContent).toContain('1곳');
   });
 
-  it('stays hidden when GIS cannot start or Google draws nothing (the page’s sign-in links stay)', async () => {
-    expect(await setUp({ gis: fakeGis({ start: false }) }).start()).toBe(false);
+  it('stays unseen in its kept place when GIS cannot start or Google draws nothing (the page’s sign-in links stay)', async () => {
+    const off = setUp({ gis: fakeGis({ start: false }) });
+    expect(await off.start()).toBe(false);
+    expect(off.root.hasAttribute('data-wait')).toBe(true);
+    expect(off.root.hidden).toBe(false); // the place is kept: the hero does not move back
     document.body.replaceChildren();
     const s = setUp({ gis: fakeGis({ shows: false }) });
     expect(await s.start()).toBe(false);
-    expect(s.root.hidden).toBe(true);
+    expect(s.root.hasAttribute('data-wait')).toBe(true);
+    expect(s.root.hidden).toBe(false);
   });
 
   it('a credential: Firebase, one session request, every tab told, the app told what the answer knew, then the app', async () => {

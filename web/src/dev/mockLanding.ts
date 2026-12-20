@@ -5,8 +5,9 @@ import { mockApi } from './mockApi';
 /**
  * Development and browser tests: the landing's Google button without Google (dev server, `/?mock=out` or `/?mock=new`). The
  * “button” is ours, shaped like Google's personalised one (“지민(으)로 계속”), and hands over a mock credential; the session goes to
- * this page's own mock API (dev/mockApi.ts), and the app opens signed in (`?mock`). `?gis=off` acts as Google not drawing it.
- * Clicks are counted on `window.__larmuGis`.
+ * this page's own mock API (dev/mockApi.ts), and the app opens signed in (`?mock`). `?gis=off` acts as Google not drawing it,
+ * `?gisWait=<ms>` as Google's script on a slow line (its answer that much later; 50 ms otherwise). Clicks are counted on
+ * `window.__larmuGis`.
  */
 export function mockLanding(mode: string): LandingSignInDeps {
   const query = new URLSearchParams(window.location.search);
@@ -17,7 +18,7 @@ export function mockLanding(mode: string): LandingSignInDeps {
   const gis: GisPort = {
     async start(onCredential) {
       callback = onCredential;
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, Number(query.get('gisWait') ?? 50)));
       return query.get('gis') !== 'off';
     },
     renderButton(el, options) {
