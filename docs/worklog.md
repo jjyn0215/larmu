@@ -1130,3 +1130,12 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   대체 의존성으로 바꾼다(`libasound2t64 | libasound2`, `libglib2.0-0t64 | libglib2.0-0`, `libpng16-16t64 | libpng16-16`, `libjpeg62-turbo | libjpeg62`, 계획 D11).
   Debian 12·Ubuntu 22.04·24.04 컨테이너에서 `apt install ./larmu_*.deb`와 `--self-check` 통과(2026-12-02, 검증 기록 1절).
 
+
+## 커밋 전 훅(2026-12-21, ADR 0030)
+
+- `tools/hooks/pre-commit`(→ `precommit.py`)이 스테이징된 내용만 본다. 매번: 개인정보 패턴(추가된 줄, 새 경로, 작성자·커미터, `push_check.py`의 패턴 읽기 재사용),
+  `.gitignore` 비밀 구역 파일(`git add -f`), gitleaks 8.30.1, JSON·Python·셸 문법, 충돌 표시. 경로에 따라: 문구, 토큰 둘, lint-b2, fixtures(인덱스에서 필요한 파일만 `/tmp`에 풀어 돈다).
+- `tools/hooks/install.sh`로 이 LXC 저장소에 `core.hooksPath=tools/hooks`를 한 번 넣었다(공유 설정, worktree는 각자 `tools/hooks`, 훅이 없는 브랜치는 안 돈다).
+  gitleaks는 `tools/hooks/get-gitleaks.sh`로 `~/.local/bin`에(고정 SHA-256, 릴리스 체크섬 파일과 대조).
+- gitleaks 오탐: 로컬 이력 770커밋 전체에서 3커밋 7건(디자인 시안의 `localStorage` 키 이름, 웹 테스트의 가짜 값). 예외 경로는 `.gitguardian.yaml`과 같게 `.gitleaks.toml`에 두었다.
+- 시험 `tools/hooks/test.sh`(임시 저장소에서 실제 커밋, gitleaks 포함 25가지)는 CI checks 잡에서도 돈다. 저장소 전체 gitleaks 잡은 두지 않았다(TASKS 결정 대기).
