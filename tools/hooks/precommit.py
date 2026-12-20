@@ -74,10 +74,13 @@ CHECK_ENV = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
 
 class Problems:
     def __init__(self):
-        self.items, self.warnings, self.ran, self.skipped = [], [], [], []
+        self.items, self.warnings, self.ran, self.skipped, self.regexes = [], [], [], [], []
 
     def add(self, what, fix, detail=()):
-        self.items.append((what, list(detail), fix))
+        """A problem; a check's own output lines (detail) with a private pattern in them are not shown."""
+        hidden = '(a line with a private pattern, not shown)'
+        detail = [hidden if any(r.search(line.encode()) for r in self.regexes) else line for line in detail]
+        self.items.append((what, detail, fix))
 
 
 def git(*args, input=None, ok=(0,)):
@@ -90,7 +93,7 @@ def git(*args, input=None, ok=(0,)):
 def staged_entries():
     """(status, old mode, new mode, old blob, new blob, old path, new path) of every staged change, renames found."""
     against = 'HEAD' if git('rev-parse', '--verify', '-q', 'HEAD', ok=(0, 1)).strip() else git('hash-object', '-t', 'tree', '/dev/null').strip().decode()
-    raw = git('diff', '--cached', '--raw', '-z', '-M', '--no-abbrev', '--no-ext-diff', '--no-textconv', against)
+    raw = git('diff', '--cached', '--raw', '-z', '-M', '--no-abbrev', '--no-color', '--no-ext-diff', '--no-textconv', against)
     parts, entries, i = raw.split(b'\0'), [], 0
     while i < len(parts) and parts[i]:
         old_mode, new_mode, old_sha, new_sha, status = parts[i][1:].decode().split(' ')
@@ -345,6 +348,7 @@ def main():
     else:
         try:
             sources, regexes = push_check.load_patterns(PATTERNS)
+            p.regexes = regexes
         except push_check.Stop as e:
             if str(e).endswith('has no pattern'):
                 p.warnings.append('the private patterns file has no pattern: personal details not checked here')

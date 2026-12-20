@@ -82,6 +82,13 @@ git add ui-contract/i18n/strings.json
 commit_expect 1 "a broken strings.json is stopped" -m "strings"
 says "strings: node ui-contract/scripts/strings.mjs --check"
 says "middle dot"
+git checkout -q HEAD -- ui-contract/i18n/strings.json
+sed -i '2s/"ko": "/"ko": "FAKEID-1357 ·/' ui-contract/i18n/strings.json
+git add ui-contract/i18n/strings.json
+commit_expect 1 "a check's output line with a private pattern is not shown" -m "strings"
+says "(a line with a private pattern, not shown)"
+sed -i '2s/"ko": "FAKEID-1357 /"ko": "/' ui-contract/i18n/strings.json
+git add ui-contract/i18n/strings.json
 cp "$t/strings.good" ui-contract/i18n/strings.json  # fixed in the work tree, still broken in the index
 commit_expect 1 "the staged strings.json is checked, not the work tree's" -m "strings"
 git add ui-contract/i18n/strings.json
