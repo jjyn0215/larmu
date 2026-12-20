@@ -5,6 +5,9 @@
 
 ## 결정 대기
 
+### 데스크톱 넓은 배치 착수 전
+- `docs/desktop-layout-plan.md` 8절 D2~D11(D1 폭 경계 600/1024는 웹 v4가 이미 같은 값으로 구현). 모두 제안값 있음.
+
 ### 그 밖
 - `CHANGELOG.md` 자동화(release-please 등, GitHub 설정 필요).
 - Android 앱 B2 적용: 웹 v4 완료 뒤 비교해서 결정(권장: 색·글자색 단계·포커스만).
