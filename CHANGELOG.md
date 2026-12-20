@@ -5,9 +5,11 @@
 버전 사이에 따로 나간 웹 배포는 날짜 절로 적고, Linux 데스크톱 패키지는 버전을 따로 센다([ADR 0025](docs/adr/0025-desktop-client.md)).
 배포 시각, 검증, 롤백 지점은 [deploy/README.md](deploy/README.md) “운영 기록”, 결정은 [docs/adr](docs/adr/README.md)에 있다.
 
-## [Unreleased] — 0.2.4 예정
+## [Unreleased]
 
-승인 대기([TASKS.md](TASKS.md) “승인 대기”). master에 병합됐고 운영에는 아직 없다. 서버를 앱보다 먼저 배포한다.
+## [0.2.4] - 2026-12-21
+
+versionCode 8. 서버(Flyway V13)·웹 배포(운영 기록 (18)), 서버를 앱보다 먼저 올렸다. 개인정보처리방침 시행 2026-12-21(개정 B·D), 약관은 2026-12-04 그대로.
 
 ### Added
 - 웹 QR 로그인: 웹 로그인 화면의 QR을 휴대폰 Larmu가 승인하면 그 브라우저가 로그인된다(PRD 개정 14, 서버 Flyway V13).
@@ -25,7 +27,11 @@
 ### Removed
 - Android: androidx.credentials가 끌어오던 생체 인증 권한(`USE_BIOMETRIC`, `USE_FINGERPRINT`). 빌드의 매니페스트 검사가 다시 생기면 막는다.
 
-### Linux 데스크톱 0.1.2(저장소)
+## [desktop 0.1.2] - 2026-12-21
+
+0.2.4와 함께 apt·rpm 저장소로 냈다(운영 기록 (18)). Google 로그인 설정 없이 빌드해 PC 로그인은 QR뿐이다.
+
+### Changed
 - QR 로그인 창이 프레임마다 다시 그리지 않는다(소프트웨어 렌더 CPU 부하).
 - 다시 실행하면 창이 앞으로 온다(시작 ID로 활성화 요청).
 - 트레이는 StatusNotifierItem(GNOME AppIndicator, KDE), 없으면 AWT 트레이.
