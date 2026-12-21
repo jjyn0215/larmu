@@ -1,6 +1,6 @@
 # 저장소 규칙
 
-역할은 구현 담당. 기준 docs/PRD-SRS.md 개정 16, 특히6/9/10절을 우선한다.
+역할은 구현 담당. 기준 docs/PRD-SRS.md 개정 17, 특히6/9/10절을 우선한다.
 로컬 커밋은 작업 단위로 알아서 한다(2026-10-22 사용자 지시). 커밋 전 비밀 파일이 gitignore로 빠졌는지 확인한다.
 원격은 공개 저장소 github.com/jjyn0215/larmu 하나(2026-12-13 사용자 결정): 작업 브랜치는 묻지 않고 `tools/push-branch.sh <branch>`로 push해도 된다. main 반영(`tools/push-branch.sh --main`, master→main)은 사용자 요청 때만.
 force push·원격 브랜치 삭제는 작업 브랜치에서만. 로컬 이력에는 개인정보(presentation/ 등)가 있으므로 `git push`를 직접 쓰지 않고 언제나 이 도구로만 올린다.
@@ -13,25 +13,29 @@ teamproject1 코드 복사 금지.
 하위 폴더의 AGENTS.md가 그 폴더 안에서는 더 구체적이다: `web/` 안의 규칙(v4 화면·컴포넌트·CSS)은 [web/AGENTS.md](web/AGENTS.md), 데스크톱 패키지 명령은 [desktopApp/AGENTS.md](desktopApp/AGENTS.md). 폴더 밖에도 걸리는 규칙(B2 토큰 원본, Linux 저장소, 패키지 워크플로 등)은 이 파일에 둔다.
 
 문서 지도: [TASKS.md](TASKS.md)(결정 대기·진행 중·사용자 할 일), [docs/adr/](docs/adr/README.md)(지금 유효한 결정), [docs/worklog.md](docs/worklog.md)(작업 기록, 시간순),
-[docs/PRD-SRS.md](docs/PRD-SRS.md)(기준), [CHANGELOG.md](CHANGELOG.md)(릴리스), [deploy/README.md](deploy/README.md)(배포·운영 기록), 계획서 [m4-m5](docs/m4-m5-plan.md)·[m10-linux](docs/m10-linux-plan.md)·[web-v4](docs/web-v4-plan.md)·[i18n](docs/i18n-plan.md)·[sound](docs/sound-plan.md)·[web-ringing](docs/web-ringing-plan.md)·[deploy](docs/deploy-plan.md),
+[docs/PRD-SRS.md](docs/PRD-SRS.md)(기준), [CHANGELOG.md](CHANGELOG.md)(릴리스), [deploy/README.md](deploy/README.md)(배포·운영 기록), 계획서 [native-migration](docs/native-migration-plan.md)·[server-go](docs/server-go-plan.md)·[desktop-platform-review](docs/desktop-platform-review.md)(2026-12-21 스택 전환, 확정)·[m4-m5](docs/m4-m5-plan.md)·[m10-linux](docs/m10-linux-plan.md)·[web-v4](docs/web-v4-plan.md)·[i18n](docs/i18n-plan.md)·[sound](docs/sound-plan.md)·[web-ringing](docs/web-ringing-plan.md)·[deploy](docs/deploy-plan.md),
 법률 [docs/legal/README.md](docs/legal/README.md), Play [docs/play/](docs/play/release-checklist.md), UI 계약 [ui-contract/README.md](ui-contract/README.md).
 
-- shared/domain: UI/OS 비의존 공통 시간·회차·reducer·epoch·프로토콜. 플랫폼에 복제 금지.
-- shared/storage: SQLDelight 로컬 원장. 서버에는 로컬 DB 드라이버/UI/인증 SDK 의존 금지.
-- androidApp: 네이티브 예약/DE/FGS 어댑터와 Android 전용 연동(권한·예측형 뒤로·블러·알림·위젯). Boot Receiver는 예약만.
+모듈 지위(2026-12-21, ADR [0031](docs/adr/0031-native-apps-with-per-platform-logic.md)·[0032](docs/adr/0032-desktop-electron.md)): **동결**이라고 적은 모듈은 옛 Android 0.2.x·데스크톱 0.1.x·Go 전환 전 서버용이다. 새 기능을 넣지 않고 울림·보안·서버 계약 대응 수정만 한다(삭제 시점은 native-migration-plan 6절, server-go-plan 6절).
+새 앱·서버는 예정 폴더에 만든다(아직 없음): `android/`(새 Android 앱, 독립 Gradle 빌드: Compose·Navigation Compose·ViewModel·Hilt·Room·Retrofit·strings.xml, `applicationId app.larmu`·릴리스 키 ADR 0027, `:shared` 의존 금지, 울림 정책 ADR 0016),
+`server-go/`(Go 서버: net/http·pgx+sqlc·slog, 스키마는 Flyway SQL 그대로·`/api/v1` 고정, 전환·삭제 뒤 `server/`로), `apple/`(iOS·macOS SwiftUI와 Swift 로직 패키지 `LarmuKit`), 데스크톱 Electron은 PoC 뒤 위치를 정한다.
+알람 로직은 구현마다 따로 두고 `shared/fixtures` 러너로 판정한다(출시 차단 조건 native-migration-plan 3.4). 폴더가 생기면 그 검증 명령을 아래 검증 목록에 더한다.
+- shared/domain(**동결**): Go 전환 전 Kotlin 서버와 옛 앱이 쓰는 Kotlin 도메인(시간·회차·reducer·epoch·프로토콜). 새 앱·Go 서버는 의존하지 않고 각자 구현한다.
+- shared/storage(**동결**): SQLDelight 로컬 원장. 서버에는 로컬 DB 드라이버/UI/인증 SDK 의존 금지.
+- androidApp(**동결**, 옛 0.2.x, 새 앱은 `android/`): 네이티브 예약/DE/FGS 어댑터와 Android 전용 연동(권한·예측형 뒤로·블러·알림·위젯). Boot Receiver는 예약만.
   공통 Compose 화면·상태·토큰은 shared/ui(commonMain, Android·Desktop 공용)에 둔다.
-- shared/ui: 공통 Compose 화면·상태·토큰·문자열(commonMain), 플랫폼 기능은 포트 인터페이스 뒤로. `:shared`·`:shared:storage`·`:shared:client`만 의존,
+- shared/ui(**동결**): 공통 Compose 화면·상태·토큰·문자열(commonMain), 플랫폼 기능은 포트 인터페이스 뒤로. `:shared`·`:shared:storage`·`:shared:client`만 의존,
   `android.*`/`androidx.activity` 직접 import는 androidMain에서만. 서버는 shared/ui 미의존.
-- server: shared 도메인 의존, 인가/Exposed/Flyway, 단일 JVM 워커. 웹은 projection만.
-- fixtures: shared/fixtures가 모든 플랫폼 공통 입력 원본. 예약 성공을 실제 울림으로 보고 금지.
-- shared/client: Android·Desktop API 클라이언트(P9). `:shared`·ktor-client만 의존(저장소는 `OutboxStore` 포트 뒤로), 서버 미의존(BoundaryTest).
+- server(**동결**, Go 전환 전 운영 서버, server-go-plan): shared 도메인 의존, 인가/Exposed/Flyway, 단일 JVM 워커. 웹은 projection만.
+- fixtures: shared/fixtures가 모든 구현(서버, 새 Android, Swift, 데스크톱 TS, 옛 앱)의 공통 입력 원본. 의미는 `shared/fixtures/SPEC.md`(작성 예정), 러너마다 매니페스트로 적용 스위트를 선언한다. 예약 성공을 실제 울림으로 보고 금지.
+- shared/client(**동결**): Android·Desktop API 클라이언트(P9). `:shared`·ktor-client만 의존(저장소는 `OutboxStore` 포트 뒤로), 서버 미의존(BoundaryTest).
   HTTP 응답 판정은 shared `protocol/ApiStatus` 하나(storage `OutboxRouting`·웹 `web/src/api`도 같은 규칙).
-- shared/engine(M10): 울림 엔진(`EngineCore`, 엔진 포트), 서버 계약(`RemoteApplier`, `PushMessageAdapter`), 계정 핵심(`AccountCore`, `AccountLedger`, `SessionStore` 포트),
+- shared/engine(M10, **동결**): 울림 엔진(`EngineCore`, 엔진 포트), 서버 계약(`RemoteApplier`, `PushMessageAdapter`), 계정 핵심(`AccountCore`, `AccountLedger`, `SessionStore` 포트),
   메시지 처리와 동기화(`MessageHandler`, `SyncFetcher`). `:shared`·`:shared:storage`·`:shared:client`만 의존, UI/서버/Android SDK 금지(`checkEngineBoundary`). OS 구현(예약·울림·환경)은 각 앱.
-- shared/appcore(M10): 엔진 상태를 공통 화면 모델로 바꾸는 층과 서버·엔진 기반 포트(그룹·일정·기기·참여·충돌). `:shared:engine`·`:shared:ui`만 의존(`checkAppcoreBoundary`).
-- desktopApp(M10): Compose Desktop 앱. 데스크톱 포트, 프로세스 내 예약(`InProcessAlarms`/`WallTimer`), 울림 창·소리·D-Bus 알림, 인증(PKCE loopback, Secret Service/600 파일),
+- shared/appcore(M10, **동결**): 엔진 상태를 공통 화면 모델로 바꾸는 층과 서버·엔진 기반 포트(그룹·일정·기기·참여·충돌). `:shared:engine`·`:shared:ui`만 의존(`checkAppcoreBoundary`).
+- desktopApp(M10, **동결**, 0.1.x, Electron 이전까지): Compose Desktop 앱. 데스크톱 포트, 프로세스 내 예약(`InProcessAlarms`/`WallTimer`), 울림 창·소리·D-Bus 알림, 인증(PKCE loopback, Secret Service/600 파일),
   SSE 동기화, 트레이·자동 시작, 패키징. Linux 전용은 `app.larmu.desktop.linux`. 서버·conformance·미리보기 가짜·dev 로그인 미포함(`checkDesktopBoundary`).
-- shared/conformance: 테스트 전용 fixture 판정 러너. :shared commonTest·:server test만 의존, 앱/서버 런타임 의존 금지(APK dex·서버 runtime classpath 검사).
+- shared/conformance(**동결**, Kotlin 러너): 테스트 전용 fixture 판정 러너. :shared commonTest·:server test만 의존, 앱/서버 런타임 의존 금지(APK dex·서버 runtime classpath 검사).
 - 메모리/빌드/테스트는 순차 실행한다. 실기기와 서버 운영 검증을 로컬 결과와 구분한다.
 
 검증: `./gradlew :shared:jvmTest :shared:testAndroidHostTest :shared:client:jvmTest :server:test`,

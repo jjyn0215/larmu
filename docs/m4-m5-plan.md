@@ -1,5 +1,7 @@
 # M4 Android UI · M5 웹 관리 — 구현 계획
 
+> **일부 대체됨(2026-12-21, ADR [0031](adr/0031-native-apps-with-per-platform-logic.md)):** `shared/ui` 공용 Compose 화면·Compose 리소스 구조(P4·P10·A 작업의 구조)는 새 Android 앱([native-migration-plan](native-migration-plan.md))으로 대체. 기록과 웹(M5) 부분은 그대로다.
+
 작성 2026-10-22 · 상태: 계획 — P1·P3·P7 완료, M4 API 결정 D1~D9 확정(2026-10-22, [m4-api-gap 2.2](m4-api-gap.md)·PRD 개정 6), 웹 보조 울림 W-D1~W-D10 확정(2026-10-22, [web-ringing-plan](web-ringing-plan.md)·PRD 개정 7), 나머지 구현 전 · 기준: [PRD-SRS 개정 7](PRD-SRS.md) 3.2·4·5.2·6.4·6.5·9·10절, [design/final](../design/final/README.md)(상태 모델·토큰·모션·구현 단계 검증 항목),
 [ANDROID-CONVENTIONS](../design/final/ANDROID-CONVENTIONS.md), [m2-verification](m2-verification.md) 6절(실기기 미검증), [m3-plan](m3-plan.md)·[m3-verification](m3-verification.md)(API·Firebase 모드).
 

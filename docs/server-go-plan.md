@@ -1,6 +1,6 @@
 # 서버 Go 재작성 계획 (server-go-plan)
 
-2026-12-21 · 상태: 계획(코드 변경 없음, 빌드 안 돌림) · 관련: [native-migration-plan](native-migration-plan.md), ADR 초안 [0031](adr/0031-native-apps-with-per-platform-logic.md)
+2026-12-21 · 상태: **확정**(2026-12-21 사용자 결정: S1~S10 모두 권장안). 코드 변경 없음 · 관련: [native-migration-plan](native-migration-plan.md), ADR [0031](adr/0031-native-apps-with-per-platform-logic.md)(채택)
 
 사용자 결정(2026-12-21): **서버를 Go로 새로 작성한다.**
 
@@ -263,6 +263,8 @@ native-migration-plan 3.5절의 "Kotlin 서버를 서버 전용으로 좁히기"
 ---
 
 ## 7. 사용자 결정 항목
+
+**사용자 결정(2026-12-21): 모두 권장안.**
 
 | # | 결정 | 선택지 | 권장 | 이유 |
 |---|---|---|---|---|

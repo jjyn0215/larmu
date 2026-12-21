@@ -1,6 +1,8 @@
 # Larmu — PRD + SRS
 
-작성일: 2026-10-07 · 개정일: 2026-12-10 · 버전: 16.0 · 상태: 글로벌 출시·연령·전파 정책·1인 개발 계획 확정 / 구현·출시 검증 대기
+작성일: 2026-10-07 · 개정일: 2026-12-21 · 버전: 17.0 · 상태: 글로벌 출시·연령·전파 정책·1인 개발 계획 확정, 개정 17 스택 전환 계획 / 구현·출시 검증 대기
+
+변경 이력 — **개정 17, 2026-12-21: 스택 전환(사용자 결정, [ADR 0031](adr/0031-native-apps-with-per-platform-logic.md)·[0032](adr/0032-desktop-electron.md)).** Compose Multiplatform 화면 공유와 KMP "공통 로직 1벌"을 그만둔다. Android는 빈 프로젝트에서 새로 쓰는 네이티브 Kotlin 앱(Jetpack Compose·Navigation Compose·ViewModel·Hilt·Room·Retrofit, 같은 패키지·서명으로 업데이트), iOS·macOS는 SwiftUI, 리눅스·윈도우는 Electron + 웹 v4(PoC 먼저, Android·Go 뒤 착수), 서버는 Go로 새로 쓴다(스키마·Flyway V1~V13·`/api/v1` 계약 유지). 알람 로직은 서버(Go)·Android·Swift·데스크톱(TS)이 각자 구현하고 언어 중립 `shared/fixtures`를 구현별 러너로 판정해 일치를 보장한다(출시 차단 조건은 [native-migration-plan 3.4](native-migration-plan.md)). 1·4·6·9·10·12절과 FR-023·FR-024·NFR-012를 갱신. 근거: [native-migration-plan](native-migration-plan.md), [server-go-plan](server-go-plan.md), [desktop-platform-review](desktop-platform-review.md).
 
 변경 이력 — **개정 16, 2026-12-10: 웹 계정 화면의 언어와 시간 형식(사용자 결정, [web-v4-plan](web-v4-plan.md) U7).** 웹 계정 화면에서 UI 언어(공개된 언어 목록)와 시간 형식(12/24시간)을 바꿀 수 있다. 이미 있는 `PATCH /account/preferences`(uiLanguage, hourCycle)를 쓰므로 서버 변경은 없고, 계정 설정이라 그 계정의 모든 기기에 반영된다. 웹 화면은 로그인한 동안 계정 언어로 보이되 그 세션 동안만이고 브라우저에 저장하지 않는다. 계정 화면에서 직접 바꾼 언어만 그 브라우저의 언어로도 저장한다. 로그아웃하면 브라우저의 언어(저장된 선택, 없으면 브라우저 기본)로 돌아가고, 랜딩과 로그인 화면은 로그인 전에 고른 언어를 그대로 쓴다. 지금까지 웹은 이 둘을 읽기 전용으로 보였다(로그인 뒤 언어를 바꿀 곳이 없다는 점검 보고 2026-12-03의 공백). 구현은 웹 v4 V2(계정 화면)다. 바뀐 곳: 4절 ‘Web / PC 브라우저’ 행.
 
@@ -34,7 +36,7 @@
 
 변경 이력 — **개정 2, 2026-10-12:** KMP/shared·Compose Multiplatform, Kotlin/Ktor 서버, OCI A1 단일 VM으로 변경. MVP는 Android+관리 웹, 출시 후 iOS AlarmKit·Compose Desktop 추가. A1 무료 용량은 2 OCPU/12GB로 보수적 계획하고 PAYG 적용 불확실성·리소스 예산·경량 관측·PITR 복구·이전 경로를 반영했다.
 
-이 문서는 제품 요구사항과 시스템 계약을 함께 정의한다. 수치는 출시 목표이며 측정 결과가 아니다. **Android에서 이미 예약된 알람은 서버·네트워크 없이 울린다. 사람 간 공유와 한 사람의 여러 기기 동기화를 별개의 권한·상태로 다룬다.** MVP는 Android의 실제 Play 출시와 웹(관리·탭 열림 동안 보조 울림, 개정 7)이며, KMP 기반 iOS·PC는 출시 후 단계적으로 추가한다. 기존 수업 프로젝트는 아이디어와 실패 사례만 참고하며 코드는 재사용하지 않는다.
+이 문서는 제품 요구사항과 시스템 계약을 함께 정의한다. 수치는 출시 목표이며 측정 결과가 아니다. **Android에서 이미 예약된 알람은 서버·네트워크 없이 울린다. 사람 간 공유와 한 사람의 여러 기기 동기화를 별개의 권한·상태로 다룬다.** MVP는 Android의 실제 Play 출시와 웹(관리·탭 열림 동안 보조 울림, 개정 7)이며, iOS·PC는 출시 후 단계적으로 추가한다(화면은 플랫폼 네이티브, 알람 로직은 구현마다 따로 두고 공통 fixture로 판정, 개정 17). 기존 수업 프로젝트는 아이디어와 실패 사례만 참고하며 코드는 재사용하지 않는다.
 
 ## 1. 문제, 비전, 범위, 성공 지표
 
@@ -43,7 +45,7 @@
 | 문제 | 공유 시간표를 매번 따로 설정하고, 여러 기기에서 중복 울림을 수동으로 끄며, 상대방의 알람 해제를 실제 기상으로 오인한다. 푸시·서버에 의존하면 인터넷 단절 때 기본 알람도 실패한다. |
 | 비전 | “함께 시간을 맞추되, 깨는 방식은 각자가 정한다.” 신뢰할 수 있는 개인 알람 위에 참여 동의 기반의 그룹 경험을 얹는다. |
 | 주요 목표 | 정확한 로컬 울림, 동일 계정 기기 간 해제·스누즈 동기화, 그룹 일정 공유, 동의한 멤버의 응답 현황, 사용자 스스로 해결할 수 있는 권한 진단, 지속 운영 가능한 출시 |
-| 플랫폼 | MVP: Android 10/API 29 이상 + React 웹(PC 브라우저): 관리 + **탭이 열려 있을 때만 울리는 보조 알람**(최선 노력, 정시 보장 없음, 모바일 브라우저 울림 미지원, 개정 7). 출시 후 P1: iOS 26+ AlarmKit, P2: Compose Desktop(Windows/Linux/macOS, 최선 노력 울림). 착수 순서는 Desktop(M10, Windows·Linux 먼저) → iOS(M9)(개정 6). 앱 로직은 KMP 공통, 화면은 Android·Desktop이 Compose Multiplatform 공유 UI·iOS는 SwiftUI, macOS 화면 방식은 M10 착수 시 결정. targetSdk는 Play 제출 시 확정. |
+| 플랫폼 | MVP: Android 10/API 29 이상 + React 웹(PC 브라우저): 관리 + **탭이 열려 있을 때만 울리는 보조 알람**(최선 노력, 정시 보장 없음, 모바일 브라우저 울림 미지원, 개정 7). 출시 후 P1: iOS 26+ AlarmKit, P2: Desktop(Windows/Linux는 Electron + 웹 v4 화면, macOS는 SwiftUI, 최선 노력 울림). 화면은 플랫폼 네이티브(Android Jetpack Compose, iOS·macOS SwiftUI), 알람 로직은 구현마다 따로 두고 공통 fixture로 판정(개정 17). Android 앱은 새로 작성해 기존 앱을 업데이트로 대체. targetSdk는 Play 제출 시 확정. |
 | 출시 국가·언어 | Google Play가 제공되는 가능한 모든 국가. Play/FCM 미제공 지역은 배포/공유 지원에서 자연 제외, 현지 우회 경로 없음. UI 언어 ko, en, ja, zh-Hans, zh-Hant, es, de, fr. 번역과 검토를 마친 언어부터 순서대로 공개하고(ja → zh-Hans → zh-Hant → es → de → fr), 미완성 언어는 노출하지 않으며, 지원하지 않는 시스템 언어는 en으로 보인다. 고객 문의와 법적 문서의 원문은 ko(en 번역 병행)이다(개정 12). 계정 없는 로컬 사용은 서버 지역 가용성과 무관. |
 | 연령·운영 | 앱 안에서 연령을 확인하지 않는다(개정 9). 이용 연령은 약관에 명시한다(약관은 출시 전 작성). Play 대상 13+·아동 대상 아님/Families 비적용으로 신고. 운영자는 사용자 본인(개인 개발자), 1인 개발/운영. |
 | 비목표 | 실제 기상 판정·의료/재난/업무 안전 경보·사전 동의 없는 타인의 원격 강제 기상/강제 해제·iOS26 미만 정확 알람 대체·**웹 정시 보장·탭이 닫히거나 잠든 브라우저의 울림·웹 푸시(서비스워커 Push)**·PC 정시 보장·수면 분석·채팅/광고 |
@@ -119,8 +121,8 @@ P0: Android+Web MVP부터 필수, 출시 차단 조건. P1: 개선·출시 후 i
 | FR-020 P1 | 그룹 일정 일시 중단/개별 날짜 건너뛰기 | G 시작 전 미래 회차 / W Admin 취소 확정 / T 취소 tombstone 배포·적용 ACK 표시; 이미 시작된 타인 울림을 닫지 않음 |
 | FR-021 P2 | 비Google 로그인(출시 후 후보) | G MVP Google 단독 / W 다른 로그인 경로 탐색 / T 미구현 옵션 미노출·로컬 사용 유지. 추가 제공 시 기존 보안/삭제/계정 연결 수용 기준 별도 검증 |
 | FR-022 P2 | 주기적 기기 준비 상태 알림·여행 모드 | G 권한 문제/시간대 이동 / W 사용자 동의 / T 점검 안내 또는 시간대 변경 제안만 제공, 자동 일정 변경 없음 |
-| FR-023 P1 | iOS 26+ AlarmKit 클라이언트(출시 후) | G 승인된 AlarmKit·shared 계획 / W 오프라인 예정 시각 도달 / T 시스템 울림 사용, 로컬 행동을 shared reducer에 반영; 원격 미적용·시스템 UI/예약 제약 표시, 공통 fixture 통과 |
-| FR-024 P2 | Compose Desktop 클라이언트(출시 후) | G PC 실행·깨어 있음 / W 회차 도달 또는 절전 복귀 / T 최선 노력 울림·지연 복구 정책 적용, 정시 보장 없음 표시; Web과 별도 기기 유형 |
+| FR-023 P1 | iOS 26+ AlarmKit 클라이언트(출시 후) | G 승인된 AlarmKit·Swift 로직(LarmuKit) 계획 / W 오프라인 예정 시각 도달 / T 시스템 울림 사용, 로컬 행동을 Swift reducer에 반영; 원격 미적용·시스템 UI/예약 제약 표시, 공통 fixture 통과 |
+| FR-024 P2 | Desktop 클라이언트(출시 후, Windows·Linux는 Electron, macOS는 SwiftUI, 개정 17) | G PC 실행·깨어 있음 / W 회차 도달 또는 절전 복귀 / T 최선 노력 울림·지연 복구 정책 적용, 정시 보장 없음 표시; Web과 별도 기기 유형, 공통 fixture 통과 |
 | FR-025 P0 | 행동별 동의·즉시 철회·재동의 격리 | G B에게 group effect 전달 대기 / W B가 해제/스누즈 동의 철회 / T 로컬 즉시 차단·서버 수락 후 대기 effect/command 무효화. 재동의 새 epoch에도 과거 명령 미적용, 타인은 B의 동의 수정 불가 |
 | FR-026 P0 | 앱 내 연령 확인 없음·로그인 없는 로컬 사용(개정 9) | G 로그인 전 사용자 / W 로그인·가입·초대 수락 시도(앱·웹) / T 연령을 묻거나 확인하지 않고 Google 로그인, 이용 연령은 약관에 명시(약관은 출시 전 작성). 로컬 알람은 로그인 없이 사용, 생년월일/신분증/연령 미수집. 웹 가입 허용(개정 8): 웹에서 Google → 계정이 없으면 이름 확인 후 가입(`POST /account/enroll` → 웹 세션), 만들기 전에는 아무것도 저장하지 않음 |
 | FR-027 P0 | 글로벌 배포·서비스 지원 안내 | G Play/FCM 지원 여부가 다른 지역 / W 스토어/공유 기능 접근 / T 가능한 모든 지원 국가 배포·비지원 상태 설명, FCM 장애 때 로컬 예약 유지·공유 성공 오표시 없음 |
@@ -136,7 +138,7 @@ P0: Android+Web MVP부터 필수, 출시 차단 조건. P1: 개선·출시 후 i
 
 탭은 **오늘 / 함께 / 기록**, 설정은 상단 프로필·기기 진단 진입점으로 배치한다. 기존 화면 구조는 계승하지 않는다.
 
-Android와 향후 Desktop의 앱 UI는 Compose Multiplatform 공유 UI 모듈로 공유하되 권한 안내·울림·OS 설정 이동은 플랫폼 어댑터를 사용한다. iOS 화면은 SwiftUI로 만들고 로직은 KMP shared를 그대로 쓴다(개정 6). macOS 화면 방식(SwiftUI 또는 Compose Desktop)은 M10 착수 시 정한다. shared 모듈은 UI를 참조하지 않는다. 웹은 별도 React UI이며 서버가 계산한 다음 회차·현지 표시값을 보여줄 뿐 알람 계획/회차 ID를 계산하지 않는다.
+앱 화면은 플랫폼마다 네이티브로 만든다(개정 17): Android는 Jetpack Compose, iOS·macOS는 SwiftUI, Windows·Linux는 Electron 안의 웹 v4 React 화면. 권한 안내·울림·OS 설정 이동은 각 플랫폼 구현이다. 알람 계획·회차 ID 같은 로직은 구현마다 따로 두고 공통 fixture로 판정한다. 로직은 UI를 참조하지 않는다. 웹은 별도 React UI이며 서버가 계산한 다음 회차·현지 표시값을 보여줄 뿐 알람 계획/회차 ID를 계산하지 않는다.
 
 | 화면 | 내용 / 행동 |
 |---|---|
@@ -150,12 +152,12 @@ Android와 향후 Desktop의 앱 UI는 Compose Multiplatform 공유 UI 모듈로
 | 기록 | 오늘/이전 날짜별 본인 응답·스누즈·자동 종료·미확인. 그룹 상세에서는 허용된 멤버 응답만. |
 | 계정·설정 | UI 언어(공개된 언어 목록, 개정 12)·지역 형식/시간대, 운영자·문의 이메일·정보 열람/JSON 이전·삭제. 그룹별 응답 공개 기본 OFF, 알람별 해제/스누즈 범위·수신 허용 각각 OFF/SELF 기본. 철회·원격 미확인 설명. 계정 삭제는 소유 그룹마다 “소유권이 △△님에게 넘어가요. 다른 사람을 고를까요?” 단계(고르지 않으면 자동 승계, 대상 없으면 보관, 화면은 ‘그룹이 닫혀요’, 개정 13). |
 | Web / PC 브라우저 | 일정·참여·그룹(멤버와 권한 끝의 그룹 나가기, 소유자 혼자면 그룹 삭제, 개정 13)·계정/데이터 관리(계정 언어와 시간 형식 바꾸기 포함, 모든 기기에 반영. 로그인한 동안 화면은 계정 언어이고 로그아웃하면 브라우저 언어로 돌아감, 개정 16)와 허용된 현황 조회 + **보조 울림**(개정 7): 기기 화면 ‘이 브라우저에서 울리기’ 켜기 → 보조 알람 한계·알림 권한·소리 시험 3단계, 권한 거부 시 브라우저별 되돌리는 법, 탭 잠재우기 예외 안내, 알람별 끄기(일정 피크). 울림 화면은 ‘이 브라우저만’ 해제/스누즈가 기본이고 ‘내 기기 모두’는 보조 버튼(온라인 전용), 그룹 전체 없음. 서버 저장/Android 적용 상태 표시. 해제/스누즈 범위·원격 수신 동의는 읽기 전용이고 철회(끄기)만 허용, 켜기는 Android 앱의 위험 설명을 거친다(개정 6 D9 유지). 상단 배너는 ‘탭이 열려 있을 때만 보조로 울려요’(꺼짐·알림 차단·모바일 브라우저면 그에 맞는 문구). 모바일 브라우저는 울림 설정 없이 관리만. 개정 8: 웹에서 가입(Google → 이름 확인 → 계정 만들기, 개정 9부터 연령 확인 없음)·초대 수락, 로그인 화면의 웹 로그인 한도 안내와 로그인 뒤 이전 브라우저 로그아웃(울림 꺼짐) 안내, 다른 브라우저 로그인으로 로그아웃된 사유 안내, 울리는 브라우저 한도(다른 브라우저 끄고 바꾸기 — 웹 로그인 한도가 울림 한도보다 큰 플랜에서만, 현재 플랜 표에는 없음). |
-| iOS 앱(P1) | 평상시 SwiftUI 화면(로직은 shared), 울림은 AlarmKit 시스템 UI의 제한된 제목/버튼 구성. 사용자 정의 전체 울림 화면을 대체 UI로 강제하지 않고 ‘원격 정지 미확인’ 상태 제공. |
-| Desktop 앱(P2) | Compose Desktop의 넓은 관리 화면·최선 노력 울림. ‘PC 절전/종료 시 울리지 않음’과 휴대폰 병행 안내. |
+| iOS 앱(P1) | 평상시 SwiftUI 화면(로직은 Swift, 개정 17), 울림은 AlarmKit 시스템 UI의 제한된 제목/버튼 구성. 사용자 정의 전체 울림 화면을 대체 UI로 강제하지 않고 ‘원격 정지 미확인’ 상태 제공. |
+| Desktop 앱(P2) | Windows·Linux는 Electron + 웹 v4의 넓은 관리 화면, macOS는 SwiftUI. 최선 노력 울림. ‘PC 절전/종료 시 울리지 않음’과 휴대폰 병행 안내. |
 
 **울림 화면 원칙(개정 10):** 첫 화면은 이름·큰 시각·날짜와 큰 `끄기`, `N분 뒤 다시` 둘뿐이고 범위를 적지 않는다. 내 기기 범위(SELF)는 기본값이라 말하지 않는다. 그룹 범위(동의한 멤버)인 행동은 누르는 순간 이 기기의 소리를 멈추고 기록한 뒤 **그룹 전송만 몇 초 보류**하며(화면 5초, 엔진 6초), 그동안 화면이 그룹 이름·‘동의한 멤버’와 남은 초, 탈출 `나만 끄기`/`나만 미루기`를 보인다. `나만`은 그 행동을 이번 한 번만 내 기기 범위로 좁히고(같은 행동, 아직 보내기 전에만) 설정은 바꾸지 않는다. 아무것도 하지 않으면 설정대로 보낸다(기본값을 몰래 바꾸지 않는다). 그룹 범위 행동에는 늘 이 탈출이 있고, 이전의 ‘이 기기만 해제’는 울림 화면에서 뺐다(엔진 기능은 남김). 기기는 다른 멤버의 동의를 모르므로 동의한 멤버가 실제로 없더라도 그룹 범위이면 보류한다. 알림의 해제·스누즈 버튼처럼 화면 없이 한 행동은 보류하지 않는다. 큰 끄기와 스누즈는 위치·모양으로 분리한다. 로컬 행동은 네트워크를 기다리지 않고 그룹 범위는 동의 위험을 설정 단계에서 설명한다. 그룹 대상 pending·오프라인 한계(2분)는 보류 화면과 닫을 때의 안내로 표시한다. 공개 OFF 수신자의 개별 행동/적용 결과는 그룹 화면에 노출하지 않는다. 잠금화면은 일반 이름만, 세부 정보는 잠금 해제 후(잠금 중 보류 화면은 그룹 이름 없이 ‘설정대로 보내요’). 동시에 울리는 알람은 하나씩 보이고 위에 ‘이어서 {시각} {이름}’을 적으며, 끄거나 미루면 다음 회차가 이어 울린다(회차마다 따로 기록). 모두 해제는 두지 않는다.
 
-위 울림 화면 원칙의 전용 화면·동시 재생 처리는 Android 계약이다. 웹 울림 화면은 같은 원칙(큰 해제·스누즈 분리, 범위 표시, 기본값을 몰래 바꾸지 않음)을 따르되 기본 범위는 ‘이 브라우저만’이고 ‘그룹 전체’는 제공하지 않는다. 브라우저 알림 본문에는 알람 이름만 넣고 그룹 이름·멤버 정보는 넣지 않는다(개정 7). iOS는 시스템 울림 UI가 고정된 틀을 가지므로 제목·버튼 등 허용 요소만 구성하며 스누즈 횟수·자동 종료의 실행 가능성은 P1에서 검증한다. 접근성: 최소 48dp 터치 영역, WCAG AA 대비 목표, Android TalkBack·향후 iOS VoiceOver/Desktop 키보드 탐색, 모션 축소·200% 글꼴. 앱 문구는 Compose 리소스(언어 목록은 languages.json, 개정 12), 웹은 React 리소스, 시스템 울림/AppIntent 문자열은 플랫폼 리소스로 분리한다. 언어 변경이 시각·ID를 바꾸지 않는다.
+위 울림 화면 원칙의 전용 화면·동시 재생 처리는 Android 계약이다. 웹 울림 화면은 같은 원칙(큰 해제·스누즈 분리, 범위 표시, 기본값을 몰래 바꾸지 않음)을 따르되 기본 범위는 ‘이 브라우저만’이고 ‘그룹 전체’는 제공하지 않는다. 브라우저 알림 본문에는 알람 이름만 넣고 그룹 이름·멤버 정보는 넣지 않는다(개정 7). iOS는 시스템 울림 UI가 고정된 틀을 가지므로 제목·버튼 등 허용 요소만 구성하며 스누즈 횟수·자동 종료의 실행 가능성은 P1에서 검증한다. 접근성: 최소 48dp 터치 영역, WCAG AA 대비 목표, Android TalkBack·향후 iOS VoiceOver/Desktop 키보드 탐색, 모션 축소·200% 글꼴. 앱 문구는 ui-contract 원본에서 생성한 플랫폼 리소스(Android strings.xml, Apple String Catalog, 웹 사전; 언어 목록은 languages.json, 개정 12·17), 웹은 React 리소스, 시스템 울림/AppIntent 문자열은 플랫폼 리소스로 분리한다. 언어 변경이 시각·ID를 바꾸지 않는다.
 
 글로벌 형식: 사용자 UI 언어(지원 언어 중 하나, 개정 12)와 날짜/숫자 로캘·12/24시간·IANA 시간대 선택을 분리한다. 날짜 경계·반시간/45분 오프셋·DST·주 시작 요일을 표시하며 계획은 로캘에 의해 바뀌지 않는다. 문자열 조합/하드코딩 금지·복수형/자리표시자 리소스, start/end 레이아웃·bidi 격리로 RTL 대비. RTL 정식 지원과 목록 밖 언어는 출시 후, MVP는 RTL 의사 로캘 회귀만 수행(개정 12). 웹은 locale/displayZoneId를 서버에 보내 형식화 projection을 받으며 계획을 계산하지 않는다.
 
@@ -165,7 +167,7 @@ Android와 향후 Desktop의 앱 UI는 Compose Multiplatform 공유 UI 모듈로
 
 | ID | 요구사항 / 목표 | 검증 |
 |---|---|---|
-| NFR-001 신뢰성 | Android 적용 정의는 shared로 다음 회차 계속 계산; 서버 장애·오프라인 7일 시험 누락 0. 서버에서 미래 회차를 받아야만 작동하는 구조 금지(Android 등 알람 기기 계약. **웹 보조 울림은 서버 회차 목록에 의존**하며 마지막으로 받은 목록의 기간(48시간)까지만 오프라인 울림, 개정 7). iOS의 등록/보충·오프라인 기간은 P1 실측 계약, Desktop은 실행 중 최선 노력 | 로컬 원장·OS 예약·실제 울림 비교; 플랫폼별 조건/제약 공개 |
+| NFR-001 신뢰성 | Android 적용 정의는 앱의 로컬 로직으로 다음 회차 계속 계산; 서버 장애·오프라인 7일 시험 누락 0. 서버에서 미래 회차를 받아야만 작동하는 구조 금지(Android 등 알람 기기 계약. **웹 보조 울림은 서버 회차 목록에 의존**하며 마지막으로 받은 목록의 기간(48시간)까지만 오프라인 울림, 개정 7). iOS의 등록/보충·오프라인 기간은 P1 실측 계약, Desktop은 실행 중 최선 노력 | 로컬 원장·OS 예약·실제 울림 비교; 플랫폼별 조건/제약 공개 |
 | NFR-002 정확도 | MVP Android 정상 조건 정시율 99.9%; 불가능하면 ‘정확도 제한’·inexact fallback 구분. iOS는 별도 실측 SLI, Desktop/Web 정시 SLI 제외 | OS/OEM 장시간·권한 회수·음량·DND, 향후 플랫폼별 제약 시험 |
 | NFR-003 반응성 | 로컬 소리/진동 정지 p95≤200ms·저장≤100ms·API≤500ms(웹 탭 로컬 정지도 같은 목표, 측정은 수동). 네트워크 연결+현재 울리는 Android 원격 정지 p95≤3초 목표 | HIGH 현재 울림 제어·NOTIFY 즉시 깨우기, 일반 State/Doze 미래 예약 별도 지표. 코호트/미도달 포함 실측 |
 | NFR-004 일관성 | 중복 적용/삭제·철회 뒤 부활0, 서버 접수 snooze_count≤3·remote≤2·원격 SNOOZED 연쇄0 | 조건부 원자 UPDATE+멱등·단말 guard, 여러 오프라인 기기의 본인 선실행 총합은 사전 제한 불가(7.1)·재접속 대사/제한 공개 |
@@ -176,7 +178,7 @@ Android와 향후 Desktop의 앱 UI는 Compose Multiplatform 공유 UI 모듈로
 | NFR-009 관측성 | MVP 개발 중 외부 SaaS 미사용, 로컬 로그/집계·호스트/컨테이너 통계로 진단. 베타 전 무료 외부 업타임 도입, 출시 전 Grafana Cloud 무료 등 대시보드/경량 대안 결정. 로그 14일·보안 감사 90일 | metric은 저카디널리티·PII 미전송. 공용 VM에 full 관측 스택 추가 금지, 베타 외부 장애 탐지·출시 자원/큐/WAL 경보 검증 |
 | NFR-010 전력 | Android 알람/오디오를 제외한 24시간 유휴 추가 배터리 ≤1%p 목표; 백그라운드 지속 연결·상시 FGS 금지. 향후 iOS는 OS 허용 작업만, Desktop은 절전 방해 금지. Web도 무음 오디오 루프·화면 Wake Lock으로 탭/PC를 깨워 두지 않는다(개정 7) | 기기 대조군·배터리 통계, WorkManager는 Android 어댑터만 사용 |
 | NFR-011 비용 | 1인 운영·OCI/Firebase Google Auth/FCM 무료 한도 중심, 월 예측/실제 US$10 경보(하드 차단 아님). 2/12·1,500/9,000시간/PAYG 출시 전 확인은 유지, 초과 저장/백업/요청/CI 비용 감시 | 5.4 비용 표·계정 계량기·월 비용 집계, 무료 정책 확대 선반영 금지·데이터/울림 중단 금지 |
-| NFR-012 호환성 | KMP 공통 fixture가 서버 JVM/Android/향후 iOS·Desktop에서 동일 결과, SQLDelight migration 검증. 서버 arm64/amd64 이미지 동등성; MVP OS/API 범위 유지 | 플랫폼 네이티브 동작은 별도 실기기 시험. amd64 Proxmox 통과만으로 운영 ARM64 통과 주장 금지 |
+| NFR-012 호환성 | 구현마다(서버 Go·Android·iOS/macOS Swift·Desktop TS) 같은 언어 중립 fixture로 동일 결과(구현별 러너, 출시 차단, 개정 17), 플랫폼별 로컬 DB migration 검증. 서버 arm64/amd64 이미지 동등성; MVP OS/API 범위 유지 | 플랫폼 네이티브 동작은 별도 실기기 시험. amd64 Proxmox 통과만으로 운영 ARM64 통과 주장 금지 |
 | NFR-013 글로벌·현지화 | Play/FCM 지원 가능한 전 국가·지원 언어(languages.json `shipped`, 개정 12), 문자열 외부화/RTL 대비·로캘 형식·다국가 시간대. Android 10+ 확정, 지역 미지원/FCM 장애는 로컬 알람 중단 이유 아님 | Console 배포 국가·비지원 안내·UTC/DST/형식/RTL fixture·장거리 지연 분리 측정·언어별 스크린숏 시트·잘림 단언 |
 
 ### 5.2 Android·Play 권한 결정
@@ -241,9 +243,10 @@ Play 대상 연령은 13+로 선택하고 아동 대상이 아닌 앱/Families �
 |---|---|---|
 | 클라이언트 B안: Flutter+네이티브 엔진 | UI 공유·기존 경험, 엔진은 네이티브로 안정화 가능 | Dart↔Kotlin/Swift 경계와 서버 도메인 구현이 나뉨. 재설계 가능하나 공통 로직 1벌 목표에 미선정 |
 | 클라이언트 이전 안: Kotlin Android+React | Android 생명주기 제어·MVP 단순 | iOS/Desktop·서버의 계획/reducer가 중복되기 쉬움. 개정 1안에서 변경 |
-| **KMP+Compose Multiplatform(선정)** | Kotlin 도메인·테스트를 서버/Android/iOS/Desktop에서 재사용, 네이티브 엔진 유지 | Kotlin/Native·Swift 브리지·UX 검증 필요. shared는 UI 비의존, iOS는 SwiftUI 대체 가능 |
-| 로컬 DB: Room KMP | Android 생태계·DAO·KMP 지원 | 유효한 대안이나 SQL 기반 원장·CAS·명시적 migration을 우선하여 미선정 |
-| **로컬 DB: SQLDelight(선정)** | 공통 SQLite schema·타입 안전 쿼리·트랜잭션, Android/Native/JVM 드라이버 | 플랫폼별 파일 보호·스레드 경계를 검증. 서버 PostgreSQL 저장소로 대용하지 않음 |
+| KMP+Compose Multiplatform(개정 16까지 선정, 개정 17 철회) | Kotlin 도메인·테스트를 서버/Android/iOS/Desktop에서 재사용, 네이티브 엔진 유지 | Kotlin/Native·Swift 브리지·UX 검증 필요. Android 표준에서 벗어난 우회(공유 리소스·UI 포트·자체 내비게이션)가 쌓여 철회 |
+| **플랫폼별 네이티브 앱 + 플랫폼별 로직 + 언어 중립 fixture(선정, 개정 17)** | 각 플랫폼 표준 스택·사례, 구현별 러너로 fixture 일치를 출시 차단 조건으로 | 같은 계산이 여러 언어에 있어 fixture가 덮지 못한 경로는 어긋날 수 있음(이전 Flutter 두 벌 실패와 같은 위험), 규칙 변경 때 모든 구현·fixture를 함께 수정 |
+| **로컬 DB: 플랫폼별(선정, 개정 17)** | Android Room, Apple은 iOS 스파이크에서 결정 | 원장 CAS는 조건부 갱신·트랜잭션으로, 마이그레이션은 플랫폼별 시험 |
+| 로컬 DB: SQLDelight(개정 16까지 선정) | 공통 SQLite schema·타입 안전 쿼리·트랜잭션, Android/Native/JVM 드라이버 | 플랫폼별 파일 보호·스레드 경계를 검증. 서버 PostgreSQL 저장소로 대용하지 않음 |
 | 서버 이전 안: TS/Fastify | REST·웹 생태계 | Kotlin 도메인과 계획/reducer 복제 부담. 미선정 |
 | **서버 Kotlin/Ktor JVM(선정)** | shared 도메인 재사용·직렬화 계약 공유 | API+전달 코루틴을 단일 JVM으로 운영하여 공용 VM RSS 절감; JDBC/전송 dispatcher·동시성 제한 |
 | 서버 DB: jOOQ | 정교한 SQL·스키마 기반 생성 | 생성 파이프라인 추가 부담. 현 규모에서는 미선정 |
@@ -253,17 +256,17 @@ Play 대상 연령은 13+로 선택하고 아동 대상이 아닌 앱/Families �
 | 자체 Proxmox 운영 | 이미 보유·amd64 개발 편리 | 가정 회선·전원·공개 서비스 운영 부담. 개발·스테이징에 사용, 운영에는 미선정 |
 | **React+TypeScript 관리 웹(유지)** | 브라우저 접근·관리 UX | 계획 계산 없음. 보조 울림(개정 7)은 서버가 준 회차 목록(UTC)만 사용, shared를 JS로 복제하지 않고 서버 projection 사용 |
 
-최종 스택: KMP shared+Compose Multiplatform, SQLDelight·Ktor client, Android Kotlin 엔진·향후 Swift AlarmKit/Compose Desktop, React 웹. 서버 Ktor JVM·Exposed/HikariCP/Flyway·PostgreSQL·Firebase Admin Java SDK. 춘천 oracle-test3 공용 ARM64 VM의 앱별 Compose(Caddy/Ktor API+워커/DB), SOPS+age·Object Storage PITR. 관측은 개발 로컬→베타 전 무료 업타임→출시 전 대시보드 결정. 개발/스테이징 Proxmox amd64, SDK/이미지는 안정 버전/digest 고정.
+최종 스택(개정 17): Android 네이티브 Kotlin(Jetpack Compose·Navigation Compose·ViewModel·Hilt·Room·Retrofit/OkHttp·DataStore·WorkManager), iOS·macOS SwiftUI·AlarmKit, Windows·Linux Electron + 웹 v4, React 웹. 서버 Go(net/http·pgx+sqlc·slog·Firebase Admin Go SDK)·PostgreSQL·Flyway SQL 그대로(마이그레이션은 Flyway CLI 일회성 컨테이너). 전환 전 운영은 Ktor JVM·Exposed/HikariCP/Flyway. 춘천 oracle-test3 공용 ARM64 VM의 앱별 Compose(Caddy/API+워커/DB), SOPS+age·Object Storage PITR. 관측은 개발 로컬→베타 전 무료 업타임→출시 전 대시보드 결정. 개발/스테이징 Proxmox amd64, SDK/이미지는 안정 버전/digest 고정.
 
-**공통 로직 1벌:** `shared`의 UI 비의존 domain은 정의·IANA/DST 계획·회차 ID·멤버 reducer·revision/멱등/epoch 검증을 소유한다. sync/client/storage는 Ktor client·직렬화·SQLDelight 원장/outbox를 소유하되 서버는 domain/프로토콜만 의존하고 로컬 DB·UI·단말 인증 SDK를 로드하지 않는다. 플랫폼 시간/보호 저장/네트워크/스케줄러는 주입 인터페이스 또는 expect/actual 어댑터로 분리한다. Android/Swift에서 계획 로직을 복제하지 않는다. tzdb 공급자 차이는 규칙 버전·fixture·서버 확정 UTC로 진단한다. 같은 fixture를 서버 JVM·Android·iOS·Desktop에서 실행해 결과를 비교한다. [KMP 코드 공유](https://kotlinlang.org/docs/multiplatform/multiplatform-share-on-platforms.html), [SQLDelight 다중 플랫폼](https://sqldelight.github.io/sqldelight/2.1.0/multiplatform_sqlite/), [Room KMP 대안](https://developer.android.com/kotlin/multiplatform/room)
+**구현별 로직과 공통 fixture(개정 17, 이전 "공통 로직 1벌" 대체):** 서버(Go), Android(Kotlin), iOS·macOS(Swift), Desktop(TS)이 정의·IANA/DST 계획·회차 ID·멤버 reducer·revision/멱등/epoch 검증을 각자 구현한다. 언어 중립 `shared/fixtures`(의미는 `SPEC.md`)를 구현마다 러너로 돌려 CI에서 판정하고, 해당 스위트 전부 통과·목록 일치·fixture 변경 시 모든 러너 통과·기대값은 손계산 또는 별도 참조 구현·단말 tzdb 실기기 판정·계획 알고리즘 버전 동시 변경을 출시 차단 조건으로 둔다([native-migration-plan 3.4](native-migration-plan.md)). 서버는 로컬 DB·UI·단말 인증 SDK를 로드하지 않는다. tzdb 공급자 차이는 규칙 버전·fixture·서버 확정 UTC로 진단한다. 실제 울림은 fixture 통과와 별개로 실기기에서 승인한다.
 
 ### 6.2 컴포넌트와 책임
 
 | 컴포넌트 | 책임 / 장애 경계 |
 |---|---|
-| shared 도메인 | 정의·계획·ID·reducer·동기화 검증. Compose UI/Android Receiver/Swift 브리지/서버가 같은 계약 호출; 플랫폼 UI와 서버 인가는 별도 |
-| SQLDelight 로컬 원장 | 정의·epoch·회차 상태·예약 ledger·cursor·오프라인 outbox를 common schema로 저장. DB 커밋 후 OS 예약; Android Direct Boot 최소 저장소는 별도 어댑터 |
-| 플랫폼 Alarm Engine | Android: 6.3 네이티브 계약. iOS: Swift AlarmKit 래퍼가 shared 계획/상태 호출. Desktop: 실행 중 로컬 예약·최선 노력. UI는 별도 예약하지 않음 |
+| 구현별 도메인 | 정의·계획·ID·reducer·동기화 검증. 서버 Go·Android·Swift·Desktop TS가 각자 구현하고 공통 fixture로 판정; 플랫폼 UI와 서버 인가는 별도 |
+| 로컬 원장(플랫폼별) | 정의·epoch·회차 상태·예약 ledger·cursor·오프라인 outbox 저장(Android Room, Apple 미정, Desktop SQLite). DB 커밋 후 OS 예약; Android Direct Boot 최소 저장소는 별도 |
+| 플랫폼 Alarm Engine | Android: 6.3 네이티브 계약. iOS: Swift AlarmKit 래퍼가 Swift 계획/상태 호출. Desktop: 실행 중 로컬 예약·최선 노력. UI는 별도 예약하지 않음 |
 | shared Sync Engine | Ktor client HTTPS/SSE, 플랫폼 푸시 어댑터(FCM·향후 APNs), ACK·revision/epoch·큐. WorkManager는 Android 복구 어댑터이며 정시 울림 담당 아님 |
 | Ktor API 모듈 | Account/Device·Group/Invite·Alarm/Participation·Occurrence/Action·Sync/Audit, shared domain 재사용. 인가는 서버 전용; 모듈형 단일 서비스 |
 | DB·transactional outbox | 정의/행동/이벤트를 같은 트랜잭션으로 확정. 계정별 eventSeq, 기기 ACK, 삭제 원장, 멱등 키 저장 |
@@ -278,7 +281,7 @@ Ktor API+워커 단일 컨테이너에 restart policy·healthcheck·graceful shu
 
 ### 6.3 Android 네이티브 알람 엔진·공통 시간 계약
 
-1. **정의 → 계획 → 예약:** shared가 AlarmDefinition의 시간대·요일·시작/종료일·scheduleVersion에서 회차를 계산한다. UUIDv5의 고정 namespace·정규화된 `alarmId + scheduleVersion + plannedAt(UTC)`를 사용해 서버/Android/iOS/Desktop의 ID를 같게 만든다. IANA 규칙 해석·DST 선택·정규화는 common domain 1벌, 플랫폼은 계획을 OS에 전달한다. 시간 규칙 변경은 scheduleVersion 갱신, 웹은 계산하지 않는다.
+1. **정의 → 계획 → 예약:** 각 구현이 AlarmDefinition의 시간대·요일·시작/종료일·scheduleVersion에서 회차를 계산한다. UUIDv5의 고정 namespace·정규화된 `alarmId + scheduleVersion + plannedAt(UTC)`를 사용해 서버/Android/iOS/Desktop의 ID를 같게 만든다. IANA 규칙 해석·DST 선택·정규화는 구현마다 같은 fixture(`wallTimeToUtc`·`plan`·`occurrenceId`)로 판정하고, 플랫폼은 계획을 OS에 전달한다. 시간 규칙 변경은 scheduleVersion 갱신, 웹은 계산하지 않는다.
 2. **반복:** 반복 정확 API에 의존하지 않고 일회성 예약을 이어 붙인다. 활성 알람별 다음 2회차와 현재 스누즈를 미리 예약하고 Receiver가 시작할 때 다음 회차를 보충한다. 로컬 정의에서 계속 계산하므로 오프라인 기간으로 예약이 만료되지 않는다. 예약 상한·OEM 제약은 부하 시험한다.
 3. **예약 API:** 사용자에게 보이는 기상 알람은 `setAlarmClock()` 우선. 별도 내부 시간 작업에만 필요성을 검토해 `setExactAndAllowWhileIdle()` 사용. 정확 권한 부족 시 `setAndAllowWhileIdle()` 등 부정확 대안을 표시하며 5초 정시 KPI 대상과 분리한다. PendingIntent는 회차 식별자별 유일·immutable, 시작 시 DB의 활성/취소/해제 여부 재검사한다.
 4. **울림:** Receiver가 로컬/DE 계획을 읽어 같은 AlarmRingingService FGS를 시작한다. 소리 모드는 실제 로컬 오디오+진동, 진동 전용은 오디오 없이 반복 waveform·같은 알림/FSI·10분 종료. API34+ systemExempted 기본/실제 재생 때 mediaPlayback 조합, 부적격·시작/포커스 실패는 기록/제한 안내. 해제·스누즈·timeout은 소리/진동·wake lock을 함께 정리, 무음 미디어 루프 없음.
@@ -310,7 +313,7 @@ Ktor API+워커 단일 컨테이너에 restart policy·healthcheck·graceful shu
 | 복구 | account eventSeq cursor 증분 동기화. event log/tombstone 보존 30일을 넘긴 cursor는 410 FULL_SYNC_REQUIRED; 스냅샷+기준 cursor를 일관되게 받고 계정 예약 전체 대사. 로컬 해제 원장은 업로드 전 스냅샷으로 덮어쓰지 않음 |
 | 세션 | 로그인 때 accountId+설치 ID+sessionEpoch 저장, background 수신도 같은 저장소 사용. 로그아웃은 로컬 epoch 즉시 변경→예약/Direct Boot 표식/토큰 제거→서버 revoke 재시도. 서버 revoke는 끝나지 않은 철회(동의·기기 수신 끄기·응답 공개 끄기)를 모두 보낸 뒤에 보내고, 재로그인 뒤에도 대기 철회가 스냅숏보다 우선한다(개정 6). deviceId 실패 시 추정/새 ID 생성 대신 메시지 보류 |
 | 반향·확인 | originDeviceId는 관측용, 자기가 만든 상태도 ACK·revision을 대사. eventId로 중복 송신 방지. API 수락/전송/기기 적용을 구분하고 ACK에는 해당 적용 revision 포함 |
-| KMP / 플랫폼 | reducer·revision/멱등/epoch·큐 정책은 shared 1벌. Android의 Direct Boot/WorkManager, iOS의 AppIntent/APNs 처리 기회, Desktop 실행/절전 이벤트는 어댑터. iOS silent push 미수신을 동기화 성공으로 계산하지 않음 |
+| 구현 / 플랫폼 | reducer·revision/멱등/epoch·큐 정책은 구현마다, 공통 fixture로 판정(개정 17). Android의 Direct Boot/WorkManager, iOS의 AppIntent/APNs 처리 기회, Desktop 실행/절전 이벤트는 어댑터. iOS silent push 미수신을 동기화 성공으로 계산하지 않음 |
 
 수신 스냅샷에서 삭제된 정의가 빠져도 이미 시작된 회차의 최소 계획·해제 원장은 만료까지 유지한다. 반면 본인 로컬 opt-out/로그아웃 또는 통신 가능한 잠금 해제 상태에서 검증된 기기/세션 철회는 해당 범위의 현재 울림도 취소하며 사용자 해제 응답으로 위장하지 않는다. 멤버 행동은 회차 시작 당시 참여 증거와 현재 접근권을 함께 검증하여 정의 삭제 후에도 적법한 진행 회차는 본인이 해제할 수 있다.
 
@@ -329,8 +332,8 @@ FCM 자립형 본문은 **수신자 본인**의 정의·참여/기기 binding·o
 | 플랫폼 | 엔진 / 계약 / 한계 |
 |---|---|
 | Web(MVP) | React 관리 + 보조 울림(개정 7) + 가입·초대 수락(개정 8). 서버 회차 목록(`GET /ring-plan`)·SSE로 갱신, 탭이 열려 있고 브라우저가 탭을 잠재우지 않은 동안만 울림. 울림은 서버에 등록된 브라우저만(플랜별, 무료 1개), 웹 로그인도 플랜별(무료 1개, 새 로그인이 이전 웹 세션 철회). 해제·스누즈는 이 브라우저(기본) 또는 내 기기 SELF(온라인 전용), GROUP 행동·실행 ACK 없음(웹 그룹 제어는 P2). 알려진 한계: 백그라운드 타이머 지연(1분을 넘을 수 있음, 수치는 M6 측정 뒤 확정), 탭 잠재우기·종료·절전 미울림, 페이지를 새로 열 때마다 소리 허용에 사용자 동작 필요, 모바일 브라우저 미지원 |
-| iOS(P1, 26+) | Swift AlarmKit 래퍼가 shared 계획·회차 ID를 예약하고 시스템 action/AppIntent를 shared reducer·SQLDelight outbox로 전달. AlarmKit 권한/NSAlarmKitUsageDescription 필수, 시스템 울림 UI는 정해진 틀의 제목/버튼만 구성. 화면은 SwiftUI, 로직은 shared(개정 6). iOS 26 미만의 일반 알림을 정확 알람으로 제공하지 않음. |
-| Desktop(P2) | Windows/Linux/macOS 확정, Windows·Linux 먼저(M10, iOS M9보다 먼저 착수). Compose Desktop+shared 공유 UI·OS별 재생/스케줄 어댑터, macOS 화면 방식(SwiftUI 또는 Compose Desktop)은 M10 착수 시 결정, 실행·깨어 있음 기준 최선 노력. 종료/절전 시 미울림, 복귀 지연 규칙·정시 SLI 제외. 최소 OS/CPU·자동 실행 범위만 후속 결정. |
+| iOS(P1, 26+) | Swift AlarmKit 래퍼가 Swift 계획·회차 ID를 예약하고 시스템 action/AppIntent를 Swift reducer·로컬 outbox로 전달. AlarmKit 권한/NSAlarmKitUsageDescription 필수, 시스템 울림 UI는 정해진 틀의 제목/버튼만 구성. 화면은 SwiftUI, 로직은 Swift(개정 17). iOS 26 미만의 일반 알림을 정확 알람으로 제공하지 않음. |
+| Desktop(P2) | Windows/Linux/macOS 확정. Windows·Linux는 Electron + 웹 v4 화면, 울림 엔진은 메인 프로세스 TypeScript와 OS 오디오(개정 17, PoC 먼저: 같은 장비 무창 PSS 25% 감소·정상 부하 계획 시각→오디오 p95 2초·30회 중복·누락 0, Android·Go 뒤 착수). macOS는 SwiftUI. 실행·깨어 있음 기준 최선 노력. 종료/절전 시 미울림, 복귀 지연 규칙·정시 SLI 제외. 최소 OS/CPU·자동 실행 범위만 후속 결정. |
 
 iOS 전파는 서버 Firebase Admin Java SDK→FCM→APNs이며 APNs 인증키·bundle ID·환경을 분리한다. 백그라운드/silent push는 전달·실행 기회가 보장되지 않으므로 원격 해제 신뢰도가 낮다. 로컬 시스템 해제는 즉시 처리하되 서버 업로드·타 기기 전파는 지연될 수 있고 UI에 ACK 미확인을 표시한다. Android HIGH 우선순위 개념을 iOS에 그대로 적용하지 않는다. 시스템 action 뒤 shared 실행/원장 접근이 제한되면 최소 보호 journal 후 다음 허용 실행 때 대사한다. [AlarmKit 시스템 UI·권한](https://developer.apple.com/videos/play/wwdc2025/230/), [Apple 백그라운드 push](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)
 
@@ -338,7 +341,7 @@ iOS는 시스템 반복 스케줄과 shared의 고정 IANA/회차 의미가 같�
 
 **iOS 착수 전제:** 사용자에게 Mac·iPhone이 없다. 빌드/서명은 GitHub Actions macOS 러너 또는 클라우드 Mac, 인증서/프로비저닝·Apple 개발자 계정/러너 비용은 별도 예산으로 마련한다. AlarmKit 실기기 검증용 iPhone(iOS 26+) 최소 1대 확보 또는 실제 iPhone을 가진 TestFlight 베타 참여자를 확보하고 측정 시나리오·결과 수집을 합의해야 한다. 시뮬레이터/CI만으로 알람 신뢰성을 승인하지 않는다. M9 착수의 첫 **1~2주 AlarmKit 스파이크**에서 무음/집중 모드, 잠금화면, 강제종료·재부팅, 시간대/DST, 스누즈·해제, 원격 해제 push 성공률/지연·미수신, 예약 수 한도, UI 커스터마이즈 범위를 확인하고 증거·지원 계약을 확정한다.
 
-Desktop 패키징: Windows MSI/EXE, Linux DEB/AppImage, macOS DMG. 해당 OS CI에서 빌드하고 macOS는 CI macOS 러너를 사용한다. Compose 기본 패키징에 없는 AppImage는 별도 포장·실행/업데이트 검증 경로로 마련한다. Windows 코드 서명 인증서/서명 서비스, macOS Developer ID 서명·공증/Apple 계정 및 러너, Linux 배포 서명·검증 관리 비용을 P2 예산에 포함하고 구체 금액은 도입 시 확인한다. [Compose 배포/서명 공식 안내](https://kotlinlang.org/docs/multiplatform/compose-native-distribution.html)
+Desktop 패키징: Windows MSI/EXE, Linux DEB/AppImage, macOS DMG. 해당 OS CI에서 빌드하고 macOS는 CI macOS 러너를 사용한다. Linux는 서명한 apt·rpm 자체 저장소(ADR 0026)를 유지하고, Electron 패키지도 같은 패키지 이름·저장소·키로 업그레이드한다(개정 17). Windows 코드 서명 인증서/서명 서비스, macOS Developer ID 서명·공증/Apple 계정 및 러너, Linux 배포 서명·검증 관리 비용을 P2 예산에 포함하고 구체 금액은 도입 시 확인한다. [Electron 코드 서명](https://www.electronjs.org/docs/latest/tutorial/code-signing)
 
 ### 6.6 OCI 배치·용량·비용
 
@@ -528,7 +531,7 @@ TLS+FCM 발신 인증+서버 인가+대상/revision/epoch 검증을 MVP 신뢰 �
 | 동기화 | 역순·중복·푸시 유실·대상/epoch 조작·삭제 후 update·두 기기 동시 행동 | stale 부활/미동의 영향0, terminal 우선·메시지 자체 서명 없는 경계 인가 회귀 |
 | 계정·초대 | offline logout·계정 A→B·재가입·토큰 회전·타인 ID·탈퇴 후 task | 이전 데이터 예약/접근 0(단말 적용 후), 멤버십 epoch 격리·타인 쓰기 거부 |
 | 장애 | API/DB/FCM 장애·큐 중복·DB restore·낮은 저장공간·Direct Boot 쓰기 실패 | 로컬 안전 예약 유지, 성공 오표시 없음, 복원 삭제 원장 재적용 |
-| KMP 동일성 | 같은 JSON fixture를 server JVM/Android/iOS Native/Desktop JVM에서 실행: DST·UUID 정규화·당일 수정·reducer·revision/멱등/epoch | byte/값 동일, OS tzdb 차이 fixture·확정 UTC fallback 검증. 웹은 projection 렌더링만 검증 |
+| fixture 동일성(개정 17) | 같은 언어 중립 fixture를 서버 Go/Android(호스트·단말)/iOS·macOS Swift/Desktop TS 러너에서 실행: DST·UUID 정규화·당일 수정·reducer·revision/멱등/epoch, 구현별 매니페스트와 fixture 목록 일치 | 값 동일, 단말 tzdb 판정, 확정 UTC fallback 검증. 웹은 projection 렌더링만 검증 |
 | iOS P1 | macOS CI/클라우드 Mac 빌드·서명 경로와 iOS 26+ iPhone 1대 또는 TestFlight 실기기 검증자 확보. 1~2주 스파이크: 무음/집중·잠금·강제종료/재부팅·IANA/DST·스누즈/해제·원격 push 성공률·예약 상한·UI 범위 | 실기기 증거 없으면 게이트 미통과. 로컬 울림/원격 ACK 분리·제약 공개, 시뮬레이터로 대체 금지 |
 | Desktop P2 | 확정 Windows/Linux/macOS의 MSI/EXE·DEB/AppImage·DMG 설치/제거·서명/공증·실행/종료/절전 복귀·키 저장, macOS CI 빌드 | 실제 패키지 smoke·접근성·최선 노력 안내, 최소 OS/CPU는 P2 확정 |
 | ARM64 운영 / amd64 개발 | Proxmox와 A1에서 JDK/JDBC/SQLite·SQL·컨테이너/메모리/GC 비교 | multi-arch 이미지/fixture 동일·단일 JVM HTTP+전송 부하 예산 충족 |
@@ -552,7 +555,7 @@ API 29/31/32/33/34/35 및 출시 당시 최신 안정 OS를 검증한다. 전체
 | 도메인 단위 | DST/회차 ID·수정 effectiveAt·해제 terminal·중복/역순 reducer·스누즈 상한. FR-001/007/010/011/017, NFR-004 |
 | 공통 fixture | JVM/Android/향후 iOS·Desktop에서 shared domain·프로토콜 동일 입력/출력, Swift bridge·직렬화 경계. 네이티브 예약 동작과 분리, NFR-012 |
 | DB/API 통합 | Ktor+Exposed/Flyway·outbox lease·CAS·멱등·로그아웃/삭제·모든 역할 인가·projection·payload 크기. FR-003~008/015/016/028/029, NFR-007/008 |
-| Android 계측 | SQLDelight→AlarmManager→Receiver→서비스→Activity→shared action→다음 회차; Direct Boot/WorkManager·원장 복구. FR-002/009/014, NFR-001~003 |
+| Android 계측 | 로컬 원장→AlarmManager→Receiver→서비스→Activity→로컬 action→다음 회차; Direct Boot/WorkManager·원장 복구. FR-002/009/014, NFR-001~003 |
 | 다중 실기기 E2E | 3명×2기기+웹: 동의/불허·공개/비공개·SELF/GROUP·행동별 스누즈/해제·철회/재가입·유실 복구, FR-010/011/012/025. 실제 원격 적용과 서버 접수 분리 |
 | UX·접근성 | 지원 언어(공개 전 언어별 시트·실기기 1대, 개정 12)·로캘/DST·RTL 의사 로캘·TalkBack/200%·동의 위험/철회·로그인 흐름 이해, 5명 이상 관찰. FR-017/018/026 |
 | 장시간·운영 | Android 최소 2주·≥10,000회 정상 울림, OEM별 ≥1,000회 권장. 공용 A1 동시부하·PSI/OOM/디스크·WAL·베타 전 업타임·과금·분기 복원 검증 |
@@ -570,14 +573,14 @@ API 29/31/32/33/34/35 및 출시 당시 최신 안정 OS를 검증한다. 전체
 | M1 shared 도메인+fixture | 3주 | 정의/IANA/DST/회차 ID·멤버 reducer·effect/동의/epoch·멱등·프로토콜·SQLDelight 원장. JVM/Android fixture 동일 결과·서버 권위 경계 |
 | M2 Android 알람 엔진 | 4주 | AlarmManager/FGS/Activity/Direct Boot/WorkManager·로컬 울림/해제/스누즈·복구·API29+ 실기기. native 계획/동의 적용 경계 통과. M0에서 이동: Direct Boot·PIN 잠금화면/FSI·API29~35 에뮬레이터 행동, 실제 소리/진동 출력·OEM 절전 실기기 증거 |
 | M3 서버 API/동기화/전달/백업 | 4주 | 단일 Ktor JVM API+코루틴 워커·NOTIFY+SKIP LOCKED/lease·Google 로그인·인가/동의·원자 snooze 카운트/멱등·SSE/FCM NORMAL/HIGH·recipient payload/hint·PITR/권리 API·공용 예산 |
-| M4 Android UI | 4주 | 온보딩(연령 확인 없음, 개정 9)·알람/그룹/현황·행동별 동의/범위·기록/권리·ko/en/로캘/RTL 대비·접근성, 개인정보/약관 원고. 화면·상태는 Android·Desktop 공용 Compose 모듈에 둔다 |
+| M4 Android UI | 4주 | 온보딩(연령 확인 없음, 개정 9)·알람/그룹/현황·행동별 동의/범위·기록/권리·ko/en/로캘/RTL 대비·접근성, 개인정보/약관 원고. 화면·상태는 Android·Desktop 공용 Compose 모듈에 두었다(개정 17에서 새 Android 앱으로 대체, native-migration-plan R0~R7) |
 | M5 웹 관리 + 보조 울림 | 4~5주(개정 7, 이전 2~3주) | React 일정/참여/그룹/계정·데이터관리/현황·Google 로그인·서버 projection·CSRF·권리/문의 + 보조 울림(알림·소리·울림 화면·다중 탭·놓친 알람·모바일 숨김), SELF 해제·스누즈, 서버 GROUP·ACK 403. 범위·수신 동의는 읽기 전용·철회만. 서버 S1-c(`/ring-plan`·웹 SELF)는 S1-b와 같은 창. 개정 8: 웹 가입·초대 수락, 울림 등록(`PUT /devices/{id}/ringer`, 한도 바꾸기)·등록 없으면 목록 요청 중지, 웹 세션 교체 사유 안내(서버 S1-d) |
 | M6 통합·신뢰성 매트릭스 | 3주 | Android OEM 장시간·진동 FGS/HIGH 현재 울림 KPI·NOTIFY crash/hint 경계·스누즈 남용/웹 GROUP·ACK 403/기기 한도 422·웹 보조 울림 매트릭스(9.1, 개정 7)·global locale/DST·동의 조합/철회·3명×2기기+웹·SDK/권리/국외 이전 checklist·공용 동시부하/분리 판단·복원 훈련. 실기기 시험 축소 금지 |
 | M7 비공개 테스트+스토어 등록 | 최소 14일+약 3주 | 베타 시작 전 무료 외부 HTTPS 업타임/경보 도입. 신규 개인 계정 12명 이상 연속 14일 opt-in·실사용 피드백·프로덕션 접근 신청/승인·신원/기기 확인. 출시 전 PAYG/과금·대시보드/경량 대안·권리/처리자/Data safety·대상 13+/Families 비적용·가능한 지원 국가 전체·Play 권한 선언 확인 |
 | 버퍼 | 20%, 약 5~6주 | 심사/기기 결함/테스터 유지/개인 개발 지연, 총 출시 약 7~8개월 |
 | M8 출시 후 안정화 | 출시 후 2주 | 5%→20%→100% 각 최소 48시간 관찰, 울림/동의/누수/크래시 악화 시 배포 중단·수정. P1은 안정화 뒤(추가 언어는 출시 범위, 개정 12) |
-| M10 Desktop P2(먼저) | 출시 후 별도, M9보다 먼저 | Windows·Linux 먼저, 이어 macOS(화면 방식 SwiftUI 또는 Compose Desktop은 착수 시 결정)·각 OS CI MSI/EXE/DEB/AppImage/DMG·macOS 러너·서명/공증·절전 복귀·지원 최소 OS/CPU/자동 실행 확정, 정시 SLI 제외. M4 공유 UI 모듈 재사용 |
-| M9 iOS P1(다음) | 첫 스파이크 1~2주, 이후 별도 | M10 동안 iOS 준비(iPhone·Apple 개발자 계정·TestFlight 테스터) 병행. Mac/iPhone 부재·macOS Actions/클라우드 Mac·서명/계정 예산과 iPhone(iOS26+) 1대 또는 TestFlight 실기기 검증자 확보 후 착수. 6.5 전체 항목·AlarmKit/shared·SwiftUI 화면·원격 동의/철회·APNs·App Store 검증 |
+| M10 Desktop P2 | Android 재작성·Go 서버 뒤(개정 17) | Linux 0.1.x(Compose Desktop)는 유지보수만. Windows·Linux는 Electron + 웹 v4 PoC(desktop-platform-review 3·4절 기준) 통과 뒤 전환·0.1.x 사용자 이전, macOS는 SwiftUI(iOS 뒤). 각 OS 서명·업데이트·절전 복귀·지원 최소 OS/CPU/자동 실행 확정, 정시 SLI 제외 |
+| M9 iOS P1(다음) | 첫 스파이크 1~2주, 이후 별도 | Swift fixture 러너(I0)는 fixture SPEC 뒤 CI로 먼저, 스파이크(I1)부터는 새 Android 앱 출시 뒤(개정 17). iOS 준비(iPhone·Apple 개발자 계정·TestFlight 테스터) 병행. Mac/iPhone 부재·macOS Actions/클라우드 Mac·서명/계정 예산과 iPhone(iOS26+) 1대 또는 TestFlight 실기기 검증자 확보 후 착수. 6.5 전체 항목·AlarmKit/Swift 로직(fixture 러너)·SwiftUI 화면·원격 동의/철회·APNs·App Store 검증 |
 
 개인 Play 계정 요건은 신규 개인 계정(2023-11-13 이후 생성)의 최소 12명 연속 14일 opt-in 비공개 테스트를 전제로 한다. 미리 약관 이용 연령에 맞는 Google/Android 실사용 테스터를 여유 있게 모집한다. 이탈 후 재가입은 연속 기간을 다시 계산하며, 기간 충족만으로 출시가 자동 승인되는 것은 아니다. 테스트/개선 내용으로 프로덕션 접근 신청, 운영자 신원·연락처 및 Console 요구 Android 기기 확인을 완료한다. [공식 비공개 테스트 요건](https://support.google.com/googleplay/android-developer/answer/14151465?hl=en), [개인 계정 신원·등록·기기 확인](https://support.google.com/googleplay/android-developer/answer/6112435?hl=en)
 
@@ -585,11 +588,11 @@ API 29/31/32/33/34/35 및 출시 당시 최신 안정 OS를 검증한다. 전체
 
 배포 체크리스트: 공용 포트/볼륨/보호 예산·모든 mem_limit/cpus·Tailscale SSH/배포 계정 docker 권한·backup/restore. 출시 전 PAYG 상태/과금/월 US$10 경보, 베타 업타임/대시보드 선택·PII 필터·공용 유지/전용 분리 근거, 운영자/문의 이메일·국외 이전/처리자·GDPR/PIPA/CCPA 권리 경로·Data safety·Google 로그인·약관의 이용 연령(개정 9)·동의/철회·지원 국가·개인 계정 테스트/신원 증빙을 기록한다. 개인정보 법률 자문을 필수 승인 단계로 두지 않는다.
 
-이전/현재 API·shared 프로토콜·계획 schema를 최소 90일 호환, Flyway/SQLDelight migration 별도 gate. digest/healthcheck/이전 이미지 복귀·앱 프로젝트만 운영·Caddy 인증서/소유권 보존, 파괴적 VM/전체 볼륨 rollback 금지. 앱 배포 중단은 설치 앱 회수가 아니므로 결함은 수정 릴리스/사용자 안내가 필요하다. 복구/지원 runbook·오프라인 키·계정 복구 경로를 문서화해 1인 부재 위험을 낮춘다.
+이전/현재 API·shared 프로토콜·계획 schema를 최소 90일 호환, Flyway/플랫폼별 로컬 DB migration 별도 gate. digest/healthcheck/이전 이미지 복귀·앱 프로젝트만 운영·Caddy 인증서/소유권 보존, 파괴적 VM/전체 볼륨 rollback 금지. 앱 배포 중단은 설치 앱 회수가 아니므로 결함은 수정 릴리스/사용자 안내가 필요하다. 복구/지원 runbook·오프라인 키·계정 복구 경로를 문서화해 1인 부재 위험을 낮춘다.
 
 **개정5 MVP 단순화 목록:** 웹 **그룹** 제어(GROUP 행동)는 P2이고 본인 SELF 해제·스누즈와 보조 울림은 MVP(개정 7); 메시지 서명/키 회전은 신뢰 경계 변경 시 P2 재검토; App Check/Play Integrity 강제 적용은 P2(현재 서버 인가 유지); OpenAPI 자동 SDK 생성 파이프라인은 P1(현재 DTO/문서 계약·웹 타입 수동 검증 유지). API/워커는 단일 프로세스, snooze는 조건부 원자 UPDATE+멱등으로 단순화했다. PITR·세션/동의 인가·Direct Boot·공통 fixture·현황 증분/SSE·권리 API는 P0 유지.
 
-MVP 뒤 로드맵(개정 6): Desktop(P2 M10, Windows·Linux 먼저) → iOS(P1 M9, SwiftUI 화면), 그 사이 iOS 준비(iPhone·Apple 개발자 계정·TestFlight) 병행. 다국어(개정 12)는 출시 범위로 옮겨 S1 구조 전환(언어 목록·번역 파일·en 폴백, 동작은 ko/en 그대로) 뒤 S2에서 한 언어씩(ja → zh-Hans → zh-Hant → es → de → fr) 번역·교차 검토·공개한다. P1/P2 표기와 M 번호는 유지하고 착수 순서만 바꿨다. 제품 범위 밖: 미성년 가족/보호자 관리 계정, iOS26 미만 정확 알람 대체·Wear OS·웹 정시 보장·웹 푸시·PC 정시 보장·임의 원격 ring/비동의 stop·외부 캘린더·위치/수면 센서·광고/공개 그룹/랭킹. 그룹 해제/스누즈는 범위 밖이 아니라 3.1의 개별 동의 계약 안에서 지원한다. 미완성 P1/P2 메뉴 비노출.
+MVP 뒤 로드맵(개정 17): fixture SPEC → Go 서버(G1~G8)와 새 Android 앱(R0~R7) 병행, Go 전환 뒤 Android 계정 통합 → iOS(P1 M9) → Desktop Electron PoC·전환(P2 M10)과 macOS. 개정 6의 "Desktop 먼저"는 대체됐다. 다국어(개정 12)는 출시 범위로 옮겨 S1 구조 전환(언어 목록·번역 파일·en 폴백, 동작은 ko/en 그대로) 뒤 S2에서 한 언어씩(ja → zh-Hans → zh-Hant → es → de → fr) 번역·교차 검토·공개한다. P1/P2 표기와 M 번호는 유지하고 착수 순서만 바꿨다. 제품 범위 밖: 미성년 가족/보호자 관리 계정, iOS26 미만 정확 알람 대체·Wear OS·웹 정시 보장·웹 푸시·PC 정시 보장·임의 원격 ring/비동의 stop·외부 캘린더·위치/수면 센서·광고/공개 그룹/랭킹. 그룹 해제/스누즈는 범위 밖이 아니라 3.1의 개별 동의 계약 안에서 지원한다. 미완성 P1/P2 메뉴 비노출.
 
 ## 11. 리스크·대응·Open Questions
 
@@ -607,7 +610,7 @@ MVP 뒤 로드맵(개정 6): Desktop(P2 M10, Windows·Linux 먼저) → iOS(P1 M
 | JVM·관측·백업의 자원 경쟁 | OOM/GC·API+전송 동시 중단·WAL 적체 | 단일 Ktor2GB/0.55CPU·전송4/dispatcher 제한·NOTIFY/완화폴링·공용 보호3GB/여유2.25GB·실측 분리 게이트 |
 | 공용 VM 기존 서비스·패치/재부팅 결합 | 앱 또는 기존 서비스 장애·독립 복구 불가·포트/디스크 충돌 | 현재 공용 사용은 승인, 3GB 기존 서비스 보호·전 컨테이너 상한·앱별 격리·점검 창. PSI/OOM/지연/활성 사용자 트리거·출시 게이트에 따라 전용 VM 분리 |
 | Mac/iPhone 부재·CI/검증자 의존 | iOS 착수 지연·실기기 울림 미검증·서명/CI 비용 | macOS Actions/클라우드 Mac과 iPhone 1대 또는 TestFlight 실기기 모집이 착수 전제. 1~2주 스파이크 증거 없이는 iOS 신뢰성 승인 금지 |
-| KMP 공통화 경계·tzdb 차이 | 플랫폼 상태/계획 불일치 | UI 비의존 shared·순수 도메인 1벌·공통 fixture·확정 UTC, 버전 불일치 미적용/복구 |
+| 구현별 로직 불일치·tzdb 차이(개정 17) | 플랫폼 상태/계획 불일치 | 언어 중립 fixture·SPEC·구현별 러너를 출시 차단 조건으로, 확정 UTC, 버전 불일치 미적용/복구, 단말 tzdb 실기기 판정 |
 | iOS AlarmKit 실행·UI·APNs 제한 | 스누즈/자동 종료 계약 미충족·원격 해제 미도달 | Swift native 래퍼·시스템 UI 수용·지원 범위 PoC·ACK 미확인 안내, P1 gate 불합격이면 출시 유보 |
 | Desktop 절전·외부 SaaS 의존 | PC 미울림·관측 유실/추가 비용·국외 전송 | 정시 SLI 제외·휴대폰 병행 안내, 외부 Uptime 독립 점검·SaaS 필터/한도 검토·Proxmox 관측 대안 |
 | 규정/스토어 심사 변경 | 출시 지연 | 제출 전 공식 정책·실제 manifest·SDK 수집 재대조, USE_EXACT_ALARM 대체 경로·systemExempted 진동/실제 미디어 타입 선언·M0 실패 경로 검증·일정 여유 확보 |
@@ -634,7 +637,7 @@ MVP 뒤 로드맵(개정 6): Desktop(P2 M10, Windows·Linux 먼저) → iOS(P1 M
 | OQ-08 실행 항목 | PAYG 상태/필요 전환·무료/과금/회수 정책 증빙, 사용자 미결 아님·2/12 계획 유지 | M7 출시 전·정책 변경 시 |
 | OQ-09 남음 | 개발 SaaS 없음·베타 전 무료 업타임 확정. 출시 전 지표 대시보드(Grafana Cloud 무료 등)/경량 대안·계정·PII 필터·보존만 선택 | M7 베타/출시 게이트 |
 | OQ-10 남음 | Mac/iPhone 없음·CI/실기기 확보 전제 확정. iOS 화면은 SwiftUI로 확정(개정 6), 준비(iPhone·Apple 개발자 계정·TestFlight)는 M10 동안 병행. AlarmKit IANA/보충/예약수/오프라인·스누즈/종료/UI·push/동의 철회 계약은 1~2주 스파이크로 확인 | M9 착수 전제/첫 스파이크 |
-| OQ-11 세부 남음 | Windows/Linux/macOS·패키지·macOS CI 확정, Windows·Linux 먼저·M9보다 먼저(개정 6). macOS 화면 방식(SwiftUI 또는 Compose Desktop)·최소 OS/CPU·자동 실행·서명/공증 공급자·예산/계정은 후속 선택 | M10 착수 전 |
+| OQ-11 세부 남음 | Windows/Linux/macOS·패키지·macOS CI 확정, Windows·Linux 먼저·M9보다 먼저(개정 6). macOS 화면 방식(개정 17에서 SwiftUI로 결정, Windows·Linux는 Electron)·최소 OS/CPU·자동 실행·서명/공증 공급자·예산/계정은 후속 선택 | M10 착수 전 |
 | OQ-13 해결 | 웹 보조 울림 W-D1~W-D10(2026-10-22, 모두 권장안): 그룹 명령이면 웹도 멈춤·웹 SELF 허용·GROUP 불허·기본 범위 ‘이 브라우저만’·동시 울림·브라우저 로컬 기본 꺼짐·5대/G1 제외·FR-030 P0(보조)·모바일 숨김·일정 +3주와 S1-c를 S1-b 창에 | M5/S1-c, M6 웹 매트릭스 |
 | OQ-14 남음 | 유료 플랜(개정 8): 사용량 한도를 플랜에 넣었고 무료 값(알람 기기 3대·울리는 웹 브라우저 1개·웹 로그인 1개, 나머지는 기존 상한)은 확정. **유료 플랜의 값과 결제 수단(스토어 결제·웹 결제·구독 관리), 가격, 환불·다운그레이드 때 한도 처리는 미정.** 알람 기기 5대를 넘기는 값은 6.4 예산 재검증 뒤에만 | 결제 도입 전 사용자 결정 |
 | OQ-12 해결 | M4 화면 대비 API 공백 결정 D1~D9(2026-10-22): 소유권 자동 승계(3.1)·그룹 색 서버 저장·그룹별 표시 이름 없음·비공개 행 미전송·409 수정자 표시·participation CAS 보수 유지·초대 수락 재인증 없음·내보내기 10~15분 재인증·웹 동의 읽기 전용/철회만. 장기 미접속 30일은 제안값으로 베타에서 재검토 | M4/M5·서버 S1, M7 재검토 |
@@ -658,11 +661,11 @@ MVP 뒤 로드맵(개정 6): Desktop(P2 M10, Windows·Linux 먼저) → iOS(P1 M
 | isolate deviceId 누락·에코 루프 | 폐기: shared 원장/reducer·고정 설치 ID·eventId·플랫폼 수신 어댑터, background identity 추정 금지 |
 | lastTriggeredDate·오프셋 기반 계산 | 폐기: 회차별 실행·IANA/DST 계약·당일 수정 수용 기준 |
 | 로그인 후 로컬 알람 유실 | 폐기: importId 멱등 이전·원본 유지·ACK 후 소유 전환 |
-| Flutter+네이티브/알림 예약 이중화 | 폐기: KMP shared 도메인+Compose UI, OS별 단일 네이티브 예약 어댑터. Android 계약 계승·iOS Swift AlarmKit·Desktop 최선 노력·웹은 탭이 열려 있을 때만 보조 울림(개정 7) |
+| Flutter+네이티브/알림 예약 이중화 | 폐기: OS별 단일 네이티브 예약 어댑터, 알람 로직은 구현마다 두되 언어 중립 fixture로 판정(개정 17, 개정 16까지는 KMP shared 도메인+Compose UI). Android 계약 계승·iOS Swift AlarmKit·Desktop 최선 노력·웹은 탭이 열려 있을 때만 보조 울림(개정 7) |
 | 거대 provider·History stub·콜드스타트 지연 | 폐기: 모듈형 도메인·실제 기록·상주 API/워커·미완성 UI 비노출 |
-| 개정 1 Android 전용+TS 서버 | 변경: shared 계획/회차/reducer·프로토콜 1벌, Ktor JVM 재사용·SQLDelight·Exposed/Flyway. React는 서버 projection 표시만 |
+| 개정 1 Android 전용+TS 서버 | 변경: shared 계획/회차/reducer·프로토콜 1벌, Ktor JVM 재사용·SQLDelight·Exposed/Flyway. React는 서버 projection 표시만. 개정 17에서 서버 Go·구현별 로직+공통 fixture로 다시 변경 |
 | 개정 1 관리형 GCP 운영/작업·비밀·관측 | 변경: OCI A1 2/12 단일 VM·Compose·DB lease 큐·SOPS·외부 경량 관측·Object Storage PITR. 직접 운영/SPOF·PAYG 한도 불확실성 공개 |
-| 개정 1 iOS/네이티브 PC 제외 | 변경: MVP 제외, 출시 후 iOS 26+ P1·Compose Desktop P2, 시스템 UI/APNs/절전 제한·별도 게이트 |
+| 개정 1 iOS/네이티브 PC 제외 | 변경: MVP 제외, 출시 후 iOS 26+ P1·Desktop P2(개정 17: Windows·Linux Electron, macOS SwiftUI), 시스템 UI/APNs/절전 제한·별도 게이트 |
 | 개정 2 VM 신규 선택·외부 SaaS 기본 도입 | 변경: 춘천 기존 oracle-test3 공용·기존 서비스 보호 예산/컨테이너 상한·분리 게이트. 개발 SaaS 없음, 베타 전 업타임·출시 전 대시보드 결정 |
 | 개정 2 iOS/PC 착수 조건 미정 | 구체화: Mac/iPhone 부재·macOS CI/실기기 확보·AlarmKit 1~2주 스파이크, Windows/Linux/macOS·각 패키지·서명/공증 비용 |
 | 개정4 복잡한 제어/운영 계약 | 변경: 단일 Ktor/NOTIFY·조건부 카운트/멱등·서명 제거·웹 제어 P2, 본인 payload/fetch 경계·현재 울림 HIGH/systemExempted 진동·Direct Boot 절대 규칙 |

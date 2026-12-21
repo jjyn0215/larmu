@@ -1,5 +1,7 @@
 # M10 Linux 데스크톱 클라이언트 — 구현 계획
 
+> **대체됨(2026-12-21, ADR [0031](adr/0031-native-apps-with-per-platform-logic.md)·[0032](adr/0032-desktop-electron.md)):** 새 데스크톱 작업은 Electron + 웹 v4([desktop-platform-review](desktop-platform-review.md)). 이 문서는 동결된 0.1.x(Compose Desktop) 유지보수와 이전 때 참고로만 쓴다.
+
 작성 2026-12-01(사용자 지시: "리눅스 클라이언트를 지금 계획해 제작에 들어간다"). 기준 PRD-SRS 개정 8: 1절 플랫폼 표, 3절 FR-024/FR-031, 4절 Desktop 화면, 6.3-9 지연 규칙, 6.5 Desktop, NFR-001/002/010/012, 10절 M10(Windows, Linux 먼저).
 플랫폼은 **Compose Desktop 확정**(사용자 결정 2026-12-01: Rust/Tauri는 공통 로직 복제 금지 규칙 때문에 기각). 로그인은 **QR 로그인 기본 + Google 브라우저 로그인 대안**(같은 날 사용자 결정, 5.1절).
 범위: **Linux x86_64 Compose Desktop 앱**. Windows는 같은 모듈에 어댑터만 추가하는 후속, macOS 화면 방식 결정과 arm64는 범위 밖(11절).

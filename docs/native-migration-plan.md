@@ -1,8 +1,8 @@
 # 네이티브 전환 계획 (native-migration-plan)
 
-2026-12-21 · 개정 3(서버 Go 결정 반영) · 상태: 계획(코드 변경 없음, 빌드 안 돌림)
+2026-12-21 · 개정 4 · 상태: **확정**(2026-12-21 사용자 결정: D1~D12 모두 권장안, 리눅스·윈도우 Electron + 웹 v4). 코드 변경 없음
 
-표기: **[사실]**은 저장소나 출처로 확인한 것, **[추정]**은 확인하지 않은 판단이다. ADR 초안은 [0031](adr/0031-native-apps-with-per-platform-logic.md)(상태 "제안").
+표기: **[사실]**은 저장소나 출처로 확인한 것, **[추정]**은 확인하지 않은 판단이다. ADR은 [0031](adr/0031-native-apps-with-per-platform-logic.md)·[0032](adr/0032-desktop-electron.md)(채택).
 
 ## 0. 결정과 요약
 
@@ -13,7 +13,7 @@
    구조는 Jetpack Compose, Navigation Compose, ViewModel, Hilt, strings.xml.
 3. **알람 로직은 플랫폼마다 따로 둔다.** 서버, 새 Android 앱, iOS·macOS(Swift)가 각자 구현하고, 일치는 `shared/fixtures`를 각 구현의 판정 러너로 CI에서 돌려 보장한다.
 4. **서버는 Go로 새로 쓴다**(같은 날 결정). DB 스키마(Flyway `V1`~`V13`)와 `/api/v1` 계약은 그대로 두고, 알람 로직은 서버가 Go로 따로 가진다. 계획은 [server-go-plan](server-go-plan.md). 전환 전까지 운영 서버는 지금의 Kotlin Ktor(`shared` 도메인 사용)다.
-5. 리눅스·윈도우는 결정 대기다(`desktop-review` 브랜치 `docs/desktop-platform-review.md`, 권장 웹 v4 + Electron, TS 로직, PoC 기준).
+5. 리눅스·윈도우는 **Electron + 웹 v4, PoC 먼저**(같은 날 결정, [desktop-platform-review](desktop-platform-review.md), ADR 0032). 착수는 Android·Go 뒤.
 
 요약:
 
@@ -154,7 +154,7 @@
 | 서버 | Go(전환 전까지 Kotlin) | `server-go/internal/domain`(전환 전 운영은 `shared`) | [server-go-plan](server-go-plan.md) |
 | 새 Android | Kotlin | `android/core/logic` | `:shared`를 의존하지 않는다 |
 | iOS·macOS | Swift | `apple/LarmuKit`(Swift 패키지) | 4절 |
-| 리눅스·윈도우 | (결정 대기, 권장안이면 TypeScript) | Electron 메인 프로세스 | 5절 |
+| 리눅스·윈도우 | TypeScript | Electron 메인 프로세스 | 5절, ADR 0032 |
 | 옛 Android·데스크톱 0.1.x | Kotlin | `shared/*` | 퇴역까지 유지(6절) |
 
 위험(한 번만 적는다): 같은 계산이 여러 언어로 나뉘면 구현끼리 어긋날 수 있고, 이 저장소의 이전 앱(Flutter, Dart와 Kotlin 두 벌)이 그렇게 실패했다(PRD 6.1·12절). fixture가 덮지 못한 경로의 차이는 CI가 잡지 못하며, 도메인 규칙을 바꿀 때마다 모든 구현과 fixture를 함께 고쳐야 한다.
@@ -252,7 +252,7 @@
 
 ## 5. 리눅스·윈도우 재검토와 맞물리는 부분
 
-`desktop-review` 브랜치 `docs/desktop-platform-review.md`(결정 대기)의 권장안: 웹 v4 React 화면 + Electron, 울림 엔진은 메인 프로세스의 TypeScript, OS 오디오, 0.1.x와 같은 패키지 이름·저장소로 업그레이드. 이 계획과 맞물리는 것만 적는다.
+[desktop-platform-review](desktop-platform-review.md)의 권장안(2026-12-21 채택, ADR 0032, PoC 먼저, Android·Go 뒤 착수): 웹 v4 React 화면 + Electron, 울림 엔진은 메인 프로세스의 TypeScript, OS 오디오, 0.1.x와 같은 패키지 이름·저장소로 업그레이드. 이 계획과 맞물리는 것만 적는다.
 
 | 맞물림 | 내용 |
 |---|---|
@@ -304,9 +304,9 @@ CI·문서는 지우는 커밋에서 함께 고친다(AGENTS.md 검증 목록, `
 | 0005 프로토콜 호환 | 유지(`/api/v1`·wire 고정, Go 서버도 따름) | — |
 | 0009 배포 원칙 | 유지. Go 전환 때 `migrate`(Flyway CLI 일회성) 서비스와 메모리 상한을 운영 기록에 적음 | Go 전환 때 |
 
-0031 초안: [0031 네이티브 앱과 플랫폼별 알람 로직](adr/0031-native-apps-with-per-platform-logic.md). 0030은 `precommit` 브랜치(미병합)가 쓰고 있다. 채택 전이라 [ADR 색인](adr/README.md)에는 넣지 않았다.
+반영(2026-12-21): [0031](adr/0031-native-apps-with-per-platform-logic.md)·[0032](adr/0032-desktop-electron.md) 채택, 0002·0025 대체됨, 0003·0006 일부 대체됨, [ADR 색인](adr/README.md) 갱신. 0030은 `precommit` 브랜치(미병합)가 쓰고 있다. 0006 대체 ADR(생성물 형식)은 R0 때.
 
-### 7.2 AGENTS.md에서 바뀔 줄 (채택·단계 병합 때 고침)
+### 7.2 AGENTS.md에서 바뀔 줄 (2026-12-21: 모듈 지도의 지위·동결 표시·예정 폴더는 반영, 검증 명령은 폴더가 생길 때)
 
 | 지금 | 바뀐 뒤 | 시점 |
 |---|---|---|
@@ -318,7 +318,7 @@ CI·문서는 지우는 커밋에서 함께 고친다(AGENTS.md 검증 목록, `
 | 검증 목록 | `android/` 빌드·테스트(`./gradlew -p android test assembleDebug`), Swift `swift test`(CI macOS) 추가. 옛 모듈 명령은 삭제 때 뺌 | R0, I0 |
 | `server: shared 도메인 의존, …` | `server-go/: Go 서버(net/http, pgx+sqlc, slog). 스키마는 Flyway SQL 그대로(migrate 컨테이너), /api/v1 고정, 알람 로직은 internal/domain + fixture 러너.` Kotlin `server/`는 삭제 전까지 동결 | G1 / server-go-plan 6절 |
 
-### 7.3 PRD (개정 17)
+### 7.3 PRD (개정 17, 2026-12-21 반영)
 
 | 위치 | 고칠 내용 |
 |---|---|
@@ -327,17 +327,17 @@ CI·문서는 지우는 커밋에서 함께 고친다(AGENTS.md 검증 목록, `
 | 6.1 대안 표·"공통 로직 1벌" 문단·최종 스택 | 선정안을 "플랫폼별 네이티브 앱 + 플랫폼별 로직 + 언어 중립 fixture"로. "Android/Swift에서 계획 로직을 복제하지 않는다"를 "각 구현이 fixture 판정을 통과한다"로. 서버는 Go(net/http, pgx, Flyway SQL 유지, Firebase Admin Go SDK) |
 | 6.2 컴포넌트 표 | shared 도메인 행을 Go 서버 도메인으로, SQLDelight 원장 행을 플랫폼별 원장(Android Room, Apple 미정)으로 |
 | 6.3 | 회차 ID는 "서버·Android·iOS·Desktop이 같은 UUIDv5 규칙(fixture `occurrenceId`)으로" |
-| 6.5 iOS·Desktop 행 | Swift 로직, macOS SwiftUI, 리눅스·윈도우 결정 대기 |
+| 6.5 iOS·Desktop 행 | Swift 로직, macOS SwiftUI, 리눅스·윈도우 Electron(PoC 먼저) |
 | NFR-012 | "KMP 공통 fixture가 서버 JVM/Android/iOS·Desktop에서 동일 결과" → "각 구현의 러너가 같은 fixture에서 동일 결과, 3.4절 출시 차단 조건". SQLDelight migration 검증 → 플랫폼별 DB 마이그레이션 검증 |
 | 9.1 "KMP 동일성" 행 | "fixture 동일성(구현별 러너)", 단말 tzdb 판정 포함 |
-| 10절 | M4 문구, 새 Android R0~R7, Go 서버 G0~G9, iOS I0~I3, macOS M1, 데스크톱 결정 대기 |
+| 10절 | M4 문구, 새 Android R0~R7, Go 서버 G0~G9, iOS I0~I3, macOS M1, 데스크톱 Electron PoC |
 | 12절 부록 | "KMP shared 도메인+Compose UI" → "플랫폼별 구현 + 공통 fixture 판정" |
 
 ---
 
-## 8. 사용자 결정이 필요한 항목
+## 8. 사용자 결정 항목
 
-서버(Go) 쪽 결정은 [server-go-plan](server-go-plan.md) 7절(S1~S10)에 있다. 리눅스·윈도우 스택은 따로 결정을 받으므로 넣지 않았다.
+**사용자 결정(2026-12-21): 모두 권장안.** 서버(Go) 쪽은 [server-go-plan](server-go-plan.md) 7절(S1~S10), 리눅스·윈도우는 [desktop-platform-review](desktop-platform-review.md) 6절과 ADR 0032.
 
 | # | 결정 | 선택지 | 권장 | 이유 |
 |---|---|---|---|---|
