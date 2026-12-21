@@ -57,7 +57,7 @@ def ns_of(t: dt.datetime) -> int:
 def parse_utc(s: str) -> dt.datetime:
     """An instant as datetime; refuses one that datetime cannot hold exactly instead of truncating it."""
     ns = instant_ns(s)
-    if ns % 1000:
+    if ns % 1000 != 0:
         raise ValueError(f"{s} needs nanoseconds; compare with instant_ns")
     return EPOCH + dt.timedelta(microseconds=ns // 1000)
 
@@ -95,26 +95,27 @@ def check_query(q):
 def plan(case):
     check_query(case["query"])
     versions = sorted(case["versions"], key=lambda v: int(v["version"]))
-    deleted = instant_ns(case["deletedAt"]) if case.get("deletedAt") else None
+    # Instants are integers here and the epoch is 0, so presence is "is not None", never truthiness.
+    deleted = instant_ns(case["deletedAt"]) if case.get("deletedAt") is not None else None
     q = case["query"]
     out = []
     for i, v in enumerate(versions):
         lower = instant_ns(v["effectiveAt"])
         uppers = [instant_ns(versions[i + 1]["effectiveAt"])] if i + 1 < len(versions) else []
-        if deleted:
+        if deleted is not None:
             uppers.append(deleted)
         upper = min(uppers) if uppers else None
         if not v["enabled"]:
             continue
         start = dt.date.fromisoformat(v["startDate"])
-        end = dt.date.fromisoformat(v["endDate"]) if v.get("endDate") else None
+        end = dt.date.fromisoformat(v["endDate"]) if v.get("endDate") is not None else None
         one_time = not v["weekdays"]
         if one_time:
             end = start
         days = {DAYS.index(d) for d in v["weekdays"]}
         found = []
         d = start
-        limit = end or (start + dt.timedelta(days=4000))
+        limit = end if end is not None else start + dt.timedelta(days=4000)
         while d <= limit:
             if one_time or d.weekday() in days:
                 at = resolve(d, v["localTime"], v["zoneId"])
@@ -233,6 +234,10 @@ PLAN_CASES = [
      "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-01")],
      "deletedAt": "2026-10-12T22:00:00Z",
      "query": {"kind": "plan", "from": "2026-10-12T00:00:00Z", "until": "2026-10-20T00:00:00Z"}},
+    {"name": "deleted-at-epoch-zero", "note": "deletedAt 1970-01-01T00:00:00Z is instant 0 and still a bound: the only occurrence (1970-01-02 07:00 KST) lies after it, so none",
+     "alarmId": A1, "versions": [v(1, "1969-12-31T00:00:00Z", "07:00", [], "Asia/Seoul", "1970-01-02")],
+     "deletedAt": "1970-01-01T00:00:00Z",
+     "query": {"kind": "plan", "from": "1969-12-31T00:00:00Z", "until": "1970-01-31T00:00:00Z"}},
     {"name": "next-two-across-versions", "note": "Android keeps the next two armed; crosses the v1->v2 boundary",
      "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-01"),
                                  v(2, "2026-10-13T12:00:00Z", "09:00", ["SAT", "SUN"], "Asia/Seoul", "2026-10-01")],
@@ -332,13 +337,26 @@ def occurrence_fixture():
         "cases": cases, "invalid": invalid, "effects": effects})
 
 
+# Hand-derived plannedAt lists the generator must reproduce (not written to plan.json): the deletion bound, where a slip in
+# this reference would otherwise only rewrite the expected values.
+PLAN_HAND = {
+    "delete-tombstone": ["2026-10-12T22:00:00Z"],  # 10-13 07:00 KST is before the 07:02 deletion, the next days after it
+    "deleted-exactly-at-occurrence": ["2026-10-12T22:00:00Z"],  # the upper bound is closed
+    "deleted-at-epoch-zero": [],  # 1970-01-02 07:00 KST = 1970-01-01T22:00Z, after the deletion at instant 0
+}
+
+
 def plan_fixture():
     cases = []
     for c in PLAN_CASES:
         c = dict(c)
         c.setdefault("deletedAt", None)
         c["expected"] = plan(c)
+        if c["name"] in PLAN_HAND and [e["plannedAt"] for e in c["expected"]] != PLAN_HAND[c["name"]]:
+            raise SystemExit(f"plan case {c['name']}: {[e['plannedAt'] for e in c['expected']]} is not the hand-derived {PLAN_HAND[c['name']]}")
         cases.append(c)
+    if missing := set(PLAN_HAND) - {c["name"] for c in PLAN_CASES}:
+        raise SystemExit(f"PLAN_HAND names no case: {sorted(missing)}")
     invalid = []
     for c in PLAN_INVALID:
         c = dict(c)
@@ -580,7 +598,7 @@ def server_view(planned, own, applied, now):
         source = "GROUP_APPLIED"
     else:
         source = None
-    if source:
+    if source is not None:
         return "DISMISSED", source
     if now >= planned + dt.timedelta(minutes=60):  # occurrence expiry (SPEC.md 2.6)
         return "EXPIRED", None
@@ -613,10 +631,10 @@ def server_state_scenario(planned, sc):
             now = parse_utc(c["at"])
             kind = own.get("kind", "NONE")
             until = parse_utc(own["snoozeUntil"]) if kind == "SNOOZED" else None
-            status = "DISMISSED" if kind == "DISMISSED" else "EXPIRED" if now >= expiry else "SNOOZED" if until else "SCHEDULED"
+            status = "DISMISSED" if kind == "DISMISSED" else "EXPIRED" if now >= expiry else "SNOOZED" if until is not None else "SCHEDULED"
             ring = planned if status == "SCHEDULED" else until if status == "SNOOZED" and learned < until < expiry else None
             got = {"status": status, "ownKind": kind, "dismissSource": "SELF" if kind == "DISMISSED" else None,
-                   "nextRingAt": utc_text(ring) if ring else None}
+                   "nextRingAt": utc_text(ring) if ring is not None else None}
             for k, v in c.items():
                 if k == "at":
                     continue

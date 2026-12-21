@@ -122,7 +122,7 @@ Python `zoneinfo`의 `fold=0`, java.time `ZonedDateTime.of`, JS Temporal `disamb
 - 버전: `version`(64비트, 양수), `effectiveAt`, `localTime`, `weekdays`(이름 배열, `[]`=일회성), `zoneId`, `startDate`, `endDate`(null=끝 없음, 그날 포함), `enabled`.
   버전은 `version` 순이고 `effectiveAt`도 그 순서로 커져야 한다.
 - **버전 창**: 버전 k는 `effectiveAt_k < plannedAt ≤ min(effectiveAt_(k+1), deletedAt)`인 회차를 갖는다(아래 끝은 열림, 위 끝은 닫힘. 마지막 버전의 위 끝은 `deletedAt` 또는 없음).
-  첫 버전의 수락 순간과 같은 회차는 생기지 않는다(`created-exactly-at-occurrence`). 후속 버전의 수락 순간과 같은 회차는 이전 버전의 것이다(이전 버전의 위 끝이 닫혀 있다, `edit-exactly-at-occurrence`). `deletedAt`과 같은 회차도 남는다(`deleted-exactly-at-occurrence`).
+  첫 버전의 수락 순간과 같은 회차는 생기지 않는다(`created-exactly-at-occurrence`). 후속 버전의 수락 순간과 같은 회차는 이전 버전의 것이다(이전 버전의 위 끝이 닫혀 있다, `edit-exactly-at-occurrence`). `deletedAt`과 같은 회차도 남는다(`deleted-exactly-at-occurrence`). `deletedAt`이 epoch(`1970-01-01T00:00:00Z`, instant 0)여도 경계다(`deleted-at-epoch-zero`).
   알람 단위 `lastTriggeredDate`는 없다. 당일 수정으로 더 늦은 시각이 되면 그날 새 회차가 생긴다.
 - **날짜**: `enabled=false`면 없음. 일회성은 `startDate` 하루, 반복은 `startDate ≤ d ≤ endDate`이고 알람 시간대의 날짜 `d`의 요일이 `weekdays`에 있는 날. `plannedAt = 벽시계(d, localTime, zoneId)`(2.4).
 - **같은 순간**: 한 버전에서 두 날짜가 같은 instant가 되면 회차 하나만 두고 `localDate`는 늦은 날짜다(Apia).

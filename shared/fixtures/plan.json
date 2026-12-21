@@ -1105,6 +1105,30 @@
    ]
   },
   {
+   "name": "deleted-at-epoch-zero",
+   "note": "deletedAt 1970-01-01T00:00:00Z is instant 0 and still a bound: the only occurrence (1970-01-02 07:00 KST) lies after it, so none",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "1969-12-31T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "1970-01-02",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "deletedAt": "1970-01-01T00:00:00Z",
+   "query": {
+    "kind": "plan",
+    "from": "1969-12-31T00:00:00Z",
+    "until": "1970-01-31T00:00:00Z"
+   },
+   "expected": []
+  },
+  {
    "name": "next-two-across-versions",
    "note": "Android keeps the next two armed; crosses the v1->v2 boundary",
    "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
