@@ -110,6 +110,7 @@ LXC(자동, 커밋 전 작업 트리):
 | `:app:testDebugUnitTest` | 7 통과. `AlarmReceiverTest` 2: 회차 ID가 대사까지 가고, 그 예약에 전달 시각이 남음 |
 | `android/gradlew -p android test` | 모두 통과(`:core:logic` 13, `:core:data` 8, `:feature:today` 4 포함) |
 | 변이 확인 | 아래 24개를 하나씩 넣고 돌려 모두 1건 이상 실패. 끝난 뒤 소스가 원래대로인지 대조했다 |
+| CI #64(`050fcf49`) | 17개 잡 중 16개 초록, `android (new app)` 5분 41초(`android/gradlew -p android test assembleDebug`). `web e2e 3/6`은 샤드 첫 시험(`responsive.spec.ts` 599px · week)이 60초 시간 초과로 실패했다. 이번 변경은 `android/`와 문서뿐이라 웹은 그대로고, 다른 브랜치에서도 같은 꼴(샤드 첫 시험 시간 초과)이 있었다(https://github.com/jjyn0215/larmu/actions/runs/50810537345). 다음 문서 커밋에서 새로 돌렸다 |
 
 | 변이 | 실패한 시험 |
 |---|---|
@@ -141,6 +142,7 @@ redroid(에이전트, 2026-12-21 22:09~22:21 KST, Android 15 `redroid15_x86_64`,
 | 일회성 22:15, 22:14:21(39초 전) 강제종료 → 22:14:23 다시 열기 | 1분 안 회차도 `REARM why=SENTINEL_GONE`. 22:15:00.006에 트리거 한 번(`TRIGGER_NO_RING`), `DELIVERED`, 지연 울림 결정은 `KEPT_DELIVERED` |
 | 전달 뒤 `kill -9` → 다시 열기 / 강제종료 → 다시 열기 | `KEPT_DELIVERED armed=0` / 23:10만 `REARM why=SENTINEL_GONE`, 22:15는 `KEPT_DELIVERED` |
 | 일회성 22:20, 22:19:41 최근 앱 화면에서 밀어 닫기 → 22:19:49 다시 열기 | 종료 기록 `USER REQUESTED`·`REMOVE TASK`(옛 설계가 강제종료로 의심하던 사유). `RECONCILED sentinel=true armed=0`, `Alarm{750be52}` 그대로, 22:20:00.004에 트리거 한 번, `DELIVERED` |
+| 앱 업데이트(같은 APK를 `adb install -r`, 22:25~22:27에 컨테이너를 다시 켜서 따로 확인) → 다시 열기 | 프로세스는 끝나고 `Alarm{52bb301}`·감시 작업 그대로, `RECONCILED sentinel=true armed=0`(2부의 `MY_PACKAGE_REPLACED` 대사도 다시 묻지 않는다) |
 | 시계 되돌리기 | 하지 않았다. adb shell은 uid 2000이라 `date`로 바꿀 수 없고, `cmd alarm set-time`은 컨테이너가 함께 쓰는 VM 커널 시계를 바꾼다(금지). 단위 시험(`aClockSetBackDoesNotHideAForceStop`, `aDeliveredTriggerIsNotAskedAgainWhenTheClockGoesBack`)으로만 확인 |
 | 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
 
