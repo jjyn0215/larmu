@@ -1202,3 +1202,7 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   Kotlin 2.4.21에서 모듈 간 `@Inject` 주입(임시 실험, 커밋 안 함)도 Hilt 처리 통과. `android-res.mjs --check`, 생성기 시험 10/10, `strings.mjs --check`, `check-tokens.mjs`, `lint.py` 통과.
 - 검증(redroid 15, API 35, 2026-12-21): 옛 디버그 앱 `app.larmu.debug`가 깔려 있어 로컬 debug(같은 debug 키라 덮어씀) 대신 `-PlarmuNext=true` 빌드(`app.larmu.next.debug`, versionCode 100, target 37)를 설치. 콜드 시작 0.95초, `MainActivity` resumed, crash 버퍼 0건,
   앱별 언어 en·ko·ja에서 "Today"·"오늘"·"今日" 화면 확인. 설치한 패키지만 지우고 컨테이너 중지(기존 패키지는 그대로).
+
+## postgres `init: true`(2026-12-21, 브랜치 `pg-init`, 사용자 승인, 배포 안 함)
+
+- `deploy/compose.yaml` postgres에 `init: true`: PID 1 postmaster가 pgBackRest 비동기 archive-push 고아 프로세스의 103 종료를 백엔드 충돌로 보고 연결을 모두 끊던 문제(server-go G1 CI 스모크 arm64에서 발견). 지금 운영(oracle, `compose.oracle.yaml`)은 archive·pgBackRest가 없어 해당하지 않고 바꾸지 않았다. PITR을 켤 때 함께 넣는다. 운영 적용 절차(백업 → `--no-deps postgres` → server·health → archive 확인 → 롤백)는 deploy/README에 준비 항목으로 적었다.

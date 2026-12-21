@@ -1008,6 +1008,30 @@ dc exec -T postgres dropdb -U alarm "$restore_db"
 OCI Object Storage 자격증명 확보 후 암호화 pgBackRest/S3·지속 WAL·21일 PITR/최대30일 보존,
 외부 철회 원장·키의 VM 외부 보관·외부 백업 실패 경보를 연결한다. pgbackrest.conf.example은 후속 참고일 뿐 활성 설정이 아니다.
 
+## postgres `init: true` — 준비만 (2026-12-21, 브랜치 `pg-init`, 배포하지 않음, 시점은 따로 정함)
+
+- **바뀐 것**: `deploy/compose.yaml`의 postgres에 `init: true`를 넣었다. PID 1은 docker-init이 되고 postmaster는 그 자식이 된다.
+- **까닭**: `compose.yaml`의 postgres는 PID 1이고 pgBackRest `archive-async=y`다. archive-push가 띄운 비동기 프로세스는 부모가 끝나면 고아가 되어 postmaster 밑으로 들어간다.
+  그 프로세스가 0·1이 아닌 코드로 끝나면(stanza 없음 103, 저장소 연결 실패 등) postmaster는 이를 백엔드 충돌로 본다. 그러면 모든 연결을 끊고 다시 초기화한다.
+  CI server-go 스모크(arm64, 2026-12-21)에서 이 현상을 확인했다: `server process (PID …) exited with exit code 103` → `terminating any other active server processes`.
+  docker-init은 고아 프로세스를 조용히 거두고, 이미지의 STOPSIGNAL(SIGINT, fast shutdown)은 postmaster에 그대로 넘긴다(LXC에서 `postgres:17.5-bookworm --init`으로 확인: PID 1 `docker-init`, postmaster PID 7, `docker stop`은 정상 종료·exit 0).
+- **영향 범위**: 이 브랜치가 바꾸는 것은 `compose.yaml`(개발·리허설·CI)뿐이다. **지금 운영(oracle, `compose.oracle.yaml`)은 archive와 pgBackRest가 없어 이 문제가 없고, 이 브랜치는 그 파일을 건드리지 않는다.**
+  oracle에서 PITR을 켤 때(`compose.oracle.yaml` 머리 주석 1~4) postgres에 `init: true`를 함께 넣는다. 그 전에 운영 postgres에 먼저 넣기로 정해도 아래 절차를 쓴다.
+
+운영 적용 절차(사용자가 시점을 정한 뒤 조용한 시간에, 새 release 경로 `<R>`, 이전 release `<P>`):
+
+1. 사전 확인: `<R>`의 compose로 `config --quiet`. 설정 해시를 비교해 postgres만 바뀌었는지(`init`만) 본다. 서비스를 지정한 dry-run `up -d --no-build --no-deps --dry-run postgres`에 postgres만 나와야 한다.
+   esphome·arcane·sikr-* 등 다른 컨테이너의 ID·StartedAt·RestartCount와 22/111/3552/6052/6055를 적어 둔다.
+2. DB 백업: `dc exec -T backup /bin/sh /scripts/backup-once.sh`, 새 dump를 `sha256sum -c`로 확인한다(위 “일일 백업·복원”). PITR이 켜져 있으면 `dc exec -T pgbackrest pgbackrest check`도 통과해야 한다.
+3. postgres만 다시 만들기: `docker compose -p letsalarm --env-file ~/letsalarm/.env --env-file ~/letsalarm/firebase.env -f <R>/deploy/compose.oracle.yaml up -d --no-build --no-deps --wait --wait-timeout 180 postgres`.
+   postgres가 다시 뜨는 동안(수 초~수십 초) API는 오류나 503을 낸다. 확인할 것: `docker inspect -f '{{.HostConfig.Init}}' letsalarm-postgres-1`이 `true`, 컨테이너 안 PID 1이 `docker-init`, 데이터 볼륨은 같은 것.
+4. server 재연결과 health: server는 다시 만들지 않는다(Hikari가 새로 붙는다). `/api/health/ready`가 `ready`, server 로그에 재시작 순간의 연결 끊김 말고 ERROR가 없어야 한다. backup은 healthy를 유지해야 한다.
+5. pgBackRest archive 확인(PITR이 켜진 경우만): `dc exec -T pgbackrest pgbackrest check`가 통과하고, postgres 로그에 `archive command failed`·`terminating any other active server processes`가 없어야 한다.
+6. 사후 비교와 기록: 1에서 적은 다른 컨테이너·포트·네트워크가 그대로인지 보고, `current`를 `<R>`로 바꾼 뒤 운영 기록 (N)을 남긴다.
+
+롤백: `<P>`의 compose로 3번과 같은 명령(`--no-deps … postgres`)을 실행해 init 없는 postgres로 다시 만들고, `current`를 `<P>`로 돌린다. 데이터 볼륨과 스키마는 그대로라 dump 복원은 필요 없다. 2번 dump는 확인이 끝날 때까지 지우지 않는다.
+server-go 브랜치의 CI 스모크 덧붙임(`.github/ci/compose.smoke.yaml`)은 이 변경이 master에 들어가면 필요 없어진다(그 브랜치에 TODO로 적어 둠).
+
 ## 업데이트·롤백
 
 - 업데이트: 로컬 빌드/테스트→새 release 전송→VM 런타임 이미지 빌드→수동 백업→새 이미지 태그와 새 실제 release 경로로 `up -d --no-build --no-deps --wait server`, 이어서 `… caddy backup`(알려진 제약)→검증→current 교체.

@@ -75,6 +75,11 @@ services:
     mem_limit: 3g
     cpus: 0.60
     restart: unless-stopped
+    # docker-init as PID 1, the postmaster its child. With archive-async=y, pgBackRest's background archive-push processes are
+    # orphaned when their parent exits; as PID 1 the postmaster would reap them, and any exit other than 0/1 (no stanza 103,
+    # repository unreachable, …) counts there as a crashed backend: every connection is dropped and the server reinitializes
+    # (CI server-go smoke, arm64, 2026-12-21). docker-init reaps them quietly and passes the image's STOPSIGNAL (SIGINT) on.
+    init: true
     environment:
       POSTGRES_DB: ${DB_NAME:-alarm}
       POSTGRES_USER: ${DB_USER:-alarm}
