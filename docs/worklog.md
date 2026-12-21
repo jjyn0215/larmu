@@ -1274,3 +1274,11 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 새 알람 시각: 07:00 대신 기기 현재 시각(분 단위, 2026-12-02 사용자 결정).
 - 제한 표시는 검사 결과가 아니라 OS가 실제로 받은 방식으로 정한다(검사와 호출 사이에 권한이 사라져도 맞게). 원장 선기록 시험은 AlarmManager가 불릴 때 원장에 회차가 있는지 본다.
 - 검증: LXC `:core:alarm` 17, `:feature:today` 4(새로), `:app` 5 통과, 변이 확인. redroid: 현재 시각으로 열림, 스낵바 보임, `am force-stop` 뒤 알람 0건 → 다시 열기 2건, 같은 프로세스 다시 열기는 요청 없음. 기록 `docs/android-next-verification.md`.
+
+## 새 Android 앱 R2 1부 2차 리뷰 수정(2026-12-21, 브랜치 `android-r2`)
+
+- 반려 2건: "프로세스 첫 대사는 모두 다시 예약"이 (1) 메모리 회수 뒤 새 프로세스에서 정상 예약을 바꿔 늦추고(AlarmManager는 새 트리거를 적어도 5초 뒤로 둔다), (2) 지연 트리거가 띄운 새 프로세스에서 같은 지연 울림을 다시 불렀다.
+- 일괄 재예약은 직전 종료가 처리하지 않은 강제종료일 때만(API 30+ `getHistoricalProcessExitReasons`의 `REASON_USER_REQUESTED`, 처리한 종료 시각은 기기 보호 SharedPreferences), Android 10은 프로세스마다. 이때 PendingIntent가 있으면 트리거가 지났거나 1분 안인 예약은 바꾸지 않는다(같은 사유가 최근 앱 밀어 닫기에도 쓰임). 그 밖의 종료 뒤에는 `FLAG_NO_CREATE` 확인만 믿는다.
+- 수신기는 받은 회차 ID를 대사에 넘기고, 대사는 그 회차를 이미 된 시각으로는 다시 묻지 않는다. 시험이 로그를 바꿔 끼울 수 있게 `EngineLog` 바인딩을 `EngineLogModule`로 나눴다.
+- 검증: LXC `:core:alarm` 25, `:app` 6 통과, 변이 9가지 모두 시험에 걸림. redroid: 강제종료 → 다시 열기 2건(`PENDING_INTENT_GONE`, `suspect=FORCE_STOPPED`), 신호 종료 → 다시 열기는 요청 없음. 기록 `docs/android-next-verification.md`.
+

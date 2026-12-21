@@ -55,6 +55,7 @@ LXC(자동, 커밋 전 작업 트리):
 | `:feature:today:testDebugUnitTest`(새로) | 4 통과: 예약됨·제한(울림 준비)·예약 실패 스낵바가 보이고, 보이는 동안 소비되지 않으며 사라진 뒤 소비, 새 알림이 앞 것을 대신함 |
 | `:app:testDebugUnitTest` | 5 통과: 새 알람이 기기 현재 분으로 저장되고 `Scheduled for Tomorrow …` 스낵바가 보임, 정확 권한 없음 → `Check Ring readiness so it rings on time.`이 보이고 부정확 예약 |
 | 변이 확인 | 소비를 스낵바 앞으로 되돌리면 `NoticeSnackbarTest` 4건·앱 시험 2건 실패. `isArmed` 확인을 빼면 Android 15 강제종료 시험, 첫 대사 재예약을 빼면 Android 14 이하 시험, 원장 기록을 OS 호출 뒤로 옮기면 선기록 시험이 각각 실패. 모두 되돌린 뒤 통과 |
+| CI #55(`a985aff2`) | 17개 잡 모두 초록, 재실행 없음(https://github.com/jjyn0215/larmu/actions/runs/50791663134). 새 앱 `:core:data`·`:core:alarm`·`:feature:today`·`:app` 시험 실제 실행 |
 
 redroid(에이전트, 2026-12-21 20:31~20:33 KST, Android 15, 같은 방식으로 나란히 설치한 `app.larmu.next.debug`, 작업 트리 빌드):
 
@@ -68,3 +69,28 @@ redroid(에이전트, 2026-12-21 20:31~20:33 KST, Android 15, 같은 방식으�
 | 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
 
 예약까지만 봤다(울림은 2부). Android 14 이하의 강제종료(PendingIntent가 남는 경우)는 단위 시험으로만 확인했다.
+
+위 "프로세스 첫 대사는 모두 다시 예약"은 2차 리뷰에서 반려됐다(정상 예약을 바꿔 늦춤, 전달된 지연 트리거를 한 번 더 부름). 아래로 대체했다.
+
+### R2 1부 2차 리뷰 수정(일괄 재예약 조건, 전달된 트리거), 2026-12-21
+
+LXC(자동, 커밋 전 작업 트리):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm:testDebugUnitTest` | 25 통과. 엔진 17: 메모리 회수 뒤 새 프로세스가 07:00 2초 전에 떠도 아무것도 다시 묻지 않음, Android 15 강제종료(PendingIntent 없음)는 곧 울릴 회차까지 다시 예약, Android 14 이하 강제종료(종료 사유로 판정)는 한 번만 다시 예약·처리 기록 뒤 다음 프로세스는 요청 없음, 의심(Android 10·강제종료 사유)일 때 1분 안 회차는 바꾸지 않음, 전달된 지연 트리거는 새 프로세스에서도 다시 묻지 않음, 방금 전달된 07:00 트리거는 지연 울림으로 다시 묻지 않음. `AndroidProcessExits` 4(Robolectric 종료 기록): 기록 없음, 강제종료는 처리 전까지만, 가장 최근 종료만, 다른 프로세스 무시 |
+| `:app:testDebugUnitTest` | 6 통과. 새 `AlarmReceiverTest`: 트리거 방송이 회차 ID를 대사(`RECONCILED delivered`)까지 넘김 |
+| 변이 확인 | 각각 하나만 빼거나 되돌리고 돌림: 메모리 회수 뒤에도 첫 대사 재예약 → 2건 실패, 1분 보호 제거 → 2건, 전달 회차 규칙 제거 → 1건, PendingIntent 확인 제거 → 1건, 강제종료를 의심으로 보지 않음 → 2건, 처리 기록 안 함 → 1건, 저장한 처리 시각 무시 → 1건, 주 프로세스 필터 제거 → 1건, 수신기가 회차 ID를 안 넘김 → 앱 시험 1건. 모두 되돌린 뒤 통과 |
+
+redroid(에이전트, 2026-12-21 20:55~20:58 KST, Android 15, 나란히 설치한 `app.larmu.next.debug`, 작업 트리 빌드):
+
+| 항목 | 결과 |
+|---|---|
+| 첫 실행 | `RECONCILED suspect=null`(종료 기록 없음) |
+| 매일 20:56 저장 | `Scheduled for Tomorrow 20:56` 스낵바, alarm clock 2건(12-22·12-23 20:56) |
+| `am force-stop` → 다시 열기 | 0건 → 2건(같은 시각). 회차마다 `REARM why=PENDING_INTENT_GONE`, `RECONCILED suspect=FORCE_STOPPED`(종료 사유로도 판정) |
+| 홈 → 다시 열기(같은 프로세스) | `RECONCILED armed=0` |
+| `run-as … kill -9`(강제종료 아닌 종료) → 다시 열기 | 알람 2건 그대로, 종료 기록 `SIGNALED`, `RECONCILED suspect=null armed=0`(정상 예약을 다시 걸지 않음) |
+| 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+예약까지만 봤다(울림은 2부). 전달된 트리거를 다시 묻지 않는 것은 단위·앱 시험으로만 확인했다(기기에서 트리거를 기다리지 않음). Android 10·14 이하 경로는 단위 시험으로만 확인했다.
