@@ -1,0 +1,138 @@
+// Command server is the Larmu API server (Go). It reads the same environment as the Kotlin server
+// (server/src/main/kotlin/app/larmu/server/Application.kt main), checks that Flyway has migrated the database to the
+// expected version instead of migrating it, and serves until SIGTERM.
+//
+//	server              serve
+//	server healthcheck  exit 0 when http://localhost:$SERVER_PORT/api/health/ready answers 200 (the image has no curl)
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	"larmu.app/server/internal/config"
+	"larmu.app/server/internal/db"
+	"larmu.app/server/internal/redact"
+	"larmu.app/server/internal/server"
+)
+
+// shutdownTimeout is Application.kt's server.stop(1_000, 10_000) upper bound; Compose's stop_grace_period is 20 s.
+const shutdownTimeout = 10 * time.Second
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	log := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if len(args) > 0 {
+		switch args[0] {
+		case "healthcheck":
+			return healthcheck(os.Getenv("SERVER_PORT"))
+		default:
+			// Unlike the Kotlin main (an unknown word starts the service), a mistyped runbook command must not start a second
+			// server on the same database. The maintenance commands arrive with G6.
+			fmt.Fprintln(stderr, "usage: server [healthcheck]")
+			return 2
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	if err := serve(ctx, log, os.Getenv); err != nil {
+		log.Error("server stopped", "error", err.Error())
+		return 1
+	}
+	return 0
+}
+
+// serve runs the server until ctx ends (SIGTERM), then shuts down gracefully.
+func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) error {
+	cfg, warnings, err := config.FromLookup(getenv)
+	if err != nil {
+		return fmt.Errorf("configuration: %w", err) // names the variable, never its value
+	}
+	for _, w := range warnings {
+		log.Warn(w)
+	}
+	log.Info("starting", "config", cfg)
+	if cfg.WorkerEnabled {
+		log.Warn("WORKER_ENABLED: the delivery worker, LISTEN and housekeeping are not in this build yet (server-go G5/G6)")
+	}
+
+	pool, err := db.Open(ctx, cfg.JDBCURL, cfg.DBUser, cfg.DBPassword(), config.DBPoolSize)
+	if err != nil {
+		return errors.New("database connection failed: " + redact.Error(err))
+	}
+	defer pool.Close()
+	if err := db.CheckSchema(ctx, pool, db.ExpectedSchemaVersion); err != nil {
+		var se *db.SchemaError
+		if errors.As(err, &se) {
+			return errors.New("database schema: " + se.Reason)
+		}
+		return errors.New("database schema check failed: " + redact.Error(err))
+	}
+	log.Info("database schema", "version", db.ExpectedSchemaVersion)
+
+	handler := server.Handler(server.Deps{
+		Log:    log,
+		PingDB: func(ctx context.Context) error { return db.Ping(ctx, pool) },
+	})
+	srv := &http.Server{
+		Addr:              net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		// No read/write timeout: the event stream and the QR sign-in long-poll stay open (G5/G6).
+		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	log.Info("listening", "address", ln.Addr().String())
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("shutdown: %w", err)
+	}
+	return nil
+}
+
+// healthcheck is the Compose healthcheck: the Kotlin image ran curl --fail on the same URL.
+func healthcheck(port string) int {
+	if port == "" {
+		port = "8080"
+	}
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return 1
+	}
+	client := &http.Client{Timeout: 4 * time.Second}
+	resp, err := client.Get("http://" + net.JoinHostPort("localhost", port) + "/api/health/ready")
+	if err != nil {
+		return 1
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
+}

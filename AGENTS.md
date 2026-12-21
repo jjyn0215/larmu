@@ -46,6 +46,7 @@ teamproject1 코드 복사 금지.
 `docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet`,
 `docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .`.
 새 Android(`android/`): `android/gradlew -p android test assembleDebug`(이 폴더의 wrapper, Firebase 없음, 플랫폼 `android-37.2` 필요), 계약 생성물 `node ui-contract/scripts/android-res.mjs --check`(고친 뒤 `--write`)와 `node --test ui-contract/scripts/android-res.test.mjs`.
+Go 서버(`server-go/`, G1~): `cd server-go && gofmt -l . && go vet ./... && go test ./...`(DB 시험은 testcontainers-go·Docker, `-short`면 건너뜀, Flyway 실제 적용은 `LARMU_FLYWAY_TEST=1`), 이미지 `docker build -f deploy/server-go.Dockerfile -t lets-alarm-server-go:local .`, migrate 초안 `docker compose --env-file deploy/.env.example -f deploy/compose.yaml -f deploy/compose.server-go.yaml config --quiet`(CI `server-go` 잡, image 잡의 `.github/ci/server-go-smoke.sh`).
 데스크톱(M10): `./gradlew :shared:engine:jvmTest :desktopApp:test :desktopApp:checkDesktopBoundary`(Android SDK 없이 `-PenableAndroid=false -PenableDesktop=true`).
 rpm `:desktopApp:packageRpm`(시스템 rpmbuild·createrepo_c, 이 LXC에 설치됨), Linux 저장소 스크립트는 `deploy/linux-repo/test-publish.sh`(VM 반영은 `vm-sync.sh`, VM에 rsync 없음), 클라이언트 검증 `larmu-heavy deploy/linux-repo/check-clients.sh`(docker). 저장소 서명 키는 `~/.larmu-signing/`에만. 실기 결과는 `docs/m10-linux-verification.md`에 LXC 결과와 나눠 적는다.
 서버만: `-PenableAndroid=false -PenableIos=false`. iOS는 Mac에서 `-PenableIos=true`.

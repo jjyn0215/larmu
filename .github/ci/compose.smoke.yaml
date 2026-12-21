@@ -1,0 +1,11 @@
+# CI smoke only (.github/ci/server-go-smoke.sh), over deploy/compose.yaml and deploy/compose.server-go.yaml.
+# In deploy/compose.yaml PostgreSQL runs as PID 1, so pgBackRest's async archive-push processes (archive-async=y) are
+# re-parented to the postmaster. The smoke does not start the pgbackrest sidecar, so there is no stanza and they exit 103;
+# the postmaster takes any child exit other than 0/1 for a crashed backend, terminates every connection and reinitializes,
+# which dropped migrate's connection mid-migration on arm64 (CI 2026-12-21). docker-init as PID 1 reaps them instead.
+# Production today (deploy/compose.oracle.yaml) has no archiving or pgBackRest, so it is not affected; compose.yaml is the
+# layout oracle takes when PITR is switched on. Branch pg-init puts init: true into deploy/compose.yaml itself (2026-12-21).
+# TODO: once that is on master, drop this file and its -f in server-go-smoke.sh (keep the crash-restart check).
+services:
+  postgres:
+    init: true
