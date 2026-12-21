@@ -3,7 +3,8 @@
 # own architecture, after the image job built lets-alarm-server-go:local and lets-alarm-postgres:local:
 #   1. the image runs as uid/gid 10001 and ships /var/lib/letsalarm/revocations as 10001:10001 0750 (the Kotlin image's volume);
 #   2. postgres → migrate applies V1–V13 → the Go server passes its own healthcheck (/api/health/ready);
-#   3. migrate again: "up to date", nothing applied (server-go-plan 4.3 step 2).
+#   3. migrate again: "up to date", nothing applied (server-go-plan 4.3 step 2);
+#   4. PostgreSQL never crash-restarted meanwhile (see .github/ci/compose.smoke.yaml for why it could).
 # Placeholders come from deploy/.env.example; the master key is a fresh random one (the example's is not base64).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -21,7 +22,8 @@ echo "$listing" | grep -Eq '^drwxr-x--- 10001/10001 .* var/lib/letsalarm/revocat
 export APP_MASTER_KEY
 APP_MASTER_KEY=$(openssl rand -base64 32)
 export SERVER_GO_IMAGE=$image POSTGRES_IMAGE=lets-alarm-postgres:local
-compose=(docker compose -p larmu-go-smoke --env-file deploy/.env.example -f deploy/compose.yaml -f deploy/compose.server-go.yaml)
+compose=(docker compose -p larmu-go-smoke --env-file deploy/.env.example -f deploy/compose.yaml -f deploy/compose.server-go.yaml
+  -f .github/ci/compose.smoke.yaml)
 cleanup() {
   local code=$?
   if [ "$code" -ne 0 ]; then
@@ -59,4 +61,7 @@ again=$("${compose[@]}" run --rm --no-deps migrate 2>&1)
 echo "$again" | tail -n 5
 echo "$again" | grep -q 'is up to date. No migration necessary' \
   || { echo "::error::a second migrate was not 'up to date'"; exit 1; }
+if "${compose[@]}" logs --no-color postgres | grep -E 'terminating any other active server processes|all server processes terminated; reinitializing'; then
+  echo "::error::PostgreSQL crash-restarted during the smoke"; exit 1
+fi
 echo "Go server image and migrate draft: ok"

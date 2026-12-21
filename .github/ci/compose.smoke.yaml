@@ -1,0 +1,10 @@
+# CI smoke only (.github/ci/server-go-smoke.sh), over deploy/compose.yaml and deploy/compose.server-go.yaml.
+# In deploy/compose.yaml PostgreSQL runs as PID 1, so pgBackRest's async archive-push processes (archive-async=y) are
+# re-parented to the postmaster. The smoke does not start the pgbackrest sidecar, so there is no stanza and they exit 103;
+# the postmaster takes any child exit other than 0/1 for a crashed backend, terminates every connection and reinitializes,
+# which dropped migrate's connection mid-migration on arm64 (CI 2026-12-21). docker-init as PID 1 reaps them instead.
+# Production has the same PID 1 layout (pre-existing, reported for a decision): there the stanza exists and archive-push
+# normally exits 0, but a failing push would restart PostgreSQL the same way.
+services:
+  postgres:
+    init: true
