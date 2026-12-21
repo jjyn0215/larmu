@@ -74,6 +74,21 @@ class Item(val path: String, private val report: Report) {
         if (outcome.isSuccess) report.fail(path, "$what 기대 <오류> 실제 <${outcome.getOrNull()}>")
     }
 
+    /**
+     * Bad input must be refused with IllegalArgumentException, as the logic does with `require` (SPEC.md 3.2 query limits,
+     * 5.1 title limit). Any other exception is a bug that happened to stop the operation, not a refusal, so it fails.
+     */
+    fun refusesInput(what: String, block: () -> Unit) {
+        checks++
+        val outcome = runCatching(block)
+        val error = outcome.exceptionOrNull()
+        when {
+            error == null -> report.fail(path, "$what 기대 <IllegalArgumentException> 실제 <${outcome.getOrNull()}>")
+            error !is IllegalArgumentException ->
+                report.fail(path, "$what 기대 <IllegalArgumentException> 실제 <${error::class.simpleName}: ${error.message}>")
+        }
+    }
+
     fun fail(message: String) { checks++; report.fail(path, message) }
 }
 

@@ -21,7 +21,10 @@ val wallTimeToUtc = SuiteRunner(mapOf("cases" to { _, value, section ->
     }
 }))
 
-/** SPEC.md 3.2: the plan, its order, and each occurrence found again by (version, moment) but not by the next version. */
+/**
+ * SPEC.md 3.2: the plan, its order, and each occurrence found again by (version, moment) but not by the next version; `invalid`
+ * queries (outside the 366-day window or the 0..100 count) are refused.
+ */
 val plan = SuiteRunner(mapOf("cases" to { _, value, section ->
     section.each(value) { c ->
         val alarm = AlarmPlan(c.str("alarmId"), c.req("versions").arr.map { scheduleVersion(it.obj) }, c.instantOrNull("deletedAt"))
@@ -52,6 +55,26 @@ val plan = SuiteRunner(mapOf("cases" to { _, value, section ->
             if (display != null && "display" !in e) fail("[$i]: display zones given but no display expected")
             eq("[$i] found again", o, alarm.find(o.scheduleVersion, o.plannedAt))
             eq("[$i] not under the next version", null, alarm.find(o.scheduleVersion + 1, o.plannedAt))
+        }
+    }
+}, "invalid" to { _, value, section ->
+    section.each(value) { c ->
+        c.forEachKey(setOf("name", "note", "alarmId", "versions", "deletedAt", "query")) { _, _ -> }
+        // The inputs are read first: a value this runner cannot read is the fixture's error, not the refusal.
+        val alarm = AlarmPlan(c.str("alarmId"), c.req("versions").arr.map { scheduleVersion(it.obj) }, c.instantOrNull("deletedAt"))
+        val query = c.req("query").obj
+        when (val kind = query.str("kind")) {
+            "plan" -> {
+                query.forEachKey(setOf("kind", "from", "until")) { _, _ -> }
+                val from = query.instant("from"); val until = query.instant("until")
+                refusesInput("plan window") { alarm.between(from, until) }
+            }
+            "next" -> {
+                query.forEachKey(setOf("kind", "after", "count")) { _, _ -> }
+                val after = query.instant("after"); val count = query.int("count")
+                refusesInput("next count") { alarm.next(after, count) }
+            }
+            else -> error("unknown query kind \"$kind\"")
         }
     }
 }))

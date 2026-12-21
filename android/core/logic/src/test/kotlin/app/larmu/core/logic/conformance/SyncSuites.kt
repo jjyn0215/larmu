@@ -90,11 +90,20 @@ val revision = SuiteRunner(
                 section.item("edits/steps[$i]") {
                     step.forEachKey(setOf("op", "baseRevision", "title", "localTime", "acceptedAt", "expect", "revision", "scheduleVersion",
                         "effectiveAt", "newScheduleVersion", "currentRevision", "deletedAt", "note")) { _, _ -> }
-                    val result = when (val op = step.str("op")) {
-                        "edit" -> AlarmEdits.edit(current, step.long("baseRevision"), step.str("title"), dailyRule(step.time("localTime")), step.instant("acceptedAt"))
-                        "delete" -> AlarmEdits.delete(current, step.long("baseRevision"), step.instant("acceptedAt"))
+                    // The inputs are read first: a value this runner cannot read is the fixture's error, not a refusal.
+                    val op = step.str("op")
+                    val base = step.long("baseRevision"); val at = step.instant("acceptedAt")
+                    val apply: () -> EditResult = when (op) {
+                        "edit" -> { val title = step.str("title"); val rule = dailyRule(step.time("localTime")); { AlarmEdits.edit(current, base, title, rule, at) } }
+                        "delete" -> { { AlarmEdits.delete(current, base, at) } }
                         else -> error("unknown op \"$op\"")
                     }
+                    // SPEC.md 5.1: a title outside 1..80 code points is refused, and the alarm stays as it was.
+                    if (step.str("expect") == "ERROR") {
+                        refusesInput(op) { apply() }
+                        return@item
+                    }
+                    val result = apply()
                     val name = when (result) { is EditResult.Accepted -> "ACCEPTED"; is EditResult.Conflict -> "CONFLICT"; EditResult.Gone -> "GONE" }
                     eq("result", step.str("expect"), name)
                     when (result) {

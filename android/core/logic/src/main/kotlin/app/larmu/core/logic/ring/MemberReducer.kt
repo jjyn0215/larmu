@@ -99,7 +99,7 @@ class MemberReducer(
     private val rings = mutableListOf<Ring>()
     private val misses = mutableListOf<Long>()
     private var dismissedHereSeq: Long? = null
-    private val seenEvents = mutableSetOf<String>()
+    private val seenEvents = EventMemory()
 
     // ---- What follows from the state at a moment.
 
@@ -249,14 +249,14 @@ class MemberReducer(
 
     /** The confirmed state pushed by the server. [eventMembershipEpoch] must equal this device's exactly (null with null). */
     fun serverState(eventId: String, eventMembershipEpoch: Long?, state: OwnState, at: Instant): Outcome {
-        if (!seenEvents.add(eventId)) return Outcome.DUPLICATE
+        if (!seenEvents.firstSighting(eventId)) return Outcome.DUPLICATE
         if (eventMembershipEpoch != membershipEpoch) return Outcome.rejected("MEMBERSHIP_EPOCH")
         return confirm(state, at)
     }
 
     /** A group member's action delivered to this device, judged with this device's consent now. */
     fun effect(eventId: String, effect: GroupEffect, consent: ReceiverConsent, at: Instant): Outcome {
-        if (!seenEvents.add(eventId)) return Outcome.DUPLICATE
+        if (!seenEvents.firstSighting(eventId)) return Outcome.DUPLICATE
         val known = effects[effect.effectId]
         if (known != null && !known.revoked) return Outcome.DUPLICATE
         if (known != null) {
@@ -279,7 +279,7 @@ class MemberReducer(
 
     /** The sender took the action back: an applied effect stays (no ring again), one not yet here is refused when it comes. */
     fun effectRevoked(eventId: String, effectId: String, at: Instant): Outcome {
-        if (!seenEvents.add(eventId)) return Outcome.DUPLICATE
+        if (!seenEvents.firstSighting(eventId)) return Outcome.DUPLICATE
         val record = effects.getOrPut(effectId) { EffectRecord(effectId) }
         if (record.revoked) return Outcome.DUPLICATE
         record.revoked = true
@@ -336,4 +336,20 @@ class MemberReducer(
     }
 
     private fun sameId(a: String, b: String) = a.equals(b, ignoreCase = true)
+}
+
+/**
+ * The eventIds seen for the first time, the most recent [AlarmRules.EVENT_MEMORY] of them (SPEC.md 4.2): the 65th new one forgets
+ * the oldest, and one seen again keeps its place. A forgotten eventId counts as new when it comes back.
+ */
+private class EventMemory {
+    private val ids = LinkedHashSet<String>()
+
+    /** Remembers [eventId] and returns true the first time; false while it is remembered. */
+    fun firstSighting(eventId: String): Boolean {
+        if (eventId in ids) return false
+        ids += eventId
+        if (ids.size > AlarmRules.EVENT_MEMORY) ids.remove(ids.first())
+        return true
+    }
 }
