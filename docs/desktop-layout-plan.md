@@ -1,5 +1,7 @@
 # 데스크톱 넓은 배치 계획 (desktop-layout-plan)
 
+> **대체됨(2026-12-21, ADR [0032](adr/0032-desktop-electron.md)):** 리눅스·윈도우 데스크톱은 Electron + 웹 v4로 가므로 Compose 넓은 배치 W0~W8은 하지 않는다. D12(앱이 그리는 제목 표시줄)만 0032로 이어진다.
+
 2026-12-09. 사용자 결정 A: 리눅스 데스크톱 앱이 `shared/ui`의 휴대폰 배치(아래 탭 막대, FAB, 바텀시트, 480×800 창)를 그대로 써서
 PC에서 어색하다(`docs/m10-shots/desktop-today-xvfb.png`). 아키텍처는 다시 짜지 않는다. domain·storage·client·engine·appcore와
 `shared/ui`의 상태·ViewModel·컴포넌트는 그대로 공유하고, **화면 배치만** 창 폭에 따라 좁은 배치(지금 휴대폰 그대로)와 넓은

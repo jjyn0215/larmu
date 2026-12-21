@@ -1130,3 +1130,13 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   대체 의존성으로 바꾼다(`libasound2t64 | libasound2`, `libglib2.0-0t64 | libglib2.0-0`, `libpng16-16t64 | libpng16-16`, `libjpeg62-turbo | libjpeg62`, 계획 D11).
   Debian 12·Ubuntu 22.04·24.04 컨테이너에서 `apt install ./larmu_*.deb`와 `--self-check` 통과(2026-12-02, 검증 기록 1절).
 
+## 스택 전환 결정(2026-12-21, ADR 0031·0032, PRD 개정 17)
+
+- 사용자 결정(2026-12-21): Compose Multiplatform 화면 공유와 KMP "공통 로직 1벌"을 그만둔다. Android는 빈 프로젝트에서 새로 쓴다(알람 핵심 포함, `android/` 독립 Gradle 빌드, Compose·Navigation Compose·ViewModel·Hilt·Room·Retrofit·strings.xml, `app.larmu`·같은 릴리스 키로 업데이트).
+  iOS·macOS는 SwiftUI(`apple/`, Swift 로직 `LarmuKit`). 서버는 Go로 새로 쓴다(`server-go/`, 스키마·Flyway V1~V13·`/api/v1` 유지, 마이그레이션은 Flyway CLI 일회성 컨테이너). 리눅스·윈도우는 Electron + 웹 v4, PoC 먼저, 착수는 Android·Go 뒤.
+- 알람 로직은 서버(Go)·Android·Swift·데스크톱(TS)이 각자 구현하고, 언어 중립 `shared/fixtures`(의미는 앞으로 쓸 `SPEC.md`)를 구현별 러너로 돌려 CI에서 판정한다. 출시 차단 조건 7가지는 `docs/native-migration-plan.md` 3.4.
+  위험: 같은 계산이 여러 언어에 있어 fixture가 덮지 못한 경로는 어긋날 수 있다(이전 Flutter 두 벌 실패와 같은 유형).
+- 계획 결정 native D1~D12, server S1~S10, 데스크톱 6절은 모두 권장안. 문서: `docs/native-migration-plan.md`, `docs/server-go-plan.md`, `docs/desktop-platform-review.md`(c25c6b98 가져옴).
+- 반영: ADR 0031·0032 채택, 0002·0025 대체됨, 0003·0006 일부 대체됨. AGENTS.md 모듈 지도에 동결 표시와 예정 폴더, PRD 개정 17. desktop-layout-plan·m10-linux-plan은 대체됨, m4-m5-plan·i18n-plan은 일부 대체/보류 표시.
+- fixture 형식 확인: JSON·ISO-8601·IANA·문자열 enum·64비트 decimal-string이라 언어 중립. 다만 연산 의미가 Kotlin 러너에만 있고, 숫자·문자열 표기가 섞이고, `sunTimes`의 대표 좌표가 Kotlin 코드 안에 있어 SPEC 작성 때 정리한다.
+- 다음: fixture SPEC → Go G1·Android R0(병행).
