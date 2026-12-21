@@ -42,19 +42,24 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
 // Generate the exact same JSON source for every commonTest target, including Native.
 val generateFixtures by tasks.registering {
     inputs.dir("fixtures")
+    // The Kotlin runner's manifest (shared/fixtures/SPEC.md 7): which suites it applies.
+    inputs.file("conformance/fixture-manifest.json")
     val target = layout.buildDirectory.dir("generated/fixtures")
     outputs.dir(target)
     doLast {
         // Embed UTF-8 bytes as hex chunks, never interpolate fixture text into Kotlin source: this preserves
         // dollar signs, triple quotes and escaped JSON exactly. Chunks stay under the JVM constant/method limits.
+        // Suites are the top-level *.json; data/*.json are tables a suite names (SPEC.md 1), keyed by their relative path.
         val fixtures = file("fixtures").listFiles()!!.filter { it.extension == "json" }.sortedBy { it.name }
+        val data = file("fixtures/data").listFiles().orEmpty().filter { it.extension == "json" }.sortedBy { it.name }
+        fun text(file: File) = "fixtureText(\n    " + file.readBytes().joinToString("") { "%02x".format(it) }
+            .chunked(16_000).joinToString(",\n    ") { "\"$it\"" } + ")"
         fun property(name: String) = "fixture" + name.replaceFirstChar { it.uppercase() }
         val declarations = fixtures.joinToString("\n") { fixture ->
-            val hex = fixture.readBytes().joinToString("") { "%02x".format(it) }
-            val chunks = hex.chunked(16_000).joinToString(",\n    ") { "\"$it\"" }
-            "internal val ${property(fixture.nameWithoutExtension)}: String by lazy { fixtureText(\n    $chunks) }"
+            "internal val ${property(fixture.nameWithoutExtension)}: String by lazy { ${text(fixture)} }"
         }
         val index = fixtures.joinToString(", ") { "\"${it.nameWithoutExtension}\" to ${property(it.nameWithoutExtension)}" }
+        val dataIndex = data.joinToString(",\n    ") { "\"data/${it.name}\" to ${text(it)}" }
         val output = target.get().file("app/larmu/shared/Fixture.kt").asFile
         output.parentFile.mkdirs()
         output.writeText(
@@ -62,7 +67,9 @@ val generateFixtures by tasks.registering {
                 "private fun fixtureText(vararg hex: String): String {\n" +
                 "    val all = hex.joinToString(\"\")\n" +
                 "    return ByteArray(all.length / 2) { i -> all.substring(2 * i, 2 * i + 2).toInt(16).toByte() }.decodeToString()\n" +
-                "}\n$declarations\ninternal val allFixtures: Map<String, String> by lazy { mapOf($index) }\n"
+                "}\n$declarations\ninternal val allFixtures: Map<String, String> by lazy { mapOf($index) }\n" +
+                "internal val allFixtureData: Map<String, String> by lazy { mapOf(\n    $dataIndex) }\n" +
+                "internal val conformanceManifest: String by lazy { ${text(file("conformance/fixture-manifest.json"))} }\n"
         )
     }
 }

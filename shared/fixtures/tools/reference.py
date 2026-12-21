@@ -45,7 +45,7 @@ def occurrence_id(alarm_id: str, version: int, planned: dt.datetime) -> str:
 
 
 def plan(case):
-    versions = sorted(case["versions"], key=lambda v: v["version"])
+    versions = sorted(case["versions"], key=lambda v: int(v["version"]))
     deleted = parse_utc(case["deletedAt"]) if case.get("deletedAt") else None
     q = case["query"]
     out = []
@@ -76,7 +76,7 @@ def plan(case):
                         found.append((at, d))
             d += dt.timedelta(days=1)
         for at, d in found:
-            out.append({"scheduleVersion": v["version"], "plannedAt": at, "localDate": d.isoformat()})
+            out.append({"scheduleVersion": int(v["version"]), "plannedAt": at, "localDate": d.isoformat()})
     out.sort(key=lambda o: o["plannedAt"])
     if q["kind"] == "plan":
         lo, hi = parse_utc(q["from"]), parse_utc(q["until"])
@@ -88,7 +88,7 @@ def plan(case):
     for o in out:
         entry = {
             "id": occurrence_id(case["alarmId"], o["scheduleVersion"], o["plannedAt"]),
-            "scheduleVersion": o["scheduleVersion"],
+            "scheduleVersion": str(o["scheduleVersion"]),  # 64-bit integers are decimal strings (SPEC.md 2.2)
             "plannedAt": utc_text(o["plannedAt"]),
             "localDate": o["localDate"],
         }
@@ -106,7 +106,7 @@ EVERY = DAYS
 
 
 def v(version, effective, time, weekdays, zone, start, end=None, enabled=True):
-    return {"version": version, "effectiveAt": effective, "localTime": time, "weekdays": weekdays, "zoneId": zone,
+    return {"version": str(version), "effectiveAt": effective, "localTime": time, "weekdays": weekdays, "zoneId": zone,
             "startDate": start, "endDate": end, "enabled": enabled}
 
 

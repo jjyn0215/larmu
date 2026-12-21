@@ -90,10 +90,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.time.Duration.Companion.days
 
 /**
- * Executes the shared JSON fixtures (shared/fixtures) against the domain (PRD 9.1 KMP 동일성, NFR-012).
- * Lives in commonMain so the server JVM, Android and future iOS/Desktop run the *same* judging code on their
- * own classpath; tests only feed fixture text and assert an empty failure list. Unknown suite names fail, so a
- * new fixture file cannot be skipped silently.
+ * Executes the shared JSON fixtures (shared/fixtures) against the Kotlin domain: the Kotlin runner of shared/fixtures/SPEC.md
+ * (PRD 9.1 fixture 동일성). Lives in commonMain so the server JVM and the Android host run the same judging code on their own
+ * classpath; tests only feed fixture text and assert an empty failure list. Unknown suite names fail, so a new fixture file
+ * cannot be skipped silently; which suites this runner applies is declared in shared/conformance/fixture-manifest.json.
  */
 object Conformance {
     val SUITES: List<String> = listOf(
@@ -105,7 +105,8 @@ object Conformance {
         val passed: Boolean get() = failures.isEmpty()
     }
 
-    fun run(suite: String, fixtureJson: String): Report {
+    /** [data]: the fixture data files a suite names (SPEC.md 1), by path relative to shared/fixtures, e.g. `data/zone-coordinates.json`. */
+    fun run(suite: String, fixtureJson: String, data: Map<String, String> = emptyMap()): Report {
         val root = Json.parseToJsonElement(fixtureJson).jsonObject
         val ctx = Ctx()
         when (suite) {
@@ -127,7 +128,7 @@ object Conformance {
             "sound" -> sound(ctx, root)
             "merge" -> merge(ctx, root)
             "draft" -> draft(ctx, root)
-            "sunTimes" -> sunTimes(ctx, root)
+            "sunTimes" -> sunTimes(ctx, root, data)
             else -> throw IllegalArgumentException("no conformance runner for fixture '$suite'")
         }
         return Report(suite, ctx.cases, ctx.checks, ctx.failures)
@@ -164,10 +165,25 @@ private fun JsonObject.has(k: String) = containsKey(k)
 private fun JsonObject.opt(k: String): JsonElement? = get(k)?.takeUnless { it is JsonNull }
 private fun JsonObject.str(k: String) = getValue(k).jsonPrimitive.content
 private fun JsonObject.optStr(k: String) = opt(k)?.jsonPrimitive?.content
-private fun JsonObject.long(k: String) = str(k).toLong()
-private fun JsonObject.optLong(k: String) = optStr(k)?.toLong()
-private fun JsonObject.int(k: String) = str(k).toInt()
-private fun JsonObject.optInt(k: String) = optStr(k)?.toInt()
+// SPEC.md 2.2: 64-bit integers are canonical decimal strings, 32-bit counts/minutes/bytes are JSON numbers. Read strictly so a
+// fixture drifting back to mixed notation fails here as well as in tools/lint.py.
+private val DECIMAL = Regex("0|[1-9][0-9]*")
+private fun JsonElement.decimal(k: String): Long = jsonPrimitive.let { p ->
+    require(p.isString && DECIMAL.matches(p.content)) { "$k must be a decimal string, was ${p}" }
+    p.content.toLong()
+}
+private fun JsonElement.number(k: String): Int = jsonPrimitive.let { p ->
+    require(!p.isString && p !is JsonNull) { "$k must be a JSON number, was ${p}" }
+    p.content.toInt()
+}
+private fun JsonObject.long(k: String) = getValue(k).decimal(k)
+private fun JsonObject.optLong(k: String) = opt(k)?.decimal(k)
+private fun JsonObject.int(k: String) = getValue(k).number(k)
+private fun JsonObject.optInt(k: String) = opt(k)?.number(k)
+private fun JsonObject.double(k: String) = getValue(k).jsonPrimitive.let { p ->
+    require(!p.isString && p !is JsonNull) { "$k must be a JSON number, was ${p}" }
+    p.content.toDouble()
+}
 private fun JsonObject.bool(k: String) = getValue(k).jsonPrimitive.booleanOrNull ?: error("$k not boolean")
 private fun JsonObject.optBool(k: String) = opt(k)?.jsonPrimitive?.booleanOrNull
 private fun JsonObject.instant(k: String) = Instant.parse(str(k))
@@ -193,13 +209,13 @@ private fun wallTime(ctx: Ctx, root: JsonObject) = root.objs("cases").forEach { 
     }
 }
 
-private fun sunTimes(ctx: Ctx, root: JsonObject) {
+private fun sunTimes(ctx: Ctx, root: JsonObject, data: Map<String, String>) {
     val tolerance = root.int("toleranceMinutes")
     root.objs("cases").forEach { c ->
         ctx.case(c.str("name")) {
             val zone = TimeZone.of(c.str("zone"))
             val date = LocalDate.parse(c.str("date"))
-            val place = if (c.has("lat")) GeoPoint(c.str("lat").toDouble(), c.str("lon").toDouble()) else null
+            val place = if (c.has("lat")) GeoPoint(c.double("lat"), c.double("lon")) else null
             val day = if (place != null) SunTimes.of(date, zone, place) else SunTimes.ofZone(date, c.str("zone"))
             when (c.optStr("polar")) {
                 "day" -> ctx.eq("polar", SunDay.PolarDay, day)
@@ -218,10 +234,33 @@ private fun sunTimes(ctx: Ctx, root: JsonObject) {
             }
         }
     }
+    // Places: the table lookup and the ISO 6709 reading against hand-computed degrees (SPEC.md 6.2, 1e-6°).
+    fun near(expected: Double, actual: Double?) = actual != null && kotlin.math.abs(expected - actual) <= 1e-6
     root.objs("places").forEach { p ->
         ctx.case("place ${p.str("zone")}") {
-            ctx.eq("position", p.optStr("position")?.let { ZoneCoordinates.iso6709(it) }, ZoneCoordinates.of(p.str("zone")))
+            val found = ZoneCoordinates.of(p.str("zone"))
+            val position = p.optStr("position")
+            if (position == null) {
+                ctx.eq("no place", null, found)
+            } else {
+                val read = ZoneCoordinates.iso6709(position)
+                ctx.eq("iso6709 $position lat", true, near(p.double("lat"), read.latitude))
+                ctx.eq("iso6709 $position lon", true, near(p.double("lon"), read.longitude))
+                ctx.eq("lookup lat", true, near(p.double("lat"), found?.latitude))
+                ctx.eq("lookup lon", true, near(p.double("lon"), found?.longitude))
+            }
             ctx.eq("country", p.optStr("country"), ZoneCoordinates.country(p.str("zone")))
+        }
+    }
+    // The whole table is the language-neutral one in shared/fixtures/data (no zone more, none less).
+    ctx.case("zoneTable") {
+        val path = root.str("zoneTable")
+        val zones = Json.parseToJsonElement(data[path] ?: error("fixture data $path not provided")).jsonObject.obj("zones")
+        ctx.eq("zones", zones.keys, ZoneCoordinates.zones)
+        zones.forEach { (zone, row) ->
+            val r = row.jsonObject
+            ctx.eq("$zone country", r.str("country"), ZoneCoordinates.country(zone))
+            ctx.eq("$zone position", ZoneCoordinates.iso6709(r.str("position")), ZoneCoordinates.of(zone))
         }
     }
 }
@@ -389,6 +428,7 @@ private fun memberReducer(ctx: Ctx, root: JsonObject) {
 // ---- reconcile ----
 private fun reconcile(ctx: Ctx, root: JsonObject) {
     val alarm = root.str("alarm")
+    val self = root.str("self")
     val zoneId = root.str("zoneId")
     val zone = TimeZone.of(zoneId)
     root.objs("scenarios").forEach { sc ->
@@ -399,8 +439,8 @@ private fun reconcile(ctx: Ctx, root: JsonObject) {
                 val v = e.long("version")
                 val at = e.instant("plannedAt")
                 val occurrence = PlannedOccurrence(OccurrenceId.of(alarm, v, at), alarm, v, at, at.toLocalDateTime(zone).date)
-                val events = e.opt("events")?.jsonArray?.map { memberEvent(it.jsonObject, occurrence.id, SELF, null) }.orEmpty()
-                val member = if (events.isEmpty()) null else MemberReducer.reduceAll(MemberOccurrence(occurrence.id, SELF, at, null), events).first
+                val events = e.opt("events")?.jsonArray?.map { memberEvent(it.jsonObject, occurrence.id, self, null) }.orEmpty()
+                val member = if (events.isEmpty()) null else MemberReducer.reduceAll(MemberOccurrence(occurrence.id, self, at, null), events).first
                 LedgerEntry(occurrence, e.optBool("cancelled") ?: false, e.optBool("finalized") ?: false, member)
             }
             val pinned = sc.optBool("pinned") ?: false
@@ -616,13 +656,13 @@ private fun reconsent(ctx: Ctx, root: JsonObject) {
                     if (check.has("pendingRevoke")) ctx.eq("step$i pendingRevoke", check.arr("pendingRevoke").map { it.jsonPrimitive.content }.sorted(), typeNames(local.pendingRevoke))
                     if (check.has("pendingGrant")) ctx.eq("step$i pendingGrant", check.opt("pendingGrant")?.jsonArray?.map { it.jsonPrimitive.content }?.sorted(),
                         local.pendingGrant?.types?.let(::typeNames))
-                    check.optStr("grantBase")?.let { ctx.eq("step$i grantBase", it.toLong(), local.pendingGrant?.baseRevision) }
+                    check.optLong("grantBase")?.let { ctx.eq("step$i grantBase", it, local.pendingGrant?.baseRevision) }
                     if (check.has("baseAllowed")) ctx.eq("step$i baseAllowed", check.arr("baseAllowed").map { it.jsonPrimitive.content }.sorted(), local.pendingGrant?.baseAllowed?.let(::typeNames))
                     if (check.has("revokedSince")) ctx.eq("step$i revokedSince", check.arr("revokedSince").map { it.jsonPrimitive.content }.sorted(), local.pendingGrant?.revokedSince?.let(::typeNames))
                     check.optStr("source")?.let { ctx.eq("step$i source", it, local.source.name) }
                     if (check.has("unmet")) ctx.eq("step$i unmet", check.arr("unmet").map { it.jsonPrimitive.content }.sorted(), typeNames(local.unmet))
-                    check.optStr("revision")?.let { ctx.eq("step$i revision", it.toLong(), local.confirmed.revision) }
-                    check.optStr("dismissConsentEpoch")?.let { ctx.eq("step$i dismissConsentEpoch", it.toLong(), local.confirmed.dismissConsentEpoch) }
+                    check.optLong("revision")?.let { ctx.eq("step$i revision", it, local.confirmed.revision) }
+                    check.optLong("dismissConsentEpoch")?.let { ctx.eq("step$i dismissConsentEpoch", it, local.confirmed.dismissConsentEpoch) }
                     check.optObj("receiver")?.let { r ->
                         val actual = local.receiver(ActionType.valueOf(r.str("type")))
                         ctx.eq("step$i receiver", "${r.bool("allow")} ${r.long("epoch")} ${r.bool("pendingRevoke")}", "${actual.allow} ${actual.epoch} ${actual.pendingRevoke}")
@@ -673,10 +713,11 @@ private fun reconsent(ctx: Ctx, root: JsonObject) {
 
 private fun sound(ctx: Ctx, root: JsonObject) {
     ctx.case("constants") {
-        ctx.eq("default", root.str("default"), AlarmSound.DEFAULT)
-        ctx.eq("fallback", root.str("fallback"), AlarmSound.FALLBACK)
-        ctx.eq("systemDefault", root.str("systemDefault"), AlarmSound.SYSTEM_DEFAULT)
-        ctx.eq("bundled", root.arr("bundled").map { it.jsonPrimitive.content }, AlarmSound.BUNDLED)
+        val k = root.obj("constants")
+        ctx.eq("default", k.str("default"), AlarmSound.DEFAULT)
+        ctx.eq("fallback", k.str("fallback"), AlarmSound.FALLBACK)
+        ctx.eq("systemDefault", k.str("systemDefault"), AlarmSound.SYSTEM_DEFAULT)
+        ctx.eq("bundled", k.arr("bundled").map { it.jsonPrimitive.content }, AlarmSound.BUNDLED)
     }
     root.objs("ids").forEach { c ->
         ctx.case("id '${c.str("id")}'") {
@@ -698,7 +739,7 @@ private fun sound(ctx: Ctx, root: JsonObject) {
 
 private fun succession(ctx: Ctx, root: JsonObject) {
     val now = root.instant("now")
-    ctx.case("inactiveAfter") { ctx.eq("inactiveAfter", root.long("inactiveAfterDays").days, OwnershipSuccession.INACTIVE_AFTER) }
+    ctx.case("inactiveAfter") { ctx.eq("inactiveAfter", root.int("inactiveAfterDays").days, OwnershipSuccession.INACTIVE_AFTER) }
     root.objs("cases").forEach { c ->
         ctx.case(c.str("name")) {
             val candidates = c.objs("candidates").map { k ->
@@ -744,8 +785,8 @@ private fun snoozeGate(ctx: Ctx, root: JsonObject) {
     val planned = root.instant("plannedAt")
     val now = planned
     root.objs("matrix").forEach { c ->
-        ctx.case("own=${c.int("own")} remote=${c.int("remote")}") {
-            val g = ActionGate(snoozeCount = c.int("own") + c.int("remote"), remoteSnoozeCount = c.int("remote"))
+        ctx.case("own=${c.int("ownSnoozeCount")} remote=${c.int("remoteSnoozeCount")}") {
+            val g = ActionGate(snoozeCount = c.int("ownSnoozeCount") + c.int("remoteSnoozeCount"), remoteSnoozeCount = c.int("remoteSnoozeCount"))
             ctx.eq("remoteSkip", c.optStr("remoteSkip"), MemberActionGate.remoteSkip(g, actor, now)?.name)
             ctx.eq("ownAllowed", c.bool("ownAllowed"), g.snoozeCount < MemberActionGate.MAX_TOTAL_SNOOZES)
         }
@@ -805,7 +846,7 @@ private fun revision(ctx: Ctx, root: JsonObject) {
                 if (check != null) {
                     val r = record!!
                     ctx.eq("step$i revision", check.long("revision"), r.revision)
-                    ctx.eq("step$i versions", check.arr("versions").map { it.jsonPrimitive.content.toLong() }, r.versions.map { it.version })
+                    ctx.eq("step$i versions", check.arr("versions").map { it.decimal("versions") }, r.versions.map { it.version })
                     ctx.eq("step$i tombstoned", check.bool("tombstoned"), r.isTombstoned)
                     if (check.has("title")) ctx.eq("step$i title", check.str("title"), r.definition?.title)
                     if (check.has("deletedAt")) ctx.eq("step$i deletedAt", check.str("deletedAt"), fmt(r.deletedAt))
@@ -828,7 +869,7 @@ private fun revision(ctx: Ctx, root: JsonObject) {
     prune.objs("cases").forEach { c ->
         ctx.case("prune ${c.str("retainAfter")}") {
             val pruned = AlarmAggregateReducer.prune(AlarmRecord(alarm, null, pruneVersions, 3), c.instant("retainAfter"))
-            ctx.eq("versions", c.arr("expect").map { it.jsonPrimitive.content.toLong() }, pruned.versions.map { it.version })
+            ctx.eq("versions", c.arr("expect").map { it.decimal("expect") }, pruned.versions.map { it.version })
         }
     }
     val edits = root.obj("edits")
@@ -952,7 +993,7 @@ private fun protocol(ctx: Ctx, root: JsonObject) {
             val envelope = ProtocolJson.tolerant.decodeFromJsonElement(Envelope.serializer(), JsonObject(mutated))
             val ctxObj = JsonObject(baseCtx + c.optObj("ctx").orEmpty())
             val receiver = ReceiverContext(ctxObj.str("userId"), ctxObj.str("deviceId"), ctxObj.long("sessionEpoch"),
-                ctxObj.obj("membershipEpochs").mapValues { it.value.jsonPrimitive.content.toLong() })
+                ctxObj.obj("membershipEpochs").mapValues { it.value.decimal("membershipEpochs") })
             val verdict = EnvelopeValidator.validate(envelope, receiver, c.instant("now"))
             ctx.eq("verdict", "${c.optStr("expect")} ${c.optStr("reason")}", "${verdict.ack?.name} ${verdict.reason}")
         }
@@ -1037,7 +1078,7 @@ private fun draft(ctx: Ctx, root: JsonObject) {
                     if (check.optBool("dropped") == true) { ctx.eq("step$i dropped", null, d); return@forEachIndexed }
                     val x = d ?: error("no draft at step $i")
                     check.optStr("request")?.let { ctx.eq("step$i request", it, DraftPolicy.request(x).name) }
-                    check.optStr("baseRevision")?.let { ctx.eq("step$i baseRevision", it.toLong(), x.baseRevision) }
+                    check.optLong("baseRevision")?.let { ctx.eq("step$i baseRevision", it, x.baseRevision) }
                     if (check.has("baseTitle")) ctx.eq("step$i baseTitle", check.optStr("baseTitle"), x.base?.title)
                     check.optStr("draftTitle")?.let { ctx.eq("step$i draftTitle", it, x.draft.title) }
                     check.optStr("status")?.let { ctx.eq("step$i status", it, x.status.name) }

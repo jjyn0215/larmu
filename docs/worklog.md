@@ -1140,3 +1140,12 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 반영: ADR 0031·0032 채택, 0002·0025 대체됨, 0003·0006 일부 대체됨. AGENTS.md 모듈 지도에 동결 표시와 예정 폴더, PRD 개정 17. desktop-layout-plan·m10-linux-plan은 대체됨, m4-m5-plan·i18n-plan은 일부 대체/보류 표시.
 - fixture 형식 확인: JSON·ISO-8601·IANA·문자열 enum·64비트 decimal-string이라 언어 중립. 다만 연산 의미가 Kotlin 러너에만 있고, 숫자·문자열 표기가 섞이고, `sunTimes`의 대표 좌표가 Kotlin 코드 안에 있어 SPEC 작성 때 정리한다.
 - 다음: fixture SPEC → Go G1·Android R0(병행).
+
+## fixture SPEC(2026-12-21, 브랜치 `fixture-spec`, native-migration-plan 3.3·3.4, server-go-plan G0)
+
+- `shared/fixtures/SPEC.md`: 19개 스위트의 입력·출력·의미·경계 규칙(시간대·DST 틈과 겹침·Apia, 버전 창, 회차·effect UUIDv5, reducer 이벤트와 수신 검사 순서, epoch·revision guard, 정렬, 오류)을 언어 중립으로 적었다. 근거는 Kotlin 러너와 `shared/src/commonMain`, fixture가 판정하지 않는 세부는 규칙으로 올리지 않고 8절 "미정"에 모았다(tzdata 버전 고정, fixture 밖 입력 한도, instant 정밀도, reason 코드 순서, 키 엄격도 등).
+- 표기 통일: 64비트 정수(version·scheduleVersion·revision·각종 epoch)를 모든 스위트에서 10진 문자열로, 32비트 개수·분·바이트는 JSON 숫자로. snoozeGate 행렬의 `own`/`remote`는 다른 스위트의 객체 키와 겹쳐 `ownSnoozeCount`/`remoteSnoozeCount`로, sound의 상수는 `constants` 객체로, wallTimeToUtc의 쓰지 않는 `alarmId`·`scheduleVersion`은 지웠다. reconcile은 `self`를 fixture에 적는다.
+- `sunTimes` 대표 위치 표를 `shared/fixtures/data/zone-coordinates.json`(tzdb 2025b zone.tab에서 생성)으로 옮겼다. `tools/zone-coordinates/generate.py`가 zone.tab → JSON → `ZoneCoordinates.kt` 두 단계로 만들고 Kotlin 표는 바이트 그대로다. places 위도·경도는 손계산 값으로 적었다(오클랜드 추가).
+- 매니페스트: 러너 폴더의 `fixture-manifest.json`(`runner`, `suites`: `"apply"` | `{"skip": 이유}` | 섹션 분할). Kotlin 러너 `shared/conformance/fixture-manifest.json`은 전부 적용, `ConformanceTest`가 fixture·매니페스트·러너 목록 일치를 검사한다.
+- `shared/fixtures/tools/lint.py`(새로): 표기 규칙, `data/` 참조와 고아 파일, 추적되는 모든 매니페스트를 검사한다. CI 웹·계약 검사에 reference.py 다음 단계로 넣었다. Kotlin 러너는 64비트 키를 문자열로만, 32비트 키를 숫자로만 받도록 엄격해졌다.
+- 적용 표(SPEC 7.4)는 계획 3.4 제안과 다르다: 서버는 단말 전용 recovery·reconcile·memberReducer와 클라이언트 전용 reconsent·draft·merge를 적용하지 않는 쪽으로 적었다(각 러너 매니페스트에서 확정).

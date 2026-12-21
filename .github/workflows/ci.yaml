@@ -26,8 +26,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      # Shared fixture expectations come from an independent Python reference (zoneinfo/uuid/hashlib).
+      # Shared fixture expectations come from an independent Python reference (zoneinfo/uuid/hashlib); lint checks the
+      # notation rules of shared/fixtures/SPEC.md and every runner's fixture-manifest.json against the fixture set.
       - run: python3 -I shared/fixtures/tools/reference.py && git diff --exit-code -- shared/fixtures
+      - run: python3 -I shared/fixtures/tools/lint.py
       - uses: ./.github/actions/web
       # UI contract: strings.json rules + design snapshot inclusion, tokens.json = tokens.css/motion.js; test:gen has the web CSS
       # generator, the B2 tokens (= design/web-v4/b2/tokens.css) and the B2 CSS lint.

@@ -16,7 +16,9 @@ class SharedConformanceTest {
     @Test fun everySharedFixturePassesOnServerClasspath() {
         val files = dir.listFiles { f -> f.extension == "json" }!!.sortedBy { it.name }
         assertEquals(Conformance.SUITES.toSet(), files.map { it.nameWithoutExtension }.toSet(), "fixture set and runners differ")
-        val reports = files.map { Conformance.run(it.nameWithoutExtension, it.readText(Charsets.UTF_8)) }
+        // Data tables a suite names (shared/fixtures/SPEC.md 1), keyed by their path relative to shared/fixtures.
+        val data = File(dir, "data").listFiles { f -> f.extension == "json" }.orEmpty().associate { "data/${it.name}" to it.readText(Charsets.UTF_8) }
+        val reports = files.map { Conformance.run(it.nameWithoutExtension, it.readText(Charsets.UTF_8), data) }
         reports.forEach { println("server conformance ${it.suite}: cases=${it.cases} checks=${it.checks} failures=${it.failures.size}") }
         val failures = reports.flatMap { r -> r.failures.map { "${r.suite}: $it" } }
         assertTrue(failures.isEmpty(), failures.joinToString("\n"))

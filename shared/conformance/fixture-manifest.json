@@ -1,0 +1,25 @@
+{
+ "runner": "kotlin-shared",
+ "description": "Kotlin runner of shared/fixtures (shared/conformance, run by :shared commonTest on JVM and Android host and by :server SharedConformanceTest). Judges the frozen Kotlin domain (shared) used by the Kotlin server and the old apps; applies every suite in full. Format: shared/fixtures/SPEC.md 6.",
+ "suites": {
+  "consent": "apply",
+  "consentMatrix": "apply",
+  "draft": "apply",
+  "memberReducer": "apply",
+  "merge": "apply",
+  "occurrenceId": "apply",
+  "plan": "apply",
+  "protocol": "apply",
+  "reconcile": "apply",
+  "reconsent": "apply",
+  "recovery": "apply",
+  "revision": "apply",
+  "sha1": "apply",
+  "snoozeGate": "apply",
+  "sound": "apply",
+  "stringEscaping": "apply",
+  "succession": "apply",
+  "sunTimes": "apply",
+  "wallTimeToUtc": "apply"
+ }
+}

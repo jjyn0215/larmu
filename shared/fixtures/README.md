@@ -1,7 +1,14 @@
-이 디렉터리가 JVM/Android/향후 Native/Desktop/서버 테스트 입력의 유일한 원본이다.
-Gradle `generateFixtures`가 JSON 원문 UTF-8 바이트를 hex 청크로 commonTest에 생성하고(문자열 보간 없음),
+이 디렉터리가 알람 로직을 구현하는 모든 곳(서버, 새 Android, Swift, 데스크톱 TS, 옛 앱)의 공통 입력 원본이다.
+각 연산의 입력·출력·의미·경계 규칙과 값의 표기, 러너 매니페스트 형식은 [SPEC.md](SPEC.md)에 있다. 구현은 SPEC.md와 fixture로 만들고 판정한다.
+
+- 스위트는 최상위 `*.json`이고, `data/`에는 스위트가 경로로 가리키는 표(`data/zone-coordinates.json`)를 둔다.
+- 64비트 정수(revision, epoch, version)는 10진 문자열, 32비트 개수·분·바이트는 JSON 숫자다(SPEC.md 2.2).
+- 러너는 자기 폴더에 `fixture-manifest.json`을 두고 적용·제외할 스위트를 선언한다(SPEC.md 7). 지금은 Kotlin 러너 `shared/conformance/fixture-manifest.json`(전부 적용) 하나다.
+- `python3 -I shared/fixtures/tools/lint.py`가 표기 규칙, `data/` 참조, 추적되는 모든 매니페스트를 검사한다(CI 웹·계약 검사).
+
+Kotlin 러너: Gradle `generateFixtures`가 JSON과 `data/`, 매니페스트의 원문 UTF-8 바이트를 hex 청크로 commonTest에 생성하고(문자열 보간 없음),
 서버는 `:server:test`에서 이 디렉터리를 직접 읽는다. 판정 코드는 테스트 전용 모듈 `shared/conformance`의
-`app.larmu.shared.conformance.Conformance` 1벌이며 fixture 파일과 러너 목록이 다르면 테스트가 실패한다.
+`app.larmu.shared.conformance.Conformance` 1벌이며 fixture 파일, 매니페스트, 러너 목록이 다르면 테스트가 실패한다.
 
 | 파일 | 내용 (PRD) | 기대값 출처 |
 |---|---|---|
@@ -21,9 +28,10 @@ Gradle `generateFixtures`가 JSON 원문 UTF-8 바이트를 hex 청크로 common
 | reconsent.json | 오프라인 재동의 CAS: 철회 응답 revision = R0 + 실제로 꺼진 종류 수일 때만 새 base, 아니면 거절·서버 값 채택(OFF·SELF·서버 epoch, 출처 SNAPSHOT), 서버 ConsentPolicy 모사(m4-api-gap 2.3-2, D6), 기기 쪽 임시 동의 전이(LocalConsent 철회·임시 켜기·철회 응답 뒤에만 CAS·수락·거절 채택·409 채택) | 손계산 |
 | revision.json | revision/epoch guard·삭제 high-watermark·CAS 편집·멱등 receipt·버전 보존 (6.4) | 손계산 |
 | succession.json | 소유권 자동 승계: Admin → Member, 가입 순, 삭제 진행 중·30일 이상 미접속 제외(경계 포함), 없으면 보관 (D1) | 손계산 |
-| sound.json | 알람음 id: 묶음 목록과 순서, 기본음과 대체음, 쓰기 허용(known)과 보존(형식), 플랫폼별 재생 해석, 데스크톱 자원 경로 (sound-plan) | 손계산 |
+| sound.json | 알람음 id: 묶음 목록과 순서, 기본음과 대체음(`constants`), 쓰기 허용(known)과 보존(형식), 플랫폼별 재생 해석, 데스크톱 자원 경로 (sound-plan) | 손계산 |
 | protocol.json | 봉투/본문 wire 바이트·FCM data·3,500B 경계·hint 강등·decimal-string·수신 검증·우선순위·targetUserIds 거부·미지 필드 전방 호환 (7.3, FR-028) | reference.py(명시 필드 순서로 직렬화) |
-| sunTimes.json | 편집 다이얼의 해·달 위치: 서울·뉴욕 DST 시작/종료·레이캬비크(자정 넘어 일몰)·트롬쇠 백야/극야/춘분·롱이어비엔·오클랜드(UTC+13) 일출·일몰 현지 시각(±2분), zone.tab 대표 위치 (2026-12-02 다이얼 결정) | sunrise-sunset.org API(초→분 반올림), timeanddate.com과 1분 이내 교차 확인 |
+| sunTimes.json | 편집 다이얼의 해·달 위치: 서울·뉴욕 DST 시작/종료·레이캬비크(자정 넘어 일몰)·트롬쇠 백야/극야/춘분·롱이어비엔·오클랜드(UTC+13) 일출·일몰 현지 시각(±2분), 시간대 대표 위치 표 `data/zone-coordinates.json`과 그 ISO 6709 읽기 (2026-12-02 다이얼 결정) | sunrise-sunset.org API(초→분 반올림), timeanddate.com과 1분 이내 교차 확인. 대표 위치 표는 tzdb zone.tab에서 `tools/zone-coordinates/generate.py`로 생성, places 위도·경도는 손계산 |
 
 `python3 -I shared/fixtures/tools/reference.py`는 생성 대상 파일을 다시 쓰고 wallTimeToUtc를 검사한다. 결과 diff가 없어야 한다.
-Android unit test는 호스트 JVM tzdb로 실행되므로 단말 tzdb 동일성은 별도 계측 시험(M2)이 필요하다. 웹에는 계획 로직을 복제하지 않는다.
+`python3 -I shared/fixtures/tools/lint.py`는 파일을 고치지 않고 검사만 한다. fixture를 바꾸는 절차는 SPEC.md 9절.
+Android unit test는 호스트 JVM tzdb로 실행되므로 단말 tzdb 동일성은 별도 계측 시험(M2)이 필요하다. 웹에는 계획 로직을 복제하지 않는다(웹은 merge만 읽는다, SPEC.md 7.3).
