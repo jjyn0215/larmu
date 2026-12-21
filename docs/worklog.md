@@ -1181,3 +1181,11 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   섹션 단위 판정: lint는 `SECTIONS` 목록으로 모르는·빠진·빈 섹션을 거부하고, Kotlin 러너는 섹션마다 실행 수를 fixture와 대조한다. 모르는 op·kind·polar를 다른 연산으로 대신 실행하던 곳(`revision` alarmSequences·edits, consent policy, plan query, sunTimes polar)은 실패로 바꿨다. 음성 시험은 ConformanceTest `sectionsAndOpsAreChecked`.
 - 2차 리뷰 반려 2건 반영: SPEC 4.2에 eventId 기록 순서(serverState·effect·effectRevoked는 처음 보는 eventId를 결과와 상관없이 먼저 기록, TERMINAL 거부 뒤 같은 이벤트는 DUPLICATE)를 적고 시나리오 `server-state-terminal-records-event`를 더했다(손계산, reference.py가 serverState만으로 된 시나리오를 독립 모델로 재검사).
   Kotlin 러너는 항목을 판정이 하나 이상 있을 때만 센다(빈 `edits.steps`는 실패). lint는 섹션 안의 항목 목록(`steps`, `cases`, `runs`, `views`, `ops`, `valid`, `invalid`)이 비면 거부한다.
+
+## Go 서버 G1 뼈대(2026-12-21, 브랜치 `server-go-g1`, server-go-plan 5절 G1)
+
+- `server-go/`(모듈 `larmu.app/server`): 설정(`Config.kt`와 같은 환경 변수·기본값·검사, 빈 값은 없음, Kotlin `toBoolean`·`toInt`, Java base64), `JDBC_URL` → pgx 변환(pgjdbc 규칙, 못 맞추는 매개변수는 거부), pgx 풀 16(최소 1, READ COMMITTED),
+  Flyway 기록 읽기 전용 확인(최신 성공 버전이 정확히 V13이고 실패 행이 없어야 기동, 마이그레이션은 하지 않음), `GET /api/health`·`/api/health/ready`, 공통 HTTP 동작(요청 ID·no-store·nosniff, ApiError 본문, 엄격 JSON, 본문 128Ki자, `X-Forwarded-For` 마지막 값과 HMAC 참조, Ktor식 404/405·경로 처리, slog JSON, 메시지 없는 오류 로그).
+- 기준 동작은 로컬 Kotlin 이미지(`lets-alarm-server:local`)를 임시 PostgreSQL에 붙여 실측해 시험으로 옮겼다(헤더, HEAD·OPTIONS 405, `//api//health` 200·끝 슬래시와 `.` 404, 엄격 JSON 경계, 본문 제한이 길이 없는 본문에서 UTF-16 글자 수인 것). Go가 더 엄격한 차이(따옴표 숫자·불리언, `1e0`, `01`, 문자열 안 탭)와 직접 연결 때 주소 표기 차이는 `server-go/README.md` "알려진 차이"(G7 차이 목록 후보).
+- 버전(착수 시 최신 안정판): Go 1.27.5, pgx v5.13.0, testcontainers-go v0.45.0. 실행 이미지 distroless static-debian13 nonroot에 uid 10001(Kotlin 이미지와 같아 기존 `revocations` 볼륨 그대로). Flyway CLI는 Kotlin `flyway-core` 11.8.2와 같은 마이너인 `flyway/flyway:11.8.1-alpine`(11.8.2 다중 아키텍처 이미지 없음). `encoding/json/v2`는 Go 1.27에서도 실험 플래그(기본 켜짐)라 쓰지 않았고, sqlc는 첫 제품 쿼리(G3)에서 들인다.
+- 이미지 `deploy/server-go.Dockerfile`(amd64·arm64), migrate 초안 `deploy/compose.server-go.yaml`(Flyway 일회성 서비스 + Go 서버, compose.yaml 위에 덧붙임, 어떤 배포에도 안 씀). CI: `server-go` 잡(gofmt·`go mod tidy -diff`·vet·test·build, Flyway 실제 적용 시험 포함), image 잡에 Go 이미지 빌드와 `.github/ci/server-go-smoke.sh`(이미지 사용자·볼륨 권한, postgres → migrate V13 → healthy, 두 번째 migrate는 "up to date").
