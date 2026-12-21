@@ -162,7 +162,9 @@ html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-t
 .lp-gsi[data-wait] { opacity: 0; pointer-events: none; }
 @media (scripting: none) { .lp-gsi { display: none; } }
 .lp-gsi-limit { color: var(--b2-text-2); font-size: var(--b2-fs-sm); line-height: 1.45; }
-.lp-gsi-slot { display: flex; align-items: center; height: 44px; margin-top: var(--b2-sp-1h); overflow: clip; overflow-clip-margin: 12px; }
+/* `color-scheme: light`: Google's frame is a light page; under a dark page Chrome paints a frame whose scheme differs opaque,
+   a white box around the white pill on the night sky (production, 2026-12-21). The same scheme keeps the frame transparent. */
+.lp-gsi-slot { display: flex; align-items: center; height: 44px; margin-top: var(--b2-sp-1h); overflow: clip; overflow-clip-margin: 12px; color-scheme: light; }
 .lp-gsi[data-busy] .lp-gsi-slot { opacity: .6; }
 .lp-gsi-note { margin-top: var(--b2-sp-1); font-size: var(--b2-fs-md); }
 .lp-gsi-note:empty { display: none; }
