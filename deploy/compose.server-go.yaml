@@ -1,0 +1,44 @@
+# DRAFT (server-go G1, docs/server-go-plan.md 2·4.3): the Go server with the Flyway CLI `migrate` service, layered over the local
+# compose.yaml. No deploy uses it yet; the switch (G8) brings the same two services into compose.oracle.yaml after the rehearsal.
+#   docker compose --env-file deploy/.env.example -f deploy/compose.yaml -f deploy/compose.server-go.yaml config --quiet
+# CI runs it (.github/ci/server-go-smoke.sh): postgres → migrate (V1–V13) → the Go server healthy, then migrate again (up to date).
+services:
+  migrate:
+    # Flyway 11.8.1, the minor of the Kotlin server's flyway-core 11.8.2 (gradle/libs.versions.toml): the same checksums and
+    # flyway_schema_history rows, so a rollback to the Kotlin image reads the history as its own. Multi-arch (amd64, arm64).
+    image: flyway/flyway:11.8.1-alpine@sha256:e5c941be8cda7f641cdd80f267bc45297fb6d04ea9275f60d408cd4ba4f52354
+    mem_limit: 512m
+    cpus: 0.55
+    restart: "no"
+    command: [migrate]
+    environment:
+      # Flyway takes the JDBC URL as it is: the same .env as the server.
+      FLYWAY_URL: ${JDBC_URL:-jdbc:postgresql://postgres:5432/alarm}
+      FLYWAY_USER: ${DB_USER:-alarm}
+      FLYWAY_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD required}
+      FLYWAY_LOCATIONS: filesystem:/flyway/sql
+      FLYWAY_CONNECT_RETRIES: "10"
+      JAVA_ARGS: -Xmx256m
+      # No usage reports to Redgate from our deploy.
+      REDGATE_DISABLE_TELEMETRY: "true"
+    volumes:
+      # The Kotlin server's migrations, unchanged (one source; server-go-plan S3).
+      - ../server/src/main/resources/db/migration:/flyway/sql:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+  server:
+    image: ${SERVER_GO_IMAGE:-lets-alarm-server-go:local}
+    build:
+      context: ..
+      dockerfile: deploy/server-go.Dockerfile
+    # server-go-plan 4.4/S9: start at 512m with GOMEMLIMIT below it, then set from measurements (G7).
+    mem_limit: 512m
+    environment:
+      GOMEMLIMIT: 400MiB
+      JAVA_OPTS: ""
+    healthcheck:
+      test: [CMD, /app/server, healthcheck]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully

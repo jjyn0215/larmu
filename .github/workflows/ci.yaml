@@ -1,7 +1,8 @@
 name: CI
 # The AGENTS.md verification set on every push (work branches too: tools/push-branch.sh, then tools/ci-status.sh), in parallel
-# jobs: web and contract checks, the JVM tests, Android, the shared UI in three shards, desktop, the web e2e in shards, and the
-# server image on amd64 and arm64 (native runners, no emulation). The .deb/.rpm checks are package.yaml.
+# jobs: web and contract checks, the JVM tests, Android, the shared UI in three shards, desktop, the web e2e in shards, the Go
+# server (server-go), and the server images on amd64 and arm64 (native runners, no emulation). The .deb/.rpm checks are
+# package.yaml.
 on:
   push:
     branches: ['**']
@@ -40,6 +41,8 @@ jobs:
       # build:release: the policy date guard may stop it as the tree is (a warning), with a made-up date it must pass.
       - run: .github/ci/release-build.sh
       - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
+      # The Go server's draft (migrate service + Go image) layered over the local stack.
+      - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml -f deploy/compose.server-go.yaml config --quiet
       # The push and CI tools (tools/push-branch.sh, push_check.py, ci-status.sh) on temporary repositories and a fake gh.
       - run: python3 -m venv /tmp/gfr-venv && /tmp/gfr-venv/bin/pip install -q git-filter-repo==2.47.0
       - run: tools/push-tools-test.sh
@@ -143,6 +146,28 @@ jobs:
             **/build/test-results/**/*.xml
           retention-days: 7
 
+  go:
+    # The Go server (docs/server-go-plan.md, G1 on): format, vet, the tests (PostgreSQL 17.5 through testcontainers-go on the
+    # runner's Docker, and Flyway's own image applying server/src/main/resources/db/migration), and a static build.
+    name: server-go
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: server-go
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
+      - run: go version
+      - run: test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::gofmt"; exit 1; }
+      - run: go mod tidy -diff
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+      - run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/larmu-server" ./cmd/server
+
   e2e:
     # Browser tests of the web (web/e2e, Playwright) on the runner's Google Chrome (playwright.config.ts `channel: 'chrome'`, no
     # download), sharded by test (--fully-parallel: responsive.spec.ts alone holds half the tests; one worker per shard, as
@@ -176,7 +201,8 @@ jobs:
           retention-days: 7
 
   image:
-    # deploy/server.Dockerfile (Gradle inside) and the PostgreSQL + pgBackRest image (M3 PITR) for the A1 VM's arm64 and for
+    # deploy/server.Dockerfile (Gradle inside), the PostgreSQL + pgBackRest image (M3 PITR) and the Go server image
+    # (deploy/server-go.Dockerfile, with the migrate service draft run against that PostgreSQL) for the A1 VM's arm64 and for
     # amd64, each on its own architecture's runner.
     name: image ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
@@ -198,3 +224,6 @@ jobs:
             docker build -f deploy/server.Dockerfile --build-arg GRADLE_MAX_WORKERS=4 -t lets-alarm-server:local .
           }
       - run: docker build -f deploy/postgres-pitr.Dockerfile -t lets-alarm-postgres:local .
+      - run: docker build -f deploy/server-go.Dockerfile -t lets-alarm-server-go:local .
+      - run: docker image ls lets-alarm-server-go:local
+      - run: .github/ci/server-go-smoke.sh
