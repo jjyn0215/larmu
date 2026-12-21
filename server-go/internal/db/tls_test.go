@@ -440,6 +440,10 @@ func fakePostgres(t *testing.T, cert tls.Certificate) (port int, wait func() ses
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
+	// A client that never arrives (a wrong port) ends Accept in seconds, not at the test timeout.
+	if err := ln.(*net.TCPListener).SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	result := make(chan session, 1)
 	go func() {
 		var s session
@@ -510,12 +514,12 @@ func dialFake(t *testing.T, cc *pgconn.Config, wait func() session) session {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	conn, err := pgconn.ConnectConfig(ctx, cc)
-	if err == nil {
-		_ = conn.Close(ctx)
+	if err != nil {
+		// Reported at once: the server may never have seen this client (a wrong port), so its result is not awaited.
+		return session{connectErr: err}
 	}
-	s := wait()
-	s.connectErr = err
-	return s
+	_ = conn.Close(ctx)
+	return wait()
 }
 
 func connectThroughPoolConfig(t *testing.T, p *testPKI, query string) session {
