@@ -94,3 +94,55 @@ redroid(에이전트, 2026-12-21 20:55~20:58 KST, Android 15, 나란히 설치�
 | 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
 
 예약까지만 봤다(울림은 2부). 전달된 트리거를 다시 묻지 않는 것은 단위·앱 시험으로만 확인했다(기기에서 트리거를 기다리지 않음). Android 10·14 이하 경로는 단위 시험으로만 확인했다.
+
+위 종료 사유 판정은 3차 리뷰에서 반려됐다(처리한 강제종료를 종료 기록의 벽시계 시각으로 기억해, 시계를 뒤로 돌린 뒤의 강제종료를 놓침). 아래로 대체했다.
+
+### R2 1부 3차 리뷰 수정(감시 작업으로 강제종료 감지, 전달 기록), 2026-12-21
+
+설계([android/README.md](../android/README.md) 로컬 알람): 종료 사유와 처리 시각 저장(`ProcessExits`)을 없앴다. 강제종료는 JobScheduler 감시 작업이 사라진 것으로 안다(강제종료·재부팅만 지운다, API 29~35+ 같은 길, 시각을 기억하지 않음).
+그 밖의 증거는 PendingIntent 없음, 다음 알람 시계가 우리 것보다 늦거나 없음, 1분 넘게 지난 정확 알람 시계에 전달 기록 없음. 증거 없이 기록만 바뀐 예약은 트리거 앞뒤 1분 밖에서만 다시 묻는다. 전달은 예약의 `delivered_at`에 남는다(Room 스키마 버전 1을 그대로 고침).
+
+LXC(자동, 커밋 전 작업 트리):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm:testDebugUnitTest` | 33 통과. 엔진 26: 메모리 회수 뒤 새 프로세스는 아무것도 바꾸지 않음, 강제종료(Android 14 이하는 PendingIntent가 남음, 15+는 없음)는 07:00 30초 전이라도 모두 다시 예약하고 감시 작업은 그 뒤에 다시 검, 시계를 뒤로 돌린 뒤의 강제종료, 예약이 중간에 실패하면 감시 작업을 걸지 않아 다음 프로세스가 다시 함, 프로세스 안에서는 감시 작업을 한 번만 읽음, JobScheduler가 답하지 않으면 1분 넘게 남은 것만 다시, PendingIntent만 없어도 다시, 다음 알람 시계로만 알 수 있는 손실(다른 앱 알람이 더 늦거나 없음), 전달된 트리거는 PendingIntent 수거·재부팅·강제종료·시계 되돌림 뒤에도 다시 묻지 않음, 전달된 지연 트리거, 같은 07:00의 두 알람이 서로의 지연 울림을 묻지 않음, 1분 넘게 지난 정확 알람 시계에 전달 기록이 없으면 다시, 부정확 지연 울림은 밀지 않음과 기존 시험. Robolectric 7: 다음 알람 시계 읽기, 감시 작업(영속 아님, 10년 뒤, `BIND_JOB_SERVICE`, 내보내지 않음, Direct Boot 인식), 거부된 감시 작업 |
+| `:app:testDebugUnitTest` | 7 통과. `AlarmReceiverTest` 2: 회차 ID가 대사까지 가고, 그 예약에 전달 시각이 남음 |
+| `android/gradlew -p android test` | 모두 통과(`:core:logic` 13, `:core:data` 8, `:feature:today` 4 포함) |
+| 변이 확인 | 아래 24개를 하나씩 넣고 돌려 모두 1건 이상 실패. 끝난 뒤 소스가 원래대로인지 대조했다 |
+
+| 변이 | 실패한 시험 |
+|---|---|
+| 감시 작업 무시 | 7 |
+| 감시 작업을 대사 전에 걸기 | 4 |
+| 읽음 표시를 대사 전에 | 1 |
+| 대사마다 감시 작업 다시 읽기 | 1 |
+| JobScheduler 무응답을 "없음"으로 / "있음"으로 | 1 / 1 |
+| 다음 알람 시계 비교 빼기 / 더 이른 것도 증거로 / 1분 안 우리 알람과 비교 | 1 / 6 / 2 |
+| PendingIntent 확인 빼기 | 1 |
+| 지난 정확 알람 시계 믿기 / 지난 부정확 예약도 다시 | 1 / 1 |
+| 앞뒤 1분 보호 빼기 / 앞쪽만 보호 | 2 / 1 |
+| 전달된 예약 유지 빼기 / 전달된 시각 다시 묻기 / 지연 울림을 시각으로 비교 | 4 / 1 / 1 |
+| 전달 기록 안 함(엔진 시험 / 앱 시험) | 3 / 1 |
+| 수신기가 회차 ID를 안 넘김 | 앱 2 |
+| 그대로 둔 예약의 방식 보고 안 함 | 1 |
+| 감시 작업 영속 / 서비스 권한 빼기 / OS 다음 알람 시계 안 읽음 | 1 / 1 / 1 |
+
+redroid(에이전트, 2026-12-21 22:09~22:21 KST, Android 15 `redroid15_x86_64`, VM의 `redroid-gms-intel`, 작업 트리를 `-PlarmuNext=true`로 빌드한 `app.larmu.next.debug`를 옛 패키지 2개 옆에 설치). `Alarm{…}`는 `dumpsys alarm`의 알람 객체 ID로, 같으면 AlarmManager가 그 알람을 바꾸지 않은 것이다:
+
+| 항목 | 결과 |
+|---|---|
+| 첫 실행 | `RECONCILED sentinel=false forgotten=SENTINEL_GONE armed=0` 뒤 `SENTINEL_ARMED ok=true`. `cmd jobscheduler get-job-state` → `waiting`, `dumpsys jobscheduler`에 `AlarmSentinelService`, 최소 지연 3650일 |
+| 일회성 23:10 저장 | `Scheduled for Today 23:10`, alarm clock 1건 `Alarm{97df764}`, 다음 알람 시계 23:10(다른 앱의 다음 날 07:00보다 앞) |
+| `run-as … kill -9` → 다시 열기 | 콜드 시작, `RECONCILED sentinel=true forgotten=null armed=0`, `Alarm{97df764}` 그대로 |
+| `am stop-app`(작업 관리자 중지와 같은 길) → 다시 열기 | 감시 작업·알람 그대로, `armed=0`, `Alarm{97df764}` 그대로 |
+| `am force-stop` | 알람 0건, 감시 작업 없음, PendingIntent 없음, 다음 알람 시계는 다른 앱의 07:00 |
+| 다시 열기 | `REARM why=SENTINEL_GONE` → `ARMED`(23:10 그대로, 새 `Alarm{6ac9a87}`), `SENTINEL_ARMED ok=true` |
+| 일회성 22:15, 22:14:21(39초 전) 강제종료 → 22:14:23 다시 열기 | 1분 안 회차도 `REARM why=SENTINEL_GONE`. 22:15:00.006에 트리거 한 번(`TRIGGER_NO_RING`), `DELIVERED`, 지연 울림 결정은 `KEPT_DELIVERED` |
+| 전달 뒤 `kill -9` → 다시 열기 / 강제종료 → 다시 열기 | `KEPT_DELIVERED armed=0` / 23:10만 `REARM why=SENTINEL_GONE`, 22:15는 `KEPT_DELIVERED` |
+| 일회성 22:20, 22:19:41 최근 앱 화면에서 밀어 닫기 → 22:19:49 다시 열기 | 종료 기록 `USER REQUESTED`·`REMOVE TASK`(옛 설계가 강제종료로 의심하던 사유). `RECONCILED sentinel=true armed=0`, `Alarm{750be52}` 그대로, 22:20:00.004에 트리거 한 번, `DELIVERED` |
+| 시계 되돌리기 | 하지 않았다. adb shell은 uid 2000이라 `date`로 바꿀 수 없고, `cmd alarm set-time`은 컨테이너가 함께 쓰는 VM 커널 시계를 바꾼다(금지). 단위 시험(`aClockSetBackDoesNotHideAForceStop`, `aDeliveredTriggerIsNotAskedAgainWhenTheClockGoesBack`)으로만 확인 |
+| 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+예약과 트리거 전달까지만 봤다(울림은 2부, `TRIGGER_NO_RING`은 울리지 않았다는 기록이다). Android 10~14의 강제종료(PendingIntent가 남는 경우)와 다음 알람 시계로만 알 수 있는 손실은 단위 시험으로만 확인했다.
+스키마 버전 1을 그대로 고쳐, 이전 R2 빌드가 깔린 기기는 앱을 지우고 설치해야 한다.
