@@ -15,7 +15,7 @@ node ui-contract/scripts/android-res.mjs --write  # ui-contract를 고친 뒤 �
 node ui-contract/scripts/android-res.mjs --check  # 생성물이 원본과 같은지(CI web and contract checks 잡)
 ```
 
-새 worktree에는 `android/local.properties`(`sdk.dir=…`, gitignore의 비밀 구역)가 필요하다. 컴파일에 SDK 플랫폼 `android-37.2`가 필요하다(`sdkmanager 'platforms;android-37.2'`).
+Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비밀 구역) 또는 환경 변수 `ANDROID_HOME`으로 준다(CI는 `ANDROID_HOME`). 컴파일에 SDK 플랫폼 `android-37.2`가 필요하다(`sdkmanager 'platforms;android-37.2'`).
 
 ## 모듈
 
@@ -76,7 +76,7 @@ node ui-contract/scripts/android-res.mjs --check  # 생성물이 원본과 같�
 |---|---|---|
 | Gradle | 9.9.4 | 최신 안정판. AGP 9.5의 최소 Gradle은 9.6.0 |
 | AGP | 9.5.3 | 최신 안정판(9.7은 alpha). JDK 17, Build Tools 36.0.0, 최대 API 37. Kotlin은 AGP 내장 Kotlin(`kotlin-android` 플러그인 없음) |
-| Kotlin(KGP, Compose 컴파일러 플러그인) | 2.4.21 | 2.4.x 최신. **최신 2.5.0(2026-12-02)은 쓰지 않는다**: 2.5.0이 쓰는 클래스 메타데이터 2.5를 최신 Hilt 2.61(kotlin-metadata-jvm 2.3.21, 읽기 상한 2.4)이 읽지 못해 `:app:hiltJavaCompileDebug`가 실패했다(2026-12-21 로컬 확인, "Provided Metadata instance has version 2.5.0, while maximum supported version is 2.4.0"). Dagger가 kotlin-metadata-jvm을 올리면 2.5로 올린다. 라이브러리들이 요구하는 stdlib은 2.2.20 이하. 내장 Kotlin이 루트 빌드에 올린 KGP를 쓴다 |
+| Kotlin(KGP, Compose 컴파일러 플러그인) | 2.4.21 | 2.4.x 최신. **최신 2.5.0(2026-12-02)은 쓰지 않는다**: 2.5.0이 쓰는 클래스 메타데이터 2.5를 최신 Hilt 2.61(kotlin-metadata-jvm 2.3.21, 읽기 상한 2.4)이 읽지 못해 `:app:hiltJavaCompileDebug`가 실패했다(2026-12-21 로컬 확인, "Provided Metadata instance has version 2.5.0, while maximum supported version is 2.4.0"). Dagger가 kotlin-metadata-jvm을 올리면 2.5로 올린다. 의존성이 요구하는 `kotlin-stdlib`은 가장 높은 것이 2.4.10(`kotlinx-serialization-core-jvm:1.13.0`), 그다음 2.3.21(`hilt-android:2.61`)이고 모두 2.4.21로 해석된다(`:app:dependencyInsight`, releaseRuntimeClasspath). 2.4.21 고정이 그 요구를 충족한다. 내장 Kotlin이 루트 빌드에 올린 KGP를 쓴다 |
 | KSP | 2.3.16 | 최신 안정판. 2.3.x는 Kotlin 버전과 따로 가고 KGP 2.2.10+를 요구, 2.3.16이 AGP 내장 Kotlin의 작업 의존 오류를 고쳤다 |
 | Hilt(Dagger) | 2.61 | 최신 안정판. KSP로 처리 |
 | AndroidX Hilt(`hilt-lifecycle-viewmodel-compose`) | 1.4.0 | 최신 안정판. `hiltViewModel()`이 이 아티팩트로 옮겨 갔다 |
