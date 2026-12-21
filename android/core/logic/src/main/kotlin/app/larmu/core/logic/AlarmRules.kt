@@ -32,6 +32,20 @@ object AlarmRules {
     /** The occurrence plan's algorithm (planAlgorithmVersion): its rule and IDs (ADR 0005). */
     const val PLAN_ALGORITHM_VERSION = 1
 
+    /** The longest plan window, `until − from`: elapsed time (366 × 24 h), not calendar days (SPEC.md 3.2). */
+    val MAX_PLAN_WINDOW: Duration = Duration.ofDays(366)
+
+    /** The largest count of a `next` query (SPEC.md 3.2). */
+    const val MAX_NEXT_COUNT = 100
+
+    /** eventIds one member reducer remembers: the most recent first sightings (SPEC.md 4.2). */
+    const val EVENT_MEMORY = 64
+
+    /** An alarm title's length in code points: an emoji outside the BMP is one, a combining mark another (SPEC.md 5.1). */
+    val TITLE_CODE_POINTS: IntRange = 1..80
+
+    fun isValidTitle(title: String): Boolean = title.codePointCount(0, title.length) in TITLE_CODE_POINTS
+
     fun expiresAt(plannedAt: java.time.Instant): java.time.Instant = plannedAt + OCCURRENCE_LIFETIME
 }
 

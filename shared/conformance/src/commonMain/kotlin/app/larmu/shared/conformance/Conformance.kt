@@ -387,7 +387,24 @@ private fun version(o: JsonObject, zoneId: String? = null, startDate: String? = 
     ),
 )
 
-private fun plan(ctx: Ctx, root: JsonObject) = ctx.items(root, "cases") { c ->
+private fun plan(ctx: Ctx, root: JsonObject) {
+    planCases(ctx, root)
+    // SPEC.md 3.2 query limits: a window over 366 days or reversed, a next count outside 0..100 is refused.
+    ctx.items(root, "invalid") { c ->
+        ctx.case("invalid ${c.str("name")}") {
+            // The inputs are read first: a fixture value this runner cannot read is a failure of the case, not the refusal.
+            val timeline = ScheduleTimeline(c.str("alarmId"), c.objs("versions").map { v -> version(v) }, c.optInstant("deletedAt"))
+            val q = c.obj("query")
+            when (q.str("kind")) {
+                "plan" -> { val from = q.instant("from"); val until = q.instant("until"); ctx.fails("plan") { OccurrencePlanner.plan(timeline, from, until) } }
+                "next" -> { val after = q.instant("after"); val count = q.int("count"); ctx.fails("next") { OccurrencePlanner.next(timeline, after, count) } }
+                else -> error("unknown query kind ${q.str("kind")}")
+            }
+        }
+    }
+}
+
+private fun planCases(ctx: Ctx, root: JsonObject) = ctx.items(root, "cases") { c ->
     ctx.case(c.str("name")) {
         val versions = c.objs("versions").map { v -> version(v) }
         val timeline = ScheduleTimeline(c.str("alarmId"), versions, c.optInstant("deletedAt"))
@@ -981,11 +998,20 @@ private fun revision(ctx: Ctx, root: JsonObject) {
         var current = AlarmDefinition(alarm, AlarmScope.PERSONAL, SELF, null, s.str("title"), s.long("revision"),
             ScheduleVersion(s.long("scheduleVersion"), s.instant("effectiveAt"), rule(s.str("localTime"))))
         edits.objs("steps").forEachIndexed { i, step ->
-            val result = when (step.str("op")) {
-                "edit" -> AlarmEditor.edit(current, step.long("baseRevision"), step.str("title"), rule(step.str("localTime")), step.instant("acceptedAt"))
-                "delete" -> AlarmEditor.delete(current, step.long("baseRevision"), step.instant("acceptedAt"))
-                else -> error("unknown op ${step.str("op")}")
+            // The inputs are read first: a fixture value this runner cannot read is a failure, not a refusal.
+            val base = step.long("baseRevision")
+            val at = step.instant("acceptedAt")
+            val apply: () -> EditResult = when (val op = step.str("op")) {
+                "edit" -> { val title = step.str("title"); val r = rule(step.str("localTime")); { AlarmEditor.edit(current, base, title, r, at) } }
+                "delete" -> { { AlarmEditor.delete(current, base, at) } }
+                else -> error("unknown op $op")
             }
+            // SPEC.md 5.1: a title outside 1..80 code points is refused, and the alarm stays as it was.
+            if (step.str("expect") == "ERROR") {
+                ctx.fails("step$i refused") { apply() }
+                return@forEachIndexed
+            }
+            val result = apply()
             when (result) {
                 is EditResult.Accepted -> {
                     ctx.eq("step$i result", step.str("expect"), "ACCEPTED")

@@ -22,6 +22,11 @@ UTC = dt.timezone.utc
 OCC_NS = uuid.uuid5(uuid.NAMESPACE_URL, "urn:letsalarm:occurrence:v1")
 EFFECT_NS = uuid.uuid5(uuid.NAMESPACE_URL, "urn:letsalarm:effect:v1")
 DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+# SPEC.md 3.2 query limits: refused, never truncated. The window is elapsed time (366 × 24 h), not calendar days.
+MAX_PLAN_WINDOW = dt.timedelta(days=366)
+MAX_NEXT_COUNT = 100
+# SPEC.md 4.2: eventIds remembered, by first sighting (the oldest forgotten first).
+EVENT_MEMORY = 64
 
 
 def utc_text(t: dt.datetime) -> str:
@@ -45,7 +50,21 @@ def occurrence_id(alarm_id: str, version: int, planned: dt.datetime) -> str:
     return str(uuid.uuid5(OCC_NS, occurrence_name(alarm_id, version, planned)))
 
 
+def check_query(q):
+    """SPEC.md 3.2 limits: a plan window of 0..366 days (from <= until), a next count of 0..100; ValueError otherwise."""
+    if q["kind"] == "plan":
+        lo, hi = parse_utc(q["from"]), parse_utc(q["until"])
+        if lo > hi or hi - lo > MAX_PLAN_WINDOW:
+            raise ValueError(f"plan window {q['from']} .. {q['until']} is not 0..366 days")
+    elif q["kind"] == "next":
+        if not 0 <= q["count"] <= MAX_NEXT_COUNT:
+            raise ValueError(f"next count {q['count']} is not 0..{MAX_NEXT_COUNT}")
+    else:
+        raise ValueError(f"unknown query kind {q['kind']}")
+
+
 def plan(case):
+    check_query(case["query"])
     versions = sorted(case["versions"], key=lambda v: int(v["version"]))
     deleted = parse_utc(case["deletedAt"]) if case.get("deletedAt") else None
     q = case["query"]
@@ -195,6 +214,35 @@ PLAN_CASES = [
     {"name": "apia-skipped-day", "note": "Pacific/Apia skipped 2011-12-30: one occurrence per instant, later date kept",
      "alarmId": A3, "versions": [v(1, "2011-12-01T00:00:00Z", "07:00", EVERY, "Pacific/Apia", "2011-12-29", "2012-01-01")],
      "query": {"kind": "plan", "from": "2011-12-01T00:00:00Z", "until": "2012-02-01T00:00:00Z"}},
+    # SPEC.md 3.2 limits, the values that pass (the refused ones are PLAN_INVALID).
+    {"name": "window-exactly-366-days", "note": "until - from = 366 x 24 h passes; the occurrence lies past the 365th day, so nothing was cut short",
+     "alarmId": A1, "versions": [v(1, "2026-12-01T00:00:00Z", "23:00", [], "Asia/Seoul", "2028-01-01")],
+     "query": {"kind": "plan", "from": "2027-01-01T00:00:00Z", "until": "2028-01-02T00:00:00Z"}},
+    {"name": "window-empty", "note": "from = until is a window of 0: nothing, not even an occurrence at that instant",
+     "alarmId": A1, "versions": [v(1, "2026-12-01T00:00:00Z", "23:00", [], "Asia/Seoul", "2028-01-01")],
+     "query": {"kind": "plan", "from": "2028-01-01T14:00:00Z", "until": "2028-01-01T14:00:00Z"}},
+    {"name": "next-count-zero", "note": "count 0 is allowed and finds nothing",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-12", "2026-10-14")],
+     "query": {"kind": "next", "after": "2026-10-01T00:00:00Z", "count": 0}},
+    {"name": "next-count-100", "note": "count 100 is allowed; the rule ends after three days, so three",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-12", "2026-10-14")],
+     "query": {"kind": "next", "after": "2026-10-01T00:00:00Z", "count": 100}},
+]
+
+# SPEC.md 3.2 limits: queries every implementation refuses (plan.json "invalid").
+PLAN_INVALID = [
+    {"name": "window-366-days-and-1ms", "note": "one millisecond over 366 x 24 h",
+     "alarmId": A1, "versions": [v(1, "2026-12-01T00:00:00Z", "23:00", [], "Asia/Seoul", "2028-01-01")],
+     "query": {"kind": "plan", "from": "2027-01-01T00:00:00Z", "until": "2028-01-02T00:00:00.001Z"}},
+    {"name": "window-reversed", "note": "until one millisecond before from",
+     "alarmId": A1, "versions": [v(1, "2026-12-01T00:00:00Z", "23:00", [], "Asia/Seoul", "2028-01-01")],
+     "query": {"kind": "plan", "from": "2027-01-01T00:00:00.001Z", "until": "2027-01-01T00:00:00Z"}},
+    {"name": "next-count-101", "note": "one over the largest count",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-12", "2026-10-14")],
+     "query": {"kind": "next", "after": "2026-10-01T00:00:00Z", "count": 101}},
+    {"name": "next-count-negative", "note": "a negative count",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-12", "2026-10-14")],
+     "query": {"kind": "next", "after": "2026-10-01T00:00:00Z", "count": -1}},
 ]
 
 
@@ -256,8 +304,18 @@ def plan_fixture():
         c.setdefault("deletedAt", None)
         c["expected"] = plan(c)
         cases.append(c)
+    invalid = []
+    for c in PLAN_INVALID:
+        c = dict(c)
+        c.setdefault("deletedAt", None)
+        try:
+            plan(c)
+        except ValueError:
+            invalid.append(c)
+        else:
+            raise SystemExit(f"plan invalid case {c['name']} was not refused")
     write("plan.json", {"description": "PRD 6.3 occurrence planning across schedule versions. Expected values from tools/reference.py (zoneinfo).",
-                        "cases": cases})
+                        "cases": cases, "invalid": invalid})
 
 
 def check_wall_time():
@@ -513,7 +571,7 @@ def server_state_scenario(planned, sc):
     """Replays serverState events: seen eventIds first, then membership epoch, revision guard, terminal rule. Returns mismatches."""
     expiry = planned + dt.timedelta(minutes=60)
     epoch = sc.get("membershipEpoch")
-    seen, own, learned, bad = set(), {"kind": "NONE"}, None, []
+    seen, own, learned, bad = [], {"kind": "NONE"}, None, []
     for i, step in enumerate(sc["steps"]):
         if "check" in step:
             c = step["check"]
@@ -534,9 +592,11 @@ def server_state_scenario(planned, sc):
             continue
         assert step["event"] == "serverState"
         if step["eventId"] in seen:
-            outcome = ("DUPLICATE", None)
+            outcome = ("DUPLICATE", None)  # a replay does not move it in the memory
         else:
-            seen.add(step["eventId"])
+            seen.append(step["eventId"])
+            if len(seen) > EVENT_MEMORY:
+                seen.pop(0)
             state = step["state"]
             current = int(own.get("revision", "0"))
             incoming = int(state.get("revision", "0"))

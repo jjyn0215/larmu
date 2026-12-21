@@ -1,5 +1,6 @@
 package app.larmu.core.logic.sync
 
+import app.larmu.core.logic.AlarmRules
 import app.larmu.core.logic.plan.ScheduleVersion
 import java.time.Instant
 
@@ -29,11 +30,13 @@ object AlarmEdits {
     /**
      * Gone once deleted; a base that is not the current revision conflicts. Accepted: revision + 1; a changed rule makes a new
      * version (number + 1) effective at `max(acceptedAt, previous + 1 ms)` — strictly later even when the local clock went
-     * back — while a new title alone keeps the version and its occurrence IDs.
+     * back — while a new title alone keeps the version and its occurrence IDs. A title outside 1..80 code points is refused
+     * ([AlarmRules.isValidTitle], SPEC.md 5.1).
      */
     fun edit(current: EditableAlarm, baseRevision: Long, title: String, rule: AlarmRule, acceptedAt: Instant): EditResult {
         if (current.deletedAt != null) return EditResult.Gone
         if (baseRevision != current.revision) return EditResult.Conflict(current.revision)
+        require(AlarmRules.isValidTitle(title)) { "title must be ${AlarmRules.TITLE_CODE_POINTS} code points" }
         val changed = rule != current.version.rule()
         val version = if (!changed) current.version else ScheduleVersion(
             version = current.version.version + 1,
