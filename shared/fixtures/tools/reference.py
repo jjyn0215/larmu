@@ -79,6 +79,20 @@ class QueryRefused(ValueError):
     """A query outside the SPEC.md 3.2 limits (kept apart from a malformed input so plan.json "invalid" tests only the limits)."""
 
 
+class RuleRefused(ValueError):
+    """A schedule version no implementation may build (SPEC.md 3.2 규칙, 5.7 유효한 규칙): plan.json "invalidRules"."""
+
+
+def check_rule(v):
+    """SPEC.md 3.2/5.7: a one-time version (no weekdays) has no endDate, and an endDate is not before startDate."""
+    if v.get("endDate") is None:
+        return
+    if not v["weekdays"]:
+        raise RuleRefused(f"version {v['version']}: a one-time rule has no endDate ({v['endDate']})")
+    if dt.date.fromisoformat(v["endDate"]) < dt.date.fromisoformat(v["startDate"]):
+        raise RuleRefused(f"version {v['version']}: endDate {v['endDate']} is before startDate {v['startDate']}")
+
+
 def check_query(q):
     """SPEC.md 3.2 limits: a plan window of 0..366 days (from <= until), a next count of 0..100; QueryRefused otherwise."""
     if q["kind"] == "plan":
@@ -93,6 +107,8 @@ def check_query(q):
 
 
 def plan(case):
+    for v in case["versions"]:
+        check_rule(v)
     check_query(case["query"])
     versions = sorted(case["versions"], key=lambda v: int(v["version"]))
     # Instants are integers here and the epoch is 0, so presence is "is not None", never truthiness.
@@ -111,7 +127,7 @@ def plan(case):
         end = dt.date.fromisoformat(v["endDate"]) if v.get("endDate") is not None else None
         one_time = not v["weekdays"]
         if one_time:
-            end = start
+            end = start  # check_rule refused an endDate here
         days = {DAYS.index(d) for d in v["weekdays"]}
         found = []
         d = start
@@ -286,6 +302,20 @@ PLAN_INVALID = [
 ]
 
 
+# SPEC.md 3.2 규칙: versions every implementation refuses to build (plan.json "invalidRules", no query: building is refused).
+PLAN_INVALID_RULES = [
+    {"name": "one-time-with-end-date", "note": "a one-time rule (no weekdays) with an endDate after its startDate",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", [], "Asia/Seoul", "2026-10-12", "2026-10-14")]},
+    {"name": "one-time-with-end-date-same-day", "note": "a one-time rule whose endDate is its startDate is refused too: one-time has no endDate at all",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", [], "Asia/Seoul", "2026-10-12", "2026-10-12")]},
+    {"name": "later-version-one-time-with-end-date", "note": "version 1 is valid, version 2 is one-time with an endDate: every version is checked",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", WEEKDAYS, "Asia/Seoul", "2026-10-12"),
+                                 v(2, "2026-10-05T00:00:00Z", "07:00", [], "Asia/Seoul", "2026-10-12", "2026-10-13")]},
+    {"name": "end-date-before-start-date", "note": "a repeating rule whose endDate is the day before its startDate",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-14", "2026-10-13")]},
+]
+
+
 def write(name, data):
     (ROOT / name).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
@@ -367,8 +397,19 @@ def plan_fixture():
             invalid.append(c)
         else:
             raise SystemExit(f"plan invalid case {c['name']} was not refused")
+    invalid_rules = []
+    for c in PLAN_INVALID_RULES:
+        c = dict(c)
+        c.setdefault("deletedAt", None)
+        try:
+            for x in c["versions"]:
+                check_rule(x)
+        except RuleRefused:
+            invalid_rules.append(c)
+        else:
+            raise SystemExit(f"plan invalidRules case {c['name']} was not refused")
     write("plan.json", {"description": "PRD 6.3 occurrence planning across schedule versions. Expected values from tools/reference.py (zoneinfo).",
-                        "cases": cases, "invalid": invalid})
+                        "cases": cases, "invalid": invalid, "invalidRules": invalid_rules})
 
 
 def check_wall_time():

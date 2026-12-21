@@ -138,7 +138,7 @@
 | 속도 제한 | 프로세스 메모리(지금과 같음), `golang.org/x/time/rate` 또는 고정 창 직접 구현 | 지금 키·한도·창을 그대로 |
 | 이미지 | distroless static nonroot(또는 같은 수준의 최소 이미지), healthcheck는 바이너리의 `healthcheck` 하위 명령 | 지금 healthcheck가 `curl`을 쓰므로 최소 이미지에는 대체가 필요 |
 | 운영 명령 | `server unseal-receipts`·`reapply-revocations`·`start-sync-generation`을 같은 하위 명령 이름으로 | 런북 변경 최소 |
-| 도메인 | `internal/domain`: 회차 계획(IANA·DST), UUIDv5 회차 ID, 서버 reducer, 동의 정책, 게이트, 승계, fan-out, revision·epoch, 프로토콜 코덱 | 시간대는 표준 `time` + 이미지에 tzdata 포함(`time/tzdata` 임포트로 바이너리에 넣어 tzdb 버전 고정) |
+| 도메인 | `internal/domain`: 회차 계획(IANA·DST), UUIDv5 회차 ID, 서버 reducer, 동의 정책, 게이트, 승계, fan-out, revision·epoch, 프로토콜 코덱 | 시간대는 표준 `time`. `time/tzdata` 임포트로 바이너리에 tzdb를 넣지만 버전은 고정되지 않는다: `time.LoadLocation`은 이름마다 `$ZONEINFO` → 시스템 zoneinfo → 내장본 순으로 찾으므로, 시스템 tzdb가 있으면 그것을 쓴다(운영 이미지 distroless에는 Debian tzdata가 있다). 운영에서 쓸 tzdb는 **G8 결정 대기**(7절 아래) |
 | 테스트 | `testing` + **testcontainers-go**(PostgreSQL 17.5, 지금 시험과 같은 이미지) | |
 
 ---
@@ -149,7 +149,7 @@
 
 - 위치: `server-go/internal/domain/conformance_test.go`. `shared/fixtures`를 직접 읽고 매니페스트(스위트 → 적용/해당 없음과 이유)를 둔다. 서버 대상 스위트는 native-migration-plan 3.3절 표의 "서버" 열.
 - `shared/fixtures/SPEC.md`(native-migration-plan 3.2절)가 먼저 있어야 한다. Go 러너는 SPEC을 검증하는 첫 비Kotlin 러너다.
-- 출시 차단 조건 7가지(native-migration-plan 3.4절)를 그대로 적용한다. 서버의 "단말 tzdb" 항목은 이미지에 넣은 tzdata 버전을 고정하고 기록하는 것으로 대신한다.
+- 출시 차단 조건 7가지(native-migration-plan 3.4절)를 그대로 적용한다. 서버의 "단말 tzdb" 항목은 운영 이미지가 쓰는 tzdb 하나를 정해 그 버전을 고정하고 기록하는 것으로 대신한다(어느 것을 쓸지는 G8 결정 대기, 7절 아래). 러너는 자기가 쓴 시간대가 어느 tzdb에서 읽혔는지와 그 버전을 판정해, 출처가 섞이거나 버전을 모르거나 2025b보다 오래되면 실패한다(`server-go/README.md`).
 
 ### 3.2 블랙박스 비교 시험(두 서버에 같은 시나리오)
 
@@ -163,7 +163,23 @@
 3. 시험 갈고리(두 서버에 필요): 시험 시계 설정·전진, 워커 한 번 비우기, 정기 작업 한 번, 보낸 푸시 목록. **`TEST_HOOKS=1`이고 `DEPLOY_ENV`가 production이 아닐 때만** 켜지는 `/_test/*` 경로로 둔다. Go는 빌드 태그로 운영 바이너리에서 아예 뺀다. Kotlin에는 시험 전용 코드로 같은 갈고리를 더한다(Kotlin 서버 테스트 코드 범위의 변경, 7절 S5).
 4. 인증은 두 서버 모두 `AUTH_VERIFIER=dev-insecure`(이미 있는 시험 모드)로.
 5. 비교가 다르면 실패다. 의도한 차이는 없어야 하며(계약 고정), 차이가 Kotlin 버그로 판명되면 Kotlin을 고치지 않고 차이 목록에 이유와 함께 적어 사용자 확인을 받는다.
-6. Kotlin 테스트 중 내부 함수를 직접 부르는 부분(파일 대부분이 HTTP와 내부 호출을 섞어 씀 [사실: `DatabaseTest`, `DeliveryWorkerTest`, `RingingReportTest`, `S1cTest` 등])은 갈고리·DB 조회로 바꿔 옮긴다. 순수 내부 단위 시험(`BoundaryTest`, `LabelsTest`, `MaintenanceCommandTest` 등)은 Go의 단위 시험으로 다시 쓴다.
+6. **시간대 이름 차이**(G2에서 확인, `server-go/README.md` 시간대 이름): Go `LoadZone`은 tzdb 정식 이름 목록만 받고, Kotlin `Zones.requireIana`(`Schedule.kt:30-34`)는 Java tzdb가 아는 이름을 받는다. 그래서 `SystemV/*` 13개는 Kotlin만, `EST`·`HST`·`MST`·`ROC`는 Go만 받는다.
+   비교 시험에 두 방향을 모두 넣는다. 한쪽만 받는 이름마다 (가) 그 이름으로 알람을 만들고 편집하는 요청, `displayZoneId` 설정 요청, (나) 다른 서버가 저장한 그 이름을 DB에 둔 채 읽는 경로(알람 목록, 동기화 스냅샷, 계획, 프로필)와 그 알람을 편집하는 요청이다.
+   결과 차이는 "의도한 차이 없음" 원칙(5)에 따라 차이 목록에 올려 사용자 확인을 받는다. 확인 전에는 어느 쪽에도 맞추지 않는다.
+8. **행동 요청 경로 전체**(`POST /api/v1/occurrences/{id}/actions`, G4에서 확인): 검사 순서, 상태 코드, 오류 `code`를 Kotlin과 비교한다.
+   Kotlin 순서는 다음과 같다(`Routes.kt:482-489`, `Actions.kt:197-201` 이후):
+   - 인증 → 행위자 확인(`requireActionActor`) → 본문 읽기와 엄격 디코드 → 경로 ID → scope 확인(`requireActionScope`, 웹 GROUP 403)
+   - → Idempotency-Key 처리(`idempotentWrite`가 `act`를 감쌈) → 속도 제한(사용자당 1분 60회, 429) → `actionId` 소문자 정규 UUID 검사(400)
+   - → 웹 시각 창 → 회차 조회 → 웹 시작 전·만료 → 참여 확인(403 `NOT_PARTICIPATING`) → 게이트 잠금 → 웹의 같은 `actionId` 반복 → 수락 판정
+
+   Go `DecodeActionRequest`는 `actionId`를 디코드할 때 본다. 그대로 쓰면, 속도 제한에 걸리면서 `actionId`도 잘못된 요청에 Kotlin은 429, Go는 400을 낸다. G4에서 순서를 Kotlin에 맞추거나, 차이를 목록에 올려 사용자 확인을 받는다.
+   시나리오는 다음을 조합한다:
+   - 잘못된 `actionId`(대문자, UUID 아님), 속도 제한 초과, 낡은 Idempotency-Key 재생
+   - 웹·Android 세션, SELF·GROUP
+   - 수락 결과마다(수락, 이미 해제, 낡은 base·해제 뒤 스누즈 409, 한도·시각 범위 422 등)
+
+   비교 대상은 상태 코드, 오류 `code`, 본문, 영수증, DB 상태(본인 상태·게이트·effect·outbox)다.
+9. Kotlin 테스트 중 내부 함수를 직접 부르는 부분(파일 대부분이 HTTP와 내부 호출을 섞어 씀 [사실: `DatabaseTest`, `DeliveryWorkerTest`, `RingingReportTest`, `S1cTest` 등])은 갈고리·DB 조회로 바꿔 옮긴다. 순수 내부 단위 시험(`BoundaryTest`, `LabelsTest`, `MaintenanceCommandTest` 등)은 Go의 단위 시험으로 다시 쓴다.
 
 비교 시험은 Kotlin 서버를 지울 때 "Go 단독 블랙박스 시험"으로 남긴다(Kotlin 쪽 실행만 뺌).
 
@@ -197,6 +213,11 @@
 1. CI: Go 단위·fixture·비교 시험·계약 골든·실서버 스모크 초록, amd64·arm64 이미지.
 2. 운영 데이터 리허설: VM에서 최신 백업 덤프를 **우리 postgres 컨테이너 안의 별도 데이터베이스**(예: `alarm_rehearsal`)로 복원하고, Go 이미지를 일회성 컨테이너(`docker compose run --rm`, 푸시 끔, 워커 끔)로 그 DB에 붙여 읽기 경로(프로필, 알람 목록, 동기화 스냅샷, 계획)를 Kotlin 응답과 비교한다. 끝나면 DB를 지운다. 운영 데이터를 VM 밖으로 옮기지 않는다(7절 S6).
 3. 메모리 실측: 리허설과 CI 부하 시험에서 RSS·GC를 재고 `mem_limit`을 정한다.
+4. **저장된 시간대 이름 대조**: 리허설 DB에서 보존된 모든 `alarm_versions.zone_id`와 `users.display_zone_id`(둘 다 Kotlin `Zones.requireIana`를 거쳐 저장됨, `Accounts.kt:187,222`)의 서로 다른 값을 뽑아 Go 허용 목록(`server-go/internal/domain/zonenames.go`)과 대조한다.
+   목록에 없는 값(예: `SystemV/*`)이 있으면 처리 방침(예: 읽기는 그대로 두고 편집만 거부, 같은 시간대의 정식 이름으로 바꾸는 마이그레이션, Go 목록에 예외로 추가)을 사용자와 정한 뒤 전환한다. 없으면 그 결과(값 수, 대조한 목록의 tzdb 버전)를 기록한다.
+5. **스누즈 끝이 없는 SNOOZED 본인 상태 대조**: 리허설 DB에서 `SELECT count(*) FROM member_states WHERE own_kind = 'SNOOZED' AND own_snooze_until IS NULL`의 행 수를 센다.
+   DB는 이 조합을 막지 않는다(`V2__core.sql:196-197`). Go 도메인은 이런 본인 상태를 입력 오류로 거부한다(`OwnState.check`). 그래서 전파 후보 중 하나라도 이 상태면 그 행동의 전파 전체가 오류가 된다. 그 사용자 행의 투영(그룹 현황·기록)과 본인 행동 수락도 오류가 된다.
+   Kotlin은 그 상태를 그대로 판정에 넣는다(`Member.kt` `OwnState`에 생성자 검사 없음). 0이 아니면 처리 방침(행 정리, Go가 그 행만 건너뜀 등)을 사용자와 정한 뒤 전환한다. 0이면 그 결과를 기록한다.
 
 ### 4.3 운영 전환 절차(롤백 가능)
 
@@ -278,6 +299,13 @@ native-migration-plan 3.5절의 "Kotlin 서버를 서버 전용으로 좁히기"
 | S8 | Kotlin 서버 삭제까지 관찰 기간 | 2주 / 4주 | **4주** | 롤백 이미지·런북을 유지할 기간 |
 | S9 | 메모리 상한 | 512m로 시작 / 지금 2g 유지 후 줄임 | **512m로 시작, 실측 뒤 조정** | 공용 VM 여유분. 실측이 크면 그대로 늘림 |
 | S10 | 폴더 이름 | 병행 중 `server-go/`, 삭제 뒤 `server/` / 처음부터 다른 이름 고정 | **병행 중 `server-go/` → 삭제 뒤 `server/`** | 최종 구조가 지금과 같은 이름 |
+
+**결정 대기(G8에서 정함, 2026-12-21 G2 리뷰에서 나옴)**: 운영 이미지가 쓰는 tzdb. `time/tzdata` 임포트만으로는 고정되지 않는다(2절 도메인 행).
+
+| 선택지 | 버전이 정해지는 곳 | 비고 |
+|---|---|---|
+| **Go 내장본**: 이미지에 `ZONEINFO`로 빌드에 쓴 Go의 `lib/time/zoneinfo.zip`을 지정(권장) | Go 툴체인 버전(1.27.5 = 2026c) | `LoadZone`의 이름 목록(`zonenames.go`)과 같은 출처. CI 러너의 두 번째 실행과 같다. tzdb를 올리려면 Go를 올린다 |
+| 기반 이미지의 시스템 tzdata(지금 상태) | distroless 이미지 digest(Debian tzdata 패키지) | 따로 할 일이 없지만 버전을 이미지마다 확인해 기록해야 하고, 이름 목록과 출처가 다르다 |
 
 ---
 

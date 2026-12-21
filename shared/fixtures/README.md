@@ -3,7 +3,7 @@
 
 - 스위트는 최상위 `*.json`이고, `data/`에는 스위트가 경로로 가리키는 표(`data/zone-coordinates.json`)를 둔다.
 - 64비트 정수(revision, epoch, version)는 10진 문자열, 32비트 개수·분·바이트는 JSON 숫자다(SPEC.md 2.2).
-- 러너는 자기 폴더에 `fixture-manifest.json`을 두고 적용·제외할 스위트를 선언한다(SPEC.md 7). 지금은 Kotlin 러너 `shared/conformance/fixture-manifest.json`(전부 적용) 하나다.
+- 러너는 자기 폴더에 `fixture-manifest.json`을 두고 적용·제외할 스위트를 선언한다(SPEC.md 7). 지금은 Kotlin 러너 `shared/conformance/fixture-manifest.json`, 새 Android `android/core/logic/fixture-manifest.json`, Go 서버 `server-go/internal/domain/fixture-manifest.json`이다(SPEC.md 7.3).
 - `python3 -I shared/fixtures/tools/lint.py`가 표기 규칙, 스위트별 섹션 목록(모르는·빠진·빈 섹션, 빈 `steps`·`cases` 같은 항목 목록), `data/` 참조, 추적되는 모든 매니페스트를 검사한다(CI 웹·계약 검사).
   러너는 섹션마다 실제로 판정한 항목 수를 fixture와 대조한다(SPEC.md 7.1).
 
@@ -19,7 +19,7 @@ Kotlin 러너: Gradle `generateFixtures`가 JSON과 `data/`, 매니페스트의 
 | sha1.json | FIPS 180 SHA-1 벡터·패딩 경계·멀티바이트 | `tools/reference.py`(hashlib) |
 | merge.json | 409 3-way 비교: 한쪽만 바뀐 필드는 그쪽, 양쪽이 다르게 바꾸면 충돌(기본 최신), 요일+종료일은 한 필드, 무효 조합은 최신 그대로, 유효성 목록(오프셋·모르는 시간대, 초 있는 시각) (P8 DefinitionMerge) | 손계산 |
 | occurrenceId.json | UUIDv5 namespace·정규화 이름/바이트·RFC 예시·effect ID·거부 입력 (6.3.1) | reference.py(uuid) |
-| plan.json | Seoul/LA/London/Kolkata/Kathmandu, DST 시작/종료, 자정·요일·윤일, 일회성/종료일/비활성, 당일 수정, 버전 경계(수락·삭제 순간과 같은 회차 포함), 삭제 tombstone, Apia 하루 건너뜀, LA/Kolkata/Seoul 표시, 질의 한도(창 0~366일·`next` 0~100 경계, 거부할 질의 `invalid`) (6.3, FR-017) | reference.py(zoneinfo, 별도 계획 구현) |
+| plan.json | Seoul/LA/London/Kolkata/Kathmandu, DST 시작/종료, 자정·요일·윤일, 일회성/종료일/비활성, 당일 수정, 버전 경계(수락·삭제 순간과 같은 회차 포함), 삭제 tombstone, Apia 하루 건너뜀, LA/Kolkata/Seoul 표시, 질의 한도(창 0~366일·`next` 0~100 경계, 거부할 질의 `invalid`, 거부할 규칙 `invalidRules`(일회성 + 끝 날짜, 끝 날짜 < 시작 날짜)) (6.3, FR-017) | reference.py(zoneinfo, 별도 계획 구현) |
 | reconcile.json | 대체/삭제 취소·시작 회차 버전 고정·같은 instant 중복 방지·지연 울림/누락/만료·스누즈/울림 복구 (6.3.6/6.3.9, FR-014), 규칙 없는 Direct Boot 사본 `pinned` (6.3.7, M2), 같은 부팅 monotonic 스누즈 (6.3.9, M2 리뷰), 서버에 생기기 전 회차 `ringableFrom` (S1-d9) | 손계산 |
 | draft.json | 대기 초안 전이: 시작 시 base 복사·재편집/재시도/재전송에 base 고정·신규 초안 rev 0 생성·3-way 해결 뒤에만 최신 base, 응답(상태·코드) → 확정/충돌/재시도/거절 (P8, design/final 대기 초안) | 손계산 |
 | memberReducer.json | terminal 우선·역순/중복·journal/ack·effect 분리·동의 guard·철회(철회로 거부된 effect도 횟수 집계, 적용 뒤 재전달 `revokedRedelivery`)·확정 스누즈 동점·스누즈 상한·만료·epoch 격리·eventId 기억 64개 (6.4, 7.1), **이 기기만 해제**(로컬 끝 상태 — 뒤에 온 본인 기기 SELF·그룹 스누즈로 다시 울리지 않음, 보내지 않음, 울림·스누즈 중에만, A5), 서버 투영 `serverView`(확정 본인 상태 + 적용된 그룹 effect → 상태·dismissSource, 그룹 현황·기록, FR-012·FR-013) | 손계산, `serverView`와 serverState만으로 된 시나리오는 reference.py가 재검사 |

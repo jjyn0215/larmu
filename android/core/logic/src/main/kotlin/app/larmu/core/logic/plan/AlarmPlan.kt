@@ -25,7 +25,8 @@ data class ScheduleVersion(
 ) {
     init {
         require(version > 0) { "version must be positive: $version" }
-        require(endDate == null || weekdays.isEmpty() || endDate >= startDate) { "endDate before startDate" }
+        require(weekdays.isNotEmpty() || endDate == null) { "a one-time version has no endDate" }
+        require(endDate == null || endDate >= startDate) { "endDate before startDate" }
     }
 
     val oneTime: Boolean get() = weekdays.isEmpty()
