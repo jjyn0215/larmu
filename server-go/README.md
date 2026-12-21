@@ -1,7 +1,7 @@
 # server-go
 
 Larmu API 서버의 Go 재작성(ADR [0031](../docs/adr/0031-native-apps-with-per-platform-logic.md), [server-go-plan](../docs/server-go-plan.md)).
-병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**다: 설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작. `/api/v1` 라우트·인증·워커·도메인은 G2~G6.
+병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작)와 **G2 도메인**(진행 중, 아래 '도메인과 fixture 러너')이다. `/api/v1` 라우트·인증·워커는 G3~G6.
 
 ## 명령
 
@@ -9,6 +9,7 @@ Larmu API 서버의 Go 재작성(ADR [0031](../docs/adr/0031-native-apps-with-pe
 cd server-go
 go vet ./...
 go test ./...            # DB 시험은 testcontainers-go(Docker 필요). -short면 건너뜀
+go test -run TestFixtureConformance -v ./internal/domain   # shared/fixtures 러너(섹션별 판정 수를 찍음)
 LARMU_FLYWAY_TEST=1 go test ./internal/db   # Flyway CLI 이미지로 실제 마이그레이션까지(CI는 항상)
 go build -trimpath -o /tmp/larmu-server ./cmd/server
 docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local ..   # 저장소 루트가 컨텍스트
@@ -29,6 +30,7 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 | `internal/server` | `GET /api/health`, `GET /api/health/ready` | `Routes.kt` apiRoutes |
 | `internal/redact` | 로그용 오류 표기(형식·SQLSTATE·코드 위치만, 메시지 없음) | `Http.kt` redacted |
 | `internal/testdb` | 시험용 PostgreSQL 17.5(testcontainers)와 Flyway CLI 실행 | `TestSupport.kt` |
+| `internal/domain` | 알람 로직(회차 계획·ID·revision·편집·승계 …), 표준 라이브러리만, 시계 없음. `conformance_test.go`가 shared/fixtures 러너 | SPEC.md로 새로 씀(동결 `shared` 비의존) |
 
 마이그레이션은 Go 서버가 하지 않는다(S3). `deploy/compose.server-go.yaml`(초안)의 `migrate` 서비스가 Flyway CLI로 `server/src/main/resources/db/migration`을 그대로 적용하고, 서버는 기동 때 `flyway_schema_history`의 최신 성공 버전이 정확히 V13인지, 실패 기록이 없는지만 읽기 전용 트랜잭션으로 본다(낮으면 migrate를, 높으면 새 이미지를 쓰라고 하고 기동 거부). 새 마이그레이션을 더하면 `db.ExpectedSchemaVersion`을 함께 올린다(시험이 잡는다).
 
@@ -118,6 +120,17 @@ pgx v5.13.0은 연결 문자열 아래 기본값으로 환경 변수 25개(`pgco
 7. Ktor가 해석하지 못하는 `Content-Type`(`/`가 없는 `bogus`, `;;`, `/`, `a/b/c`)에 Kotlin은 400 `INVALID_REQUEST`를 내고, Go는 `Content-Type`을 보지 않고 본문을 처리한다(2026-12-21 Kotlin 이미지 실측, `POST /api/v1/account/enroll`). 머리글이 없거나 `text/plain`이거나 모르는 charset(`charset=bogus`)이면 둘 다 본문을 처리한다.
 8. 준비 상태의 DB 확인은 Go가 4초에서 끊는다(Compose healthcheck 제한 5초 아래, `internal/server`). Kotlin에는 따로 제한이 없어 Hikari `connectionTimeout`(기본 30초)까지 기다릴 수 있고, 그동안 healthcheck는 5초에 시간 초과로 실패한다.
 9. `SUCCESSION_INACTIVE_DAYS`는 Go가 1..106751(약 292년, `time.Duration`의 한계)만 받고 그 밖은 기동을 거부한다. 일수를 Duration으로 바꾸기 전에 검사하므로 큰 음수(`-1000000000`)가 넘쳐 양수로 통과하는 일도 없다. Kotlin(`Int.days`, `Config.kt:89`, 양수 검사 `:50`)은 1..2147483647을 받는다. 운영 값은 기본 30.
+
+## 도메인과 fixture 러너 (G2)
+
+- `internal/domain`은 `shared/fixtures/SPEC.md`와 fixture를 보고 새로 썼다. 동결 Kotlin은 동작 확인용으로만 읽었다. 잘못된 입력은 `ErrInvalidInput`을 감싼 오류로 거부하고(HTTP 400 자리), 러너는 그 오류만 입력 거부로 인정한다(다른 오류·panic은 실패).
+- 러너 `conformance_test.go`(`package domain_test`, 공개 API만 씀)는 fixture 디렉터리를 바이트 그대로 읽고(`LARMU_FIXTURES`로 바꿀 수 있음), `fixture-manifest.json`과 스위트 목록을 대조하고, 섹션마다 판정한 항목 수를 센다(SPEC.md 7.1). 판정 값을 읽는 도우미는 러너 자체 것이다(도메인의 파서·표기 함수에 기대지 않음).
+  판정 키도 엄격하다: 항목·객체 섹션·매개변수에서 읽지 않은 키, 모르는 섹션·`op`·`kind`는 실패다(SPEC.md 7.1-5 권장).
+- 적용 범위는 SPEC.md 7.4 서버 열이다. `sha1`(UUIDv5가 쓰는 `crypto/sha1`)과 `stringEscaping`(Go raw string)도 적용한다. 2단계(memberReducer `serverView`, snoozeGate, consent, consentMatrix, protocol)는 매니페스트에 "G2 phase 2"로 적어 두고 그 단계에서 적용으로 바꾼다.
+- **tzdb**: 도메인은 `time.LoadLocation`으로 프로세스의 tzdb를 쓰고, 시스템에 없을 때만 `time/tzdata`가 넣은 Go 내장본(Go 1.27.5 = 2026c)을 쓴다. 그래서 내장본 임포트만으로는 버전이 고정되지 않는다(server-go-plan 2절 도메인 행의 "임포트로 고정"은 시스템 tzdb가 없는 이미지에서만 맞다). 러너는 tzdb가 2025b 이상인지(`America/Coyhaique` 있음) 먼저 보고, CI는 시스템 tzdb와 Go 내장본(`ZONEINFO=$(go env GOROOT)/lib/time/zoneinfo.zip`)으로 두 번 돈다. 운영 이미지에서 어느 쪽을 쓸지는 G8(이미지)에서 정한다.
+- `LoadZone`은 `time.LoadLocation`이 받아 주는 `""`(UTC)와 `Local`(호스트 시간대), `UTC+09:00` 같은 오프셋 꼴을 거부한다.
+- 벽시계 → instant(SPEC.md 2.4)는 `time.Date`가 틈·겹침에서 고르는 쪽을 보장하지 않으므로 `ZoneBounds`로 시간대 구간을 직접 훑는다.
+- `domain.ParseDecimal`은 `httpx.ParseDecimalLong`과 같은 규칙이다. 도메인이 HTTP 패키지에 기대지 않게 따로 두었고, 라우트가 생기는 G3에서 한쪽으로 합친다.
 
 ## G2~G7에서 다룰 항목
 

@@ -3,7 +3,7 @@
 
 - 스위트는 최상위 `*.json`이고, `data/`에는 스위트가 경로로 가리키는 표(`data/zone-coordinates.json`)를 둔다.
 - 64비트 정수(revision, epoch, version)는 10진 문자열, 32비트 개수·분·바이트는 JSON 숫자다(SPEC.md 2.2).
-- 러너는 자기 폴더에 `fixture-manifest.json`을 두고 적용·제외할 스위트를 선언한다(SPEC.md 7). 지금은 Kotlin 러너 `shared/conformance/fixture-manifest.json`(전부 적용) 하나다.
+- 러너는 자기 폴더에 `fixture-manifest.json`을 두고 적용·제외할 스위트를 선언한다(SPEC.md 7). 지금은 Kotlin 러너 `shared/conformance/fixture-manifest.json`, 새 Android `android/core/logic/fixture-manifest.json`, Go 서버 `server-go/internal/domain/fixture-manifest.json`이다(SPEC.md 7.3).
 - `python3 -I shared/fixtures/tools/lint.py`가 표기 규칙, 스위트별 섹션 목록(모르는·빠진·빈 섹션, 빈 `steps`·`cases` 같은 항목 목록), `data/` 참조, 추적되는 모든 매니페스트를 검사한다(CI 웹·계약 검사).
   러너는 섹션마다 실제로 판정한 항목 수를 fixture와 대조한다(SPEC.md 7.1).
 

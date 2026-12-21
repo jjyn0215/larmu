@@ -186,8 +186,9 @@ jobs:
           retention-days: 7
 
   go:
-    # The Go server (docs/server-go-plan.md, G1 on): format, vet, the tests (PostgreSQL 17.5 through testcontainers-go on the
-    # runner's Docker, and Flyway's own image applying server/src/main/resources/db/migration), and a static build.
+    # The Go server (docs/server-go-plan.md, G1 on): format, vet, the shared/fixtures runner, the tests (PostgreSQL 17.5 through
+    # testcontainers-go on the runner's Docker, and Flyway's own image applying server/src/main/resources/db/migration), and a
+    # static build.
     name: server-go
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -204,6 +205,12 @@ jobs:
       - run: test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::gofmt"; exit 1; }
       - run: go mod tidy -diff
       - run: go vet ./...
+      # shared/fixtures runner (internal/domain, fixture-manifest.json): with the runner's tzdb, then with the tzdb this Go
+      # release embeds (time/tzdata, what a binary uses where the system has none).
+      - name: fixture runner (system tzdb)
+        run: go test -count=1 -v -run '^TestFixtureConformance$' ./internal/domain
+      - name: fixture runner (Go's tzdb)
+        run: ZONEINFO="$(go env GOROOT)/lib/time/zoneinfo.zip" go test -count=1 -v -run '^TestFixtureConformance$' ./internal/domain
       - run: go test -count=1 ./...
       - run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/larmu-server" ./cmd/server
 
