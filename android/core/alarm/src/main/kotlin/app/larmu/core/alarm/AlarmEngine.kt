@@ -42,20 +42,24 @@ data class ReconcileReport(
  * finds it and cancels it.
  *
  * AlarmManager cannot be asked what it holds, and asking again replaces an alarm: the new trigger goes at least 5 seconds
- * out, and one being delivered comes twice. So a reservation this boot (`BOOT_COUNT`) asked for stands until there is proof
- * that AlarmManager no longer holds it (PRD 6.3.10 재실행 복구):
- * - the sentinel job is gone ([OsAlarms.sentinelPresent]): a force-stop cancelled it with every alarm, before Android 15 too,
- *   when the PendingIntents outlive the alarms. Read at the first pass of a process (a force-stop ends the process) and
- *   scheduled again only after a pass that asked for everything.
- * - the next alarm clock of any app is later than our earliest one more than [NEAR] ahead, or there is none
- *   ([OsAlarms.nextAlarmClock]).
- * - its PendingIntent is gone ([OsAlarms.isArmed]; Android 15+ cancels them at a force-stop).
- * - it is an alarm clock more than [NEAR] past whose trigger was not recorded: an alarm clock comes on time.
- * Then it is asked as the plan says, a trigger about to come too. Without such proof it stands while its record matches the
- * plan; a different record (kind, moment, the exact permission) is asked again, except within [NEAR] of its trigger, either
- * side: it is about to come or being delivered. While the sentinel cannot be read, what is more than [NEAR] ahead is asked
- * again (harmless) and the rest stands. Moments are wall-clock times, as AlarmManager's are; no force-stop is remembered by
- * its time, so a clock set back hides none.
+ * out, and one being delivered comes twice. So a reservation this boot (`BOOT_COUNT`) asked for, whose trigger has not come,
+ * stands until there is proof that AlarmManager no longer holds it (PRD 6.3.10 재실행 복구), and only what the proof tells of
+ * is asked again:
+ * - The sentinel job ([OsAlarms.sentinelPresent]) scheduled this boot is gone: everything. A force-stop cancels it with every
+ *   alarm, before Android 15 too, when the PendingIntents outlive the alarms (disabling the app cancels it as well). It is
+ *   read at the first pass of a process (a force-stop ends the process) and scheduled again only after a pass that asked for
+ *   everything. The boot it was scheduled in is written down ([LedgerStore.sentinelBoot]), and a refusal clears that: a
+ *   sentinel that never stood this boot, or that JobScheduler does not tell of, proves nothing.
+ * - Its PendingIntent is gone ([OsAlarms.isArmed]; Android 15+ cancels them at a force-stop).
+ * - An alarm clock still to come that is not the next alarm clock, nor anything before it ([OsAlarms.nextAlarmClock]): only
+ *   alarm clocks show there, so this tells nothing of an inexact reservation, nor of an alarm clock the next one is not later
+ *   than.
+ * - An alarm clock more than [NEAR] past whose trigger was not recorded: an alarm clock comes on time (an inexact one may come
+ *   late).
+ * Then it is asked as the plan says, a trigger about to come too: there is nothing to replace. Without proof it stands while
+ * its record matches the plan; a different record (kind, moment, the exact permission) is asked again, except within [NEAR]
+ * of its trigger, either side: it is about to come or being delivered. Moments are wall-clock times, as AlarmManager's are;
+ * nothing is remembered by its time, so a clock set back hides no force-stop.
  *
  * The receiver tells which trigger came ([reconcileAll] `delivered`): that is recorded on the reservation, and the ring it was
  * for (a late or resumed ring due now, or that moment again) is never asked again, by this process or a later one, after a
@@ -74,32 +78,69 @@ class AlarmEngine @Inject constructor(
     /** Whether a pass of this process has read the sentinel (guarded by [mutex]); no force-stop comes after: it ends the process. */
     private var sentinelRead = false
 
+    /** What the sentinel job tells the first pass of a process. */
+    private enum class Sentinel {
+        /** It is there: no force-stop since it was scheduled, after a pass that asked for everything. */
+        STANDING,
+
+        /** It was scheduled this boot and is gone: a force-stop (or the app disabled) took the alarms with it. */
+        GONE,
+
+        /** It is not there and was not scheduled this boot (refused, or not yet): it proves nothing. */
+        UNSET,
+
+        /** JobScheduler did not answer: it proves nothing. */
+        UNKNOWN,
+    }
+
     /** [delivered]: the occurrence whose trigger the receiver is handling. */
     suspend fun reconcileAll(cause: String, delivered: String? = null): ReconcileReport = mutex.withLock {
-        val sentinel = if (sentinelRead) true else os.sentinelPresent()
-        val report = Pass(cause, delivered, sentinel).run()
-        // Only after the pass: while it is missing everything is asked again, so it stands again only once everything was.
-        if (sentinel == false) log.event("SENTINEL_ARMED", "cause" to cause, "ok" to os.armSentinel())
-        if (sentinel != null) sentinelRead = true
+        val boot = os.bootCount()
+        val sentinel = if (sentinelRead) Sentinel.STANDING else readSentinel(boot)
+        val report = Pass(cause, delivered, boot, sentinel).run()
+        if (sentinel == Sentinel.GONE || sentinel == Sentinel.UNSET) {
+            // Only after the pass: while it is missing everything is asked again, so it stands again only once everything was.
+            // A refusal clears the record: its absence then proves nothing.
+            val ok = os.armSentinel()
+            ledger.setSentinelBoot(if (ok) boot else null)
+            log.event("SENTINEL_ARMED", "cause" to cause, "ok" to ok)
+        }
+        if (sentinel != Sentinel.UNKNOWN) sentinelRead = true
         report
+    }
+
+    private suspend fun readSentinel(boot: Int?): Sentinel {
+        val present = os.sentinelPresent() ?: return Sentinel.UNKNOWN
+        val scheduledThisBoot = boot != null && ledger.sentinelBoot() == boot
+        return when {
+            present -> {
+                // Scheduled, but the process ended before that was written down.
+                if (!scheduledThisBoot && boot != null) ledger.setSentinelBoot(boot)
+                Sentinel.STANDING
+            }
+            scheduledThisBoot -> Sentinel.GONE
+            else -> Sentinel.UNSET
+        }
     }
 
     companion object {
         /** A trigger this close to now, either side, may be about to come or being delivered: not replaced without proof. */
         val NEAR: Duration = Duration.ofMinutes(1)
+
+        /**
+         * How far a trigger must be ahead of the reading of the next alarm clock for its absence there to prove it gone: one
+         * this close might have been let go to the receiver as it was read.
+         */
+        val SLACK: Duration = Duration.ofSeconds(5)
     }
 
     private class Arm(val id: String, val alarmId: String, val key: OccurrenceKey, val kind: TriggerKind, val at: Instant, val until: Instant?)
 
-    /** [sentinel]: whether the sentinel job stands (null: JobScheduler did not answer). */
-    private inner class Pass(private val cause: String, private val delivered: String?, private val sentinel: Boolean?) {
+    private inner class Pass(private val cause: String, private val delivered: String?, private val boot: Int?, private val sentinel: Sentinel) {
         private val now = clock.instant()
-        private val boot = os.bootCount()
         private val exact = os.exactAllowed()
         private val api = if (exact) ReservationApi.ALARM_CLOCK else ReservationApi.INEXACT
         private lateinit var held: Map<String, Reservation>
-        /** Why AlarmManager is known to hold none of this boot's alarms (null: no such proof). */
-        private var forgotten: String? = null
         private val wanted = mutableSetOf<String>()
         /** How each reservation that stays was actually asked (the OS may answer inexactly though the check said exact). */
         private val asked = mutableMapOf<String, ReservationApi>()
@@ -110,11 +151,6 @@ class AlarmEngine @Inject constructor(
         suspend fun run(): ReconcileReport {
             if (delivered != null && ledger.markDelivered(delivered, now)) log.event("DELIVERED", "cause" to cause, "occurrenceId" to delivered)
             held = ledger.reservations().associateBy { it.occurrenceId }
-            forgotten = when {
-                sentinel == false -> "SENTINEL_GONE"
-                nextAlarmClockLate() -> "NEXT_ALARM_CLOCK_LATE"
-                else -> null
-            }
             for (alarm in alarms.allForReconcile()) {
                 val entries = ledger.entries(alarm.id)
                 val byKey = entries.associateBy { OccurrenceKey(it.scheduleVersion, it.plannedAt) }
@@ -163,7 +199,7 @@ class AlarmEngine @Inject constructor(
             val inexact = asked.values.any { it == ReservationApi.INEXACT }
             log.event(
                 "RECONCILED", "cause" to cause, "armed" to armed.size, "disarmed" to disarmed.size, "failed" to failed.size, "exact" to exact,
-                "inexact" to inexact, "sentinel" to sentinel, "forgotten" to forgotten, "delivered" to delivered,
+                "inexact" to inexact, "sentinel" to sentinel.name, "delivered" to delivered,
             )
             return ReconcileReport(armed, disarmed, failed, inexact)
         }
@@ -171,12 +207,17 @@ class AlarmEngine @Inject constructor(
         /** Asked for in this boot and its trigger not come yet. */
         private fun Reservation.standing(): Boolean = boot != null && bootCount == boot && deliveredAt == null
 
-        /** Our earliest alarm clock more than [NEAR] ahead (it cannot be coming now) is not, nor anything before it, what rings next. */
-        private fun nextAlarmClockLate(): Boolean {
-            val ours = held.values.filter { it.standing() && it.api == ReservationApi.ALARM_CLOCK && it.triggerAt.isAfter(now.plus(NEAR)) }
-                .minOfOrNull { it.triggerAt } ?: return false
-            val next = os.nextAlarmClock()
-            return next == null || next.isAfter(ours)
+        /** The next alarm clock of any app (null: none) and when it was read; read when an alarm clock of ours first needs it. */
+        private val nextAlarmClock: Pair<Instant?, Instant> by lazy { os.nextAlarmClock() to clock.instant() }
+
+        /**
+         * Whether AlarmManager no longer holds an alarm clock of ours due [at]: still to come when the next alarm clock was read
+         * (by more than [SLACK]: it cannot be on its way to the receiver), and that is later, or there is none. AlarmManager
+         * shows the earliest alarm clock it holds, so it would show this one or one before it.
+         */
+        private fun alarmClockGone(at: Instant): Boolean {
+            val (next, readAt) = nextAlarmClock
+            return at.isAfter(readAt.plus(SLACK)) && (next == null || next.isAfter(at))
         }
 
         private suspend fun apply(arm: Arm) {
@@ -214,24 +255,22 @@ class AlarmEngine @Inject constructor(
 
         /** Why [existing] (standing) is asked again for [arm]; null: it stands. */
         private fun whyAskAgain(existing: Reservation, arm: Arm): String? {
-            forgotten?.let { return it }
+            if (sentinel == Sentinel.GONE) return "SENTINEL_GONE"
             if (!os.isArmed(arm.id)) return "PENDING_INTENT_GONE"
+            val alarmClock = existing.api == ReservationApi.ALARM_CLOCK
+            if (alarmClock && alarmClockGone(existing.triggerAt)) return "NEXT_ALARM_CLOCK_LATE"
             val past = existing.triggerAt.isBefore(now.minus(NEAR))
-            if (past && existing.api == ReservationApi.ALARM_CLOCK) return "TRIGGER_PAST"
+            if (alarmClock && past) return "TRIGGER_PAST"
             val same = existing.kind == arm.kind && existing.api == api &&
                 // A late or resumed ring is due from when it was asked: asking again would only push it back.
                 (existing.triggerAt == arm.at || arm.kind == TriggerKind.LATE || arm.kind == TriggerKind.RESUME)
-            val why = when {
-                !same -> "CHANGED"
-                sentinel == null -> "SENTINEL_UNKNOWN"
-                else -> return null
-            }
+            if (same) return null
             if (!past && !existing.triggerAt.isAfter(now.plus(NEAR))) {
                 // About to come or being delivered: asking again would put it 5 seconds out or deliver it twice.
-                log.event("KEPT_DUE", "cause" to cause, "occurrenceId" to arm.id, "why" to why)
+                log.event("KEPT_DUE", "cause" to cause, "occurrenceId" to arm.id, "why" to "CHANGED")
                 return null
             }
-            return why
+            return "CHANGED"
         }
 
         /** Records [event] when the occurrence's member state takes it; a refused one is not written, so a replay stays the same. */
