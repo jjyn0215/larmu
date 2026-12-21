@@ -16,6 +16,7 @@ import app.larmu.shared.domain.DraftPolicy
 import app.larmu.shared.domain.DefinitionDraft
 import app.larmu.shared.domain.EditResult
 import app.larmu.shared.domain.EffectId
+import app.larmu.shared.domain.EffectRecord
 import app.larmu.shared.domain.Epochs
 import app.larmu.shared.domain.FanOutPlanner
 import app.larmu.shared.domain.GeoPoint
@@ -90,10 +91,13 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.time.Duration.Companion.days
 
 /**
- * Executes the shared JSON fixtures (shared/fixtures) against the domain (PRD 9.1 KMP 동일성, NFR-012).
- * Lives in commonMain so the server JVM, Android and future iOS/Desktop run the *same* judging code on their
- * own classpath; tests only feed fixture text and assert an empty failure list. Unknown suite names fail, so a
- * new fixture file cannot be skipped silently.
+ * Executes the shared JSON fixtures (shared/fixtures) against the Kotlin domain: the Kotlin runner of shared/fixtures/SPEC.md
+ * (PRD 9.1 fixture 동일성). Lives in commonMain so the server JVM and the Android host run the same judging code on their own
+ * classpath; tests only feed fixture text and assert an empty failure list. Unknown suite names fail, so a new fixture file
+ * cannot be skipped silently; which suites this runner applies is declared in shared/conformance/fixture-manifest.json.
+ * Every section of a suite (a top-level array or object, SPEC.md 1) is counted on its own (SPEC.md 7.1): a section this runner
+ * does not read, an empty one, or an array section whose items did not each run exactly once with at least one check is a
+ * failure; an object section needs at least one case that checked something.
  */
 object Conformance {
     val SUITES: List<String> = listOf(
@@ -101,11 +105,13 @@ object Conformance {
         "revision", "sha1", "snoozeGate", "sound", "stringEscaping", "succession", "sunTimes", "wallTimeToUtc",
     )
 
-    data class Report(val suite: String, val cases: Int, val checks: Int, val failures: List<String>) {
+    /** [sections]: top-level cases run per fixture section; suite-parameter checks (e.g. sunTimes `zoneTable`) count in [cases] only. */
+    data class Report(val suite: String, val cases: Int, val checks: Int, val failures: List<String>, val sections: Map<String, Int> = emptyMap()) {
         val passed: Boolean get() = failures.isEmpty()
     }
 
-    fun run(suite: String, fixtureJson: String): Report {
+    /** [data]: the fixture data files a suite names (SPEC.md 1), by path relative to shared/fixtures, e.g. `data/zone-coordinates.json`. */
+    fun run(suite: String, fixtureJson: String, data: Map<String, String> = emptyMap()): Report {
         val root = Json.parseToJsonElement(fixtureJson).jsonObject
         val ctx = Ctx()
         when (suite) {
@@ -127,10 +133,22 @@ object Conformance {
             "sound" -> sound(ctx, root)
             "merge" -> merge(ctx, root)
             "draft" -> draft(ctx, root)
-            "sunTimes" -> sunTimes(ctx, root)
+            "sunTimes" -> sunTimes(ctx, root, data)
             else -> throw IllegalArgumentException("no conformance runner for fixture '$suite'")
         }
-        return Report(suite, ctx.cases, ctx.checks, ctx.failures)
+        // SPEC.md 7.1: declared items against items run, section by section.
+        for ((name, value) in root) {
+            val ran = ctx.perSection[name]
+            when {
+                value is JsonArray && value.isEmpty() || value is JsonObject && value.isEmpty() -> ctx.failures += "$suite/$name: empty section"
+                value !is JsonArray && value !is JsonObject -> if (ran != null) ctx.failures += "$suite/$name: a parameter, not a section"
+                ran == null -> ctx.failures += "$suite/$name: unknown section (no runner reads it)"
+                value is JsonArray && ran != value.size -> ctx.failures += "$suite/$name: judged $ran of ${value.size} items"
+                value is JsonObject && ran < 1 -> ctx.failures += "$suite/$name: object section judged nothing"
+            }
+        }
+        (ctx.perSection.keys - root.keys).forEach { ctx.failures += "$suite/$it: runner section missing from the fixture" }
+        return Report(suite, ctx.cases, ctx.checks, ctx.failures, ctx.perSection.toMap())
     }
 }
 
@@ -139,13 +157,37 @@ private class Ctx {
     var checks = 0
     val failures = mutableListOf<String>()
     private var current = ""
+    private var section: String? = null
+    /** Top-level cases per fixture section that made at least one check (SPEC.md 7.1). */
+    val perSection = linkedMapOf<String, Int>()
+
+    /** Runs [block] with its top-level cases counted for fixture section [name]. */
+    fun section(name: String, block: () -> Unit) {
+        val previous = section
+        section = name
+        perSection.getOrPut(name) { 0 }
+        try { block() } finally { section = previous }
+    }
+
+    /** One case per item of array [name] in [obj] (default: a top-level section of that name). */
+    fun items(obj: JsonObject, name: String, section: String = name, block: (JsonObject) -> Unit) = section(section) { obj.objs(name).forEach(block) }
+    fun itemsIndexed(obj: JsonObject, name: String, section: String = name, block: (Int, JsonObject) -> Unit) =
+        section(section) { obj.objs(name).forEachIndexed(block) }
+
+    /** A single case judging object section [section]. */
+    fun sectionCase(section: String, name: String = section, block: () -> Unit) = section(section) { case(name, block) }
 
     fun case(name: String, block: () -> Unit) {
         cases++
+        val top = current.isEmpty()
+        val checksBefore = checks
+        var threw = false
         val previous = current
         current = if (previous.isEmpty()) name else "$previous/$name"
-        try { block() } catch (e: Throwable) { failures += "$current: threw ${e::class.simpleName}: ${e.message}" }
+        try { block() } catch (e: Throwable) { threw = true; failures += "$current: threw ${e::class.simpleName}: ${e.message}" }
         current = previous
+        // SPEC.md 7.1: an item counts as run only if it judged something (a case that threw is already a failure).
+        if (top && (checks > checksBefore || threw)) section?.let { perSection[it] = perSection.getValue(it) + 1 }
     }
 
     fun eq(label: String, expected: Any?, actual: Any?) {
@@ -164,10 +206,25 @@ private fun JsonObject.has(k: String) = containsKey(k)
 private fun JsonObject.opt(k: String): JsonElement? = get(k)?.takeUnless { it is JsonNull }
 private fun JsonObject.str(k: String) = getValue(k).jsonPrimitive.content
 private fun JsonObject.optStr(k: String) = opt(k)?.jsonPrimitive?.content
-private fun JsonObject.long(k: String) = str(k).toLong()
-private fun JsonObject.optLong(k: String) = optStr(k)?.toLong()
-private fun JsonObject.int(k: String) = str(k).toInt()
-private fun JsonObject.optInt(k: String) = optStr(k)?.toInt()
+// SPEC.md 2.2: 64-bit integers are canonical decimal strings, 32-bit counts/minutes/bytes are JSON numbers. Read strictly so a
+// fixture drifting back to mixed notation fails here as well as in tools/lint.py.
+private val DECIMAL = Regex("0|[1-9][0-9]*")
+private fun JsonElement.decimal(k: String): Long = jsonPrimitive.let { p ->
+    require(p.isString && DECIMAL.matches(p.content)) { "$k must be a decimal string, was ${p}" }
+    p.content.toLong()
+}
+private fun JsonElement.number(k: String): Int = jsonPrimitive.let { p ->
+    require(!p.isString && p !is JsonNull) { "$k must be a JSON number, was ${p}" }
+    p.content.toInt()
+}
+private fun JsonObject.long(k: String) = getValue(k).decimal(k)
+private fun JsonObject.optLong(k: String) = opt(k)?.decimal(k)
+private fun JsonObject.int(k: String) = getValue(k).number(k)
+private fun JsonObject.optInt(k: String) = opt(k)?.number(k)
+private fun JsonObject.double(k: String) = getValue(k).jsonPrimitive.let { p ->
+    require(!p.isString && p !is JsonNull) { "$k must be a JSON number, was ${p}" }
+    p.content.toDouble()
+}
 private fun JsonObject.bool(k: String) = getValue(k).jsonPrimitive.booleanOrNull ?: error("$k not boolean")
 private fun JsonObject.optBool(k: String) = opt(k)?.jsonPrimitive?.booleanOrNull
 private fun JsonObject.instant(k: String) = Instant.parse(str(k))
@@ -187,24 +244,24 @@ private fun weekdays(names: JsonArray?) = if (names == null) WeekdaySet.EVERY_DA
 private fun JsonObject.epoch(k: String, default: Long?) = if (has(k)) optLong(k) else default
 
 // ---- suites ----
-private fun wallTime(ctx: Ctx, root: JsonObject) = root.objs("cases").forEach { c ->
+private fun wallTime(ctx: Ctx, root: JsonObject) = ctx.items(root, "cases") { c ->
     ctx.case(c.str("name")) {
         ctx.eq("utc", c.instant("utc"), WallTime.toInstant(LocalDateTime.parse(c.str("local")), TimeZone.of(c.str("zone"))))
     }
 }
 
-private fun sunTimes(ctx: Ctx, root: JsonObject) {
+private fun sunTimes(ctx: Ctx, root: JsonObject, data: Map<String, String>) {
     val tolerance = root.int("toleranceMinutes")
-    root.objs("cases").forEach { c ->
+    ctx.items(root, "cases") { c ->
         ctx.case(c.str("name")) {
             val zone = TimeZone.of(c.str("zone"))
             val date = LocalDate.parse(c.str("date"))
-            val place = if (c.has("lat")) GeoPoint(c.str("lat").toDouble(), c.str("lon").toDouble()) else null
+            val place = if (c.has("lat")) GeoPoint(c.double("lat"), c.double("lon")) else null
             val day = if (place != null) SunTimes.of(date, zone, place) else SunTimes.ofZone(date, c.str("zone"))
             when (c.optStr("polar")) {
                 "day" -> ctx.eq("polar", SunDay.PolarDay, day)
                 "night" -> ctx.eq("polar", SunDay.PolarNight, day)
-                else -> {
+                null -> {
                     val rises = day as? SunDay.Rises
                     ctx.eq("rises", true, rises != null)
                     if (rises != null) {
@@ -215,27 +272,50 @@ private fun sunTimes(ctx: Ctx, root: JsonObject) {
                         }
                     }
                 }
+                else -> error("unknown polar ${c.str("polar")}")
             }
         }
     }
-    root.objs("places").forEach { p ->
+    // Places: the table lookup and the ISO 6709 reading against hand-computed degrees (SPEC.md 6.2, 1e-6°).
+    fun near(expected: Double, actual: Double?) = actual != null && kotlin.math.abs(expected - actual) <= 1e-6
+    ctx.items(root, "places") { p ->
         ctx.case("place ${p.str("zone")}") {
-            ctx.eq("position", p.optStr("position")?.let { ZoneCoordinates.iso6709(it) }, ZoneCoordinates.of(p.str("zone")))
+            val found = ZoneCoordinates.of(p.str("zone"))
+            val position = p.optStr("position")
+            if (position == null) {
+                ctx.eq("no place", null, found)
+            } else {
+                val read = ZoneCoordinates.iso6709(position)
+                ctx.eq("iso6709 $position lat", true, near(p.double("lat"), read.latitude))
+                ctx.eq("iso6709 $position lon", true, near(p.double("lon"), read.longitude))
+                ctx.eq("lookup lat", true, near(p.double("lat"), found?.latitude))
+                ctx.eq("lookup lon", true, near(p.double("lon"), found?.longitude))
+            }
             ctx.eq("country", p.optStr("country"), ZoneCoordinates.country(p.str("zone")))
+        }
+    }
+    // The whole table is the language-neutral one in shared/fixtures/data (no zone more, none less).
+    ctx.case("zoneTable") {
+        val path = root.str("zoneTable")
+        val zones = Json.parseToJsonElement(data[path] ?: error("fixture data $path not provided")).jsonObject.obj("zones")
+        ctx.eq("zones", zones.keys, ZoneCoordinates.zones)
+        zones.forEach { (zone, row) ->
+            val r = row.jsonObject
+            ctx.eq("$zone country", r.str("country"), ZoneCoordinates.country(zone))
+            ctx.eq("$zone position", ZoneCoordinates.iso6709(r.str("position")), ZoneCoordinates.of(zone))
         }
     }
 }
 
 private fun recovery(ctx: Ctx, root: JsonObject) {
     val planned = root.instant("plannedAt")
-    val cases = root.objs("cases")
-    ctx.case("covers-all-actions") { ctx.eq("actions", RecoveryAction.entries.toSet(), cases.map { RecoveryAction.valueOf(it.str("action")) }.toSet()) }
-    cases.forEach { c ->
+    ctx.case("covers-all-actions") { ctx.eq("actions", RecoveryAction.entries.toSet(), root.objs("cases").map { RecoveryAction.valueOf(it.str("action")) }.toSet()) }
+    ctx.items(root, "cases") { c ->
         ctx.case(c.str("now")) { ctx.eq("action", c.str("action"), RecoveryPolicy.decide(planned, c.instant("now"), c.bool("handled")).name) }
     }
 }
 
-private fun sha1(ctx: Ctx, root: JsonObject) = root.objs("cases").forEach { c ->
+private fun sha1(ctx: Ctx, root: JsonObject) = ctx.items(root, "cases") { c ->
     ctx.case(c.str("name")) {
         val input = c.optStr("utf8")?.encodeToByteArray() ?: c.str("repeat").repeat(c.int("times")).encodeToByteArray()
         ctx.eq("sha1", c.str("sha1"), hex(Sha1.digest(input)))
@@ -243,18 +323,20 @@ private fun sha1(ctx: Ctx, root: JsonObject) = root.objs("cases").forEach { c ->
 }
 
 private fun occurrenceId(ctx: Ctx, root: JsonObject) {
-    ctx.case("namespace") {
+    ctx.sectionCase("namespace") {
         val ns = root.obj("namespace")
         ctx.eq("derived", ns.str("uuid"), Uuids.v5(ns.str("base"), ns.str("name").encodeToByteArray()))
         ctx.eq("constant", ns.str("uuid"), OccurrenceId.NAMESPACE)
+    }
+    ctx.sectionCase("effectNamespace") {
         val effect = root.obj("effectNamespace")
         ctx.eq("effect derived", effect.str("uuid"), Uuids.v5(effect.str("base"), effect.str("name").encodeToByteArray()))
         ctx.eq("effect constant", effect.str("uuid"), EffectId.NAMESPACE)
     }
-    root.objs("rfcExamples").forEach { c ->
+    ctx.items(root, "rfcExamples") { c ->
         ctx.case("rfc ${c.str("name")}") { ctx.eq("uuid", c.str("uuid"), Uuids.v5(c.str("namespace"), c.str("name").encodeToByteArray())) }
     }
-    root.objs("cases").forEach { c ->
+    ctx.items(root, "cases") { c ->
         ctx.case(c.str("note")) {
             val version = c.long("scheduleVersion")
             val at = c.instant("plannedAt")
@@ -264,12 +346,12 @@ private fun occurrenceId(ctx: Ctx, root: JsonObject) {
             ctx.eq("id", c.str("id"), OccurrenceId.of(c.str("alarmId"), version, at))
         }
     }
-    root.objs("invalid").forEach { c ->
+    ctx.items(root, "invalid") { c ->
         ctx.case("invalid ${c.str("note")}") {
             ctx.fails("of") { OccurrenceId.of(c.str("alarmId"), c.long("scheduleVersion"), c.instant("plannedAt")) }
         }
     }
-    root.objs("effects").forEach { c ->
+    ctx.items(root, "effects") { c ->
         ctx.case("effect ${c.str("type")} ${c.str("targetUserId")}") {
             ctx.eq("id", c.str("id"), EffectId.of(c.str("originActionId"), c.str("targetUserId"), ActionType.valueOf(c.str("type"))))
         }
@@ -284,14 +366,15 @@ private fun version(o: JsonObject, zoneId: String? = null, startDate: String? = 
     ),
 )
 
-private fun plan(ctx: Ctx, root: JsonObject) = root.objs("cases").forEach { c ->
+private fun plan(ctx: Ctx, root: JsonObject) = ctx.items(root, "cases") { c ->
     ctx.case(c.str("name")) {
         val versions = c.objs("versions").map { v -> version(v) }
         val timeline = ScheduleTimeline(c.str("alarmId"), versions, c.optInstant("deletedAt"))
         val q = c.obj("query")
         val actual = when (q.str("kind")) {
             "plan" -> OccurrencePlanner.plan(timeline, q.instant("from"), q.instant("until"))
-            else -> OccurrencePlanner.next(timeline, q.instant("after"), q.int("count"))
+            "next" -> OccurrencePlanner.next(timeline, q.instant("after"), q.int("count"))
+            else -> error("unknown query kind ${q.str("kind")}")
         }
         val displayZones = c.opt("display")?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
         fun render(id: String, v: Long, at: String, date: String, display: Map<String, String>) = "$id v$v $at $date $display"
@@ -370,7 +453,7 @@ private fun memberReducer(ctx: Ctx, root: JsonObject) {
     val occurrenceId = root.str("occurrenceId")
     val user = root.str("self")
     val planned = root.instant("plannedAt")
-    root.objs("scenarios").forEach { sc ->
+    ctx.items(root, "scenarios") { sc ->
         ctx.case(sc.str("name")) {
             val epoch = sc.optLong("membershipEpoch")
             var state = MemberOccurrence(occurrenceId, user, planned, epoch)
@@ -384,14 +467,35 @@ private fun memberReducer(ctx: Ctx, root: JsonObject) {
             }
         }
     }
+    // Server projection (SPEC.md 4.2 serverView): the confirmed own state and the applied group effects in the order they were
+    // applied, no device marks or journal — built the way the server builds a member's row for the group view and history.
+    ctx.items(root, "serverView") { c ->
+        ctx.case("serverView ${c.str("name")}") {
+            val own = ownState(c.optObj("own"))
+            val applied = c.objs("applied").mapIndexed { i, e ->
+                EffectRecord("applied$i", ActionType.valueOf(e.str("type")), applied = true, rejection = null, revoked = false,
+                    snoozeUntil = e.optInstant("snoozeUntil"), snoozeCount = null, remoteSnoozeCount = null, seq = i + 1L, learnedAt = e.instant("appliedAt"))
+            }
+            val member = MemberOccurrence(occurrenceId, user, planned, null, confirmed = own, confirmedSeq = applied.size + 1L,
+                confirmedLearnedAt = own.actionAt, effects = applied, seq = applied.size + 1L)
+            val views = c.objs("views")
+            require(views.isNotEmpty()) { "serverView case without views" }
+            views.forEach { v ->
+                val now = v.instant("now")
+                ctx.eq("status@${fmt(now)}", v.str("status"), member.status(now).name)
+                ctx.eq("dismissSource@${fmt(now)}", v.optStr("dismissSource"), member.dismissSource?.name)
+            }
+        }
+    }
 }
 
 // ---- reconcile ----
 private fun reconcile(ctx: Ctx, root: JsonObject) {
     val alarm = root.str("alarm")
+    val self = root.str("self")
     val zoneId = root.str("zoneId")
     val zone = TimeZone.of(zoneId)
-    root.objs("scenarios").forEach { sc ->
+    ctx.items(root, "scenarios") { sc ->
         ctx.case(sc.str("name")) {
             val versions = sc.opt("versions")?.jsonArray?.map { version(it.jsonObject, zoneId, root.str("startDate")) }
             val timeline = versions?.let { ScheduleTimeline(alarm, it, sc.optInstant("deletedAt"), sc.optInstant("ringableFrom")) }
@@ -399,8 +503,8 @@ private fun reconcile(ctx: Ctx, root: JsonObject) {
                 val v = e.long("version")
                 val at = e.instant("plannedAt")
                 val occurrence = PlannedOccurrence(OccurrenceId.of(alarm, v, at), alarm, v, at, at.toLocalDateTime(zone).date)
-                val events = e.opt("events")?.jsonArray?.map { memberEvent(it.jsonObject, occurrence.id, SELF, null) }.orEmpty()
-                val member = if (events.isEmpty()) null else MemberReducer.reduceAll(MemberOccurrence(occurrence.id, SELF, at, null), events).first
+                val events = e.opt("events")?.jsonArray?.map { memberEvent(it.jsonObject, occurrence.id, self, null) }.orEmpty()
+                val member = if (events.isEmpty()) null else MemberReducer.reduceAll(MemberOccurrence(occurrence.id, self, at, null), events).first
                 LedgerEntry(occurrence, e.optBool("cancelled") ?: false, e.optBool("finalized") ?: false, member)
             }
             val pinned = sc.optBool("pinned") ?: false
@@ -453,7 +557,7 @@ private fun renderGate(g: ActionGate) = "rev=${g.actionRevision} total=${g.snooz
 
 private fun consent(ctx: Ctx, root: JsonObject) {
     val alarm = root.str("alarm")
-    root.objs("policy").forEach { c ->
+    ctx.items(root, "policy") { c ->
         ctx.case("policy ${c.str("name")}") {
             var p = participation(c.obj("start"), alarm)
             c.objs("ops").forEach { op ->
@@ -465,6 +569,7 @@ private fun consent(ctx: Ctx, root: JsonObject) {
                         is ConsentPolicy.Result.Ok -> { ctx.eq("setScope", op.str("expect"), "OK"); p = r.participation }
                         is ConsentPolicy.Result.Rejected -> ctx.eq("setScope", op.str("expect"), r.code)
                     }
+                    else -> error("unknown op ${op.str("op")}")
                 }
             }
             val actual = mapOf(
@@ -475,7 +580,7 @@ private fun consent(ctx: Ctx, root: JsonObject) {
             c.obj("expected").forEach { (k, v) -> ctx.eq(k, v.jsonPrimitive.content, actual[k]) }
         }
     }
-    root.objs("localConsent").forEach { c ->
+    ctx.items(root, "localConsent") { c ->
         ctx.case("local ${c.str("name")}") {
             var local = LocalConsent(participation(c.obj("confirmed"), alarm))
             c.objs("steps").forEachIndexed { i, step ->
@@ -507,7 +612,7 @@ private fun consent(ctx: Ctx, root: JsonObject) {
     val planned = root.instant("plannedAt")
     val occurrence = PlannedOccurrence(OccurrenceId.of(alarm, 1, planned), alarm, 1, planned, planned.toLocalDateTime(TimeZone.UTC).date)
     val actionId = root.str("actionId")
-    root.objs("fanOut").forEach { c ->
+    ctx.items(root, "fanOut") { c ->
         ctx.case("fanOut ${c.str("name")}") {
             val a = c.obj("actor")
             val actorId = a.str("userId")
@@ -537,7 +642,7 @@ private fun consent(ctx: Ctx, root: JsonObject) {
             ctx.eq("gates", e.obj("gates").mapValues { renderGate(gate(it.value.jsonObject)) }, plan.gates.mapValues { renderGate(it.value) })
         }
     }
-    root.objs("visibility").forEachIndexed { i, c ->
+    ctx.itemsIndexed(root, "visibility") { i, c ->
         ctx.case("visibility $i") {
             val view = ResponseVisibility.project(c.str("viewer"), ResponseVisibility.MemberResponse(c.str("member"), MemberStatus.valueOf(c.str("status")),
                 c.optStr("source")?.let(ResponseVisibility.Source::valueOf)), c.bool("shareResponse"))
@@ -545,7 +650,7 @@ private fun consent(ctx: Ctx, root: JsonObject) {
             ctx.eq("view", "${x.bool("visible")} ${x.optStr("status")} ${x.optStr("source")}", "${view.visible} ${view.status?.name} ${view.source?.name}")
         }
     }
-    root.objs("groupView").forEach { c ->
+    ctx.items(root, "groupView") { c ->
         ctx.case("groupView ${c.str("name")}") {
             val rows = c.objs("rows").map { r ->
                 ResponseVisibility.GroupRow(r.str("userId"), r.bool("shareResponse"), MemberStatus.valueOf(r.str("status")),
@@ -571,7 +676,7 @@ private fun reconsent(ctx: Ctx, root: JsonObject) {
         is ReconsentCas.Base.Use -> "USE" to b.participation
         is ReconsentCas.Base.Rejected -> "REJECTED" to b.server
     }
-    root.objs("base").forEach { c ->
+    ctx.items(root, "base") { c ->
         ctx.case("base ${c.str("name")}") {
             val confirmed = part(c.obj("confirmed"))
             val revoked = actionTypes(c.arr("revoked"))
@@ -588,7 +693,7 @@ private fun reconsent(ctx: Ctx, root: JsonObject) {
         }
     }
     // The server side is simulated with the same ConsentPolicy the server uses, so the revision arithmetic is tied to it.
-    root.objs("simulated").forEach { c ->
+    ctx.items(root, "simulated") { c ->
         ctx.case("simulated ${c.str("name")}") {
             val confirmed = part(c.obj("confirmed"))
             var server = confirmed
@@ -606,7 +711,7 @@ private fun reconsent(ctx: Ctx, root: JsonObject) {
                 "$kind rev=${p.revision} d=${p.dismissConsentEpoch} s=${p.snoozeConsentEpoch}")
         }
     }
-    root.objs("local").forEach { c ->
+    ctx.items(root, "local") { c ->
         ctx.case("local ${c.str("name")}") {
             var local = LocalConsent(part(c.obj("confirmed")))
             c.objs("steps").forEachIndexed { i, step ->
@@ -616,13 +721,13 @@ private fun reconsent(ctx: Ctx, root: JsonObject) {
                     if (check.has("pendingRevoke")) ctx.eq("step$i pendingRevoke", check.arr("pendingRevoke").map { it.jsonPrimitive.content }.sorted(), typeNames(local.pendingRevoke))
                     if (check.has("pendingGrant")) ctx.eq("step$i pendingGrant", check.opt("pendingGrant")?.jsonArray?.map { it.jsonPrimitive.content }?.sorted(),
                         local.pendingGrant?.types?.let(::typeNames))
-                    check.optStr("grantBase")?.let { ctx.eq("step$i grantBase", it.toLong(), local.pendingGrant?.baseRevision) }
+                    check.optLong("grantBase")?.let { ctx.eq("step$i grantBase", it, local.pendingGrant?.baseRevision) }
                     if (check.has("baseAllowed")) ctx.eq("step$i baseAllowed", check.arr("baseAllowed").map { it.jsonPrimitive.content }.sorted(), local.pendingGrant?.baseAllowed?.let(::typeNames))
                     if (check.has("revokedSince")) ctx.eq("step$i revokedSince", check.arr("revokedSince").map { it.jsonPrimitive.content }.sorted(), local.pendingGrant?.revokedSince?.let(::typeNames))
                     check.optStr("source")?.let { ctx.eq("step$i source", it, local.source.name) }
                     if (check.has("unmet")) ctx.eq("step$i unmet", check.arr("unmet").map { it.jsonPrimitive.content }.sorted(), typeNames(local.unmet))
-                    check.optStr("revision")?.let { ctx.eq("step$i revision", it.toLong(), local.confirmed.revision) }
-                    check.optStr("dismissConsentEpoch")?.let { ctx.eq("step$i dismissConsentEpoch", it.toLong(), local.confirmed.dismissConsentEpoch) }
+                    check.optLong("revision")?.let { ctx.eq("step$i revision", it, local.confirmed.revision) }
+                    check.optLong("dismissConsentEpoch")?.let { ctx.eq("step$i dismissConsentEpoch", it, local.confirmed.dismissConsentEpoch) }
                     check.optObj("receiver")?.let { r ->
                         val actual = local.receiver(ActionType.valueOf(r.str("type")))
                         ctx.eq("step$i receiver", "${r.bool("allow")} ${r.long("epoch")} ${r.bool("pendingRevoke")}", "${actual.allow} ${actual.epoch} ${actual.pendingRevoke}")
@@ -653,7 +758,7 @@ private fun reconsent(ctx: Ctx, root: JsonObject) {
             }
         }
     }
-    root.objs("adopt").forEach { c ->
+    ctx.items(root, "adopt") { c ->
         ctx.case("adopt ${c.str("name")}") {
             val server = part(c.obj("server"))
             val pending = actionTypes(c.arr("pendingGrant"))
@@ -672,19 +777,20 @@ private fun reconsent(ctx: Ctx, root: JsonObject) {
 }
 
 private fun sound(ctx: Ctx, root: JsonObject) {
-    ctx.case("constants") {
-        ctx.eq("default", root.str("default"), AlarmSound.DEFAULT)
-        ctx.eq("fallback", root.str("fallback"), AlarmSound.FALLBACK)
-        ctx.eq("systemDefault", root.str("systemDefault"), AlarmSound.SYSTEM_DEFAULT)
-        ctx.eq("bundled", root.arr("bundled").map { it.jsonPrimitive.content }, AlarmSound.BUNDLED)
+    ctx.sectionCase("constants") {
+        val k = root.obj("constants")
+        ctx.eq("default", k.str("default"), AlarmSound.DEFAULT)
+        ctx.eq("fallback", k.str("fallback"), AlarmSound.FALLBACK)
+        ctx.eq("systemDefault", k.str("systemDefault"), AlarmSound.SYSTEM_DEFAULT)
+        ctx.eq("bundled", k.arr("bundled").map { it.jsonPrimitive.content }, AlarmSound.BUNDLED)
     }
-    root.objs("ids").forEach { c ->
+    ctx.items(root, "ids") { c ->
         ctx.case("id '${c.str("id")}'") {
             ctx.eq("known", c.bool("known"), AlarmSound.isKnown(c.str("id")))
             ctx.eq("wellFormed", c.bool("wellFormed"), AlarmSound.isWellFormed(c.str("id")))
         }
     }
-    root.objs("resolve").forEach { c ->
+    ctx.items(root, "resolve") { c ->
         ctx.case("resolve ${c.str("id")} system=${c.bool("hasSystemAlarmSound")}") {
             val plays = when (val p = AlarmSound.resolve(c.str("id"), c.bool("hasSystemAlarmSound"))) {
                 AlarmSound.Playable.System -> "SYSTEM"
@@ -693,13 +799,13 @@ private fun sound(ctx: Ctx, root: JsonObject) {
             ctx.eq("plays", c.str("plays"), plays)
         }
     }
-    root.objs("resourcePath").forEach { c -> ctx.case("resourcePath ${c.str("id")}") { ctx.eq("path", c.str("path"), AlarmSound.resourcePath(c.str("id"))) } }
+    ctx.items(root, "resourcePath") { c -> ctx.case("resourcePath ${c.str("id")}") { ctx.eq("path", c.str("path"), AlarmSound.resourcePath(c.str("id"))) } }
 }
 
 private fun succession(ctx: Ctx, root: JsonObject) {
     val now = root.instant("now")
-    ctx.case("inactiveAfter") { ctx.eq("inactiveAfter", root.long("inactiveAfterDays").days, OwnershipSuccession.INACTIVE_AFTER) }
-    root.objs("cases").forEach { c ->
+    ctx.case("inactiveAfter") { ctx.eq("inactiveAfter", root.int("inactiveAfterDays").days, OwnershipSuccession.INACTIVE_AFTER) }
+    ctx.items(root, "cases") { c ->
         ctx.case(c.str("name")) {
             val candidates = c.objs("candidates").map { k ->
                 OwnershipSuccession.Candidate(k.str("userId"), k.str("role") == "ADMIN", k.instant("joinedAt"), k.optInstant("lastActiveAt"), k.optBool("leaving") ?: false)
@@ -715,7 +821,7 @@ private fun consentMatrix(ctx: Ctx, root: JsonObject) {
     val targetId = root.str("target")
     val planned = root.instant("plannedAt")
     val occurrence = PlannedOccurrence(OccurrenceId.of(alarm, 1, planned), alarm, 1, planned, planned.toLocalDateTime(TimeZone.UTC).date)
-    root.objs("cases").forEachIndexed { i, c ->
+    ctx.itemsIndexed(root, "cases") { i, c ->
         val type = ActionType.valueOf(c.str("type"))
         ctx.case("$i ${c.str("type")} actor=${c.str("actor")} req=${c.str("requested")} rd=${c.bool("recipientAllowDismiss")} rs=${c.bool("recipientAllowSnooze")} share=${c.bool("shareResponse")}") {
             val allow = c.bool("actorAllow")
@@ -743,21 +849,21 @@ private fun snoozeGate(ctx: Ctx, root: JsonObject) {
     val actor = root.str("actor")
     val planned = root.instant("plannedAt")
     val now = planned
-    root.objs("matrix").forEach { c ->
-        ctx.case("own=${c.int("own")} remote=${c.int("remote")}") {
-            val g = ActionGate(snoozeCount = c.int("own") + c.int("remote"), remoteSnoozeCount = c.int("remote"))
+    ctx.items(root, "matrix") { c ->
+        ctx.case("own=${c.int("ownSnoozeCount")} remote=${c.int("remoteSnoozeCount")}") {
+            val g = ActionGate(snoozeCount = c.int("ownSnoozeCount") + c.int("remoteSnoozeCount"), remoteSnoozeCount = c.int("remoteSnoozeCount"))
             ctx.eq("remoteSkip", c.optStr("remoteSkip"), MemberActionGate.remoteSkip(g, actor, now)?.name)
             ctx.eq("ownAllowed", c.bool("ownAllowed"), g.snoozeCount < MemberActionGate.MAX_TOTAL_SNOOZES)
         }
     }
-    root.objs("cooldown").forEachIndexed { i, c ->
+    ctx.itemsIndexed(root, "cooldown") { i, c ->
         ctx.case("cooldown $i") {
             ctx.eq("skip", c.optStr("expect"), MemberActionGate.remoteSkip(gate(JsonObject(mapOf("lastRemoteByActor" to c.obj("lastRemoteByActor")))), actor, c.instant("now"))?.name)
         }
     }
     val occurrence = PlannedOccurrence(OccurrenceId.of("7c9e6679-7425-40de-944b-e07fc1f90ae7", 1, planned), "7c9e6679-7425-40de-944b-e07fc1f90ae7", 1, planned,
         planned.toLocalDateTime(TimeZone.UTC).date)
-    root.objs("ownActions").forEach { c ->
+    ctx.items(root, "ownActions") { c ->
         ctx.case(c.str("name")) {
             val r = c.obj("request")
             val request = OwnActionRequest(r.str("actionId"), ActionType.valueOf(r.str("type")), ActionScope.SELF_DEVICES, r.long("baseMemberRevision"),
@@ -793,11 +899,11 @@ private fun snoozeGate(ctx: Ctx, root: JsonObject) {
 // ---- revision ----
 private fun revision(ctx: Ctx, root: JsonObject) {
     val alarm = root.str("alarm")
-    root.objs("guard").forEachIndexed { i, c -> ctx.case("guard $i") { ctx.eq("decision", c.str("expect"), RevisionGuard.decide(c.optLong("current"), c.long("incoming")).name) } }
-    root.objs("epochs").forEachIndexed { i, c -> ctx.case("epoch $i") { ctx.eq("check", c.str("expect"), Epochs.check(c.optLong("current"), c.optLong("incoming")).name) } }
+    ctx.itemsIndexed(root, "guard") { i, c -> ctx.case("guard $i") { ctx.eq("decision", c.str("expect"), RevisionGuard.decide(c.optLong("current"), c.long("incoming")).name) } }
+    ctx.itemsIndexed(root, "epochs") { i, c -> ctx.case("epoch $i") { ctx.eq("check", c.str("expect"), Epochs.check(c.optLong("current"), c.optLong("incoming")).name) } }
     fun definition(op: JsonObject) = AlarmDefinition(alarm, AlarmScope.GROUP, null, "99999999-9999-4999-8999-999999999999", "rev${op.long("revision")}", op.long("revision"),
         ScheduleVersion(op.long("scheduleVersion"), op.instant("effectiveAt"), ScheduleRule(minute(op.str("localTime")), WeekdaySet.EVERY_DAY, "Asia/Seoul", LocalDate(2026, 10, 1))))
-    root.objs("alarmSequences").forEach { sc ->
+    ctx.items(root, "alarmSequences") { sc ->
         ctx.case(sc.str("name")) {
             var record: AlarmRecord? = null
             sc.objs("steps").forEachIndexed { i, step ->
@@ -805,7 +911,7 @@ private fun revision(ctx: Ctx, root: JsonObject) {
                 if (check != null) {
                     val r = record!!
                     ctx.eq("step$i revision", check.long("revision"), r.revision)
-                    ctx.eq("step$i versions", check.arr("versions").map { it.jsonPrimitive.content.toLong() }, r.versions.map { it.version })
+                    ctx.eq("step$i versions", check.arr("versions").map { it.decimal("versions") }, r.versions.map { it.version })
                     ctx.eq("step$i tombstoned", check.bool("tombstoned"), r.isTombstoned)
                     if (check.has("title")) ctx.eq("step$i title", check.str("title"), r.definition?.title)
                     if (check.has("deletedAt")) ctx.eq("step$i deletedAt", check.str("deletedAt"), fmt(r.deletedAt))
@@ -813,7 +919,8 @@ private fun revision(ctx: Ctx, root: JsonObject) {
                 }
                 val result = when (step.str("op")) {
                     "upsert" -> AlarmAggregateReducer.upsert(record, step.str("eventId"), definition(step))
-                    else -> AlarmAggregateReducer.delete(record, step.str("eventId"), step.long("revision"), step.instant("deletedAt"), alarm)
+                    "delete" -> AlarmAggregateReducer.delete(record, step.str("eventId"), step.long("revision"), step.instant("deletedAt"), alarm)
+                    else -> error("unknown op ${step.str("op")}")
                 }
                 record = result.record
                 ctx.eq("step$i outcome", step.str("expect"), result.outcome.name)
@@ -825,14 +932,14 @@ private fun revision(ctx: Ctx, root: JsonObject) {
     val pruneVersions = prune.objs("versions").map { v ->
         ScheduleVersion(v.long("scheduleVersion"), v.instant("effectiveAt"), ScheduleRule(LocalTime(7, 0), WeekdaySet.EVERY_DAY, "Asia/Seoul", LocalDate(2026, 10, 1)))
     }
-    prune.objs("cases").forEach { c ->
+    ctx.items(prune, "cases", section = "prune") { c ->
         ctx.case("prune ${c.str("retainAfter")}") {
             val pruned = AlarmAggregateReducer.prune(AlarmRecord(alarm, null, pruneVersions, 3), c.instant("retainAfter"))
-            ctx.eq("versions", c.arr("expect").map { it.jsonPrimitive.content.toLong() }, pruned.versions.map { it.version })
+            ctx.eq("versions", c.arr("expect").map { it.decimal("expect") }, pruned.versions.map { it.version })
         }
     }
     val edits = root.obj("edits")
-    ctx.case("edits") {
+    ctx.sectionCase("edits") {
         val s = edits.obj("start")
         fun rule(time: String) = ScheduleRule(minute(time), WeekdaySet.EVERY_DAY, "Asia/Seoul", LocalDate(2026, 10, 1))
         var current = AlarmDefinition(alarm, AlarmScope.PERSONAL, SELF, null, s.str("title"), s.long("revision"),
@@ -840,7 +947,8 @@ private fun revision(ctx: Ctx, root: JsonObject) {
         edits.objs("steps").forEachIndexed { i, step ->
             val result = when (step.str("op")) {
                 "edit" -> AlarmEditor.edit(current, step.long("baseRevision"), step.str("title"), rule(step.str("localTime")), step.instant("acceptedAt"))
-                else -> AlarmEditor.delete(current, step.long("baseRevision"), step.instant("acceptedAt"))
+                "delete" -> AlarmEditor.delete(current, step.long("baseRevision"), step.instant("acceptedAt"))
+                else -> error("unknown op ${step.str("op")}")
             }
             when (result) {
                 is EditResult.Accepted -> {
@@ -860,7 +968,7 @@ private fun revision(ctx: Ctx, root: JsonObject) {
             }
         }
     }
-    root.objs("receipts").forEachIndexed { i, c ->
+    ctx.itemsIndexed(root, "receipts") { i, c ->
         ctx.case("receipt $i") {
             val existing = c.optObj("existing")?.let { Receipts.Receipt(it.str("key"), it.str("requestHash"), it.str("result")) }
             val actual = when (val r = Receipts.check(existing, c.str("requestHash"))) {
@@ -877,7 +985,7 @@ private fun revision(ctx: Ctx, root: JsonObject) {
 private fun protocol(ctx: Ctx, root: JsonObject) {
     val json = ProtocolJson.strict
     val forward = root.obj("forwardCompat")
-    ctx.case("forward-compat") {
+    ctx.sectionCase("forwardCompat", "forward-compat") {
         val base = ProtocolCodec.decodeForClient(forward.str("base")) as ProtocolCodec.ClientDecode.Ok
         val extended = ProtocolCodec.decodeForClient(forward.str("withUnknownFields"))
         ctx.eq("unknown fields ignored by client", base.payload, (extended as? ProtocolCodec.ClientDecode.Ok)?.payload)
@@ -889,7 +997,7 @@ private fun protocol(ctx: Ctx, root: JsonObject) {
         ctx.eq("unknown type in same schema", ProtocolCodec.ClientDecode.Failed("aaaaaaaa-0000-4000-8000-000000000009", "MALFORMED"), ProtocolCodec.decodeForClient(forward.str("unknownTypeSameSchema")))
         ctx.eq("not json", ProtocolCodec.ClientDecode.Failed(null, "NOT_JSON_OBJECT"), ProtocolCodec.decodeForClient("[1]"))
     }
-    root.objs("golden").forEach { g ->
+    ctx.items(root, "golden") { g ->
         ctx.case(g.str("name")) {
             val wire = g.str("wire")
             val envelope = ProtocolCodec.decodeEnvelope(wire)
@@ -917,7 +1025,7 @@ private fun protocol(ctx: Ctx, root: JsonObject) {
             }
         }
     }
-    ctx.case("oversize-downgrades-to-fetch-hint") {
+    ctx.sectionCase("oversize", "oversize-downgrades-to-fetch-hint") {
         val o = root.obj("oversize")
         val envelope = ProtocolCodec.decodeEnvelope(o.str("wire"))
         val delivery = PayloadBudget.forRecipient(envelope, o.long("cursor"))
@@ -927,7 +1035,7 @@ private fun protocol(ctx: Ctx, root: JsonObject) {
         ctx.eq("hint bytes", o.int("hintBytes"), hint.bytes)
         ctx.eq("command downgraded", false, hint.commandDowngraded)
     }
-    root.objs("sizeBoundary").forEach { b ->
+    ctx.items(root, "sizeBoundary") { b ->
         ctx.case("size ${b.str("label")} ${b.int("count")}${b.str("suffix")}") {
             val data = mapOf("k" to b.str("char").repeat(b.int("count")) + b.str("suffix"))
             ctx.eq("bytes", b.int("bytes"), PayloadBudget.measure(data))
@@ -935,47 +1043,51 @@ private fun protocol(ctx: Ctx, root: JsonObject) {
         }
     }
     val decimal = root.obj("decimal")
-    decimal.arr("valid").forEach { v ->
-        val text = v.jsonPrimitive.content
-        ctx.case("decimal ok $text") { ctx.eq("round trip", "\"$text\"", json.encodeToString(DecimalLongSerializer, json.decodeFromString(DecimalLongSerializer, "\"$text\""))) }
-    }
-    decimal.arr("invalid").forEach { v ->
-        val text = v.jsonPrimitive.content
-        ctx.case("decimal bad '$text'") { ctx.fails("decode") { json.decodeFromString(DecimalLongSerializer, "\"$text\"") } }
+    ctx.section("decimal") {
+        decimal.arr("valid").forEach { v ->
+            val text = v.jsonPrimitive.content
+            ctx.case("decimal ok $text") { ctx.eq("round trip", "\"$text\"", json.encodeToString(DecimalLongSerializer, json.decodeFromString(DecimalLongSerializer, "\"$text\""))) }
+        }
+        decimal.arr("invalid").forEach { v ->
+            val text = v.jsonPrimitive.content
+            ctx.case("decimal bad '$text'") { ctx.fails("decode") { json.decodeFromString(DecimalLongSerializer, "\"$text\"") } }
+        }
     }
     val validator = root.obj("validator")
     val base = validator.obj("base")
     val baseCtx = validator.obj("ctx")
-    validator.objs("cases").forEach { c ->
+    ctx.items(validator, "cases", section = "validator") { c ->
         ctx.case("validate ${c.str("name")}") {
             val mutated = (base + c.optObj("set").orEmpty()).filterKeys { it !in (c.opt("remove")?.jsonArray?.map { k -> k.jsonPrimitive.content }.orEmpty()) }
             val envelope = ProtocolJson.tolerant.decodeFromJsonElement(Envelope.serializer(), JsonObject(mutated))
             val ctxObj = JsonObject(baseCtx + c.optObj("ctx").orEmpty())
             val receiver = ReceiverContext(ctxObj.str("userId"), ctxObj.str("deviceId"), ctxObj.long("sessionEpoch"),
-                ctxObj.obj("membershipEpochs").mapValues { it.value.jsonPrimitive.content.toLong() })
+                ctxObj.obj("membershipEpochs").mapValues { it.value.decimal("membershipEpochs") })
             val verdict = EnvelopeValidator.validate(envelope, receiver, c.instant("now"))
             ctx.eq("verdict", "${c.optStr("expect")} ${c.optStr("reason")}", "${verdict.ack?.name} ${verdict.reason}")
         }
     }
-    root.objs("priority").forEach { c ->
+    ctx.items(root, "priority") { c ->
         ctx.case("priority ${c.str("type")} ${c.bool("ringing")}") {
             ctx.eq("priority", c.str("expect"), ProtocolCodec.priority(MessageType.valueOf(c.str("type")), c.bool("ringing")).name)
         }
     }
     val requests = root.obj("actionRequests")
-    requests.arr("valid").forEach { r ->
-        ctx.case("request ok") { json.decodeFromString(OccurrenceActionRequest.serializer(), r.jsonPrimitive.content).also { ctx.eq("type", ActionType.SNOOZE, it.type) } }
+    ctx.section("actionRequests") {
+        requests.arr("valid").forEach { r ->
+            ctx.case("request ok") { json.decodeFromString(OccurrenceActionRequest.serializer(), r.jsonPrimitive.content).also { ctx.eq("type", ActionType.SNOOZE, it.type) } }
+        }
+        requests.arr("invalid").forEachIndexed { i, r ->
+            ctx.case("request rejected $i") { ctx.fails("strict decode") { json.decodeFromString(OccurrenceActionRequest.serializer(), r.jsonPrimitive.content) } }
+        }
+        ctx.case("smuggled target list only passes a tolerant decoder") {
+            // Server request decoding must use strict: the tolerant decoder would silently drop targetUserIds.
+            val smuggled = requests.arr("invalid")[0].jsonPrimitive.content
+            ctx.eq("tolerant drops it", ActionType.SNOOZE, ProtocolJson.tolerant.decodeFromString(OccurrenceActionRequest.serializer(), smuggled).type)
+            ctx.fails("strict rejects it") { ProtocolJson.strict.decodeFromString(OccurrenceActionRequest.serializer(), smuggled) }
+        }
     }
-    requests.arr("invalid").forEachIndexed { i, r ->
-        ctx.case("request rejected $i") { ctx.fails("strict decode") { json.decodeFromString(OccurrenceActionRequest.serializer(), r.jsonPrimitive.content) } }
-    }
-    ctx.case("smuggled target list only passes a tolerant decoder") {
-        // Server request decoding must use strict: the tolerant decoder would silently drop targetUserIds.
-        val smuggled = requests.arr("invalid")[0].jsonPrimitive.content
-        ctx.eq("tolerant drops it", ActionType.SNOOZE, ProtocolJson.tolerant.decodeFromString(OccurrenceActionRequest.serializer(), smuggled).type)
-        ctx.fails("strict rejects it") { ProtocolJson.strict.decodeFromString(OccurrenceActionRequest.serializer(), smuggled) }
-    }
-    root.objs("instants").forEach { c ->
+    ctx.items(root, "instants") { c ->
         ctx.case("instant ${c.str("in")}") { ctx.eq("format", c.str("out"), UtcInstantSerializer.format(Instant.parse(c.str("in")))) }
     }
 }
@@ -993,7 +1105,7 @@ private fun content(o: JsonObject, defaults: JsonObject = JsonObject(emptyMap())
 private fun renderContent(c: DraftContent?) = c?.let { "${it.title}|${it.rule.localTime.toString().take(5)}|${it.rule.weekdays.bits}|${it.rule.zoneId}|" +
     "${it.rule.startDate}|${it.rule.endDate}|${it.rule.enabled}" }
 
-private fun merge(ctx: Ctx, root: JsonObject) = root.objs("cases").forEach { c ->
+private fun merge(ctx: Ctx, root: JsonObject) = ctx.items(root, "cases") { c ->
     ctx.case(c.str("name")) {
         // mine/latest describe changes on top of the base (a key present with null clears it).
         val baseObj = c.obj("base")
@@ -1014,7 +1126,7 @@ private fun merge(ctx: Ctx, root: JsonObject) = root.objs("cases").forEach { c -
 
 private fun draft(ctx: Ctx, root: JsonObject) {
     val alarm = root.str("alarm"); val group = root.str("group"); val now = root.instant("now")
-    root.objs("outcomes").forEachIndexed { i, c ->
+    ctx.itemsIndexed(root, "outcomes") { i, c ->
         ctx.case("outcome $i ${c.optInt("status")} ${c.optStr("code")}") {
             val actual = when (val o = DraftPolicy.outcome(c.optInt("status"), c.optStr("code"))) {
                 DraftPolicy.Outcome.Confirmed -> "CONFIRMED"
@@ -1028,7 +1140,7 @@ private fun draft(ctx: Ctx, root: JsonObject) {
     fun definition(o: JsonObject) = AlarmDefinition(alarm, AlarmScope.GROUP, null, group, o.str("title"), o.long("revision"),
         ScheduleVersion(1, Instant.parse("2026-10-19T00:00:00Z"), content(JsonObject(emptyMap())).rule))
     fun titled(title: String) = content(JsonObject(mapOf("title" to JsonPrimitive(title))))
-    root.objs("flows").forEach { c ->
+    ctx.items(root, "flows") { c ->
         ctx.case("flow ${c.str("name")}") {
             var d: DefinitionDraft? = null
             c.objs("steps").forEachIndexed { i, step ->
@@ -1037,7 +1149,7 @@ private fun draft(ctx: Ctx, root: JsonObject) {
                     if (check.optBool("dropped") == true) { ctx.eq("step$i dropped", null, d); return@forEachIndexed }
                     val x = d ?: error("no draft at step $i")
                     check.optStr("request")?.let { ctx.eq("step$i request", it, DraftPolicy.request(x).name) }
-                    check.optStr("baseRevision")?.let { ctx.eq("step$i baseRevision", it.toLong(), x.baseRevision) }
+                    check.optLong("baseRevision")?.let { ctx.eq("step$i baseRevision", it, x.baseRevision) }
                     if (check.has("baseTitle")) ctx.eq("step$i baseTitle", check.optStr("baseTitle"), x.base?.title)
                     check.optStr("draftTitle")?.let { ctx.eq("step$i draftTitle", it, x.draft.title) }
                     check.optStr("status")?.let { ctx.eq("step$i status", it, x.status.name) }

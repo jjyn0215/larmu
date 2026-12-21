@@ -2,7 +2,8 @@
 """Independent reference for time/ID fixtures (PRD 9.1 KMP 동일성).
 
 Writes sha1.json, occurrenceId.json and plan.json expected values with the Python standard library
-(hashlib, uuid, zoneinfo) instead of the Kotlin code under test, and re-checks wallTimeToUtc.json.
+(hashlib, uuid, zoneinfo) instead of the Kotlin code under test, and re-checks wallTimeToUtc.json and the
+hand-derived memberReducer.json serverView section and serverState-only scenarios.
 Run with `python3 -I shared/fixtures/tools/reference.py` from the repository root; output is deterministic.
 Planning semantics mirrored here (PRD 6.3): version k owns effectiveAt_k < plannedAt <= effectiveAt_(k+1)
 (or deletedAt); a DST gap shifts forward by the gap (zoneinfo fold=0 on a non-existent time), an overlap takes
@@ -45,7 +46,7 @@ def occurrence_id(alarm_id: str, version: int, planned: dt.datetime) -> str:
 
 
 def plan(case):
-    versions = sorted(case["versions"], key=lambda v: v["version"])
+    versions = sorted(case["versions"], key=lambda v: int(v["version"]))
     deleted = parse_utc(case["deletedAt"]) if case.get("deletedAt") else None
     q = case["query"]
     out = []
@@ -76,7 +77,7 @@ def plan(case):
                         found.append((at, d))
             d += dt.timedelta(days=1)
         for at, d in found:
-            out.append({"scheduleVersion": v["version"], "plannedAt": at, "localDate": d.isoformat()})
+            out.append({"scheduleVersion": int(v["version"]), "plannedAt": at, "localDate": d.isoformat()})
     out.sort(key=lambda o: o["plannedAt"])
     if q["kind"] == "plan":
         lo, hi = parse_utc(q["from"]), parse_utc(q["until"])
@@ -88,7 +89,7 @@ def plan(case):
     for o in out:
         entry = {
             "id": occurrence_id(case["alarmId"], o["scheduleVersion"], o["plannedAt"]),
-            "scheduleVersion": o["scheduleVersion"],
+            "scheduleVersion": str(o["scheduleVersion"]),  # 64-bit integers are decimal strings (SPEC.md 2.2)
             "plannedAt": utc_text(o["plannedAt"]),
             "localDate": o["localDate"],
         }
@@ -106,7 +107,7 @@ EVERY = DAYS
 
 
 def v(version, effective, time, weekdays, zone, start, end=None, enabled=True):
-    return {"version": version, "effectiveAt": effective, "localTime": time, "weekdays": weekdays, "zoneId": zone,
+    return {"version": str(version), "effectiveAt": effective, "localTime": time, "weekdays": weekdays, "zoneId": zone,
             "startDate": start, "endDate": end, "enabled": enabled}
 
 
@@ -149,6 +150,10 @@ PLAN_CASES = [
     {"name": "created-exactly-at-occurrence", "note": "effectiveAt is exclusive: an occurrence at the acceptance instant belongs to nobody",
      "alarmId": A1, "versions": [v(1, "2026-10-12T22:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-01")],
      "query": {"kind": "next", "after": "2026-10-12T21:00:00Z", "count": 2}},
+    {"name": "edit-exactly-at-occurrence", "note": "v2 accepted at 07:00 KST: the 07:00 occurrence is v1's (its upper bound is inclusive), v2 starts at 07:30",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-01"),
+                                 v(2, "2026-10-12T22:00:00Z", "07:30", EVERY, "Asia/Seoul", "2026-10-01")],
+     "query": {"kind": "plan", "from": "2026-10-12T00:00:00Z", "until": "2026-10-14T00:00:00Z"}},
     {"name": "end-date-inclusive", "alarmId": A1,
      "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-12", "2026-10-14")],
      "query": {"kind": "plan", "from": "2026-10-01T00:00:00Z", "until": "2026-11-01T00:00:00Z"}},
@@ -175,6 +180,10 @@ PLAN_CASES = [
     {"name": "delete-tombstone", "note": "deleted 07:02 KST: today's 07:00 stays (in progress), later ones are gone",
      "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-01")],
      "deletedAt": "2026-10-12T22:02:00Z",
+     "query": {"kind": "plan", "from": "2026-10-12T00:00:00Z", "until": "2026-10-20T00:00:00Z"}},
+    {"name": "deleted-exactly-at-occurrence", "note": "deletedAt is an inclusive upper bound: deleted at 07:00 KST, today's 07:00 stays",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-01")],
+     "deletedAt": "2026-10-12T22:00:00Z",
      "query": {"kind": "plan", "from": "2026-10-12T00:00:00Z", "until": "2026-10-20T00:00:00Z"}},
     {"name": "next-two-across-versions", "note": "Android keeps the next two armed; crosses the v1->v2 boundary",
      "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-01"),
@@ -270,7 +279,6 @@ if __name__ == "__main__":
     if mismatches:
         print("wallTimeToUtc mismatches:", mismatches)
         sys.exit(1)
-    print("ok")
 
 
 # ---- protocol.json: wire bytes are produced here with explicit field order (PRD 7.3) ----
@@ -452,3 +460,101 @@ def consent_matrix():
 
 if __name__ == "__main__":
     consent_matrix()
+
+
+# ---- memberReducer.json serverView: the server's row projection, re-checked with an independent formula (SPEC.md 4.2) ----
+def server_view(planned, own, applied, now):
+    kind = (own or {}).get("kind", "NONE")
+    if kind == "DISMISSED":
+        source = "SELF"
+    elif any(e["type"] == "DISMISS" for e in applied):
+        source = "GROUP_APPLIED"
+    else:
+        source = None
+    if source:
+        return "DISMISSED", source
+    if now >= planned + dt.timedelta(minutes=60):  # occurrence expiry (SPEC.md 2.6)
+        return "EXPIRED", None
+    if kind == "SNOOZED" or any(e["type"] == "SNOOZE" for e in applied):
+        return "SNOOZED", None
+    return "SCHEDULED", None
+
+
+def check_server_view():
+    data = json.loads((ROOT / "memberReducer.json").read_text(encoding="utf-8"))
+    planned = parse_utc(data["plannedAt"])
+    bad = []
+    for c in data["serverView"]:
+        for view in c["views"]:
+            got = server_view(planned, c.get("own"), c["applied"], parse_utc(view["now"]))
+            if got != (view["status"], view["dismissSource"]):
+                bad.append((c["name"], view["now"], got))
+    return bad
+
+
+# ---- memberReducer.json scenarios made only of serverState events: an independent model of the confirmed-state rules (SPEC.md 4.2) ----
+def server_state_scenario(planned, sc):
+    """Replays serverState events: seen eventIds first, then membership epoch, revision guard, terminal rule. Returns mismatches."""
+    expiry = planned + dt.timedelta(minutes=60)
+    epoch = sc.get("membershipEpoch")
+    seen, own, learned, bad = set(), {"kind": "NONE"}, None, []
+    for i, step in enumerate(sc["steps"]):
+        if "check" in step:
+            c = step["check"]
+            now = parse_utc(c["at"])
+            kind = own.get("kind", "NONE")
+            until = parse_utc(own["snoozeUntil"]) if kind == "SNOOZED" else None
+            status = "DISMISSED" if kind == "DISMISSED" else "EXPIRED" if now >= expiry else "SNOOZED" if until else "SCHEDULED"
+            ring = planned if status == "SCHEDULED" else until if status == "SNOOZED" and learned < until < expiry else None
+            got = {"status": status, "ownKind": kind, "dismissSource": "SELF" if kind == "DISMISSED" else None,
+                   "nextRingAt": utc_text(ring) if ring else None}
+            for k, v in c.items():
+                if k == "at":
+                    continue
+                if k not in got:
+                    bad.append((sc["name"], i, f"check key {k} not modelled"))
+                elif got[k] != v:
+                    bad.append((sc["name"], i, k, got[k]))
+            continue
+        assert step["event"] == "serverState"
+        if step["eventId"] in seen:
+            outcome = ("DUPLICATE", None)
+        else:
+            seen.add(step["eventId"])
+            state = step["state"]
+            current = int(own.get("revision", "0"))
+            incoming = int(state.get("revision", "0"))
+            if step.get("membershipEpoch", epoch) != epoch:
+                outcome = ("REJECTED", "MEMBERSHIP_EPOCH")
+            elif current > 0 and incoming == current:
+                outcome = ("DUPLICATE", None)
+            elif current > 0 and incoming < current:
+                outcome = ("STALE", None)
+            elif own.get("kind") == "DISMISSED" and state.get("kind", "NONE") != "DISMISSED":
+                outcome = ("REJECTED", "TERMINAL")
+            else:
+                own, learned, outcome = state, parse_utc(step["at"]), ("APPLIED", None)
+        if outcome[0] != step["expect"] or ("reason" in step and outcome[1] != step["reason"]):
+            bad.append((sc["name"], i, outcome))
+    return bad
+
+
+def check_server_state_scenarios():
+    data = json.loads((ROOT / "memberReducer.json").read_text(encoding="utf-8"))
+    planned = parse_utc(data["plannedAt"])
+    bad, checked = [], 0
+    for sc in data["scenarios"]:
+        if all("check" in st or st.get("event") == "serverState" for st in sc["steps"]):
+            bad += server_state_scenario(planned, sc)
+            checked += 1
+    if not checked:
+        bad.append(("no serverState-only scenario to check",))
+    return bad
+
+
+if __name__ == "__main__":
+    mismatches = check_server_view() + check_server_state_scenarios()
+    if mismatches:
+        print("memberReducer mismatches:", mismatches)
+        sys.exit(1)
+    print("ok")
