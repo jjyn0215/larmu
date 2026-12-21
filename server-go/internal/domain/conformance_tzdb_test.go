@@ -158,7 +158,7 @@ func (e tzdbEnv) load(src zoneSource, name string) (loc *time.Location, found bo
 	case strings.HasSuffix(src.where, ".zip") && len(src.where) > 4:
 		data, found, err = readZip(src.where, name)
 	default:
-		data, err = os.ReadFile(src.where + "/" + name)
+		data, err = readZoneFile(src.where + "/" + name)
 		found = !errors.Is(err, fs.ErrNotExist)
 	}
 	if !found || err != nil {
@@ -166,6 +166,24 @@ func (e tzdbEnv) load(src zoneSource, name string) (loc *time.Location, found bo
 	}
 	loc, err = time.LoadLocationFromTZData(name, data)
 	return loc, true, err
+}
+
+// goMaxZoneFile is Go's limit on a zone file read from a directory (time/zoneinfo_read.go maxFileSize, used by readFile):
+// a larger file is an error, and LoadLocation goes on to the next source. Entries of a zip have no such limit.
+const goMaxZoneFile = 10 << 20
+
+// readZoneFile reads a zone file from a directory the way Go's readFile does, refusing one over goMaxZoneFile bytes.
+func readZoneFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, goMaxZoneFile+1))
+	if err == nil && len(b) > goMaxZoneFile {
+		return nil, fmt.Errorf("%s is over Go's %d-byte limit for a zone file", path, goMaxZoneFile)
+	}
+	return b, err
 }
 
 // readZip reads entry name the way Go's loadTzinfoFromZip does: a missing zip or entry is ENOENT, an entry must be stored.

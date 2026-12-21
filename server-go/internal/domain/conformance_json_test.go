@@ -208,3 +208,122 @@ func (o *obj) children(it *item, k string) []*obj {
 	}
 	return out
 }
+
+// Optional keys (SPEC.md 2.5 기본값): an absent key takes the suite's default. A present key is read as strictly as a required
+// one, so null is accepted only where the value is nullable (and then means "no value", not the default).
+
+func (o *obj) optStr(k, def string) string {
+	if !o.has(k) {
+		return def
+	}
+	return o.str(k)
+}
+
+func (o *obj) optStrOrNil(k string) *string {
+	if !o.has(k) {
+		return nil
+	}
+	return o.strOrNil(k)
+}
+
+func (o *obj) optEnum(k, def string, values ...string) string {
+	if !o.has(k) {
+		return def
+	}
+	return o.enum(k, values...)
+}
+
+// enumOrNil reads null or one of values.
+func (o *obj) enumOrNil(k string, values ...string) *string {
+	if o.isNull(k) {
+		return nil
+	}
+	s := o.enum(k, values...)
+	return &s
+}
+
+func (o *obj) optDec(k string, def int64) int64 {
+	if !o.has(k) {
+		return def
+	}
+	return o.dec(k)
+}
+
+// optDecOrNil is def when k is absent and nil when it is null (the epoch keys, SPEC.md 2.5).
+func (o *obj) optDecOrNil(k string, def *int64) *int64 {
+	if !o.has(k) {
+		return def
+	}
+	return o.decOrNil(k)
+}
+
+func (o *obj) optI32(k string, def int) int {
+	if !o.has(k) {
+		return def
+	}
+	return o.i32(k)
+}
+
+// optI32OrNil is nil when k is absent or null.
+func (o *obj) optI32OrNil(k string) *int {
+	if !o.has(k) || o.isNull(k) {
+		return nil
+	}
+	n := o.i32(k)
+	return &n
+}
+
+// optInstantOrNil is nil when k is absent or null.
+func (o *obj) optInstantOrNil(k string) *time.Time {
+	if !o.has(k) {
+		return nil
+	}
+	return o.instantOrNil(k)
+}
+
+// optChild is the nested object k, or nil when the key is absent.
+func (o *obj) optChild(it *item, k string) *obj {
+	if !o.has(k) {
+		return nil
+	}
+	return o.child(it, k)
+}
+
+// instantsByKey reads an object whose values are instants ({actor: instant}).
+func (o *obj) instantsByKey(it *item, k string) map[string]time.Time {
+	c := o.child(it, k)
+	out := map[string]time.Time{}
+	for key := range c.m {
+		out[key] = c.instant(key)
+	}
+	return out
+}
+
+// specInstant writes an instant in the SPEC.md 2.3 expected form, the runner's own: UTC, seconds, then .SSS when the
+// fraction is whole milliseconds and .SSSSSSSSS otherwise.
+func specInstant(t time.Time) string {
+	t = t.UTC()
+	base := t.Format("2006-01-02T15:04:05")
+	switch ns := t.Nanosecond(); {
+	case ns == 0:
+		return base + "Z"
+	case ns%1_000_000 == 0:
+		return fmt.Sprintf("%s.%03dZ", base, ns/1_000_000)
+	default:
+		return fmt.Sprintf("%s.%09dZ", base, ns)
+	}
+}
+
+func specInstantOrNull(t *time.Time) string {
+	if t == nil {
+		return "null"
+	}
+	return specInstant(*t)
+}
+
+func textOrNull(s *string) string {
+	if s == nil {
+		return "null"
+	}
+	return *s
+}

@@ -1294,3 +1294,28 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   - 자체 시험 `tzdbcheck_test.go`: 깨뜨린 출처 13가지는 실패, 정상 4가지는 통과한다.
   - 실제 `ZONEINFO`로 리뷰 재현 디렉터리, 잘린 TZif, 버전 줄만, 섞인 출처, 압축 zip을 돌려 러너가 실패하는 것을 확인했다(로컬).
   - server-go-plan에 더한 것: 3.2절 6에 시간대 이름 차이(`SystemV/*`, `EST`·`HST`·`MST`·`ROC`)의 양방향 읽기·편집 비교 시험, 4.2절 4에 리허설에서 저장된 `alarm_versions.zone_id`·`users.display_zone_id`를 Go 목록과 대조하고 처리 방침을 정한 뒤 전환하는 항목.
+
+## Go G2 2단계: 서버 행동과 wire 형식(2026-12-21, 브랜치 `server-go-g2`)
+
+- `internal/domain`에 SPEC.md 4.2·5.2~5.4·6.3을 새로 썼다(동결 Kotlin은 동작 확인용으로만 읽음):
+  - 멤버 투영 `ProjectMember`, 게이트 `RemoteSkip`·`OwnAllowed`, 본인 행동 수락 `AcceptOwnAction`
+  - participation 동의·scope, GROUP 전파 `FanOutGroupAction`, 응답 공개 `ViewResponse`·`ViewGroup`
+  - wire 봉투·본문(`ALARM_UPSERT`·`STOP_OCCURRENCE`·`SYNC_FETCH_HINT`) 인코딩과 엄격 디코딩, FCM data·크기, hint 강등 `ForRecipient`, `Priority`, `DecodeActionRequest`(`actionId`는 소문자 UUID, `Actions.kt:201`)
+- 매니페스트의 임시 skip을 지웠다. 적용: memberReducer `serverView`, snoozeGate, consent `policy`·`fanOut`·`visibility`·`groupView`, consentMatrix, protocol `golden`·`oversize`·`sizeBoundary`·`decimal`·`priority`·`actionRequests`·`instants`. 건너뜀은 기기 쪽 섹션뿐이고 이유는 매니페스트에 있다.
+- 러너가 fixture 값에 더해 보는 것:
+  - effectId를 러너 자체 UUIDv5로 다시 계산한다.
+  - 수락이 아닌 본인 행동은 상태·게이트가 그대로이고, 입력 게이트를 바꾸지 않는다.
+  - FCM 크기를 러너 방식으로도 잰다.
+  - 행동 요청을 필드마다 비교한다.
+  - 행동 요청·decimal의 목록이 비면 실패한다.
+- 변이 확인(로컬):
+  - 도메인 변이 76개는 모두 fixture 러너나 단위 시험이 잡았다.
+  - fixture 러너만으로는 잡히지 않은 변이가 있다. 같은 결과를 내는 사례만 있거나 경계 사례가 없어서다.
+    - 8개 규칙: 30일·5분 경계, TERMINAL·REVISION 순서, 본인 스누즈의 remote 수, PERSONAL·CONSENT 순서, 전파 없음 순서, TTL 만료 상한, 대상 정렬, 후보 중복.
+      SPEC 문장대로 `rules_test.go`에 단위 시험으로 적었다. 옛 Kotlin도 같다(`ActionGate.kt:82,92-93,100,172-182`, `Consent.kt:97-99`).
+    - hint가 떼는 필드 2개와 서버 디코더의 엄격성(모르는 필드, 중복 키, 뒤에 붙은 데이터, 채널 불일치, `actionId`)은 `protocol_test.go`에 적었다.
+  - fixture 복사본 결함 28가지도 모두 실패로 잡혔다: 빈 섹션, 모르는 키·열거값·매개변수·섹션, 표기 오류, 라벨 불일치, 기대값 변경.
+- 1단계 남은 이슈 두 가지:
+  - tzdb 러너는 디렉터리의 파일을 Go `readFile`처럼 10 MiB까지만 읽는다. Go 1.27.5로 확인했다(정확히 10 MiB는 쓰고, 1바이트 더 크면 다음 출처를 씀).
+  - `TestTzdbCheck`는 `CI`가 설정되면 건너뛰지 않고 실패하고, CI `server-go` 잡에 `-v` 단계를 더했다.
+- 문서: `server-go/README.md`에 2단계, fixture가 가르지 못하는 규칙, 알려진 차이 10·11(이스케이프, 입력 일관성 검사), G4 메모를 적었다.

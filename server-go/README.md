@@ -1,7 +1,7 @@
 # server-go
 
 Larmu API 서버의 Go 재작성(ADR [0031](../docs/adr/0031-native-apps-with-per-platform-logic.md), [server-go-plan](../docs/server-go-plan.md)).
-병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작)와 **G2 도메인**(진행 중, 아래 '도메인과 fixture 러너')이다. `/api/v1` 라우트·인증·워커는 G3~G6.
+병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작)와 **G2 도메인**(1·2단계, 아래 '도메인과 fixture 러너')이다. `/api/v1` 라우트·인증·워커는 G3~G6.
 
 ## 명령
 
@@ -30,7 +30,7 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 | `internal/server` | `GET /api/health`, `GET /api/health/ready` | `Routes.kt` apiRoutes |
 | `internal/redact` | 로그용 오류 표기(형식·SQLSTATE·코드 위치만, 메시지 없음) | `Http.kt` redacted |
 | `internal/testdb` | 시험용 PostgreSQL 17.5(testcontainers)와 Flyway CLI 실행 | `TestSupport.kt` |
-| `internal/domain` | 알람 로직(회차 계획·ID·revision·편집·승계 …), 표준 라이브러리만, 시계 없음. `conformance_test.go`가 shared/fixtures 러너 | SPEC.md로 새로 씀(동결 `shared` 비의존) |
+| `internal/domain` | 알람 로직(회차 계획·ID·revision·편집·승계, 멤버 투영·스누즈 게이트·본인 행동 수락, 동의·GROUP 전파·응답 공개, wire 형식), 표준 라이브러리만, 시계 없음. `conformance_test.go`가 shared/fixtures 러너 | SPEC.md로 새로 씀(동결 `shared` 비의존) |
 
 마이그레이션은 Go 서버가 하지 않는다(S3). `deploy/compose.server-go.yaml`(초안)의 `migrate` 서비스가 Flyway CLI로 `server/src/main/resources/db/migration`을 그대로 적용하고, 서버는 기동 때 `flyway_schema_history`의 최신 성공 버전이 정확히 V13인지, 실패 기록이 없는지만 읽기 전용 트랜잭션으로 본다(낮으면 migrate를, 높으면 새 이미지를 쓰라고 하고 기동 거부). 새 마이그레이션을 더하면 `db.ExpectedSchemaVersion`을 함께 올린다(시험이 잡는다).
 
@@ -109,7 +109,7 @@ pgx v5.13.0은 연결 문자열 아래 기본값으로 환경 변수 25개(`pgco
 
 ## 알려진 차이 (G7 차이 목록 후보, 사용자 확인 필요)
 
-1~6은 Go가 더 엄격하거나 프록시 없는 직접 연결에서만 보이는 것이고, 지금 클라이언트(웹 `JSON.stringify`, 앱 kotlinx)는 이런 입력을 보내지 않는다. 7~9는 리뷰(2026-12-21)에서 나온 것이다. JDBC_URL TLS 차이는 위 표에 있다.
+1~6은 Go가 더 엄격하거나 프록시 없는 직접 연결에서만 보이는 것이고, 지금 클라이언트(웹 `JSON.stringify`, 앱 kotlinx)는 이런 입력을 보내지 않는다. 7~9는 리뷰(2026-12-21)에서 나온 것이고, 10~11은 G2 2단계에서 생겼다. JDBC_URL TLS 차이는 위 표에 있다.
 
 1. Kotlin(kotlinx)은 받지만 Go는 400: 따옴표 안의 숫자·불리언(`"1"`, `"true"`), 지수 표기 정수(`1e0`), 앞자리 0(`01`), 문자열 안의 날 제어 문자(탭 등).
 2. `X-Forwarded-For`가 없을 때 Kotlin은 연결 상대의 호스트 이름(역방향 조회 가능)을, Go는 IP를 쓴다. Caddy 뒤에서는 헤더가 항상 있다.
@@ -120,13 +120,30 @@ pgx v5.13.0은 연결 문자열 아래 기본값으로 환경 변수 25개(`pgco
 7. Ktor가 해석하지 못하는 `Content-Type`(`/`가 없는 `bogus`, `;;`, `/`, `a/b/c`)에 Kotlin은 400 `INVALID_REQUEST`를 내고, Go는 `Content-Type`을 보지 않고 본문을 처리한다(2026-12-21 Kotlin 이미지 실측, `POST /api/v1/account/enroll`). 머리글이 없거나 `text/plain`이거나 모르는 charset(`charset=bogus`)이면 둘 다 본문을 처리한다.
 8. 준비 상태의 DB 확인은 Go가 4초에서 끊는다(Compose healthcheck 제한 5초 아래, `internal/server`). Kotlin에는 따로 제한이 없어 Hikari `connectionTimeout`(기본 30초)까지 기다릴 수 있고, 그동안 healthcheck는 5초에 시간 초과로 실패한다.
 9. `SUCCESSION_INACTIVE_DAYS`는 Go가 1..106751(약 292년, `time.Duration`의 한계)만 받고 그 밖은 기동을 거부한다. 일수를 Duration으로 바꾸기 전에 검사하므로 큰 음수(`-1000000000`)가 넘쳐 양수로 통과하는 일도 없다. Kotlin(`Int.days`, `Config.kt:89`, 양수 검사 `:50`)은 1..2147483647을 받는다. 운영 값은 기본 30.
+10. wire 문자열 이스케이프(SPEC.md 6.3은 `"`·`\`·줄바꿈만 정하고 나머지는 미정): Go(encoding/json, HTML 이스케이프 끔)는 `\b`·`\f`·`\t`·`\r`를 짧게 쓰고, 다른 제어 문자는 `\u00XX`로, U+2028·U+2029는 `\u2028`·`\u2029`로 쓴다. 잘못된 UTF-8은 U+FFFD로 바꾼다. Kotlin의 표기는 확인하지 않았다. 지금 fixture에는 이런 문자가 없고, G7 비교 시험에서 본다.
+11. 도메인 함수는 들어온 값의 일관성도 본다. 전파 후보에 같은 사용자가 둘이거나, participation의 `snoozeMinutes`가 5·10·15가 아니거나 scope를 모르거나, 본인 상태·게이트의 수가 음수이면 `ErrInvalidInput`으로 거부한다. 옛 Kotlin(`ActionGate.kt` `plan`)은 이를 보지 않는다. 서버 자신의 DB 값이라 정상 경로에서는 나오지 않는다.
 
 ## 도메인과 fixture 러너 (G2)
 
 - `internal/domain`은 `shared/fixtures/SPEC.md`와 fixture를 보고 새로 썼다. 동결 Kotlin은 동작 확인용으로만 읽었다. 잘못된 입력은 `ErrInvalidInput`을 감싼 오류로 거부하고(HTTP 400 자리), 러너는 그 오류만 입력 거부로 인정한다(다른 오류·panic은 실패).
 - 러너 `conformance_test.go`(`package domain_test`, 공개 API만 씀)는 fixture 디렉터리를 바이트 그대로 읽고(`LARMU_FIXTURES`로 바꿀 수 있음), `fixture-manifest.json`과 스위트 목록을 대조하고, 섹션마다 판정한 항목 수를 센다(SPEC.md 7.1). 판정 값을 읽는 도우미는 러너 자체 것이다(도메인의 파서·표기 함수에 기대지 않음).
   판정 키도 엄격하다: 항목·객체 섹션·매개변수에서 읽지 않은 키, 모르는 섹션·`op`·`kind`는 실패다(SPEC.md 7.1-5 권장). 빈 섹션(빈 배열·빈 객체, 7.1-3)과 모르는 열거 입력(승계 `role`, effect `type` 등, 7.1-5)도 실패다.
-- 적용 범위는 SPEC.md 7.4 서버 열이다. `sha1`(UUIDv5가 쓰는 `crypto/sha1`)과 `stringEscaping`(Go raw string)도 적용한다. 2단계(memberReducer `serverView`, snoozeGate, consent, consentMatrix, protocol)는 매니페스트에 "G2 phase 2"로 적어 두고 그 단계에서 적용으로 바꾼다.
+- 적용 범위는 SPEC.md 7.4 서버 열이다. `sha1`(UUIDv5가 쓰는 `crypto/sha1`)과 `stringEscaping`(Go raw string)도 적용한다. 건너뛰는 것은 모두 기기 쪽이고, 이유는 매니페스트에 있다: memberReducer `scenarios`·`revokedRedelivery`(기기 이벤트 재생), consent `localConsent`(기기 사본), protocol `forwardCompat`·`validator`·`leftGroup`(받는 쪽), revision `alarmSequences`, sound `resolve`·`resourcePath`, 그리고 draft·merge·reconcile·reconsent·recovery·sunTimes.
+- 2단계(서버 행동, SPEC.md 4.2·5.2~5.4·6.3):
+  - memberReducer `serverView`는 실제 투영 함수 `ProjectMember`(확정 본인 상태 + 적용된 effect)를 부른다(SPEC.md 8 권장).
+  - snoozeGate: `RemoteSkip`·`OwnAllowed`, 본인 행동 수락 `AcceptOwnAction`. 러너는 fixture가 적은 필드에 더해, 수락이 아니면 본인 상태·게이트가 그대로인지, 수락이면 `actionAt = clientActionAt`·`lastActionId = actionId`인지, 입력 게이트를 바꾸지 않는지 본다(5.2).
+  - consent: `Participation.SetAllow`·`Revoke`·`SetScope`, 전파 `FanOutGroupAction`, `ViewResponse`, `ViewGroup`. 러너는 effectId를 도메인과 따로 쓴 UUIDv5(`crypto/sha1`, namespace는 SPEC.md 2.6 값)로 다시 계산해 비교하고, 입력 후보의 게이트가 바뀌지 않는지도 본다. consentMatrix 96조합은 같은 `FanOutGroupAction`으로 판정한다(5.4 고정 입력).
+  - protocol: 봉투·본문 인코딩(PRD 7.3 순서, null 생략)과 엄격 디코딩, FCM data·크기(`FCMSize`, 한도 판정은 `FitsFCM` 하나), 큰 봉투를 `SYNC_FETCH_HINT`로 바꾸는 `ForRecipient`, `Priority`, `DecodeActionRequest`. 러너는 FCM 크기를 자기 방식(encoding/json으로 쓴 길이)으로도 재고, 행동 요청은 같은 텍스트를 직접 읽어 필드마다 비교한다. 본문 codec은 fixture에 있는 `ALARM_UPSERT`·`STOP_OCCURRENCE`·`SYNC_FETCH_HINT`만 있다. 나머지 PRD 7.3 type은 그것을 보내는 라우트와 함께 G4·G5에서 더한다.
+  - **fixture가 가르지 못하는 SPEC 규칙**: 변이 확인에서 fixture만으로는 살아남은 것들이다. 같은 결과를 내는 사례만 있거나 경계 사례가 없어서다. 이 규칙들은 SPEC 문장대로 Go 단위 시험에 적었다(`rules_test.go`, `protocol_test.go`). 옛 Kotlin도 같게 읽는다(`ActionGate.kt:82,92-93,100,172-182`, `Consent.kt:97-99`). 공통 fixture로 옮기면 모든 러너가 판정한다.
+    - 오프라인 행동은 정확히 30일 전이나 정확히 5분 앞서도 받는다.
+    - 해제된 상태의 스누즈는 낡은 base여도 `REVISION`이 아니라 `TERMINAL`이다.
+    - 본인 스누즈 수락 때 `remoteSnoozeCount`는 게이트 값이다.
+    - 개인 알람의 GROUP scope는 동의가 없어도 `PERSONAL_SELF_ONLY`다.
+    - 전파 없음 이유 8개의 순서.
+    - effect TTL은 만료를 넘지 않는다.
+    - 대상은 입력 순서와 상관없이 userId 순서다.
+    - 큰 명령이 hint가 될 때 effect·origin·source·동의 epoch·effectiveAt·expiresAt을 떼고 나머지는 그대로 둔다.
+    - 서버 디코더는 모르는 필드, 중복 키, 뒤에 붙은 데이터, 채널과 type의 불일치, 수로 쓴 64비트 값, 대문자 `actionId`를 거부한다.
 - **tzdb 출처와 버전**: `time.LoadLocation`은 이름마다 `$ZONEINFO`(디렉터리나 비압축 zip) → 시스템 디렉터리(`/usr/share/zoneinfo/` 등) → `time/tzdata` 내장본(Go 1.27.5 = 2026c) 순으로 찾고, 처음 찾은 곳의 것을 쓴다(`time.LoadLocation`·`time/tzdata` 문서). 그래서 내장본 임포트만으로는 버전이 고정되지 않고, 한 프로세스에서 출처가 섞일 수도 있다.
   Go는 이름이 있어도 읽지 못하거나 TZif로 해석하지 못하는 출처(깨진 파일, 압축된 zip 항목, 파일 자리의 디렉터리)는 조용히 건너뛰고 다음 출처를 쓴다(Go 1.27.5 `src/time/zoneinfo.go` `LoadLocation`, `zoneinfo_read.go` `loadLocation`).
   러너(`conformance_tzdb_test.go`)는 이름이 있는지가 아니라 **실제로 읽힌 데이터**로 판정한다. 도메인에 넘긴 시간대마다 다음을 한다:
@@ -136,8 +153,9 @@ pgx v5.13.0은 연결 문자열 아래 기본값으로 환경 변수 25개(`pgco
   - 내장본의 바이트는 `src/time/tzdata/zzipdata.go`가 GOROOT의 `lib/time/zoneinfo.zip`을 옮긴 것(`cmd/dist/buildgo.go` `mktzdata`)이라, `VERSION`이 이 바이너리의 `runtime.Version()`과 같은 GOROOT의 zip에서 읽는다.
   모든 시간대가 한 출처에서 와야 하고, 그 출처의 버전을 알아야 하며 2025b 이상이어야 한다. 버전은 디렉터리면 `tzdata.zi` 첫 줄(`# version 2025b`)이다. 이때 그 `tzdata.zi`가 쓰인 시간대와 `America/Coyhaique`를 `Z`/`L` 줄로 담고 있어야 한다. Go의 zip과 내장본이면 GOROOT `lib/time/update.bash`의 `DATA=`다. 2025b 이상이라는 출처는 2025b에 생긴 `America/Coyhaique`를 읽을 수 있는 TZif로 가져야 한다.
   **판정할 수 없는 것**: 디렉터리의 TZif 파일이 그 `tzdata.zi`의 버전으로 컴파일됐는지는 확인하지 못한다(zic를 다시 구현해야 함). 다른 버전의 진짜 `tzdata.zi`를 옆에 둔 디렉터리는 그 버전으로 판정된다. 데이터가 바이트까지 같은 두 출처는 Go의 순서로만 가른다.
-  `tzdbcheck_test.go`가 일부러 깨뜨린 출처로 이 판정을 시험한다. 깨뜨린 경우는 리뷰 재현(유효한 TZif 없음 + `tzdata.zi` `2026c`만), 잘린 TZif, 빈 시스템 디렉터리, 파일 자리의 디렉터리, 압축 zip, 버전 줄만 있는 `tzdata.zi`, 섞인 출처, 2024a, `America/Coyhaique` 없음, 릴리스 꼴이 아닌 버전, Go 것이 아닌 zip, 도메인 데이터와 출처 데이터 불일치, 다른 Go의 GOROOT이다. 내장본, Go zip, 완전한 디렉터리, 이름이 없어 시스템 디렉터리로 넘어가는 경우는 통과해야 한다.
-  CI는 시스템 tzdb와 Go의 zip(`ZONEINFO=$(go env GOROOT)/lib/time/zoneinfo.zip`)으로 두 번 돈다. 운영 이미지가 쓸 tzdb는 G8 결정 대기다(server-go-plan 7절 아래).
+  디렉터리의 파일은 Go `readFile`처럼 10 MiB(`maxFileSize = 10 << 20`)까지만 읽는다. 이보다 크면 Go는 오류로 보고 다음 출처로 넘어가므로 러너는 실패로 판정한다(Go 1.27.5로 확인: 정확히 10 MiB는 그 파일을 쓰고, 1바이트 더 크면 다음 출처를 쓴다). zip 항목에는 Go도 이 상한을 두지 않는다.
+  `tzdbcheck_test.go`가 일부러 깨뜨린 출처로 이 판정을 시험한다. 깨뜨린 경우는 리뷰 재현(유효한 TZif 없음 + `tzdata.zi` `2026c`만), 잘린 TZif, 10 MiB를 넘는 파일, 빈 시스템 디렉터리, 파일 자리의 디렉터리, 압축 zip, 버전 줄만 있는 `tzdata.zi`, 섞인 출처, 2024a, `America/Coyhaique` 없음, 릴리스 꼴이 아닌 버전, Go 것이 아닌 zip, 도메인 데이터와 출처 데이터 불일치, 다른 Go의 GOROOT이다. 내장본, Go zip, 정확히 10 MiB인 파일, 완전한 디렉터리, 이름이 없어 시스템 디렉터리로 넘어가는 경우는 통과해야 한다. 이 시험은 Go의 zip이 없으면 건너뛰지만, `CI`가 설정된 환경에서는 실패한다. CI는 `-v`로 따로 한 번 더 돌려 경우마다 로그에 남긴다.
+  CI는 러너를 시스템 tzdb와 Go의 zip(`ZONEINFO=$(go env GOROOT)/lib/time/zoneinfo.zip`)으로 두 번 돌린다. 운영 이미지가 쓸 tzdb는 G8 결정 대기다(server-go-plan 7절 아래).
 - **시간대 이름**(SPEC.md 5.7 유효한 규칙: 시간대 DB가 아는 정규 IANA 이름): `LoadZone`은 `zonenames.go`의 목록에 있는 이름만 받는다. 목록은 `go generate`(`zonenames_gen.go`)가 Go 1.27.5의 `lib/time/zoneinfo.zip`(tzdb 2026c, Zone과 `backward` 링크)에서 만들고 `Factory`·`GMT+0`·`GMT-0`을 뺀 595개다. 2025b 시스템 tzdb의 이름 집합과 같다. `zonenames_test.go`가 목록과 GOROOT의 zip을 대조한다(Go를 올리면 다시 생성).
   그래서 `""`·`Local`·`localtime`·`posixrules`·`right/…`·`posix/…`·`UTC+09:00` 같은 오프셋 꼴·대소문자가 다른 이름·경로 꼴(`/Asia/Seoul`, `Asia/../Asia/Seoul`)·`zone.tab` 같은 파일 이름은 거부된다.
   옛 Kotlin(`Schedule.kt:30-34`: 첫 글자 영문자, `^(UTC|GMT|UT)[+-]` 아님, `TimeZone.of(id).id == id`)과는 Java tzdb의 이름 집합 차이만큼 다르다(Java 17, tzdb 2026a로 비교):
@@ -157,3 +175,5 @@ G1에는 해당 DTO·마이그레이션이 없어 지금은 동작에 영향이 
 - `any`(interface) 필드의 수는 float64로 읽혀 2^53을 넘는 정수가 바뀐다. 요청 DTO에는 `any` 대신 구체 타입이나 `json.RawMessage`를 쓴다.
 - 세션 시작 매개변수: pgJDBC는 시작 메시지에 `client_encoding=UTF8`, `DateStyle=ISO`, `TimeZone`(JVM 기본 시간대) 등을 넣는다. `application_name`은 시작 메시지에 넣지 않고, 인증과 연결 설정이 끝난 뒤 초기 쿼리에서 `SET application_name`으로 정한다(`ApplicationName`이 없으면 `PostgreSQL JDBC Driver`; pgjdbc REL42.7.5 `ConnectionFactoryImpl.java` L383 시작 메시지, L925 초기 쿼리). Go는 `user`·`database`·`default_transaction_isolation`과 `JDBC_URL`이 정한 것만 보낸다(서버 기본값을 따름). 시간대·날짜 형식에 기대는 SQL이 생기는 G3에서 맞춘다.
 - `CheckSchema`는 `version IS NOT NULL`인 행만 본다. 반복 마이그레이션(`R__`, version NULL)의 실패 기록은 놓친다. 지금 `R__` 파일은 없고, 생기면 확인 범위를 넓힌다.
+- 행동 요청: `DecodeActionRequest`는 Kotlin `OccurrenceActionRequest`(`Messages.kt`)와 같은 필드를 받는다. `snoozeUntil`만 선택이고, `actionId`는 소문자 정규 UUID여야 한다(`Actions.kt:201`). G4의 `POST /occurrences/{id}/actions` 라우트가 이 함수를 쓴다. 웹 세션의 SELF 한정과 같은 `actionId` 반복 처리는 라우트 몫이다.
+- protocol `golden`의 "DTO↔도메인 왕복"(SPEC.md 6.3, Kotlin 권장)은 Go에 따로 DTO 층이 없어 해당하지 않는다. 도메인 타입이 바로 wire를 읽고 쓴다.

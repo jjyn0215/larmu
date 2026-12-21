@@ -19,6 +19,10 @@ func TestTzdbCheck(t *testing.T) {
 	for _, n := range append(names, minimumTzdbZone) {
 		b, found, err := readZip(goZip(goroot), n)
 		if !found || err != nil {
+			// CI has Go's zoneinfo.zip (actions/setup-go), so there this check must run, not skip.
+			if os.Getenv("CI") != "" {
+				t.Fatalf("no Go zoneinfo.zip to take TZif data from (GOROOT %q): %v", goroot, err)
+			}
 			t.Skipf("no Go zoneinfo.zip to take TZif data from (GOROOT %q): %v", goroot, err)
 		}
 		real[n] = b
@@ -115,6 +119,9 @@ func TestTzdbCheck(t *testing.T) {
 		{name: "a directory in the place of a file",
 			env:  tzdbEnv{zoneinfo: dir(map[string][]byte{"Asia/Seoul/x": real["Asia/Seoul"]}, zi("2026c", all...)), goroot: goroot},
 			want: "Go cannot load it"},
+		{name: "a zone file over Go's 10 MiB limit",
+			env:  tzdbEnv{zoneinfo: dir(map[string][]byte{"Asia/Seoul": padded(real["Asia/Seoul"], goMaxZoneFile+1), "Europe/London": real["Europe/London"]}, zi("2026c", all...)), goroot: goroot},
+			want: "Go cannot load it"},
 		{name: "compressed zip entries", env: tzdbEnv{zoneinfo: zipOf(zip.Deflate, all...), goroot: goroot}, want: "compressed"},
 		{name: "valid TZif with only a version line",
 			env:  tzdbEnv{zoneinfo: dir(files(all...), "# version 2026c\n"), goroot: goroot},
@@ -135,6 +142,9 @@ func TestTzdbCheck(t *testing.T) {
 
 		{name: "embedded copy", env: tzdbEnv{goroot: goroot}},
 		{name: "ZONEINFO = Go's zoneinfo.zip", env: tzdbEnv{zoneinfo: goZip(goroot), goroot: goroot}},
+		{name: "a zone file of exactly 10 MiB",
+			env: tzdbEnv{zoneinfo: dir(map[string][]byte{"Asia/Seoul": padded(real["Asia/Seoul"], goMaxZoneFile), "Europe/London": real["Europe/London"],
+				minimumTzdbZone: real[minimumTzdbZone]}, zi("2026c", all...)), goroot: goroot}},
 		{name: "a complete directory", env: tzdbEnv{zoneinfo: dir(files(all...), zi("2026c", all...)), goroot: goroot}},
 		{name: "a name ZONEINFO lacks comes from the system directory",
 			env: tzdbEnv{zoneinfo: dir(nil, zi("2026c", all...)), systemDirs: []string{dir(files(all...), zi("2026c", all...))}, goroot: goroot}},
@@ -168,4 +178,11 @@ func TestTzdbCheck(t *testing.T) {
 			}
 		})
 	}
+}
+
+// padded is TZif data with zero bytes after it up to n bytes (LoadLocationFromTZData does not read past the footer).
+func padded(b []byte, n int) []byte {
+	out := make([]byte, n)
+	copy(out, b)
+	return out
 }
