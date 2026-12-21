@@ -31,6 +31,7 @@
 - 데스크톱 Google OAuth 클라이언트 생성 → `desktopApp/local.properties`.
 
 ## 알려진 문제와 나중에 할 일
+- CI 서버 이미지(`deploy/server.Dockerfile`)는 Gradle 캐시 없이 매번 의존성을 받아 Maven Central 속도 제한에 걸린다(2026-12-21 amd64 두 번 플러그인 못 받음, 5분 뒤 재실행 통과). 할 일: 이미지 빌드에 의존성 캐시(buildx cache mount 또는 미리 받은 의존성).
 - 옛 Android 0.2.x(동결) 결함 2건, 고치지 않음(옛 Kotlin 러너 매니페스트에서 제외): 철회 뒤 다시 온 effect를 적용 안 됨으로 덮음(`memberReducer/revokedRedelivery`), 멤버십 없고 epoch 생략된 그룹 메시지를 받아들임(`protocol/leftGroup`, 서버가 멤버에게만 보내 위험 낮음).
 - 흔들리는 테스트: `BackGestureUiTest[desktop]`, e2e `responsive.spec.ts` 640px 계정 화면, `frame.spec.ts` 1024px, 랜딩 Google 버튼(`landing.spec.ts`). `DesktopBasicsTest`는 첫 요청의 EDT 여부를 따로 확인하지 못함.
 - 법률 미결: EU 대리인 없음(위험 수용), Cloudflare 분석 EEA 제외(결정 9), 수탁자 약관 확인(결정 10).
