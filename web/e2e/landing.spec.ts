@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { googleStandIn } from './gisStub';
+import { expectGoogleButton, googleStandIn } from './gisStub';
 
 /*
  * The landing (design/web-v3/landing-motion/claude3, user decision 2026-12-02; B2 and the morning sky, design/landing-v4,
@@ -537,6 +537,7 @@ test('Google’s button: under the title on the left (wide), after the actions (
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?mock=out');
   await expect(googleButton(page)).toBeVisible();
+  await expectGoogleButton(page.locator('.lp-gsi'), true);
   const title = (await page.getByRole('heading', { level: 1 }).boundingBox())!;
   const gsi = (await page.locator('.lp-gsi').boundingBox())!;
   const side = (await page.locator('.lp-hero-side').boundingBox())!;
@@ -601,7 +602,7 @@ test('Google not drawing its button: none shows, the page’s sign-in links stay
   await page.goto('/?mock=out&gis=off');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await page.waitForTimeout(500);
-  await expect(page.locator('.lp-gsi')).toBeHidden();
+  await expectGoogleButton(page.locator('.lp-gsi'), false);
   await expect(page.locator('.lp-hero').getByRole('link', { name: '웹에서 일정 관리' })).toBeVisible();
 });
 
@@ -641,7 +642,7 @@ test('the hero keeps still for Google’s button: drawn late or never, wide or n
       const moved = await shifts(page);
       const gsi = page.locator('.lp-gsi');
       if (way.shows) await expect(gsi.locator('.lp-gsi-slot iframe, .lp-gsi-slot .gis-mock').first()).toBeAttached();
-      if (way.shows) await expect(gsi).toBeVisible(); else await expect(gsi).toBeHidden();
+      await expectGoogleButton(gsi, way.shows); // drawn where it can be seen, or waiting
       const sum = (from: number) => moved.filter((m) => m.t >= from).reduce((a, m) => a + m.value, 0);
       expect(sum(1_000), `${at}: moved when the button came`).toBeLessThan(0.01);
       expect(sum(0), `${at}: the page's whole score`).toBeLessThan(0.1);
@@ -678,7 +679,7 @@ test('the Google button off: the landing asks Google for nothing — no script, 
   expect(ours.filter((p) => /\/src\/site\/landing\/signIn\.ts|\/src\/session\/(gis|fedcm|googleSignIn)\.ts/.test(p))).toEqual([]); // not even its code
   expect(await page.evaluate(() => (window as unknown as { __asked: { credentials: number } }).__asked.credentials)).toBe(0);
   await expect(page.locator('iframe')).toHaveCount(0);
-  await expect(page.locator('.lp-gsi')).toBeHidden();
+  await expectGoogleButton(page.locator('.lp-gsi'), false);
   await expect(page.locator('script[src*="accounts.google.com"]')).toHaveCount(0);
   await expect(page.locator('.lp-hero').getByRole('link', { name: '웹에서 일정 관리' })).toBeVisible();
 });
@@ -688,7 +689,7 @@ test('the Google button on: Google’s script and button only, sent the origin a
   const away: { url: string; referer: string | null }[] = [];
   page.on('request', (r) => { const url = new URL(r.url()); if (url.host !== '127.0.0.1:5199') away.push({ url: url.origin + url.pathname, referer: r.headers().referer ?? null }); });
   await page.goto('/');
-  await expect(page.locator('.lp-gsi')).toBeVisible(); // the dev server has no API: the signed-in check says nothing, the landing stays
+  await expectGoogleButton(page.locator('.lp-gsi'), true); // the dev server has no API: the signed-in check says nothing, the landing stays
   await expect(page.locator('.lp-gsi-slot iframe')).toHaveAttribute('src', /^https:\/\/accounts\.google\.com\/gsi\/button/);
   await expect(page.locator('.lp-hero').getByRole('link', { name: '웹에서 일정 관리' })).toBeVisible();
   await page.waitForLoadState('networkidle');
@@ -717,7 +718,7 @@ test('a browser known to be signed out: the landing stays without asking, its sc
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(page.getByRole('button', { name: '어두운 화면' })).toBeVisible(); // shown after startSite returned
-  if (LANDING_GIS) await expect(page.locator('.lp-gsi')).toBeVisible(); // the check ran, with its flag
+  if (LANDING_GIS) await expectGoogleButton(page.locator('.lp-gsi'), true); // the check ran, with its flag
   await page.waitForLoadState('networkidle');
   expect(errors).toEqual([]);
   expect(asked).toEqual([]); // known signed out: not asked

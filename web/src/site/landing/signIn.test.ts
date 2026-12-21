@@ -68,6 +68,8 @@ function setUp(o: { gis?: ReturnType<typeof fakeGis>; backend?: BackendOptions; 
   return { root, gis, b, went, told, deps, start: () => startGoogleButton(root, 'ko', deps) };
 }
 const note = (root: HTMLElement) => root.querySelector('.lp-gsi-note');
+/** The block's waiting state (signIn.ts setGsiWaiting): `data-wait`, `aria-hidden`, `inert`, and never `hidden`. */
+const waiting = (root: HTMLElement) => ({ wait: root.hasAttribute('data-wait'), ariaHidden: root.getAttribute('aria-hidden'), inert: root.hasAttribute('inert'), hidden: root.hidden });
 const posts = (b: ReturnType<typeof backend>, path: string) => b.seen.filter((r) => r.path === path && r.method === 'POST');
 
 beforeEach(() => { sessionStorage.clear(); localStorage.clear(); resetLandingSignIn(); });
@@ -78,12 +80,11 @@ const opened = (went: string[]) => vi.waitFor(() => expect(went).toEqual([APP_HO
 describe('the landing’s Google button', () => {
   it('shows once Google drew it: the free plan’s limit right before it, Google’s white pill in the page’s language', async () => {
     const s = setUp();
-    // Unseen in its place from the start (landing.css: laid out, not gone), so showing it moves nothing.
-    expect(s.root.hasAttribute('data-wait')).toBe(true);
-    expect(s.root.hidden).toBe(false);
+    // Waiting in its place from the start (landing.css: laid out but transparent, not gone or visibility: hidden — Google sizes
+    // its button only where it can be seen), unannounced and out of reach; so showing it moves nothing.
+    expect(waiting(s.root)).toEqual({ wait: true, ariaHidden: 'true', inert: true, hidden: false });
     expect(await s.start()).toBe(true);
-    expect(s.root.hasAttribute('data-wait')).toBe(false);
-    expect(s.root.hidden).toBe(false);
+    expect(waiting(s.root)).toEqual({ wait: false, ariaHidden: null, inert: false, hidden: false });
     expect(s.gis.seen.rendered[0]).toMatchObject({ theme: 'outline', lang: 'ko' });
     const children = [...s.root.children].map((c) => c.className);
     expect(children.indexOf('lp-gsi-limit')).toBeLessThan(children.indexOf('lp-gsi-slot'));
@@ -93,13 +94,11 @@ describe('the landing’s Google button', () => {
   it('stays unseen in its kept place when GIS cannot start or Google draws nothing (the page’s sign-in links stay)', async () => {
     const off = setUp({ gis: fakeGis({ start: false }) });
     expect(await off.start()).toBe(false);
-    expect(off.root.hasAttribute('data-wait')).toBe(true);
-    expect(off.root.hidden).toBe(false); // the place is kept: the hero does not move back
+    expect(waiting(off.root)).toEqual({ wait: true, ariaHidden: 'true', inert: true, hidden: false }); // the place is kept: the hero does not move back
     document.body.replaceChildren();
     const s = setUp({ gis: fakeGis({ shows: false }) });
     expect(await s.start()).toBe(false);
-    expect(s.root.hasAttribute('data-wait')).toBe(true);
-    expect(s.root.hidden).toBe(false);
+    expect(waiting(s.root)).toEqual({ wait: true, ariaHidden: 'true', inert: true, hidden: false });
   });
 
   it('a credential: Firebase, one session request, every tab told, the app told what the answer knew, then the app', async () => {

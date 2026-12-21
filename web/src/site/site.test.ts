@@ -219,10 +219,10 @@ describe('the landing’s Google button', () => {
     expect(meta(html, 'name', 'referrer')).toBe('no-referrer');
   });
 
-  it.each(pages.filter((p) => p.page === 'landing').map((p) => [p.path, p] as const))('%s, with the button: in the hero after the actions, unseen in its place, limit first', (_path, p) => {
+  it.each(pages.filter((p) => p.page === 'landing').map((p) => [p.path, p] as const))('%s, with the button: in the hero after the actions, waiting in its place (transparent, unannounced, out of reach), limit first', (_path, p) => {
     const html: string = renderSitePage(p.page, p.lang, { landingGis: true });
     const hero = html.slice(html.indexOf('class="lp-section lp-hero"'), html.indexOf('</section>', html.indexOf('class="lp-section lp-hero"')));
-    expect(hero).toMatch(/<div class="lp-gsi" data-wait><p class="lp-gsi-limit">[^<]+<\/p><div class="lp-gsi-slot"><\/div><p class="lp-gsi-note" aria-live="polite"><\/p>/);
+    expect(hero).toMatch(/<div class="lp-gsi" data-wait aria-hidden="true" inert><p class="lp-gsi-limit">[^<]+<\/p><div class="lp-gsi-slot"><\/div><p class="lp-gsi-note" aria-live="polite"><\/p>/);
     expect(hero.indexOf('class="lp-actions"')).toBeLessThan(hero.indexOf('class="lp-gsi"'));
     expect(hero).toContain('<template class="lp-gsi-words"><p data-key="web.signingIn">');
     expect(hero).toMatch(/<template class="lp-gsi-signup"><dialog class="lp-signup dlg" aria-labelledby="lp-signup-title">/);
