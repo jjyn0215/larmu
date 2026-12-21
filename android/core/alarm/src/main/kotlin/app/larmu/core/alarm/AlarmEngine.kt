@@ -37,9 +37,12 @@ data class ReconcileReport(
  * reservation nothing wants any more.
  *
  * Idempotent and serialized: it runs after every edit, at app start and (part 2) at every trigger, boot, clock change and
- * periodic check. A reservation asked for in this boot with the same kind, moment and API is left alone; a reboot (another
- * `BOOT_COUNT`) or a change of the exact permission asks again. A registered occurrence is written to the ledger before the
- * OS is asked, so a later change of the rule finds it and cancels it.
+ * periodic check. A reservation is asked again unless this boot (`BOOT_COUNT`) already asked for it with the same kind,
+ * moment and API **and** AlarmManager still has it. The record alone is not trusted (PRD 6.3.10 재실행 복구): a force-stop
+ * drops the app's alarms within the same boot. From Android 15 it also cancels the app's PendingIntents, which
+ * [OsAlarms.isArmed] (`FLAG_NO_CREATE`) sees; before that the PendingIntent outlives its alarm, so the first pass of a process
+ * asks for everything again (a force-stop always ends the process). A registered occurrence is written to the ledger before
+ * the OS is asked, so a later change of the rule finds it and cancels it.
  */
 @Singleton
 class AlarmEngine @Inject constructor(
@@ -51,6 +54,9 @@ class AlarmEngine @Inject constructor(
 ) {
     private val mutex = Mutex()
 
+    /** Whether a pass already ran in this process (guarded by [mutex]). */
+    private var processChecked = false
+
     suspend fun reconcileAll(cause: String): ReconcileReport = mutex.withLock { Pass(cause).run() }
 
     private class Arm(val id: String, val alarmId: String, val key: OccurrenceKey, val kind: TriggerKind, val at: Instant, val until: Instant?)
@@ -60,8 +66,11 @@ class AlarmEngine @Inject constructor(
         private val boot = os.bootCount()
         private val exact = os.exactAllowed()
         private val api = if (exact) ReservationApi.ALARM_CLOCK else ReservationApi.INEXACT
+        private val firstInProcess = !processChecked
         private lateinit var held: Map<String, Reservation>
         private val wanted = mutableSetOf<String>()
+        /** How each reservation that stays was actually asked (the OS may answer inexactly though the check said exact). */
+        private val asked = mutableMapOf<String, ReservationApi>()
         private val armed = mutableListOf<String>()
         private val failed = mutableListOf<String>()
         private val disarmed = mutableListOf<String>()
@@ -113,27 +122,39 @@ class AlarmEngine @Inject constructor(
                 disarmed += it.occurrenceId
                 log.event("DISARMED", "cause" to cause, "occurrenceId" to it.occurrenceId)
             }
-            log.event("RECONCILED", "cause" to cause, "armed" to armed.size, "disarmed" to disarmed.size, "failed" to failed.size, "exact" to exact)
-            return ReconcileReport(armed, disarmed, failed, inexact = !exact && (wanted - failed.toSet()).isNotEmpty())
+            processChecked = true
+            val inexact = asked.values.any { it == ReservationApi.INEXACT }
+            log.event(
+                "RECONCILED", "cause" to cause, "armed" to armed.size, "disarmed" to disarmed.size, "failed" to failed.size, "exact" to exact,
+                "inexact" to inexact, "firstInProcess" to firstInProcess,
+            )
+            return ReconcileReport(armed, disarmed, failed, inexact)
         }
 
         private suspend fun apply(arm: Arm) {
             wanted += arm.id
             val existing = held[arm.id]
-            // A late or resumed ring is asked once per boot: its trigger is due now, asking again would only push it back.
+            // A late or resumed ring is asked once (per boot and process, while the OS holds it): its trigger is due now, asking
+            // again would only push it back.
             val sameMoment = existing?.triggerAt == arm.at || arm.kind == TriggerKind.LATE || arm.kind == TriggerKind.RESUME
-            if (existing != null && boot != null && existing.bootCount == boot && existing.api == api && existing.kind == arm.kind && sameMoment) return
+            val recorded = existing != null && boot != null && existing.bootCount == boot && existing.api == api && existing.kind == arm.kind && sameMoment
+            if (recorded && !firstInProcess && os.isArmed(arm.id)) {
+                asked[arm.id] = existing!!.api
+                return
+            }
+            if (recorded) log.event("REARM", "cause" to cause, "occurrenceId" to arm.id, "firstInProcess" to firstInProcess)
             ledger.ensure(arm.id, arm.alarmId, arm.key.version, arm.key.plannedAt, now)
-            val asked = os.arm(arm.id, arm.alarmId, arm.kind, arm.at)
-            if (asked == null) {
+            val got = os.arm(arm.id, arm.alarmId, arm.kind, arm.at)
+            if (got == null) {
                 failed += arm.id
                 ledger.dropReservation(arm.id)
                 log.event("ARM_FAILED", "cause" to cause, "occurrenceId" to arm.id, "kind" to arm.kind.name)
                 return
             }
             armed += arm.id
-            ledger.putReservation(Reservation(arm.id, arm.alarmId, arm.kind, arm.at, arm.until, asked, boot, now))
-            log.event("ARMED", "cause" to cause, "occurrenceId" to arm.id, "kind" to arm.kind.name, "at" to arm.at.toString(), "api" to asked.name, "boot" to boot)
+            asked[arm.id] = got
+            ledger.putReservation(Reservation(arm.id, arm.alarmId, arm.kind, arm.at, arm.until, got, boot, now))
+            log.event("ARMED", "cause" to cause, "occurrenceId" to arm.id, "kind" to arm.kind.name, "at" to arm.at.toString(), "api" to got.name, "boot" to boot)
         }
 
         /** Records [event] when the occurrence's member state takes it; a refused one is not written, so a replay stays the same. */

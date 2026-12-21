@@ -13,6 +13,7 @@ import app.larmu.core.data.TriggerKind
 import app.larmu.core.data.db.LarmuDatabase
 import app.larmu.core.logic.plan.OccurrenceIds
 import dagger.Lazy
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -56,13 +57,51 @@ class AlarmEngineTest {
 
     @Test
     fun theNextTwoOccurrencesAreRegisteredAsAlarmClocks() = runTest {
+        // When AlarmManager is asked, the occurrence is already in the ledger (a later rule change finds and cancels it).
+        val inLedgerWhenAsked = mutableMapOf<String, Boolean>()
+        os.onArm = { id -> inLedgerWhenAsked[id] = runBlocking { ledger.entry(id) != null } }
         val alarm = create()
         assertEquals(
             mapOf(id(alarm, 1, tue0700) to (TriggerKind.PLANNED to tue0700), id(alarm, 1, wed0700) to (TriggerKind.PLANNED to wed0700)),
             os.armed,
         )
         assertEquals(listOf(ReservationApi.ALARM_CLOCK, ReservationApi.ALARM_CLOCK), ledger.reservations().map { it.api })
-        assertEquals("written to the ledger before the OS was asked", 2, ledger.entries(alarm).size)
+        assertEquals(mapOf(id(alarm, 1, tue0700) to true, id(alarm, 1, wed0700) to true), inLedgerWhenAsked)
+    }
+
+    @Test
+    fun aForceStopOnAndroid15IsSeenAndAskedAgain() = runTest {
+        val alarm = create()
+        // Android 15+: the force-stop cancelled the PendingIntents too; the records alone would say all is registered.
+        os.forceStop(cancelsPendingIntents = true)
+        val report = engine.reconcileAll("APP_START")
+        assertEquals(setOf(id(alarm, 1, tue0700), id(alarm, 1, wed0700)), report.armed.toSet())
+        assertEquals(setOf(id(alarm, 1, tue0700), id(alarm, 1, wed0700)), os.armed.keys)
+    }
+
+    @Test
+    fun aForceStopBeforeAndroid15IsAskedAgainByTheNextProcess() = runTest {
+        val alarm = create()
+        // Before Android 15 the PendingIntents outlive the dropped alarms, so FLAG_NO_CREATE still finds them. The force-stop
+        // ended the process: the next process's first pass asks for everything again.
+        os.forceStop(cancelsPendingIntents = false)
+        val nextProcess = AlarmEngine(repository, ledger, os, clock, NoLog)
+        assertEquals(2, nextProcess.reconcileAll("APP_START").armed.size)
+        assertEquals(setOf(id(alarm, 1, tue0700), id(alarm, 1, wed0700)), os.armed.keys)
+        assertEquals("and only the first pass", ReconcileReport(), nextProcess.reconcileAll("TEST"))
+    }
+
+    @Test
+    fun anInexactAnswerIsToldAsLimitedThoughTheCheckSaidExact() = runTest {
+        os.answerInexact = true
+        val alarm = create()
+        assertEquals(SaveNotice.Saved(alarm, tue0700, limited = true), local.notice.value)
+        assertEquals(listOf(ReservationApi.INEXACT, ReservationApi.INEXACT), ledger.reservations().map { it.api })
+        // Asked again once the permission is back (the record says inexact, the check exact).
+        os.answerInexact = false
+        val report = engine.reconcileAll("PERMISSION")
+        assertEquals(2, report.armed.size)
+        assertFalse(report.inexact)
     }
 
     @Test
@@ -184,11 +223,19 @@ class AlarmEngineTest {
     }
 }
 
+/**
+ * AlarmManager with its alarms and the app's PendingIntents kept apart: a force-stop drops the alarms, and from Android 15
+ * the PendingIntents too ([forceStop]).
+ */
 class FakeOsAlarms : OsAlarms {
     var exact = true
     var boot: Int? = 7
     var refuse = false
+    /** The exact permission goes between the check and the call: asked exactly, answered inexactly. */
+    var answerInexact = false
+    var onArm: (String) -> Unit = {}
     val armed = linkedMapOf<String, Pair<TriggerKind, Instant>>()
+    private val pendingIntents = mutableSetOf<String>()
     val calls = mutableListOf<String>()
 
     override fun exactAllowed() = exact
@@ -197,14 +244,24 @@ class FakeOsAlarms : OsAlarms {
 
     override fun arm(occurrenceId: String, alarmId: String, kind: TriggerKind, at: Instant): ReservationApi? {
         if (refuse) return null
+        onArm(occurrenceId)
         calls += "arm $occurrenceId"
         armed[occurrenceId] = kind to at
-        return if (exact) ReservationApi.ALARM_CLOCK else ReservationApi.INEXACT
+        pendingIntents += occurrenceId
+        return if (exact && !answerInexact) ReservationApi.ALARM_CLOCK else ReservationApi.INEXACT
     }
 
     override fun disarm(occurrenceId: String) {
         calls += "disarm $occurrenceId"
         armed.remove(occurrenceId)
+        pendingIntents.remove(occurrenceId)
+    }
+
+    override fun isArmed(occurrenceId: String) = occurrenceId in pendingIntents
+
+    fun forceStop(cancelsPendingIntents: Boolean) {
+        armed.clear()
+        if (cancelsPendingIntents) pendingIntents.clear()
     }
 }
 

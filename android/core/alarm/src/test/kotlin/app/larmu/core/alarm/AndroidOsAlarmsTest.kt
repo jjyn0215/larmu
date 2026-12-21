@@ -58,6 +58,16 @@ class AndroidOsAlarmsTest {
     }
 
     @Test
+    fun whetherThePendingIntentStillExists() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        assertFalse(os.isArmed(occurrence))
+        os.arm(occurrence, "alarm", TriggerKind.PLANNED, at)
+        assertTrue(os.isArmed(occurrence))
+        os.disarm(occurrence)
+        assertFalse(os.isArmed(occurrence))
+    }
+
+    @Test
     fun withoutTheExactPermissionTheInexactFallback() {
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
         assertFalse(os.exactAllowed())

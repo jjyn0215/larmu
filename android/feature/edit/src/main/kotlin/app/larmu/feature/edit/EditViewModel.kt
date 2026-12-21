@@ -33,17 +33,21 @@ import java.time.LocalTime
 import java.time.ZoneId
 import javax.inject.Inject
 
-/** What the editor edits. */
+/** What the editor edits; a new alarm's time is [startingAt]. */
 data class EditForm(
     val title: String = "",
-    val time: LocalTime = DEFAULT_TIME,
+    val time: LocalTime,
     val days: Set<DayOfWeek> = emptySet(),
     val snoozeMinutes: Int = AlarmRules.DEFAULT_SNOOZE_MINUTES,
     val soundId: String = AlarmSounds.DEFAULT,
     val ringMode: RingMode = RingMode.SOUND,
 ) {
     companion object {
-        val DEFAULT_TIME: LocalTime = LocalTime.of(7, 0)
+        /**
+         * A new alarm starts at the current minute of the device (2026-12-02 user decision, instead of the design's 07:00).
+         * Saved as it is, it rings at the next such minute: tomorrow's, as this one has begun.
+         */
+        fun startingAt(now: Instant, zone: ZoneId) = EditForm(time = WallClock.local(now, zone).toLocalTime().withSecond(0).withNano(0))
 
         fun of(alarm: LocalAlarm) = EditForm(
             title = alarm.title,
@@ -97,7 +101,8 @@ class EditViewModel @Inject constructor(
     private suspend fun load(failed: Boolean) {
         val id = alarmId
         if (id == null) {
-            state.value = EditUiState.Editing(EditForm(), null, revision = 0, zone = ZoneId.systemDefault(), off = false, failed = failed)
+            val zone = ZoneId.systemDefault()
+            state.value = EditUiState.Editing(EditForm.startingAt(clock.instant(), zone), null, revision = 0, zone = zone, off = false, failed = failed)
             return
         }
         val alarm = repository.alarm(id)

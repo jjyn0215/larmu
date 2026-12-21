@@ -53,13 +53,22 @@ internal fun TodayScreen(onEdit: (String?) -> Unit, viewModel: TodayViewModel = 
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     val locale = AlarmFormats.locale()
+    NoticeSnackbar(notice, snackbar, text = { noticeText(context, locale, it, Instant.now(), ZoneId.systemDefault()) }, consume = viewModel::consume)
+    TodayScreen(state, snackbar, onEdit = onEdit, onSwitch = viewModel::setEnabled)
+}
+
+/**
+ * Shows [notice] in [snackbar] and consumes it only once the snackbar has gone. The notice is the effect's key: consuming it
+ * first would turn the key to null and cancel the snackbar as it starts. Leaving the screen (or turning it) while one shows
+ * keeps the notice for when the screen is back; a newer notice takes its place.
+ */
+@Composable
+internal fun NoticeSnackbar(notice: SaveNotice?, snackbar: SnackbarHostState, text: (SaveNotice) -> String?, consume: (SaveNotice) -> Unit) {
     LaunchedEffect(notice) {
         val shown = notice ?: return@LaunchedEffect
-        val text = noticeText(context, locale, shown, Instant.now(), ZoneId.systemDefault())
-        viewModel.consume(shown)
-        if (text != null) snackbar.showSnackbar(text)
+        text(shown)?.let { snackbar.showSnackbar(it) }
+        consume(shown)
     }
-    TodayScreen(state, snackbar, onEdit = onEdit, onSwitch = viewModel::setEnabled)
 }
 
 /**

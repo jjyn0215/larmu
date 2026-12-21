@@ -27,6 +27,12 @@ interface OsAlarms {
     fun arm(occurrenceId: String, alarmId: String, kind: TriggerKind, at: Instant): ReservationApi?
 
     fun disarm(occurrenceId: String)
+
+    /**
+     * Whether the PendingIntent of [occurrenceId] still exists (`FLAG_NO_CREATE`). False after a force-stop on Android 15+; on
+     * earlier versions it can be true while AlarmManager has dropped the alarm (see `AlarmEngine`).
+     */
+    fun isArmed(occurrenceId: String): Boolean
 }
 
 /**
@@ -67,6 +73,8 @@ class AndroidOsAlarms @Inject constructor(@ApplicationContext private val contex
             it.cancel()
         }
     }
+
+    override fun isArmed(occurrenceId: String): Boolean = operation(context, occurrenceId, PendingIntent.FLAG_NO_CREATE, null, null) != null
 
     /** What the system's next-alarm display opens: the app's launcher Activity. */
     private fun showIntent(): PendingIntent? = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
