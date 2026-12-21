@@ -128,7 +128,15 @@ pgx v5.13.0은 연결 문자열 아래 기본값으로 환경 변수 25개(`pgco
   판정 키도 엄격하다: 항목·객체 섹션·매개변수에서 읽지 않은 키, 모르는 섹션·`op`·`kind`는 실패다(SPEC.md 7.1-5 권장). 빈 섹션(빈 배열·빈 객체, 7.1-3)과 모르는 열거 입력(승계 `role`, effect `type` 등, 7.1-5)도 실패다.
 - 적용 범위는 SPEC.md 7.4 서버 열이다. `sha1`(UUIDv5가 쓰는 `crypto/sha1`)과 `stringEscaping`(Go raw string)도 적용한다. 2단계(memberReducer `serverView`, snoozeGate, consent, consentMatrix, protocol)는 매니페스트에 "G2 phase 2"로 적어 두고 그 단계에서 적용으로 바꾼다.
 - **tzdb 출처와 버전**: `time.LoadLocation`은 이름마다 `$ZONEINFO`(디렉터리나 비압축 zip) → 시스템 디렉터리(`/usr/share/zoneinfo/` 등) → `time/tzdata` 내장본(Go 1.27.5 = 2026c) 순으로 찾고, 처음 찾은 곳의 것을 쓴다(`time.LoadLocation`·`time/tzdata` 문서). 그래서 내장본 임포트만으로는 버전이 고정되지 않고, 한 프로세스에서 출처가 섞일 수도 있다.
-  러너(`conformance_tzdb_test.go`)는 도메인에 넘긴 시간대마다 이 순서대로 실제 출처를 정하고, 그 출처의 버전을 읽는다: 디렉터리는 `tzdata.zi` 첫 줄(`# version 2025b`), Go의 `lib/time/zoneinfo.zip`과 내장본은 `GOROOT/lib/time/update.bash`의 `DATA=`. 출처가 둘 이상이거나, 버전을 알 수 없거나(예: `tzdata.zi` 없는 디렉터리, Go 것이 아닌 zip), 2025b보다 오래되면 실패한다. 판정은 Go가 문서로 정한 찾는 순서를 러너가 따라 한 것이고, 내장본은 "앞의 출처에 그 이름이 없음"으로 추정한다.
+  Go는 이름이 있어도 읽지 못하거나 TZif로 해석하지 못하는 출처(깨진 파일, 압축된 zip 항목, 파일 자리의 디렉터리)는 조용히 건너뛰고 다음 출처를 쓴다(Go 1.27.5 `src/time/zoneinfo.go` `LoadLocation`, `zoneinfo_read.go` `loadLocation`).
+  러너(`conformance_tzdb_test.go`)는 이름이 있는지가 아니라 **실제로 읽힌 데이터**로 판정한다. 도메인에 넘긴 시간대마다 다음을 한다:
+  - Go와 같은 순서와 같은 읽기(`.zip`으로 끝나면 stored 항목만, 아니면 `디렉터리/이름`)로 후보 출처의 바이트를 읽고, `time.LoadLocationFromTZData`로 해석해 Go가 쓸 첫 출처를 정한다.
+  - 그 앞의 출처가 이름을 가졌는데 Go가 건너뛸 꼴이면 실패한다(조용한 대체를 통과로 보지 않는다).
+  - 정한 출처의 데이터와 `domain.LoadZone`이 실제로 돌려준 위치를 1900~2100년 구간 목록(`ZoneBounds`로 시작 시각·약어·오프셋·DST)으로 비교해 같아야 한다.
+  - 내장본의 바이트는 `src/time/tzdata/zzipdata.go`가 GOROOT의 `lib/time/zoneinfo.zip`을 옮긴 것(`cmd/dist/buildgo.go` `mktzdata`)이라, `VERSION`이 이 바이너리의 `runtime.Version()`과 같은 GOROOT의 zip에서 읽는다.
+  모든 시간대가 한 출처에서 와야 하고, 그 출처의 버전을 알아야 하며 2025b 이상이어야 한다. 버전은 디렉터리면 `tzdata.zi` 첫 줄(`# version 2025b`)이다. 이때 그 `tzdata.zi`가 쓰인 시간대와 `America/Coyhaique`를 `Z`/`L` 줄로 담고 있어야 한다. Go의 zip과 내장본이면 GOROOT `lib/time/update.bash`의 `DATA=`다. 2025b 이상이라는 출처는 2025b에 생긴 `America/Coyhaique`를 읽을 수 있는 TZif로 가져야 한다.
+  **판정할 수 없는 것**: 디렉터리의 TZif 파일이 그 `tzdata.zi`의 버전으로 컴파일됐는지는 확인하지 못한다(zic를 다시 구현해야 함). 다른 버전의 진짜 `tzdata.zi`를 옆에 둔 디렉터리는 그 버전으로 판정된다. 데이터가 바이트까지 같은 두 출처는 Go의 순서로만 가른다.
+  `tzdbcheck_test.go`가 일부러 깨뜨린 출처로 이 판정을 시험한다. 깨뜨린 경우는 리뷰 재현(유효한 TZif 없음 + `tzdata.zi` `2026c`만), 잘린 TZif, 빈 시스템 디렉터리, 파일 자리의 디렉터리, 압축 zip, 버전 줄만 있는 `tzdata.zi`, 섞인 출처, 2024a, `America/Coyhaique` 없음, 릴리스 꼴이 아닌 버전, Go 것이 아닌 zip, 도메인 데이터와 출처 데이터 불일치, 다른 Go의 GOROOT이다. 내장본, Go zip, 완전한 디렉터리, 이름이 없어 시스템 디렉터리로 넘어가는 경우는 통과해야 한다.
   CI는 시스템 tzdb와 Go의 zip(`ZONEINFO=$(go env GOROOT)/lib/time/zoneinfo.zip`)으로 두 번 돈다. 운영 이미지가 쓸 tzdb는 G8 결정 대기다(server-go-plan 7절 아래).
 - **시간대 이름**(SPEC.md 5.7 유효한 규칙: 시간대 DB가 아는 정규 IANA 이름): `LoadZone`은 `zonenames.go`의 목록에 있는 이름만 받는다. 목록은 `go generate`(`zonenames_gen.go`)가 Go 1.27.5의 `lib/time/zoneinfo.zip`(tzdb 2026c, Zone과 `backward` 링크)에서 만들고 `Factory`·`GMT+0`·`GMT-0`을 뺀 595개다. 2025b 시스템 tzdb의 이름 집합과 같다. `zonenames_test.go`가 목록과 GOROOT의 zip을 대조한다(Go를 올리면 다시 생성).
   그래서 `""`·`Local`·`localtime`·`posixrules`·`right/…`·`posix/…`·`UTC+09:00` 같은 오프셋 꼴·대소문자가 다른 이름·경로 꼴(`/Asia/Seoul`, `Asia/../Asia/Seoul`)·`zone.tab` 같은 파일 이름은 거부된다.

@@ -1286,3 +1286,11 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   - fixture 복사본: 빈 `plan.invalid`, 빈 `revision.prune`, 승계 `role` `OWNER`, effect `type` `SNOOZED`, `invalidRules`에 유효한 규칙
   - `ZONEINFO`: 일부 시간대만 있는 디렉터리(출처 섞임), `tzdata.zi` 없는 디렉터리, `# version 2024a`
   - 모두 실패로 잡혔다.
+- 2차 반려 수정(tzdb 판정): 이름이 있는지가 아니라 실제로 읽힌 데이터로 판정한다(`conformance_tzdb_test.go`).
+  - Go 1.27.5 `LoadLocation`과 같은 순서·읽기·`LoadLocationFromTZData`로 첫 출처를 정한다. 그 앞에 Go가 건너뛸 꼴(깨진 TZif, 압축 항목 등)로 이름을 가진 출처가 있으면 실패한다.
+  - 정한 출처의 데이터와 도메인이 쓰는 위치를 1900~2100년 구간 목록으로 비교한다.
+  - 내장본은 `VERSION`이 같은 GOROOT의 zoneinfo.zip으로 대조한다(`cmd/dist` `mktzdata`가 그 zip을 넣는다).
+  - 디렉터리의 버전 줄은 `tzdata.zi`가 쓰인 시간대와 `America/Coyhaique`를 담을 때만 믿고, 2025b 이상이라는 출처는 `America/Coyhaique`를 실제로 읽을 수 있어야 한다.
+  - 자체 시험 `tzdbcheck_test.go`: 깨뜨린 출처 13가지는 실패, 정상 4가지는 통과한다.
+  - 실제 `ZONEINFO`로 리뷰 재현 디렉터리, 잘린 TZif, 버전 줄만, 섞인 출처, 압축 zip을 돌려 러너가 실패하는 것을 확인했다(로컬).
+  - server-go-plan에 더한 것: 3.2절 6에 시간대 이름 차이(`SystemV/*`, `EST`·`HST`·`MST`·`ROC`)의 양방향 읽기·편집 비교 시험, 4.2절 4에 리허설에서 저장된 `alarm_versions.zone_id`·`users.display_zone_id`를 Go 목록과 대조하고 처리 방침을 정한 뒤 전환하는 항목.

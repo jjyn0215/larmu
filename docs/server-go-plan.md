@@ -163,7 +163,10 @@
 3. 시험 갈고리(두 서버에 필요): 시험 시계 설정·전진, 워커 한 번 비우기, 정기 작업 한 번, 보낸 푸시 목록. **`TEST_HOOKS=1`이고 `DEPLOY_ENV`가 production이 아닐 때만** 켜지는 `/_test/*` 경로로 둔다. Go는 빌드 태그로 운영 바이너리에서 아예 뺀다. Kotlin에는 시험 전용 코드로 같은 갈고리를 더한다(Kotlin 서버 테스트 코드 범위의 변경, 7절 S5).
 4. 인증은 두 서버 모두 `AUTH_VERIFIER=dev-insecure`(이미 있는 시험 모드)로.
 5. 비교가 다르면 실패다. 의도한 차이는 없어야 하며(계약 고정), 차이가 Kotlin 버그로 판명되면 Kotlin을 고치지 않고 차이 목록에 이유와 함께 적어 사용자 확인을 받는다.
-6. Kotlin 테스트 중 내부 함수를 직접 부르는 부분(파일 대부분이 HTTP와 내부 호출을 섞어 씀 [사실: `DatabaseTest`, `DeliveryWorkerTest`, `RingingReportTest`, `S1cTest` 등])은 갈고리·DB 조회로 바꿔 옮긴다. 순수 내부 단위 시험(`BoundaryTest`, `LabelsTest`, `MaintenanceCommandTest` 등)은 Go의 단위 시험으로 다시 쓴다.
+6. **시간대 이름 차이**(G2에서 확인, `server-go/README.md` 시간대 이름): Go `LoadZone`은 tzdb 정식 이름 목록만 받고, Kotlin `Zones.requireIana`(`Schedule.kt:30-34`)는 Java tzdb가 아는 이름을 받는다. 그래서 `SystemV/*` 13개는 Kotlin만, `EST`·`HST`·`MST`·`ROC`는 Go만 받는다.
+   비교 시험에 두 방향을 모두 넣는다. 한쪽만 받는 이름마다 (가) 그 이름으로 알람을 만들고 편집하는 요청, `displayZoneId` 설정 요청, (나) 다른 서버가 저장한 그 이름을 DB에 둔 채 읽는 경로(알람 목록, 동기화 스냅샷, 계획, 프로필)와 그 알람을 편집하는 요청이다.
+   결과 차이는 "의도한 차이 없음" 원칙(5)에 따라 차이 목록에 올려 사용자 확인을 받는다. 확인 전에는 어느 쪽에도 맞추지 않는다.
+7. Kotlin 테스트 중 내부 함수를 직접 부르는 부분(파일 대부분이 HTTP와 내부 호출을 섞어 씀 [사실: `DatabaseTest`, `DeliveryWorkerTest`, `RingingReportTest`, `S1cTest` 등])은 갈고리·DB 조회로 바꿔 옮긴다. 순수 내부 단위 시험(`BoundaryTest`, `LabelsTest`, `MaintenanceCommandTest` 등)은 Go의 단위 시험으로 다시 쓴다.
 
 비교 시험은 Kotlin 서버를 지울 때 "Go 단독 블랙박스 시험"으로 남긴다(Kotlin 쪽 실행만 뺌).
 
@@ -197,6 +200,8 @@
 1. CI: Go 단위·fixture·비교 시험·계약 골든·실서버 스모크 초록, amd64·arm64 이미지.
 2. 운영 데이터 리허설: VM에서 최신 백업 덤프를 **우리 postgres 컨테이너 안의 별도 데이터베이스**(예: `alarm_rehearsal`)로 복원하고, Go 이미지를 일회성 컨테이너(`docker compose run --rm`, 푸시 끔, 워커 끔)로 그 DB에 붙여 읽기 경로(프로필, 알람 목록, 동기화 스냅샷, 계획)를 Kotlin 응답과 비교한다. 끝나면 DB를 지운다. 운영 데이터를 VM 밖으로 옮기지 않는다(7절 S6).
 3. 메모리 실측: 리허설과 CI 부하 시험에서 RSS·GC를 재고 `mem_limit`을 정한다.
+4. **저장된 시간대 이름 대조**: 리허설 DB에서 보존된 모든 `alarm_versions.zone_id`와 `users.display_zone_id`(둘 다 Kotlin `Zones.requireIana`를 거쳐 저장됨, `Accounts.kt:187,222`)의 서로 다른 값을 뽑아 Go 허용 목록(`server-go/internal/domain/zonenames.go`)과 대조한다.
+   목록에 없는 값(예: `SystemV/*`)이 있으면 처리 방침(예: 읽기는 그대로 두고 편집만 거부, 같은 시간대의 정식 이름으로 바꾸는 마이그레이션, Go 목록에 예외로 추가)을 사용자와 정한 뒤 전환한다. 없으면 그 결과(값 수, 대조한 목록의 tzdb 버전)를 기록한다.
 
 ### 4.3 운영 전환 절차(롤백 가능)
 
