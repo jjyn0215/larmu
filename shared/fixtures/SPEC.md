@@ -13,7 +13,7 @@
 |---|---|
 | `<suite>.json` (최상위) | **스위트** 하나. 파일 이름(lowerCamelCase)이 스위트 이름이다. 최상위 `*.json`은 모두 스위트다 |
 | `data/*.json` | 스위트가 경로로 가리키는 언어 중립 데이터 표(지금은 `data/zone-coordinates.json`). 구현이 런타임 표를 이 파일에서 만들어도 된다 |
-| `tools/reference.py` | Kotlin과 따로 쓴 Python 참조 구현. 생성 대상 스위트를 다시 쓰고 `wallTimeToUtc`와 `memberReducer` `serverView`를 재검사한다 |
+| `tools/reference.py` | Kotlin과 따로 쓴 Python 참조 구현. 생성 대상 스위트를 다시 쓰고 `wallTimeToUtc`, `memberReducer`의 `serverView`와 serverState만으로 된 시나리오를 재검사한다 |
 | `tools/lint.py` | 이 SPEC의 표기 규칙(2절), 스위트별 섹션 목록(아래), 모든 러너 매니페스트(7절)를 검사한다 |
 | `SPEC.md`, `README.md` | 이 명세, 스위트 목록과 기대값 출처 |
 
@@ -22,7 +22,7 @@
 - **매개변수**: 최상위 키 중 값이 문자열·숫자·불리언·null인 것(`alarm`, `plannedAt`, `toleranceMinutes` …). 스위트 전체가 쓰는 입력이나 상수다.
   값이 `data/`로 시작하는 문자열이면 fixture 디렉터리 기준 데이터 파일 경로다.
 - **섹션**: 최상위 키 중 값이 배열이나 객체인 것(`cases`, `scenarios`, `policy`, `fanOut` …). 스위트마다 섹션 이름과 종류(배열·객체)는 이 문서의 해당 절이 정하고, `tools/lint.py`의 `SECTIONS`가 같은 목록을 갖는다.
-  목록에 없는 섹션, 빠진 섹션, 빈 섹션(빈 배열·빈 객체)은 lint가 거부하고 러너도 실패한다(7.1). 섹션을 더하려면 이 문서, `SECTIONS`, 모든 러너를 같은 변경에서 고친다. 매니페스트는 섹션 단위로 적용을 나눌 수 있다(7절).
+  목록에 없는 섹션, 빠진 섹션, 빈 섹션(빈 배열·빈 객체)은 lint가 거부하고 러너도 실패한다(7.1). 섹션 안에서 판정할 항목을 담는 목록(`steps`, `cases`, `runs`, `views`, `ops`, `valid`, `invalid`)도 비어 있으면 lint가 거부한다(`tools/lint.py` `NONEMPTY`). 섹션을 더하려면 이 문서, `SECTIONS`, 모든 러너를 같은 변경에서 고친다. 매니페스트는 섹션 단위로 적용을 나눌 수 있다(7절).
 - `description`(최상위), `name`, `note`는 사람이 읽는 설명과 케이스 이름이다. 판정에 쓰지 않는다. 러너는 실패를 `스위트/케이스 이름` 경로로 알린다.
 
 ## 2. 공통 표기와 규칙
@@ -195,7 +195,10 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 **확정 반영**: revision guard(5.1, 지금 값이 0이면 없음으로 본다)가 APPLIED가 아니면 그 결과(DUPLICATE/STALE). 확정이 DISMISSED인데 새 값이 DISMISSED가 아니면 REJECTED `TERMINAL`.
 그 밖에는 값을 받고, `lastActionId`와 같은 일지 항목이 있으면 그 항목까지(순번 이하)의 대기 중 항목을 ACCEPTED로 바꾼다. 확정 값의 인과 위치는 그 일지 항목이고, 없으면 도착 순간이다. 그 뒤의 로컬 행동은 더 새롭다.
 
-**거부의 흔적**: `serverState`의 `MEMBERSHIP_EPOCH` 거부와 `effect`의 거부는 eventId를 본 것으로 남긴다(같은 eventId는 다시 오면 DUPLICATE). `effect` 거부는 기록(적용 안 됨, 이유, 그 effect의 `snoozeCount`·`remoteSnoozeCount`)도 남기므로, 거부된 원격 스누즈도 `remoteSnoozeCount`·`totalSnoozeCount`를 올린다(`remote-snooze-only-while-ringing-same-cycle`). 그 밖의 REJECTED는 상태를 바꾸지 않는다.
+**eventId 기록**: `serverState`·`effect`·`effectRevoked`는 eventId를 가장 먼저 본다. 이미 본 eventId면 다른 검사 없이 DUPLICATE이고, 처음 보는 eventId는 결과(APPLIED·DUPLICATE·STALE·REJECTED)와 상관없이 본 것으로 기록한 뒤 나머지 규칙(epoch, revision guard, 끝난 상태, 수신 검사)을 적용한다.
+그래서 확정이 DISMISSED인데 revision이 더 높은 SNOOZED가 오면 처음은 REJECTED `TERMINAL`, 같은 이벤트가 다시 오면 DUPLICATE이고, 확정 상태는 그대로다(`server-state-terminal-records-event`).
+
+**거부의 흔적**: 위 eventId 기록에 더해 `effect` 거부는 기록(적용 안 됨, 이유, 그 effect의 `snoozeCount`·`remoteSnoozeCount`)도 남기므로, 거부된 원격 스누즈도 `remoteSnoozeCount`·`totalSnoozeCount`를 올린다(`remote-snooze-only-while-ringing-same-cycle`). 그 밖의 REJECTED는 상태를 바꾸지 않는다.
 
 **수신 검사**(GROUP_REMOTE effect, 순서대로 처음 걸린 이유): `WRONG_TARGET`(회차·대상 사용자 다름), `MEMBERSHIP_EPOCH`(상태 epoch·동의 epoch가 effect epoch와 정확히 같지 않음), `TTL_EXPIRED`(`at ≥ effect.expiresAt`), `OCCURRENCE_CLOSED`(`at ≥ 만료`), `PENDING_REVOKE`, `CONSENT_OFF`, `CONSENT_EPOCH`(동의 epoch ≠ `targetConsentEpoch`), `TERMINAL`, SNOOZE만: `NOT_RINGING`, `CYCLE_MISMATCH`(현재 울림 cycle ≠ `ringingCycleId`), `INVALID_SNOOZE`(`snoozeUntil` 없음, `≤ at`, `≥ 만료`).
 
@@ -434,7 +437,8 @@ fixture를 런타임에 JSON으로 읽기만 하는 러너는 해당 없음으�
 
 1. `shared/fixtures`를 저장소에서 직접(또는 바이트 그대로 복사해) 읽는다. 기대값을 러너 코드에 옮겨 적지 않는다.
 2. 자기 **매니페스트**를 읽고, fixture 최상위 `*.json` 목록과 매니페스트의 스위트 목록이 다르면 실패한다.
-3. 적용하는 섹션마다 실행한 항목 수를 세어 fixture의 선언과 대조한다. 배열 섹션은 원소 하나가 항목 하나이고 원소마다 정확히 한 번 실행해야 한다(실행 수 = 원소 수). 객체 섹션은 객체 전체가 항목 하나이고 판정이 하나 이상이어야 한다.
+3. 적용하는 섹션마다 판정한 항목 수를 세어 fixture의 선언과 대조한다. 항목은 판정(기대값 비교나 실패 기대 확인)을 하나 이상 했을 때만 센다. 섹션에 들어가거나 항목을 읽기만 한 것은 세지 않는다.
+   배열 섹션은 원소 하나가 항목 하나이고 원소마다 정확히 한 번 판정해야 한다(판정한 수 = 원소 수). 객체 섹션은 판정한 항목이 하나 이상이어야 한다(예: `revision` `edits`의 `steps`가 비면 실패).
    러너가 읽지 않는 섹션(모르는 섹션), 빈 섹션, 수가 맞지 않는 섹션은 실패다. 매개변수에 대한 판정(`stringEscaping` `value`, `sunTimes` `zoneTable`, `recovery`의 모든 행동 포함 검사, `succession` `inactiveAfterDays`)은 어느 섹션에도 세지 않는다. 섹션 목록은 lint도 따로 검사한다(1절).
 4. 판정 실패는 `스위트/케이스: 무엇 기대 <x> 실제 <y>` 꼴로 모두 모아 보고한다(첫 실패에서 멈추지 않는 것을 권장).
 5. 모르는 `event`·`op`·`kind`와 열거 입력(`polar` 등)은 실패한다. 다른 연산으로 대신 실행하면 안 된다. `check`·`expected` 안의 모르는 키도 실패하는 것을 권장한다(Kotlin 러너는 무시한다, 8절).
@@ -513,6 +517,6 @@ fixture를 런타임에 JSON으로 읽기만 하는 러너는 해당 없음으�
 
 1. 기대값은 손으로 쓰거나 `tools/reference.py`처럼 따로 쓴 참조 구현으로 만든다. 어느 구현의 출력도 기대값으로 복사하지 않는다(native-migration-plan 3.4-4).
 2. 의미가 바뀌면 이 SPEC을 같은 변경에서 고친다. 새 키는 2.2 표기를 따르고 `tools/lint.py`의 키 표에 넣는다. 새 섹션은 해당 절과 `tools/lint.py` `SECTIONS`에 함께 적는다.
-3. 생성 대상(`sha1`, `occurrenceId`, `plan`, `protocol`, `consentMatrix`)은 `python3 -I shared/fixtures/tools/reference.py`로 다시 쓰고 diff가 없어야 한다(같은 명령이 `wallTimeToUtc`와 `memberReducer` `serverView`의 손계산을 재검사한다). 그다음 `python3 -I shared/fixtures/tools/lint.py`.
+3. 생성 대상(`sha1`, `occurrenceId`, `plan`, `protocol`, `consentMatrix`)은 `python3 -I shared/fixtures/tools/reference.py`로 다시 쓰고 diff가 없어야 한다(같은 명령이 `wallTimeToUtc`, `memberReducer`의 `serverView`와 serverState만으로 된 시나리오의 손계산을 재검사한다). 그다음 `python3 -I shared/fixtures/tools/lint.py`.
 4. `shared/fixtures`나 SPEC을 바꾸는 커밋은 모든 러너가 CI에서 통과해야 병합한다(경로 필터 없음). 스위트를 더하거나 섹션 이름을 바꾸면 모든 매니페스트를 함께 고친다.
 5. 회차 계획·ID 규칙을 바꾸면 `planAlgorithmVersion`과 namespace를 올리고, 모든 구현과 fixture를 같은 변경에 넣는다(native-migration-plan 3.4-6, ADR 0005).

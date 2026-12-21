@@ -15,7 +15,7 @@
 - **0.2.4 배포: 멈춤**(2026-12-21 사용자 "웹 빼고 전부 중단"). `release-0.2.4`(워크트리 `../alarm-release`): 릴리스 준비 `006233c4`(CI 초록), 랜딩 Google 버튼 화면 튐 수정 `cf5dbf15`(로컬, CI 전). 운영은 그대로. 다시 시작하면 push·CI·병합, 날짜가 바뀌었으면 시행일 두 곳과 CHANGELOG 날짜 다시 씀.
 - **멈춤:** 커밋 전 훅 리뷰(`precommit` 브랜치, CI 초록, 미병합). 데스크톱 넓은 배치 W0은 ADR 0032로 취소.
 - **스택 변경: 확정(2026-12-21 사용자 결정, ADR 0031·0032, PRD 개정 17).** Android 새로 작성(`android/`), iOS·macOS SwiftUI, 서버 Go(`server-go/`, 스키마·`/api/v1` 유지), 알람 로직은 구현마다 따로 두고 `shared/fixtures` 러너로 판정, 리눅스·윈도우는 Electron + 웹 v4(PoC 먼저, Android·Go 뒤).
-  계획 결정(native D1~D12, server S1~S10)은 모두 권장안. 문서: `docs/native-migration-plan.md`, `docs/server-go-plan.md`, `docs/desktop-platform-review.md`(브랜치 `native-plan`). **fixture SPEC: `fixture-spec` 브랜치(워크트리 `../alarm-fixturespec`) 1차 리뷰 반려 5건 반영, 재리뷰 대기. 미정 목록은 SPEC.md 8절. 다음: Go G1·Android R0.**
+  계획 결정(native D1~D12, server S1~S10)은 모두 권장안. 문서: `docs/native-migration-plan.md`, `docs/server-go-plan.md`, `docs/desktop-platform-review.md`(브랜치 `native-plan`). **fixture SPEC: `fixture-spec` 브랜치(워크트리 `../alarm-fixturespec`) 리뷰 반려(1차 5건, 2차 2건) 반영, 재리뷰 대기. 미정 목록은 SPEC.md 8절. 다음: Go G1·Android R0.**
 - **배포 뒤 랜딩 휴대폰 그림:** 언어별(ko·en·ja)·테마별 스크린샷으로 교체, 다크=밤·라이트=아침 하늘(2026-12-21 사용자). 시계는 제목과 함께 바로 나오게 앞당김(결정). 단 사용자가 하늘 그라데이션 자체가 어색하다고 해서 4단계 실제 캡처(`~/device-runs/sky-stages`)를 보고 하늘을 먼저 판단한 뒤 착수.
 - **다음 순서:** 커밋 전 가벼운 검사(문구·토큰·lint-b2·gitleaks), 미리보기 서버 고정(systemd user).
 

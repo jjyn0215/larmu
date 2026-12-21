@@ -203,6 +203,15 @@
    {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
    {"event": "ringTimedOut", "cycleId": "c1", "at": "2026-10-13T07:10:00Z", "expect": "APPLIED"},
    {"event": "dismissedHere", "at": "2026-10-13T07:11:00Z", "expect": "REJECTED", "reason": "MISSED"}
+  ]},
+  {"name": "server-state-terminal-records-event", "note": "a serverState records its eventId before the revision guard and the terminal rule: a higher-revision SNOOZED after DISMISSED is REJECTED TERMINAL once, DUPLICATE when the same event comes again; the rejection leaves the confirmed state", "membershipEpoch": null, "steps": [
+   {"event": "serverState", "eventId": "s1", "at": "2026-10-13T07:01:10Z", "state": {"kind": "DISMISSED", "revision": "1", "actionAt": "2026-10-13T07:01:00Z"}, "expect": "APPLIED"},
+   {"event": "serverState", "eventId": "s2", "at": "2026-10-13T07:02:00Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:10:00Z", "ownSnoozeCount": 1, "revision": "2", "actionAt": "2026-10-13T07:01:30Z"}, "expect": "REJECTED", "reason": "TERMINAL"},
+   {"event": "serverState", "eventId": "s2", "at": "2026-10-13T07:02:05Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:10:00Z", "ownSnoozeCount": 1, "revision": "2", "actionAt": "2026-10-13T07:01:30Z"}, "expect": "DUPLICATE"},
+   {"check": {"at": "2026-10-13T07:02:10Z", "status": "DISMISSED", "ownKind": "DISMISSED", "dismissSource": "SELF", "nextRingAt": null}},
+   {"event": "serverState", "eventId": "s3", "at": "2026-10-13T07:02:20Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:10:00Z", "ownSnoozeCount": 1, "revision": "2", "actionAt": "2026-10-13T07:01:30Z"}, "expect": "REJECTED", "reason": "TERMINAL"},
+   {"event": "serverState", "eventId": "s4", "at": "2026-10-13T07:03:00Z", "state": {"kind": "DISMISSED", "revision": "1", "actionAt": "2026-10-13T07:01:00Z"}, "expect": "DUPLICATE"},
+   {"check": {"at": "2026-10-13T07:03:10Z", "status": "DISMISSED", "ownKind": "DISMISSED", "dismissSource": "SELF"}}
   ]}
  ],
  "serverView": [

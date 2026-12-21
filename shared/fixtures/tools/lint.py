@@ -5,7 +5,8 @@ Run from the repository root: `python3 -I shared/fixtures/tools/lint.py [manifes
 tracked `fixture-manifest.json` (git ls-files). Exit 1 with one line per problem; nothing is rewritten.
 
 - Layout (SPEC.md 1): suites are the top-level *.json; data/ holds tables a suite names; tools/, README.md and SPEC.md.
-- Sections (SPEC.md 1, 7.1): each suite has exactly the sections SECTIONS lists, of the listed kind, none empty.
+- Sections (SPEC.md 1, 7.1): each suite has exactly the sections SECTIONS lists, of the listed kind, none empty; inside them the
+  item lists in NONEMPTY (steps, cases, runs …) are not empty either.
 - Notation (SPEC.md 2.2): 64-bit integers are canonical decimal strings (or null), 32-bit counts are JSON integers (or null),
   instants are RFC 3339 text. FCM data maps hold strings by definition and are skipped.
 - Manifests (SPEC.md 7): every suite named once; "apply", {"skip": reason} or a section split covering every section once.
@@ -91,6 +92,8 @@ def walk(value, where, suite, key=None):
                 for i, x in enumerate(v):
                     if not (isinstance(x, str) and DECIMAL.fullmatch(x)):
                         problem(f"{here}[{i}]", f"64-bit integer must be a canonical decimal string, was {json.dumps(x)}")
+            if k in NONEMPTY and where != suite and v == []:
+                problem(here, "empty item list (nothing would be judged)")
             if k in INT64_MAPS and isinstance(v, dict):
                 for g, x in v.items():
                     if not (isinstance(x, str) and DECIMAL.fullmatch(x)):
@@ -104,6 +107,10 @@ def walk(value, where, suite, key=None):
 def sections(root):
     """SPEC.md 1: a section is a top-level key holding an array or an object; scalars are parameters."""
     return [k for k, v in root.items() if isinstance(v, (list, dict))]
+
+
+# SPEC.md 1: lists inside a section that hold the items a runner judges. An empty one would pass with nothing compared.
+NONEMPTY = {"steps", "cases", "runs", "views", "ops", "valid", "invalid"}
 
 
 def check_sections(suites):

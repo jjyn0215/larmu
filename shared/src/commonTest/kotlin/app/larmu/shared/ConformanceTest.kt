@@ -36,7 +36,7 @@ class ConformanceTest {
         reports.forEach { assertTrue(it.cases > 0 && it.checks > 0, "${it.suite} ran nothing") }
     }
 
-    /** shared/fixtures/SPEC.md 7.1: an unknown or empty section and an unknown op fail instead of passing silently. */
+    /** shared/fixtures/SPEC.md 7.1: an unknown or empty section, an item that judges nothing and an unknown op fail instead of passing. */
     @Test fun sectionsAndOpsAreChecked() {
         fun mutated(suite: String, change: (MutableMap<String, JsonElement>) -> Unit): Conformance.Report {
             val root = Json.parseToJsonElement(allFixtures.getValue(suite)).jsonObject.toMutableMap()
@@ -57,6 +57,16 @@ class ConformanceTest {
             })
         }
         assertTrue(renamed.failures.any { "unknown op remove" in it }, renamed.failures.toString())
+        // Entering a section is not judging it: an object section whose steps are empty, or an item with no steps, checks nothing.
+        val noEdits = mutated("revision") { root ->
+            root["edits"] = JsonObject(root.getValue("edits").jsonObject + ("steps" to JsonArray(emptyList())))
+        }
+        assertTrue(noEdits.failures.any { it.endsWith("revision/edits: object section judged nothing") }, noEdits.failures.toString())
+        val noSteps = mutated("memberReducer") { root ->
+            val scenarios = root.getValue("scenarios").jsonArray
+            root["scenarios"] = JsonArray(listOf(JsonObject(scenarios[0].jsonObject + ("steps" to JsonArray(emptyList())))) + scenarios.drop(1))
+        }
+        assertTrue(noSteps.failures.any { it.endsWith("memberReducer/scenarios: judged 22 of 23 items") }, noSteps.failures.toString())
         val intact = Conformance.run("revision", allFixtures.getValue("revision"), allFixtureData)
         assertTrue(intact.failures.isEmpty(), intact.failures.toString())
     }

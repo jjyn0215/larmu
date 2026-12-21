@@ -3,7 +3,7 @@
 
 Writes sha1.json, occurrenceId.json and plan.json expected values with the Python standard library
 (hashlib, uuid, zoneinfo) instead of the Kotlin code under test, and re-checks wallTimeToUtc.json and the
-hand-derived memberReducer.json serverView section.
+hand-derived memberReducer.json serverView section and serverState-only scenarios.
 Run with `python3 -I shared/fixtures/tools/reference.py` from the repository root; output is deterministic.
 Planning semantics mirrored here (PRD 6.3): version k owns effectiveAt_k < plannedAt <= effectiveAt_(k+1)
 (or deletedAt); a DST gap shifts forward by the gap (zoneinfo fold=0 on a non-existent time), an overlap takes
@@ -492,9 +492,69 @@ def check_server_view():
     return bad
 
 
+# ---- memberReducer.json scenarios made only of serverState events: an independent model of the confirmed-state rules (SPEC.md 4.2) ----
+def server_state_scenario(planned, sc):
+    """Replays serverState events: seen eventIds first, then membership epoch, revision guard, terminal rule. Returns mismatches."""
+    expiry = planned + dt.timedelta(minutes=60)
+    epoch = sc.get("membershipEpoch")
+    seen, own, learned, bad = set(), {"kind": "NONE"}, None, []
+    for i, step in enumerate(sc["steps"]):
+        if "check" in step:
+            c = step["check"]
+            now = parse_utc(c["at"])
+            kind = own.get("kind", "NONE")
+            until = parse_utc(own["snoozeUntil"]) if kind == "SNOOZED" else None
+            status = "DISMISSED" if kind == "DISMISSED" else "EXPIRED" if now >= expiry else "SNOOZED" if until else "SCHEDULED"
+            ring = planned if status == "SCHEDULED" else until if status == "SNOOZED" and learned < until < expiry else None
+            got = {"status": status, "ownKind": kind, "dismissSource": "SELF" if kind == "DISMISSED" else None,
+                   "nextRingAt": utc_text(ring) if ring else None}
+            for k, v in c.items():
+                if k == "at":
+                    continue
+                if k not in got:
+                    bad.append((sc["name"], i, f"check key {k} not modelled"))
+                elif got[k] != v:
+                    bad.append((sc["name"], i, k, got[k]))
+            continue
+        assert step["event"] == "serverState"
+        if step["eventId"] in seen:
+            outcome = ("DUPLICATE", None)
+        else:
+            seen.add(step["eventId"])
+            state = step["state"]
+            current = int(own.get("revision", "0"))
+            incoming = int(state.get("revision", "0"))
+            if step.get("membershipEpoch", epoch) != epoch:
+                outcome = ("REJECTED", "MEMBERSHIP_EPOCH")
+            elif current > 0 and incoming == current:
+                outcome = ("DUPLICATE", None)
+            elif current > 0 and incoming < current:
+                outcome = ("STALE", None)
+            elif own.get("kind") == "DISMISSED" and state.get("kind", "NONE") != "DISMISSED":
+                outcome = ("REJECTED", "TERMINAL")
+            else:
+                own, learned, outcome = state, parse_utc(step["at"]), ("APPLIED", None)
+        if outcome[0] != step["expect"] or ("reason" in step and outcome[1] != step["reason"]):
+            bad.append((sc["name"], i, outcome))
+    return bad
+
+
+def check_server_state_scenarios():
+    data = json.loads((ROOT / "memberReducer.json").read_text(encoding="utf-8"))
+    planned = parse_utc(data["plannedAt"])
+    bad, checked = [], 0
+    for sc in data["scenarios"]:
+        if all("check" in st or st.get("event") == "serverState" for st in sc["steps"]):
+            bad += server_state_scenario(planned, sc)
+            checked += 1
+    if not checked:
+        bad.append(("no serverState-only scenario to check",))
+    return bad
+
+
 if __name__ == "__main__":
-    mismatches = check_server_view()
+    mismatches = check_server_view() + check_server_state_scenarios()
     if mismatches:
-        print("memberReducer serverView mismatches:", mismatches)
+        print("memberReducer mismatches:", mismatches)
         sys.exit(1)
     print("ok")

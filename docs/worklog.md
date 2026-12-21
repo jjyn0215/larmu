@@ -1153,3 +1153,5 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   reconsent의 서버 쪽 계약(철회 응답 revision·epoch는 `consent.policy`, 낡은 baseRevision의 409와 최신 participation은 server-go-plan 3.2 블랙박스 비교 시험)을 SPEC 5.5·7.4에 적었다.
   병합 기본 값(양쪽이 같은 값으로 바꾸면 그 값), 버전 창(후속 버전의 수락 순간 회차는 이전 버전 것, plan에 `edit-exactly-at-occurrence`·`deleted-exactly-at-occurrence` 추가), REJECTED의 흔적(거부된 effect 기록) 규칙을 실제 동작대로 고쳤다.
   섹션 단위 판정: lint는 `SECTIONS` 목록으로 모르는·빠진·빈 섹션을 거부하고, Kotlin 러너는 섹션마다 실행 수를 fixture와 대조한다. 모르는 op·kind·polar를 다른 연산으로 대신 실행하던 곳(`revision` alarmSequences·edits, consent policy, plan query, sunTimes polar)은 실패로 바꿨다. 음성 시험은 ConformanceTest `sectionsAndOpsAreChecked`.
+- 2차 리뷰 반려 2건 반영: SPEC 4.2에 eventId 기록 순서(serverState·effect·effectRevoked는 처음 보는 eventId를 결과와 상관없이 먼저 기록, TERMINAL 거부 뒤 같은 이벤트는 DUPLICATE)를 적고 시나리오 `server-state-terminal-records-event`를 더했다(손계산, reference.py가 serverState만으로 된 시나리오를 독립 모델로 재검사).
+  Kotlin 러너는 항목을 판정이 하나 이상 있을 때만 센다(빈 `edits.steps`는 실패). lint는 섹션 안의 항목 목록(`steps`, `cases`, `runs`, `views`, `ops`, `valid`, `invalid`)이 비면 거부한다.

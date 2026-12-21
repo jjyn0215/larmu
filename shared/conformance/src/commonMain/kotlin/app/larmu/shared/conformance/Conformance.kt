@@ -96,7 +96,8 @@ import kotlin.time.Duration.Companion.days
  * classpath; tests only feed fixture text and assert an empty failure list. Unknown suite names fail, so a new fixture file
  * cannot be skipped silently; which suites this runner applies is declared in shared/conformance/fixture-manifest.json.
  * Every section of a suite (a top-level array or object, SPEC.md 1) is counted on its own (SPEC.md 7.1): a section this runner
- * does not read, an empty one, or an array section whose items did not each run exactly once is a failure.
+ * does not read, an empty one, or an array section whose items did not each run exactly once with at least one check is a
+ * failure; an object section needs at least one case that checked something.
  */
 object Conformance {
     val SUITES: List<String> = listOf(
@@ -142,8 +143,8 @@ object Conformance {
                 value is JsonArray && value.isEmpty() || value is JsonObject && value.isEmpty() -> ctx.failures += "$suite/$name: empty section"
                 value !is JsonArray && value !is JsonObject -> if (ran != null) ctx.failures += "$suite/$name: a parameter, not a section"
                 ran == null -> ctx.failures += "$suite/$name: unknown section (no runner reads it)"
-                value is JsonArray && ran != value.size -> ctx.failures += "$suite/$name: ran $ran of ${value.size} items"
-                value is JsonObject && ran < 1 -> ctx.failures += "$suite/$name: object section ran nothing"
+                value is JsonArray && ran != value.size -> ctx.failures += "$suite/$name: judged $ran of ${value.size} items"
+                value is JsonObject && ran < 1 -> ctx.failures += "$suite/$name: object section judged nothing"
             }
         }
         (ctx.perSection.keys - root.keys).forEach { ctx.failures += "$suite/$it: runner section missing from the fixture" }
@@ -157,7 +158,7 @@ private class Ctx {
     val failures = mutableListOf<String>()
     private var current = ""
     private var section: String? = null
-    /** Top-level cases run per fixture section (SPEC.md 7.1). */
+    /** Top-level cases per fixture section that made at least one check (SPEC.md 7.1). */
     val perSection = linkedMapOf<String, Int>()
 
     /** Runs [block] with its top-level cases counted for fixture section [name]. */
@@ -178,11 +179,15 @@ private class Ctx {
 
     fun case(name: String, block: () -> Unit) {
         cases++
-        if (current.isEmpty()) section?.let { perSection[it] = perSection.getValue(it) + 1 }
+        val top = current.isEmpty()
+        val checksBefore = checks
+        var threw = false
         val previous = current
         current = if (previous.isEmpty()) name else "$previous/$name"
-        try { block() } catch (e: Throwable) { failures += "$current: threw ${e::class.simpleName}: ${e.message}" }
+        try { block() } catch (e: Throwable) { threw = true; failures += "$current: threw ${e::class.simpleName}: ${e.message}" }
         current = previous
+        // SPEC.md 7.1: an item counts as run only if it judged something (a case that threw is already a failure).
+        if (top && (checks > checksBefore || threw)) section?.let { perSection[it] = perSection.getValue(it) + 1 }
     }
 
     fun eq(label: String, expected: Any?, actual: Any?) {
