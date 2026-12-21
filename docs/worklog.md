@@ -1311,11 +1311,16 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 변이 확인(로컬):
   - 도메인 변이 76개는 모두 fixture 러너나 단위 시험이 잡았다.
   - fixture 러너만으로는 잡히지 않은 변이가 있다. 같은 결과를 내는 사례만 있거나 경계 사례가 없어서다.
-    - 8개 규칙: 30일·5분 경계, TERMINAL·REVISION 순서, 본인 스누즈의 remote 수, PERSONAL·CONSENT 순서, 전파 없음 순서, TTL 만료 상한, 대상 정렬, 후보 중복.
+    - SPEC 규칙 7개: 30일·5분 경계, TERMINAL·REVISION 순서, 본인 스누즈의 remote 수, PERSONAL·CONSENT 순서, 전파 없음 순서, TTL 만료 상한, 대상 정렬.
       SPEC 문장대로 `rules_test.go`에 단위 시험으로 적었다. 옛 Kotlin도 같다(`ActionGate.kt:82,92-93,100,172-182`, `Consent.kt:97-99`).
+    - 후보 중복 거부도 `rules_test.go`가 확인한다. 다만 이것은 SPEC에 없고, Go가 덧붙인 일관성 검사다. 옛 Kotlin은 보지 않는다(README 알려진 차이 11).
     - hint가 떼는 필드 2개와 서버 디코더의 엄격성(모르는 필드, 중복 키, 뒤에 붙은 데이터, 채널 불일치, `actionId`)은 `protocol_test.go`에 적었다.
   - fixture 복사본 결함 28가지도 모두 실패로 잡혔다: 빈 섹션, 모르는 키·열거값·매개변수·섹션, 표기 오류, 라벨 불일치, 기대값 변경.
 - 1단계 남은 이슈 두 가지:
   - tzdb 러너는 디렉터리의 파일을 Go `readFile`처럼 10 MiB까지만 읽는다. Go 1.27.5로 확인했다(정확히 10 MiB는 쓰고, 1바이트 더 크면 다음 출처를 씀).
   - `TestTzdbCheck`는 `CI`가 설정되면 건너뛰지 않고 실패하고, CI `server-go` 잡에 `-v` 단계를 더했다.
 - 문서: `server-go/README.md`에 2단계, fixture가 가르지 못하는 규칙, 알려진 차이 10·11(이스케이프, 입력 일관성 검사), G4 메모를 적었다.
+- 리뷰 승인 뒤 문서 정정:
+  - README 알려진 차이 11을 바로잡았다. Kotlin도 participation의 `snoozeMinutes`와 GROUP scope 동의를 검사한다(`Consent.kt:40,42-43`). Kotlin이 보지 않는 것은 후보 중복과 `OwnState`·게이트의 음수·SNOOZED인데 `snoozeUntil` 없음이다.
+  - README 차이 12를 더했다. Go participation은 GROUP scope 동의 위반을 받아들이지만, 판정 결과는 같다.
+  - server-go-plan §3.2 8에 행동 요청 경로 전체 비교(G4)를, §4.2 5에 SNOOZED·`own_snooze_until IS NULL` 행 수 대조를 더했다.

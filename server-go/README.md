@@ -109,7 +109,7 @@ pgx v5.13.0은 연결 문자열 아래 기본값으로 환경 변수 25개(`pgco
 
 ## 알려진 차이 (G7 차이 목록 후보, 사용자 확인 필요)
 
-1~6은 Go가 더 엄격하거나 프록시 없는 직접 연결에서만 보이는 것이고, 지금 클라이언트(웹 `JSON.stringify`, 앱 kotlinx)는 이런 입력을 보내지 않는다. 7~9는 리뷰(2026-12-21)에서 나온 것이고, 10~11은 G2 2단계에서 생겼다. JDBC_URL TLS 차이는 위 표에 있다.
+1~6은 Go가 더 엄격하거나 프록시 없는 직접 연결에서만 보이는 것이고, 지금 클라이언트(웹 `JSON.stringify`, 앱 kotlinx)는 이런 입력을 보내지 않는다. 7~9는 리뷰(2026-12-21)에서 나온 것이고, 10~12는 G2 2단계에서 생겼다. JDBC_URL TLS 차이는 위 표에 있다.
 
 1. Kotlin(kotlinx)은 받지만 Go는 400: 따옴표 안의 숫자·불리언(`"1"`, `"true"`), 지수 표기 정수(`1e0`), 앞자리 0(`01`), 문자열 안의 날 제어 문자(탭 등).
 2. `X-Forwarded-For`가 없을 때 Kotlin은 연결 상대의 호스트 이름(역방향 조회 가능)을, Go는 IP를 쓴다. Caddy 뒤에서는 헤더가 항상 있다.
@@ -121,7 +121,20 @@ pgx v5.13.0은 연결 문자열 아래 기본값으로 환경 변수 25개(`pgco
 8. 준비 상태의 DB 확인은 Go가 4초에서 끊는다(Compose healthcheck 제한 5초 아래, `internal/server`). Kotlin에는 따로 제한이 없어 Hikari `connectionTimeout`(기본 30초)까지 기다릴 수 있고, 그동안 healthcheck는 5초에 시간 초과로 실패한다.
 9. `SUCCESSION_INACTIVE_DAYS`는 Go가 1..106751(약 292년, `time.Duration`의 한계)만 받고 그 밖은 기동을 거부한다. 일수를 Duration으로 바꾸기 전에 검사하므로 큰 음수(`-1000000000`)가 넘쳐 양수로 통과하는 일도 없다. Kotlin(`Int.days`, `Config.kt:89`, 양수 검사 `:50`)은 1..2147483647을 받는다. 운영 값은 기본 30.
 10. wire 문자열 이스케이프(SPEC.md 6.3은 `"`·`\`·줄바꿈만 정하고 나머지는 미정): Go(encoding/json, HTML 이스케이프 끔)는 `\b`·`\f`·`\t`·`\r`를 짧게 쓰고, 다른 제어 문자는 `\u00XX`로, U+2028·U+2029는 `\u2028`·`\u2029`로 쓴다. 잘못된 UTF-8은 U+FFFD로 바꾼다. Kotlin의 표기는 확인하지 않았다. 지금 fixture에는 이런 문자가 없고, G7 비교 시험에서 본다.
-11. 도메인 함수는 들어온 값의 일관성도 본다. 전파 후보에 같은 사용자가 둘이거나, participation의 `snoozeMinutes`가 5·10·15가 아니거나 scope를 모르거나, 본인 상태·게이트의 수가 음수이면 `ErrInvalidInput`으로 거부한다. 옛 Kotlin(`ActionGate.kt` `plan`)은 이를 보지 않는다. 서버 자신의 DB 값이라 정상 경로에서는 나오지 않는다.
+11. 도메인 함수는 들어온 값의 일관성도 본다. 다음이면 `ErrInvalidInput`으로 거부한다:
+    - 전파 후보에 같은 사용자가 둘
+    - participation의 `snoozeMinutes`가 5·10·15가 아니거나 scope 값을 모름
+    - 본인 상태·게이트의 수나 revision이 음수
+    - SNOOZED 본인 상태에 `snoozeUntil`이 없음
+
+    옛 Kotlin도 `Participation` 생성자에서 `snoozeMinutes ∈ {5,10,15}`와 "GROUP scope면 그 종류의 본인 동의 필요"를 검사한다(`Consent.kt:40,42-43`). alarmId·userId가 정규 UUID인지도 본다(`:38-39`).
+    Kotlin이 보지 않는 것은 다음이다:
+    - 후보 중복(`ActionGate.kt` `plan`은 정렬만 함)
+    - `OwnState`·`ActionGate`의 음수 값과 "SNOOZED인데 `snoozeUntil` 없음"(`Member.kt:19-27`, `ActionGate.kt:14-20`, 생성자 검사 없음)
+
+    후보 중복 검사는 SPEC에 없고, Go가 덧붙인 일관성 검사다. 모두 서버 자신의 DB 값이라 정상 경로에서는 나오지 않는다. DB는 횟수를 `CHECK`로 막지만 SNOOZED와 `own_snooze_until`은 묶지 않는다(`V2__core.sql:196-213`). 그래서 운영 데이터를 server-go-plan 4.2에서 대조한다.
+12. 반대로 Go `Participation`은 "GROUP scope면 그 종류의 본인 동의 필요"를 어긴 값도 받는다. `check`는 `snoozeMinutes`, scope 값, 음수만 본다. alarmId·userId의 UUID 꼴도 participation에서는 보지 않는다.
+    이런 값은 DB(`V2__core.sql:167-168`)와 Kotlin(`Consent.kt:42-43`)이 막는다. 들어와도 판정 결과는 같다. 전파는 행위자의 동의를 scope보다 먼저 봐서 `ACTOR_CONSENT_OFF`가 되고, `SetScope`도 동의를 먼저 봐서 `CONSENT_REQUIRED`가 된다.
 
 ## 도메인과 fixture 러너 (G2)
 

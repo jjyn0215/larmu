@@ -166,7 +166,20 @@
 6. **시간대 이름 차이**(G2에서 확인, `server-go/README.md` 시간대 이름): Go `LoadZone`은 tzdb 정식 이름 목록만 받고, Kotlin `Zones.requireIana`(`Schedule.kt:30-34`)는 Java tzdb가 아는 이름을 받는다. 그래서 `SystemV/*` 13개는 Kotlin만, `EST`·`HST`·`MST`·`ROC`는 Go만 받는다.
    비교 시험에 두 방향을 모두 넣는다. 한쪽만 받는 이름마다 (가) 그 이름으로 알람을 만들고 편집하는 요청, `displayZoneId` 설정 요청, (나) 다른 서버가 저장한 그 이름을 DB에 둔 채 읽는 경로(알람 목록, 동기화 스냅샷, 계획, 프로필)와 그 알람을 편집하는 요청이다.
    결과 차이는 "의도한 차이 없음" 원칙(5)에 따라 차이 목록에 올려 사용자 확인을 받는다. 확인 전에는 어느 쪽에도 맞추지 않는다.
-7. Kotlin 테스트 중 내부 함수를 직접 부르는 부분(파일 대부분이 HTTP와 내부 호출을 섞어 씀 [사실: `DatabaseTest`, `DeliveryWorkerTest`, `RingingReportTest`, `S1cTest` 등])은 갈고리·DB 조회로 바꿔 옮긴다. 순수 내부 단위 시험(`BoundaryTest`, `LabelsTest`, `MaintenanceCommandTest` 등)은 Go의 단위 시험으로 다시 쓴다.
+8. **행동 요청 경로 전체**(`POST /api/v1/occurrences/{id}/actions`, G4에서 확인): 검사 순서, 상태 코드, 오류 `code`를 Kotlin과 비교한다.
+   Kotlin 순서는 다음과 같다(`Routes.kt:482-489`, `Actions.kt:197-201` 이후):
+   - 인증 → 행위자 확인(`requireActionActor`) → 본문 읽기와 엄격 디코드 → 경로 ID → scope 확인(`requireActionScope`, 웹 GROUP 403)
+   - → Idempotency-Key 처리(`idempotentWrite`가 `act`를 감쌈) → 속도 제한(사용자당 1분 60회, 429) → `actionId` 소문자 정규 UUID 검사(400)
+   - → 웹 시각 창 → 회차 조회 → 웹 시작 전·만료 → 참여 확인(403 `NOT_PARTICIPATING`) → 게이트 잠금 → 웹의 같은 `actionId` 반복 → 수락 판정
+
+   Go `DecodeActionRequest`는 `actionId`를 디코드할 때 본다. 그대로 쓰면, 속도 제한에 걸리면서 `actionId`도 잘못된 요청에 Kotlin은 429, Go는 400을 낸다. G4에서 순서를 Kotlin에 맞추거나, 차이를 목록에 올려 사용자 확인을 받는다.
+   시나리오는 다음을 조합한다:
+   - 잘못된 `actionId`(대문자, UUID 아님), 속도 제한 초과, 낡은 Idempotency-Key 재생
+   - 웹·Android 세션, SELF·GROUP
+   - 수락 결과마다(수락, 이미 해제, 낡은 base·해제 뒤 스누즈 409, 한도·시각 범위 422 등)
+
+   비교 대상은 상태 코드, 오류 `code`, 본문, 영수증, DB 상태(본인 상태·게이트·effect·outbox)다.
+9. Kotlin 테스트 중 내부 함수를 직접 부르는 부분(파일 대부분이 HTTP와 내부 호출을 섞어 씀 [사실: `DatabaseTest`, `DeliveryWorkerTest`, `RingingReportTest`, `S1cTest` 등])은 갈고리·DB 조회로 바꿔 옮긴다. 순수 내부 단위 시험(`BoundaryTest`, `LabelsTest`, `MaintenanceCommandTest` 등)은 Go의 단위 시험으로 다시 쓴다.
 
 비교 시험은 Kotlin 서버를 지울 때 "Go 단독 블랙박스 시험"으로 남긴다(Kotlin 쪽 실행만 뺌).
 
@@ -202,6 +215,9 @@
 3. 메모리 실측: 리허설과 CI 부하 시험에서 RSS·GC를 재고 `mem_limit`을 정한다.
 4. **저장된 시간대 이름 대조**: 리허설 DB에서 보존된 모든 `alarm_versions.zone_id`와 `users.display_zone_id`(둘 다 Kotlin `Zones.requireIana`를 거쳐 저장됨, `Accounts.kt:187,222`)의 서로 다른 값을 뽑아 Go 허용 목록(`server-go/internal/domain/zonenames.go`)과 대조한다.
    목록에 없는 값(예: `SystemV/*`)이 있으면 처리 방침(예: 읽기는 그대로 두고 편집만 거부, 같은 시간대의 정식 이름으로 바꾸는 마이그레이션, Go 목록에 예외로 추가)을 사용자와 정한 뒤 전환한다. 없으면 그 결과(값 수, 대조한 목록의 tzdb 버전)를 기록한다.
+5. **스누즈 끝이 없는 SNOOZED 본인 상태 대조**: 리허설 DB에서 `SELECT count(*) FROM member_states WHERE own_kind = 'SNOOZED' AND own_snooze_until IS NULL`의 행 수를 센다.
+   DB는 이 조합을 막지 않는다(`V2__core.sql:196-197`). Go 도메인은 이런 본인 상태를 입력 오류로 거부한다(`OwnState.check`). 그래서 전파 후보 중 하나라도 이 상태면 그 행동의 전파 전체가 오류가 된다. 그 사용자 행의 투영(그룹 현황·기록)과 본인 행동 수락도 오류가 된다.
+   Kotlin은 그 상태를 그대로 판정에 넣는다(`Member.kt` `OwnState`에 생성자 검사 없음). 0이 아니면 처리 방침(행 정리, Go가 그 행만 건너뜀 등)을 사용자와 정한 뒤 전환한다. 0이면 그 결과를 기록한다.
 
 ### 4.3 운영 전환 절차(롤백 가능)
 
