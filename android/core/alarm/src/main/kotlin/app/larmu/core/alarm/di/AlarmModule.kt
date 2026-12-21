@@ -1,9 +1,7 @@
 package app.larmu.core.alarm.di
 
 import app.larmu.core.alarm.AndroidOsAlarms
-import app.larmu.core.alarm.AndroidProcessExits
 import app.larmu.core.alarm.OsAlarms
-import app.larmu.core.alarm.ProcessExits
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -25,9 +23,6 @@ annotation class AlarmScope
 abstract class AlarmModule {
     @Binds
     abstract fun osAlarms(impl: AndroidOsAlarms): OsAlarms
-
-    @Binds
-    abstract fun processExits(impl: AndroidProcessExits): ProcessExits
 
     companion object {
         @Provides

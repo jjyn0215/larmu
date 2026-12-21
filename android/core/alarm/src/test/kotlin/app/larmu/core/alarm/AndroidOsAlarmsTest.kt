@@ -1,7 +1,10 @@
 package app.larmu.core.alarm
 
 import android.app.AlarmManager
+import android.app.job.JobScheduler
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import app.larmu.core.data.ReservationApi
 import app.larmu.core.data.TriggerKind
@@ -15,9 +18,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowAlarmManager
+import java.time.Duration
 import java.time.Instant
 
-/** ADR 0016 and the old app's PendingIntent identity (android/README.md): what AlarmManager is asked. */
+/**
+ * ADR 0016 and the old app's PendingIntent identity (android/README.md): what AlarmManager is asked; and what tells that it
+ * forgot the app's alarms (the next alarm clock, the sentinel job).
+ */
 @RunWith(RobolectricTestRunner::class)
 class AndroidOsAlarmsTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
@@ -76,5 +83,36 @@ class AndroidOsAlarmsTest {
         assertNull(scheduled.alarmClockInfo)
         assertTrue(scheduled.allowWhileIdle)
         assertEquals(AlarmManager.RTC_WAKEUP, scheduled.type)
+    }
+
+    @Test
+    fun theNextAlarmClockIsTheOneAsked() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        assertNull(os.nextAlarmClock())
+        os.arm(occurrence, "alarm", TriggerKind.PLANNED, at)
+        assertEquals(at, os.nextAlarmClock())
+    }
+
+    @Test
+    fun theSentinelIsAJobThatNeverComesAndDoesNotOutliveAReboot() {
+        assertEquals(false, os.sentinelPresent())
+        assertTrue(os.armSentinel())
+        assertEquals(true, os.sentinelPresent())
+        val job = context.getSystemService(JobScheduler::class.java).getPendingJob(AndroidOsAlarms.SENTINEL_JOB_ID)!!
+        assertFalse("not persisted: a reboot drops it, as it drops the alarms", job.isPersisted)
+        assertTrue(job.minLatencyMillis >= Duration.ofDays(3650).toMillis())
+        assertEquals(ComponentName(context, AlarmSentinelService::class.java), job.service)
+        // Its service is bound by JobScheduler only, and can be scheduled before the first unlock.
+        val service = context.packageManager.getServiceInfo(job.service, PackageManager.MATCH_DIRECT_BOOT_AWARE or PackageManager.MATCH_DIRECT_BOOT_UNAWARE)
+        assertEquals("android.permission.BIND_JOB_SERVICE", service.permission)
+        assertFalse(service.exported)
+        assertTrue(service.directBootAware)
+    }
+
+    @Test
+    fun aRefusedSentinelIsTold() {
+        shadowOf(context.getSystemService(JobScheduler::class.java)).failOnJob(AndroidOsAlarms.SENTINEL_JOB_ID)
+        assertFalse(os.armSentinel())
+        assertEquals(false, os.sentinelPresent())
     }
 }

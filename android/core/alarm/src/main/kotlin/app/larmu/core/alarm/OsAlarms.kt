@@ -2,6 +2,9 @@ package app.larmu.core.alarm
 
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -11,11 +14,15 @@ import app.larmu.core.data.ReservationApi
 import app.larmu.core.data.TriggerKind
 import app.larmu.engine.AlarmReceiver
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** AlarmManager as the alarm core uses it (a fake in tests). */
+/**
+ * AlarmManager as the alarm core uses it (a fake in tests), with what tells that it forgot the app's alarms: AlarmManager
+ * cannot be asked what it holds.
+ */
 interface OsAlarms {
     /** Whether exact alarms may be set (API 31+: `canScheduleExactAlarms`; always below). */
     fun exactAllowed(): Boolean
@@ -29,10 +36,28 @@ interface OsAlarms {
     fun disarm(occurrenceId: String)
 
     /**
-     * Whether the PendingIntent of [occurrenceId] still exists (`FLAG_NO_CREATE`). False after a force-stop on Android 15+; on
-     * earlier versions it can be true while AlarmManager has dropped the alarm (see `AlarmEngine`).
+     * Whether the PendingIntent of [occurrenceId] still exists (`FLAG_NO_CREATE`). False proves the alarm gone (AlarmManager
+     * holds the PendingIntent of every alarm it keeps); Android 15+ cancels them at a force-stop. True proves nothing: before
+     * Android 15 the PendingIntent outlives the alarm a force-stop dropped, and one just delivered lives until collected.
      */
     fun isArmed(occurrenceId: String): Boolean
+
+    /**
+     * When the next alarm clock of any app on this user is due (`getNextAlarmClock`), null when there is none. Null or later
+     * than an alarm clock of ours that is still to come proves ours gone; earlier proves nothing (another app's may be first).
+     */
+    fun nextAlarmClock(): Instant?
+
+    /**
+     * Whether the sentinel job is still scheduled, null when JobScheduler did not answer. It shares the alarms' fate: a
+     * force-stop cancels the app's jobs and alarms together (also before Android 15, when the PendingIntents stay), a reboot
+     * drops both (the job is not persisted); a process that merely ends (reclaimed, swiped from Recents, the Task Manager's
+     * Stop) leaves both.
+     */
+    fun sentinelPresent(): Boolean?
+
+    /** Schedules the sentinel job (it never runs); false when JobScheduler refused. */
+    fun armSentinel(): Boolean
 }
 
 /**
@@ -76,6 +101,20 @@ class AndroidOsAlarms @Inject constructor(@ApplicationContext private val contex
 
     override fun isArmed(occurrenceId: String): Boolean = operation(context, occurrenceId, PendingIntent.FLAG_NO_CREATE, null, null) != null
 
+    override fun nextAlarmClock(): Instant? = alarmManager.nextAlarmClock?.let { Instant.ofEpochMilli(it.triggerTime) }
+
+    override fun sentinelPresent(): Boolean? = runCatching { jobScheduler.getPendingJob(SENTINEL_JOB_ID) != null }.getOrNull()
+
+    override fun armSentinel(): Boolean = runCatching {
+        val job = JobInfo.Builder(SENTINEL_JOB_ID, ComponentName(context, AlarmSentinelService::class.java))
+            .setMinimumLatency(SENTINEL_LATENCY.toMillis())
+            .setPersisted(false)
+            .build()
+        jobScheduler.schedule(job) == JobScheduler.RESULT_SUCCESS
+    }.getOrDefault(false)
+
+    private val jobScheduler: JobScheduler get() = context.getSystemService(JobScheduler::class.java)
+
     /** What the system's next-alarm display opens: the app's launcher Activity. */
     private fun showIntent(): PendingIntent? = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
         PendingIntent.getActivity(context, SHOW_REQUEST_CODE, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -87,6 +126,12 @@ class AndroidOsAlarms @Inject constructor(@ApplicationContext private val contex
         const val EXTRA_ALARM = "alarmId"
         private const val REQUEST_CODE = 0
         private const val SHOW_REQUEST_CODE = 1
+
+        /** The sentinel's job ID ("LARM"): far above the IDs WorkManager hands out from 0 (part 2 keeps its range below it). */
+        const val SENTINEL_JOB_ID = 0x4C41524D
+
+        /** The sentinel is never due: it is there only to be missing. */
+        val SENTINEL_LATENCY: Duration = Duration.ofDays(3650)
 
         fun occurrenceUri(occurrenceId: String): Uri = Uri.parse("larmu://occurrence/$occurrenceId")
 

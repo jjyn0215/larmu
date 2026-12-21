@@ -4,14 +4,20 @@ import android.content.Intent
 import android.os.Looper
 import app.larmu.core.alarm.AndroidOsAlarms
 import app.larmu.core.alarm.EngineLog
+import app.larmu.core.alarm.LocalAlarms
 import app.larmu.core.alarm.di.EngineLogModule
+import app.larmu.core.data.AlarmDraft
+import app.larmu.core.data.AlarmSettings
+import app.larmu.core.data.LedgerStore
 import app.larmu.engine.AlarmReceiver
 import dagger.hilt.android.testing.BindValue
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dagger.hilt.android.testing.UninstallModules
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,9 +25,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
+import java.time.DayOfWeek
+import java.time.LocalTime
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.inject.Inject
 
-/** A trigger reaches the reconcile with its occurrence, so the trigger just delivered is not asked for again. */
+/** A trigger reaches the reconcile with its occurrence, which records it on the reservation: that ring is not asked for again. */
 @HiltAndroidTest
 @UninstallModules(EngineLogModule::class)
 @RunWith(RobolectricTestRunner::class)
@@ -40,10 +50,12 @@ class AlarmReceiverTest {
         }
     }
 
-    @Test
-    fun theDeliveredOccurrenceGoesToTheReconcile() {
+    @Inject lateinit var local: LocalAlarms
+
+    @Inject lateinit var ledger: LedgerStore
+
+    private fun trigger(occurrence: String): Map<String, Any?> {
         val context = RuntimeEnvironment.getApplication()
-        val occurrence = "11111111-2222-5333-8444-555555555555"
         context.sendBroadcast(
             Intent(context, AlarmReceiver::class.java).setAction(AndroidOsAlarms.ACTION_TRIGGER).setData(AndroidOsAlarms.occurrenceUri(occurrence)),
         )
@@ -51,8 +63,27 @@ class AlarmReceiverTest {
         // The reconcile runs in the alarm scope (Dispatchers.Default).
         val deadline = System.currentTimeMillis() + 5_000
         while (events.none { it.first == "RECONCILED" } && System.currentTimeMillis() < deadline) Thread.sleep(20)
-        val reconciled = events.single { it.first == "RECONCILED" }.second
+        return events.single { it.first == "RECONCILED" }.second
+    }
+
+    @Test
+    fun theDeliveredOccurrenceGoesToTheReconcile() {
+        val occurrence = "11111111-2222-5333-8444-555555555555"
+        val reconciled = trigger(occurrence)
         assertEquals("TRIGGER", reconciled["cause"])
         assertEquals(occurrence, reconciled["delivered"])
+    }
+
+    @Test
+    fun theDeliveryIsRecordedOnTheReservation() {
+        hilt.inject()
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val reserved = runBlocking {
+            local.create(AlarmDraft("Wake", LocalTime.of(7, 0), DayOfWeek.entries.toSet(), AlarmSettings()))
+            ledger.reservations().first()
+        }
+        events.clear()
+        trigger(reserved.occurrenceId)
+        assertNotNull(runBlocking { ledger.reservations().single { it.occurrenceId == reserved.occurrenceId } }.deliveredAt)
     }
 }
