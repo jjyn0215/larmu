@@ -75,17 +75,35 @@ pgJDBC 42.7.5 jar로 `SslMode.of`·`LibPQFactory`를 직접 돌려 확인한 동
 | `ssl`, `ssl=`, `ssl=true`(대소문자 무관), sslmode 없음 | verify-full | 같음(아래 sslrootcert 규칙도 같이) |
 | `ssl=` 그 밖의 값(`false`, `1`, `yes`…), sslmode 없음 | prefer | prefer |
 | sslmode와 ssl을 함께 | sslmode가 이김(순서 무관) | 같음 |
-| verify-ca·verify-full인데 sslrootcert 없음·빈 값 | `~/.postgresql/root.crt`를 읽고 없으면 연결 실패 | **기동 거부**(pgx는 시스템 CA로 넘어가므로) |
-| verify-ca·verify-full에 `sslrootcert=system` | `system`이라는 파일을 찾다 실패 | **기동 거부**(pgx에는 시스템 CA라는 뜻) |
+| verify-ca·verify-full인데 sslrootcert 없음 | `~/.postgresql/root.crt`(Java `user.home` 기준)를 쓴다. 그 파일이 있고 유효하면 연결, 없으면 실패 | **기동 거부**(pgx는 시스템 CA로 넘어가므로) |
+| verify-ca·verify-full에 `sslrootcert=`(빈 값) | 빈 경로를 열다 실패 | **기동 거부** |
+| verify-ca·verify-full에 `sslrootcert=system` | `system`을 일반 파일 이름으로 본다(작업 디렉터리 기준). 그 파일이 있고 유효하면 연결, 없으면 실패 | **기동 거부**(pgx에는 시스템 CA라는 뜻) |
 | sslrootcert 파일이 없음·못 읽음 | 연결 실패 | **기동 거부** |
 | sslrootcert가 DER | 받음 | **기동 거부**(PEM만) |
 | sslmode 빈 값·모르는 값(`on`, `verify_full`) | 연결 실패 | **기동 거부** |
 | `sslMode` 등 이름 대소문자가 다른 매개변수 | 모르는 속성이라 무시(→ prefer) | **기동 거부**(모르는 매개변수) |
 | `sslcert`·`sslkey`·`sslpassword`·`sslfactory`·`sslhostnameverifier`·`sslNegotiation` 등 | 지원 | **기동 거부**(모르는 매개변수) |
-| 홈 디렉터리의 `~/.postgresql/postgresql.crt` 등 기본 클라이언트 인증서 | 있으면 보냄 | 보내지 않음(배포 이미지에는 없음) |
-| `PGSSLMODE`·`PGSSLROOTCERT`·`PGSSLCERT`·`PGSSLNEGOTIATION` 등 환경 변수 | 안 읽음 | 안 읽음(TLS 설정을 모두 명시해 pgx 기본값을 덮음) |
+| 홈 디렉터리의 `~/.postgresql/postgresql.crt` 등 기본 클라이언트 인증서 | 있으면 보냄 | 보내지 않음(`sslcert`·`sslkey`를 빈 값으로 명시, 배포 이미지에는 없음) |
+| 서버 이름(SNI) | Java TLS 클라이언트가 정한다: 점이 있고 라벨이 영문·숫자·안쪽 하이픈뿐인 이름만, 쓴 그대로 보낸다(끝 점 하나는 뺌, 대소문자 유지). IP 주소, 점 없는 이름(`postgres`, `localhost`), `_`가 든 이름에는 보내지 않는다 | 같음(`matchJavaTLS`, pgx 혼자면 IP가 아닌 모든 이름을 보냄). verify-full의 호스트 이름 검사는 SNI와 따로 `VerifyConnection`에서 한다 |
+| 비ASCII 호스트 이름, 숫자와 점뿐인데 IPv4 주소가 아닌 이름(`1.2.3`) | Java가 해석(`1.2.3`은 Java에서 IPv4 주소 형식) | **기동 거부**(Go는 DNS 이름으로 읽어 다르게 붙음) |
+| `user=`(빈 값) | 빈 사용자 이름을 보내 서버가 거부 | **기동 거부**(pgx는 빈 user를 건너뛰고 `PGUSER`를 씀) |
+| `PGSSLMODE`·`PGSSLCERTMODE`·`PGSSLSNI` 등 환경 변수 | 안 읽음 | 안 읽음(아래 표) |
 
-상대 경로 sslrootcert는 두 서버 모두 프로세스 작업 디렉터리 기준이다. 지금 배포의 `JDBC_URL`은 Compose 내부망의 `jdbc:postgresql://postgres:5432/alarm`이라 prefer이고, PostgreSQL에 TLS가 없어 평문으로 붙는다.
+상대 경로 sslrootcert는 두 서버 모두 프로세스 작업 디렉터리 기준이다. SNI 규칙은 pgJDBC 42.7.5를 Java 17에서 돌려 ClientHello를 기록하는 서버에 붙여 쟀다(2026-12-21, `probe.test`·`db-1.test`·`UPPER.Test`·`a.b.c.test`·`x.y`는 그대로, `probe.test.`는 `probe.test`, `single`·`localhost`·`127.0.0.1`·`my_db.test`·`-bad.test`는 보내지 않음, require·verify-full 같음). 지금 배포의 `JDBC_URL`은 Compose 내부망의 `jdbc:postgresql://postgres:5432/alarm`이라 prefer이고, PostgreSQL에 TLS가 없어 평문으로 붙는다.
+
+### pgx가 읽는 환경 변수와 HOME 파일
+
+pgx v5.13.0은 연결 문자열 아래 기본값으로 환경 변수 25개(`pgconn/config.go` `parseEnvSettings`)와 `$HOME` 파일(`pgconn/defaults.go`: `~/.pgpass`, `~/.pg_service.conf`, `~/.postgresql/postgresql.crt`·`.key`·`root.crt`)을 읽는다. pgJDBC 42.7.5는 `PGPASSFILE`(비밀번호가 없을 때)과 `PGSERVICEFILE`·`PGSYSCONFDIR`(`service` 매개변수가 있을 때)만 읽고, 지금 구성(`DB_PASSWORD` 필수, service 없음)에서는 둘 다 해당하지 않는다. Go 서버는 모든 항목을 아래처럼 막아 연결이 `JDBC_URL`·`DB_USER`·`DB_PASSWORD`만으로 정해진다(`internal/db/pgxpin.go`). `tls_test.go`의 `TestPGEnvironmentIgnored`가 `PGSERVICE`를 뺀 24개를 엉뚱한 값으로 두고 HOME에 파일을 채운 채, 설정과 가짜 PostgreSQL 서버에 실제로 붙은 결과(SSLRequest, SNI, 클라이언트 인증서, 프로토콜 버전, 시작 매개변수)가 깨끗한 환경과 같은지 보고, `PGSERVICE`는 기동 거부를 따로 본다. 대조 시험(`TestPGEnvironmentControl`)은 같은 프로세스에서 pgx만 쓰면 `PGSSLCERTMODE=require`로 연결이 실패하고 `PGSSLSNI=0`으로 SNI가 빠지는 것을 보인다. pgx를 올리면 `TestPgxPinnedVersion`이 실패하니 이 목록을 다시 확인한다.
+
+| 환경 변수(·HOME 파일) | Go 서버 |
+|---|---|
+| `PGHOST` `PGPORT` `PGUSER` `PGPASSWORD` `PGCONNECT_TIMEOUT` | 연결 문자열에 항상 쓴다(빈 URL user는 기동 거부) |
+| `PGDATABASE` | `dbname`을 빈 값이어도 항상 쓴다 |
+| `PGSSLMODE` `PGSSLROOTCERT` `PGSSLCERT` `PGSSLKEY` `PGSSLPASSWORD` `PGSSLCERTMODE`(`allow`) `PGSSLSNI` `PGSSLNEGOTIATION`(`postgres`), `~/.postgresql/*` | 모두 명시한다. SNI는 위 표대로 직접 정한다 |
+| `PGPASSFILE`, `~/.pgpass` | `passfile=''`(빈 비밀번호일 때도 파일을 안 읽음) |
+| `PGTARGETSESSIONATTRS` `PGMINPROTOCOLVERSION` `PGMAXPROTOCOLVERSION` `PGCHANNELBINDING` `PGREQUIREAUTH` | pgJDBC 기본값으로 명시: `any`, 프로토콜 3.0만, `prefer`, 제한 없음 |
+| `PGAPPNAME` `PGOPTIONS` `PGTZ` | 시작 매개변수를 `JDBC_URL`이 정한 것(`ApplicationName`·`currentSchema`·`options`)으로 바꿔 끼워 버린다 |
+| `PGSERVICE`(·`PGSERVICEFILE`, `~/.pg_service.conf`) | `PGSERVICE`가 있으면 **기동 거부**(service 파일은 연결 문자열로 덮을 수 없음). 없으면 파일을 읽지 않는다 |
 
 ## 알려진 차이 (G7 차이 목록 후보, 사용자 확인 필요)
 
@@ -99,7 +117,7 @@ pgJDBC 42.7.5 jar로 `SslMode.of`·`LibPQFactory`를 직접 돌려 확인한 동
 6. 준비 상태: Kotlin은 워커가 켜져 있으면 LISTEN 연결까지 보는데, G1에는 워커가 없어 DB만 본다(기동 때 경고 로그). G5에서 맞춘다.
 7. Ktor가 해석하지 못하는 `Content-Type`(`/`가 없는 `bogus`, `;;`, `/`, `a/b/c`)에 Kotlin은 400 `INVALID_REQUEST`를 내고, Go는 `Content-Type`을 보지 않고 본문을 처리한다(2026-12-21 Kotlin 이미지 실측, `POST /api/v1/account/enroll`). 머리글이 없거나 `text/plain`이거나 모르는 charset(`charset=bogus`)이면 둘 다 본문을 처리한다.
 8. 준비 상태의 DB 확인은 Go가 4초에서 끊는다(Compose healthcheck 제한 5초 아래, `internal/server`). Kotlin에는 따로 제한이 없어 Hikari `connectionTimeout`(기본 30초)까지 기다릴 수 있고, 그동안 healthcheck는 5초에 시간 초과로 실패한다.
-9. `SUCCESSION_INACTIVE_DAYS`가 106751(약 292년)을 넘으면 Go의 `time.Duration`이 넘쳐 음수(기동 거부)나 엉뚱한 양수가 된다. Kotlin(`Int.days`)은 Int 범위 전체를 정확히 받는다. 운영 값은 기본 30.
+9. `SUCCESSION_INACTIVE_DAYS`는 Go가 1..106751(약 292년, `time.Duration`의 한계)만 받고 그 밖은 기동을 거부한다. 일수를 Duration으로 바꾸기 전에 검사하므로 큰 음수(`-1000000000`)가 넘쳐 양수로 통과하는 일도 없다. Kotlin(`Int.days`, `Config.kt:89`, 양수 검사 `:50`)은 1..2147483647을 받는다. 운영 값은 기본 30.
 
 ## G2~G7에서 다룰 항목
 
@@ -107,4 +125,5 @@ G1에는 해당 DTO·마이그레이션이 없어 지금은 동작에 영향이 
 
 - 중복 키의 값이 객체·맵이면 encoding/json은 앞 값에 합치고(맵은 키를 더하고 구조체는 빠진 필드를 남김) kotlinx는 마지막 값으로 바꾼다. 중첩 DTO가 생길 때(G3·G4) 맞춘다.
 - `any`(interface) 필드의 수는 float64로 읽혀 2^53을 넘는 정수가 바뀐다. 요청 DTO에는 `any` 대신 구체 타입이나 `json.RawMessage`를 쓴다.
+- 세션 시작 매개변수: pgJDBC는 `client_encoding=UTF8`, `DateStyle=ISO`, `TimeZone`(JVM 기본 시간대), `application_name=PostgreSQL JDBC Driver`(`ApplicationName` 없을 때) 등을 보내고, Go는 `user`·`database`·`default_transaction_isolation`과 `JDBC_URL`이 정한 것만 보낸다(서버 기본값을 따름). 시간대·날짜 형식에 기대는 SQL이 생기는 G3에서 맞춘다.
 - `CheckSchema`는 `version IS NOT NULL`인 행만 본다. 반복 마이그레이션(`R__`, version NULL)의 실패 기록은 놓친다. 지금 `R__` 파일은 없고, 생기면 확인 범위를 넓힌다.

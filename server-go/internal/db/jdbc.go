@@ -57,6 +57,9 @@ func parseJDBCURL(raw string) (*connSpec, error) {
 			if err != nil {
 				return nil, err
 			}
+			if err := checkHost(host); err != nil {
+				return nil, err
+			}
 			spec.hosts = append(spec.hosts, host)
 			spec.ports = append(spec.ports, port)
 		}
@@ -120,6 +123,11 @@ func (s *connSpec) applyQuery(query string) error {
 		}
 		switch name {
 		case "user":
+			if value == "" {
+				// pgx would skip an empty user and take PGUSER or the OS account; pgjdbc sends the empty name, which the
+				// server refuses. Neither connects, so say so at startup.
+				return errors.New("JDBC_URL: user is empty")
+			}
 			s.user = &value
 		case "password":
 			s.password = &value
@@ -170,7 +178,9 @@ func (s *connSpec) applyQuery(query string) error {
 //     so is sslrootcert=system, a file name to pgjdbc but the system pool to pgx.
 //
 // Client certificates are not supported (sslcert, sslkey are refused as parameters), and every TLS setting is written
-// explicitly so pgx's home-directory files (~/.postgresql/*) and PGSSL* environment variables cannot change any of this.
+// explicitly so pgx's home-directory files (~/.postgresql/*) and PGSSL* environment variables cannot change any of this:
+// sslcertmode and sslnegotiation get pgjdbc's and pgx's own defaults, sslsni is off here because PoolConfig sets the server
+// name the way Java does (matchJavaTLS).
 func (s *connSpec) applyTLS(rootCert string, hasRootCert bool) error {
 	switch mode := s.params["sslmode"]; mode {
 	case "verify-ca", "verify-full":
@@ -186,6 +196,9 @@ func (s *connSpec) applyTLS(rootCert string, hasRootCert bool) error {
 	}
 	s.params["sslcert"] = ""
 	s.params["sslkey"] = ""
+	s.params["sslpassword"] = ""
+	s.params["sslcertmode"] = "allow"
+	s.params["sslsni"] = "0"
 	s.params["sslnegotiation"] = "postgres"
 	return nil
 }
@@ -229,11 +242,13 @@ func (s *connSpec) keywordString(user, password string) string {
 		"user=" + quote(user),
 		"password=" + quote(password),
 	}
-	if s.database != "" {
-		kv = append(kv, "dbname="+quote(s.database))
-	}
-	for _, k := range slices.Sorted(maps.Keys(s.params)) {
-		kv = append(kv, k+"="+quote(s.params[k]))
+	// Always written, also empty (pgjdbc's empty database name; the server then takes the user name), so PGDATABASE cannot
+	// fill it in.
+	kv = append(kv, "dbname="+quote(s.database))
+	settings := maps.Clone(pgxPinned)
+	maps.Copy(settings, s.params)
+	for _, k := range slices.Sorted(maps.Keys(settings)) {
+		kv = append(kv, k+"="+quote(settings[k]))
 	}
 	return strings.Join(kv, " ")
 }

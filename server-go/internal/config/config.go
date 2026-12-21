@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -42,6 +43,9 @@ const (
 	// DefaultSuccessionInactiveAfter is OwnershipSuccession.INACTIVE_AFTER (shared/.../domain/Succession.kt).
 	DefaultSuccessionInactiveAfter = 30 * 24 * time.Hour
 )
+
+// maxSuccessionDays is the most days a time.Duration holds (106751).
+const maxSuccessionDays = int(math.MaxInt64 / int64(24*time.Hour))
 
 // EphemeralKeyWarning is logged when dev runs without a master key (Config.kt: the same text on stderr).
 const EphemeralKeyWarning = "APP_MASTER_KEY not set: using an ephemeral key (sessions/invites reset on restart)"
@@ -205,6 +209,15 @@ func FromLookup(getenv func(string) string) (*Config, []string, error) {
 		days, err := parseInt("SUCCESSION_INACTIVE_DAYS", v)
 		if err != nil {
 			return nil, nil, err
+		}
+		// Checked before converting: time.Duration ends at about 292 years, so a larger value would wrap, and a large
+		// negative one (-1000000000) would wrap to a positive duration and pass validate. Kotlin's Int.days takes the
+		// whole Int range (Config.kt:89, then require isPositive at :50); README "알려진 차이" 9.
+		if days < 1 {
+			return nil, nil, errors.New("SUCCESSION_INACTIVE_DAYS must be positive")
+		}
+		if days > maxSuccessionDays {
+			return nil, nil, fmt.Errorf("SUCCESSION_INACTIVE_DAYS must be at most %d (about 292 years, the limit of a Go duration)", maxSuccessionDays)
 		}
 		succession = time.Duration(days) * 24 * time.Hour
 	}

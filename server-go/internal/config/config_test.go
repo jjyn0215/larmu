@@ -124,6 +124,15 @@ func TestIntegers(t *testing.T) {
 	mustFail(t, map[string]string{"WORKER_POLL_SECONDS": "31"}, "WORKER_POLL_SECONDS must be 1..30")
 	mustFail(t, map[string]string{"SUCCESSION_INACTIVE_DAYS": "0"}, "must be positive")
 	mustFail(t, map[string]string{"SUCCESSION_INACTIVE_DAYS": "-3"}, "must be positive")
+	// time.Duration ends at about 292 years: larger values (and large negative ones, which wrapped to positive durations
+	// before the range check) are refused instead of wrapping. Kotlin's Int.days takes the whole Int range (README 9).
+	if c, _ := mustParse(t, map[string]string{"SUCCESSION_INACTIVE_DAYS": "106751"}); c.SuccessionInactiveAfter != 106751*24*time.Hour {
+		t.Errorf("106751 days -> %v", c.SuccessionInactiveAfter)
+	}
+	mustFail(t, map[string]string{"SUCCESSION_INACTIVE_DAYS": "106752"}, "SUCCESSION_INACTIVE_DAYS must be at most 106751")
+	mustFail(t, map[string]string{"SUCCESSION_INACTIVE_DAYS": "2147483647"}, "SUCCESSION_INACTIVE_DAYS must be at most 106751")
+	mustFail(t, map[string]string{"SUCCESSION_INACTIVE_DAYS": "-2147483648"}, "must be positive")
+	mustFail(t, map[string]string{"SUCCESSION_INACTIVE_DAYS": "-1000000000"}, "must be positive")
 }
 
 func TestMasterKey(t *testing.T) {

@@ -45,7 +45,8 @@ func TestParseJDBCURL(t *testing.T) {
 				t.Errorf("%s: ports %v", c.url, spec.ports)
 			}
 		}
-		want := map[string]string{"sslmode": "prefer", "connect_timeout": "10", "sslrootcert": "", "sslcert": "", "sslkey": "", "sslnegotiation": "postgres"}
+		want := map[string]string{"sslmode": "prefer", "connect_timeout": "10", "sslrootcert": "", "sslcert": "", "sslkey": "",
+			"sslpassword": "", "sslcertmode": "allow", "sslsni": "0", "sslnegotiation": "postgres"}
 		for k, v := range c.params {
 			want[k] = v
 		}

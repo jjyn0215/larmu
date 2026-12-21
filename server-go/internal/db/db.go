@@ -12,11 +12,14 @@ import (
 )
 
 // PoolConfig converts JDBC_URL, DB_USER and DB_PASSWORD (server/.../db/Db.kt open: HikariCP with maximumPoolSize, minimumIdle
-// 1, READ COMMITTED) into a pgx pool configuration. pgx also reads PG* environment variables as defaults; every setting that
-// matters here is written explicitly, and the deploy sets none of them.
+// 1, READ COMMITTED) into a pgx pool configuration. pgx also reads PG* environment variables and files under $HOME as
+// defaults; none of them can change the result (pgxpin.go lists each and how it is kept out).
 func PoolConfig(jdbcURL, user, password string, poolSize int32) (*pgxpool.Config, error) {
 	spec, err := parseJDBCURL(jdbcURL)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkPGEnvironment(); err != nil {
 		return nil, err
 	}
 	if root := spec.params["sslrootcert"]; root != "" {
@@ -31,7 +34,9 @@ func PoolConfig(jdbcURL, user, password string, poolSize int32) (*pgxpool.Config
 	}
 	cfg.MaxConns = poolSize
 	cfg.MinConns = 1
+	cfg.ConnConfig.RuntimeParams = spec.runtimeParams()
 	cfg.ConnConfig.RuntimeParams["default_transaction_isolation"] = "read committed"
+	matchJavaTLS(&cfg.ConnConfig.Config, spec.params["sslmode"])
 	return cfg, nil
 }
 
