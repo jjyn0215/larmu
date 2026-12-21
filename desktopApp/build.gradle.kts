@@ -18,8 +18,8 @@ plugins {
 kotlin { jvmToolchain(17) }
 
 // The package version; -PlarmuDesktopVersion builds another one (the repository's upgrade check in docs/m10-linux-verification.md).
-// A published version is never reused (deploy/README “Linux 저장소”): 0.1.0 was the first .deb (0.2.3), 0.1.1 the first repository release.
-val appVersion: String = providers.gradleProperty("larmuDesktopVersion").getOrElse("0.1.1")
+// A published version is never reused (deploy/README “Linux 저장소”): 0.1.0 was the first .deb (0.2.3), 0.1.1 the first repository release, 0.1.2 with 0.2.4.
+val appVersion: String = providers.gradleProperty("larmuDesktopVersion").getOrElse("0.1.2")
 
 // Build-time configuration, like Android's BuildConfig: where the API is and the desktop OAuth client (W1) and Firebase web
 // API key (W2) for Google sign-in. Values come from Gradle properties or the gitignored desktopApp/local.properties; none is

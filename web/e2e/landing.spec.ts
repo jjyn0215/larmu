@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { googleStandIn } from './gisStub';
 
@@ -112,7 +112,9 @@ test('the language picker goes to the other language and makes it the app’s la
   await expect(page).toHaveURL(/\/en\/$/);
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   expect(await page.evaluate(() => localStorage.getItem('larmu.lang'))).toBe('en');
-  // By keys: ↓ opens it on the current language, ↑ moves, Enter goes.
+  // By keys: ↓ opens it on the current language, ↑ moves, Enter goes — once the new page's script has run (it wires the picker,
+  // then shows the moon button): a key pressed within the page's first few milliseconds raced it (release 0.2.4).
+  await expect(page.locator('.lp-moon')).toBeVisible();
   await page.getByRole('banner').getByRole('button', { name: 'Language, English' }).focus();
   await page.keyboard.press('ArrowDown');
   await expect(page.getByRole('listbox', { name: 'Language' })).toBeFocused();
@@ -604,6 +606,53 @@ test('Google not drawing its button: none shows, the page’s sign-in links stay
 });
 
 /*
+ * The hero never moves for Google's button (release 0.2.4, user decision 2026-12-21): its place is laid out from the first paint,
+ * unseen until Google drew the button, and kept when Google never does — before, the button came after the first paint and the
+ * wide hero's text moved up by its height. Measured with the browser's layout-shift entries while the button comes late
+ * (Google's answer 1.2 s after asking, as on a slow line) or never, on wide screens and a phone: the dev mock in every run, and in
+ * a run with the landing's button on (VITE_LANDING_GIS=1) the real code with Google's stand-in, late or blocked. What moves from
+ * 1 s on (the button's time: nothing else is still settling then) must be nothing; the whole page's score stays good (< 0.1).
+ */
+const shifts = (page: Page) => page.evaluate(() => new Promise<{ t: number; value: number }[]>((done) => {
+  const all: { t: number; value: number }[] = [];
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean })[]) if (!e.hadRecentInput) all.push({ t: e.startTime, value: e.value });
+  }).observe({ type: 'layout-shift', buffered: true });
+  setTimeout(() => done(all), 3500);
+}));
+test('the hero keeps still for Google’s button: drawn late or never, wide or narrow, no layout shift', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const late = (route: Route) => new Promise<void>((done) => { setTimeout(() => { void googleStandIn(route).then(done, done); }, 1_200); });
+  const ways = [
+    { name: 'mock, late', url: '/?mock=out&gisWait=1200', shows: true },
+    { name: 'mock, never', url: '/?mock=out&gisWait=1200&gis=off', shows: false },
+    ...(LANDING_GIS ? [
+      { name: 'Google, late', url: '/', shows: true, route: late },
+      { name: 'Google, blocked', url: '/', shows: false, route: (route: Route) => route.abort() },
+    ] : []),
+  ];
+  for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768], [390, 844]]) {
+    for (const way of ways) {
+      const at = `${width}×${height}, ${way.name}`;
+      const context = await browser.newContext({ locale: 'ko-KR', viewport: { width, height } });
+      const page = await context.newPage();
+      if (way.route) await page.route('https://accounts.google.com/**', way.route);
+      await page.goto(way.url);
+      const moved = await shifts(page);
+      const gsi = page.locator('.lp-gsi');
+      if (way.shows) await expect(gsi.locator('.lp-gsi-slot iframe, .lp-gsi-slot .gis-mock').first()).toBeAttached();
+      if (way.shows) await expect(gsi).toBeVisible(); else await expect(gsi).toBeHidden();
+      const sum = (from: number) => moved.filter((m) => m.t >= from).reduce((a, m) => a + m.value, 0);
+      expect(sum(1_000), `${at}: moved when the button came`).toBeLessThan(0.01);
+      expect(sum(0), `${at}: the page's whole score`).toBeLessThan(0.1);
+      // The place is kept (shown or not): under the title (wide) or after the actions (narrow), the button's height and more.
+      expect(await gsi.evaluate((el) => el.getBoundingClientRect().height), `${at}: the place is kept`).toBeGreaterThan(44);
+      await context.close();
+    }
+  }
+});
+
+/*
  * The landing's Google button is off unless the build turns it on (VITE_LANDING_GIS=1: the release build has it since the privacy
  * policy names it, user decision 2026-12-09, deploy/README; this dev server has it when the run sets it, playwright.config.ts).
  * Off — with a client ID — opening the landing asks Google for nothing: no script, no frame, no FedCM account lookup. On, without
@@ -714,7 +763,7 @@ test('the hero clock: this device’s time after the title has risen, turning on
   const context = await browser.newContext({ locale: 'ko-KR', timezoneId: 'Asia/Seoul', viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   await page.clock.install({ time: new Date('2026-12-10T14:23:30+09:00') });
-  await page.goto('/'); // signed out by the dev server's missing API: no Google button stand-in moving the hero
+  await page.goto('/'); // signed out by the dev server's missing API; with VITE_LANDING_GIS=1 Google's stand-in shows in its kept place
   const clock = page.locator('.lp-giant');
   expect(await layoutShift(page)).toBeLessThan(0.01);
   await expect(clock).toHaveText('14:23');

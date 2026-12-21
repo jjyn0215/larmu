@@ -133,7 +133,7 @@ function googleButton(): void {
       probe: () => probeSession(fetch.bind(window)),
       go: (path) => location.replace(path),
     });
-  })().catch(() => { root.hidden = true; });
+  })().catch(() => { root.setAttribute('data-wait', ''); }); // unseen in its place, as before Google drew it
 }
 if (moon) {
   moon.hidden = false;

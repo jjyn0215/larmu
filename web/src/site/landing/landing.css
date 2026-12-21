@@ -149,11 +149,18 @@ html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-t
 .lp-text-link .ic { transition: transform var(--b2-dur-fast) var(--b2-ease-std); }
 .lp-text-link:hover .ic { transform: translateX(3px); }
 /* Google's sign-in button (user decision 2026-12-09, site/landing/signIn.ts): the free plan's limit right before it (FR-031),
-   Google's own button (its white pill, 44 px, drawn in its frame — the row is kept while it loads, so nothing jumps), one line
-   under it. Below the actions on narrow screens; under the title, in the left column, on wide ones. */
+   Google's own button (its white pill, 44 px, drawn in its frame), one line under it. Below the actions on narrow screens; under
+   the title, in the left column, on wide ones.
+   Its place is there from the first paint and the hero never moves for it (release 0.2.4, user decision 2026-12-21: the button
+   came after the first paint and moved the wide hero's text up by its own height): `data-wait` lays the block out unseen
+   until Google drew the button, and it stays so — the same place, empty — when Google never does (blocked, offline, an app's web
+   view). The slot is the button's height whatever is drawn in it; what reaches past it (the frame's margins, a focus ring) is
+   clipped only a little outside. Without script there is no button, and no place for one. */
 .lp-gsi { margin-top: 28px; max-width: 400px; }
+.lp-gsi[data-wait] { visibility: hidden; }
+@media (scripting: none) { .lp-gsi { display: none; } }
 .lp-gsi-limit { color: var(--b2-text-2); font-size: var(--b2-fs-sm); line-height: 1.45; }
-.lp-gsi-slot { display: flex; align-items: center; min-height: 44px; margin-top: var(--b2-sp-1h); }
+.lp-gsi-slot { display: flex; align-items: center; height: 44px; margin-top: var(--b2-sp-1h); overflow: clip; overflow-clip-margin: 12px; }
 .lp-gsi[data-busy] .lp-gsi-slot { opacity: .6; }
 .lp-gsi-note { margin-top: var(--b2-sp-1); font-size: var(--b2-fs-md); }
 .lp-gsi-note:empty { display: none; }

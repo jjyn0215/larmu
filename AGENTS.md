@@ -63,7 +63,7 @@ CI 검증 흐름(2026-12-13): 무거운 검증은 LXC의 larmu-heavy 대신 GitH
   종료 0은 `CI` 워크플로가 돌았고 모두 초록일 때만, 1 실패, 2 진행 중·시간 초과·API 실패 지속, 3 `CI` 실행 없음.
   실패 리포트(테스트 결과 XML·HTML, Playwright trace)는 `gh run download <run-id> -R jjyn0215/larmu -n <artifact> -D <dir>`. 같은 브랜치에 새로 push하면 이전 run은 취소된다.
 - `.github/workflows/ci.yaml`이 위 검증 목록 전부를 모든 브랜치 push마다 병렬로 돌린다: 웹·계약 검사(fixtures, 문구·토큰, test:gen, test, build, build:release 가드, compose config),
-  JVM 테스트 바로 뒤 test:contract, Android 단위·assembleDebug·계측 APK 빌드(`-PlarmuFirebase=false`), shared UI 3샤드(LXC와 같은 Noto Sans JP), 데스크톱, e2e 6샤드(테스트 단위), 서버 이미지 amd64·arm64, push·CI 도구 시험(`tools/push-tools-test.sh`).
+  JVM 테스트 바로 뒤 test:contract, Android 단위·assembleDebug·계측 APK 빌드(`-PlarmuFirebase=false`), shared UI 3샤드(LXC와 같은 Noto Sans JP), 데스크톱, e2e 6샤드(테스트 단위, 한글은 Noto Sans KR), 서버 이미지 amd64·arm64, push·CI 도구 시험(`tools/push-tools-test.sh`).
   Gradle 빌드 캐시를 쓰므로 입력이 그대로인 테스트는 FROM-CACHE로 끝난다. 캐시가 의심되면 `gh workflow run ci.yaml -R jjyn0215/larmu --ref <branch> -f build_cache=false`(결과는 그 run이 목록에 뜬 뒤 `tools/ci-status.sh <branch>`: 같은 커밋의 새 run이 그 워크플로의 이전 run을 대신한다).
   build:release는 시행일 가드에 걸리면 경고로만 두고 가짜 날짜로 다시 빌드해 나머지를 확인한다. shared UI 샤드는 패키지로 나누며 마지막 샤드가 나머지 전부를 돈다(샤드를 바꾸면 제외 목록을 함께 고친다).
 - 패키지(.deb/.rpm, dpkg-deb, 풀어서 `--self-check`, test-publish.sh)는 `.github/workflows/package.yaml`(수동, `v*` 태그, desktopApp·deploy/linux-repo 변경 때), 패키지는 아티팩트 `linux-packages`.

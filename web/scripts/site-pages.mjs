@@ -184,9 +184,10 @@ const GSI_WORDS = ['web.signingIn', 'web.signInFailed', 'offline.login', 'web.de
 /**
  * Google's sign-in button on the landing (user decision 2026-12-09), under the hero's title — only in a build with
  * `VITE_LANDING_GIS=1` (the release build has it since the privacy policy names what Google receives then, user decision
- * 2026-12-09, deploy/README; the dev server always has the markup, for the mock). Hidden until the script knows this browser is not signed in and Google drew
+ * 2026-12-09, deploy/README; the dev server always has the markup, for the mock). Unseen until the script knows this browser is not signed in and Google drew
  * its button (site/landing/signIn.ts, session/gis.ts) — without a client ID, a script, or Google's answer it never shows, and the
- * page's sign-in links stay as they are. The free plan's sign-in limit comes right before the button, as on the sign-in page
+ * page's sign-in links stay as they are. Its place is laid out from the first paint (`data-wait`: unseen, not gone) and kept when
+ * the button never comes, so the hero never moves for it (landing.css, release 0.2.4). The free plan's sign-in limit comes right before the button, as on the sign-in page
  * (FR-031). A Google account without a Larmu account gets the sign-up step here, in a dialog (the same fields and words as the
  * app's, web.signup.*).
  */
@@ -201,7 +202,7 @@ function gsi(t, lang) {
     `<a href="${doc('privacy')}" target="_blank" rel="noopener noreferrer">${t('web.site.footer.privacy')}</a></p>` +
     `<div class="lp-signup-acts dlg-a"><button type="button" class="btn lp-signup-cancel">${t('common.cancel')}</button>` +
     `<button type="submit" class="btn primary lp-signup-create">${t('web.signup.create')}</button></div></form></dialog>`;
-  return `<div class="lp-gsi" hidden><p class="lp-gsi-limit">${t('web.login.limit', { n: FREE_WEB_SESSIONS })}</p>` +
+  return `<div class="lp-gsi" data-wait><p class="lp-gsi-limit">${t('web.login.limit', { n: FREE_WEB_SESSIONS })}</p>` +
     `<div class="lp-gsi-slot"></div><p class="lp-gsi-note" aria-live="polite"></p>` +
     `<template class="lp-gsi-words">${GSI_WORDS.map((k) => `<p data-key="${k}">${t(k)}</p>`).join('')}</template>` +
     `<template class="lp-gsi-signup">${signup}</template></div>`;
