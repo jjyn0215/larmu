@@ -14,25 +14,5 @@
 ## 진행 중
 - **멈춤:** 커밋 전 훅 리뷰(`precommit` 브랜치, CI 초록, 미병합). 데스크톱 넓은 배치 W0은 ADR 0032로 취소.
 - **스택 변경: 확정(2026-12-21 사용자 결정, ADR 0031·0032, PRD 개정 17).** Android 새로 작성(`android/`), iOS·macOS SwiftUI, 서버 Go(`server-go/`, 스키마·`/api/v1` 유지), 알람 로직은 구현마다 따로 두고 `shared/fixtures` 러너로 판정, 리눅스·윈도우는 Electron + 웹 v4(PoC 먼저, Android·Go 뒤).
-  계획 결정(native D1~D12, server S1~S10)은 모두 권장안. 문서: `docs/native-migration-plan.md`, `docs/server-go-plan.md`, `docs/desktop-platform-review.md`(브랜치 `native-plan`). **fixture SPEC: `fixture-spec` 브랜치(워크트리 `../alarm-fixturespec`) 리뷰 반려(1차 5건, 2차 2건) 반영, 재리뷰 대기. 미정 목록은 SPEC.md 8절. 다음: Go G1·Android R0.**
-- **배포 뒤 랜딩 휴대폰 그림:** 언어별(ko·en·ja)·테마별 스크린샷으로 교체, 다크=밤·라이트=아침 하늘(2026-12-21 사용자). 시계는 제목과 함께 바로 나오게 앞당김(결정). 단 사용자가 하늘 그라데이션 자체가 어색하다고 해서 4단계 실제 캡처(`~/device-runs/sky-stages`)를 보고 하늘을 먼저 판단한 뒤 착수.
-- **다음 순서:** 커밋 전 가벼운 검사(문구·토큰·lint-b2·gitleaks), 미리보기 서버 고정(systemd user).
-
-## 승인 대기 (준비 완료)
-- **웹 v4 V8:** V0~V7 master 병합 완료(플래그 꺼짐). V8 결정 완료(2026-12-21, docs/web-v4-plan.md 8절). 남은 문구 2건 반영 뒤 실기기 확인(Chrome·Firefox, 휴대폰 브라우저, 화면 낭독기)과 배포 승인.
-
-## 사용자 할 일
-- GitGuardian 경고 1건(`web/src/dev/mockApi.ts` 샘플 토큰)을 Test credential로 닫기.
-- 실기기 확인(0.2.4 APK `~/larmu-apks/larmu-0.2.4-8-21061c8.apk`, 운영 기록 (18)): 웹 로그인 화면의 QR을 휴대폰으로 승인, 그룹 삭제(혼자인 소유자), 생체 권한 뺀 빌드에서 Google 로그인, 로그인 전 네트워크 실측(`docs/play/data-safety.md` 7.3).
-  랜딩의 Google 버튼으로 로그인·가입(실제 Chrome, 로그아웃 상태).
-- 리눅스 실기: 시스템 업데이트(`apt upgrade`·`dnf upgrade`)로 0.1.2 받기, 앱의 “새 버전이 있어요” 알림.
-- Play: 0.2.4 AAB(versionCode 8) `~/larmu-apks/larmu-0.2.4-8-21061c8.aab` 업로드, 그래픽, FGS·전체 화면 알림 시연 영상, 데모 계정, 테스터 12명 14일, 기존 릴리스 키를 Play 앱 서명 키로 올리기(2026-12-10 결정, Google 생성 키 쓰지 않음, 업로드 키 분리는 선택).
-- Firebase 데이터 처리 약관 수락 확인.
-- 데스크톱 Google OAuth 클라이언트 생성 → `desktopApp/local.properties`.
-
-## 알려진 문제와 나중에 할 일
-- 법률 미결: EU 대리인 없음(위험 수용), Cloudflare 분석 EEA 제외(결정 9), 수탁자 약관 확인(결정 10).
-- 운영 로그는 크기 기준(10MB×3)으로 둔다(결정됨). 14일로 바꾸려면 수집 방식 변경 필요.
-- `web/e2e/v3.spec.ts` 173행 대비 계산이 글자색 알파를 무시함(기존 문제).
-- `deploy/linux-repo/check-clients.sh`가 0.1.0→0.1.1 버전에 고정돼 있다(0.1.1→0.1.2로 돌지 않음, 2026-12-21). 다음 데스크톱 릴리스 전에 버전을 인자로 받게 고친다.
-- 랜딩: 한글 글꼴이 없는 환경에서 웹 글꼴이 올 때 히어로 이동(CI는 Noto Sans KR로 재지 않음), 390 폭에서 Google 버튼 칸과 휴대폰 그림 겹침, 1024 폭 첫 0.1초 0.027 이동(기존 문제, docs/worklog.md 0.2.4 절).
+  계획 결정(native D1~D12, server S1~S10)은 모두 권장안. 문서: `docs/native-migration-plan.md`, `docs/server-go-plan.md`, `docs/desktop-platform-review.md`(브랜치 `native-plan`). fixture SPEC 병합(`4af96739`, 미정 목록은 SPEC.md 8절). Android R0 병합(`bc428bef`). **진행 중: Go G1(`server-go-g1`). 다음: Android R1(`core:logic`+러너), Go G2.**
+- **CI desktop 테스트 흔들림:** `DesktopBasicsTest.everyLaterStartRaisesTheWindowOnTheEdt`·`TonePlayerTest.thePreviewPlaysTheChosenSound`가 캐시 없이 돌면 실패(android-r0 CI 재시도에서 확인, 평소 초록은 FROM-CACHE). 동결 모듈이라 캐시 끈 실행으로 재현 확인 뒤 처리 결정. web e2e `landing.spec.ts:536` 가짜 Google 버튼 5초 초과도 한 번 흔들림.
