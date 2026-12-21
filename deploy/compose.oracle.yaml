@@ -4,7 +4,7 @@
 # (same VM, ≤24h RPO), so PRD NFR-005 RPO ≤5 min is NOT met yet. Design to switch on once OCI Object Storage credentials exist:
 #   1. postgres → the arm64 `deploy/postgres-pitr.Dockerfile` image built by CI buildx and pulled by digest (the VM never builds),
 #      plus `wal_level=replica`, `archive_mode=on`, `archive_timeout=60`, `archive_command=pgbackrest --stanza=alarm archive-push %p`
-#      and the volumes pg_socket/pgbackrest_spool exactly as in compose.yaml.
+#      and the volumes pg_socket/pgbackrest_spool exactly as in compose.yaml, and `init: true` (docker-init as PID 1, see compose.yaml).
 #   2. a `pgbackrest` sidecar (pitr-loop.sh, healthcheck pitr-health.sh, 500m / 0.10 CPU) as in compose.yaml.
 #   3. repo1 = OCI S3 via env only: PGBACKREST_REPO1_TYPE=s3, _PATH=/letsalarm, _S3_BUCKET, _S3_ENDPOINT=<namespace>.compat.objectstorage.
 #      ap-chuncheon-1.oraclecloud.com, _S3_REGION=ap-chuncheon-1, _S3_URI_STYLE=path, _S3_KEY/_S3_KEY_SECRET (Customer Secret Key),

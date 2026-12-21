@@ -20,7 +20,6 @@
 - **다음 순서:** 커밋 전 가벼운 검사(문구·토큰·lint-b2·gitleaks), 미리보기 서버 고정(systemd user).
 
 ## 승인 대기 (준비 완료)
-- **운영 postgres `init: true`(2026-12-21 사용자 승인, 한가한 시간에 배포):** PID 1 postmaster가 pgBackRest archive-push 실패 종료를 충돌로 보고 재시작해 연결이 모두 끊길 수 있음(Go G1 CI 스모크에서 재현). 브랜치 `pg-init` 준비 중, 배포는 DB 백업 → `--no-deps postgres` 재시작(수십 초 중단). 시점 정하면 실행.
 - **웹 v4 V8:** V0~V7 master 병합 완료(플래그 꺼짐). V8 결정 완료(2026-12-21, docs/web-v4-plan.md 8절). 남은 문구 2건 반영 뒤 실기기 확인(Chrome·Firefox, 휴대폰 브라우저, 화면 낭독기)과 배포 승인.
 
 ## 사용자 할 일
