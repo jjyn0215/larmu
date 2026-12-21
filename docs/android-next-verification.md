@@ -31,6 +31,7 @@ CI·LXC(자동):
 | `:core:alarm:testDebugUnitTest`(LXC) | 13 통과: 다음 2회차 setAlarmClock, 다시 돌려도 요청 없음·재부팅 뒤 다시 요청, 정확 권한 없음 → 부정확·제한, 시각 변경 → 옛 회차 영구 취소, 끄기·삭제, 5분 지연 → 지연 울림 한 번·20분 → 놓침, 2시간 지남 → 종료만, 예약 거부 → 실패 알림과 재시도, 아무도 원하지 않는 예약 취소, 저장 알림 / Robolectric AlarmManager: 옛 PendingIntent 식별, 회차별 취소, 부정확 경로 |
 | `:app:testDebugUnitTest`(LXC) | 4 통과: R0 셋 + 빈 화면에서 알람 만들기 → 목록에 보이고 AlarmManager에 alarm clock 1건 |
 | CI #51 | 17개 잡 모두 초록, 재실행 없음(https://github.com/jjyn0215/larmu/actions/runs/50772701114). `android (new app)` 4분 5초: `android/gradlew -p android test assembleDebug` |
+| CI #53(`a72a7326`) | 17개 잡 모두 초록, 재실행 없음(https://github.com/jjyn0215/larmu/actions/runs/50775414856). `:app` 시험은 실제 실행, `:core:data`·`:core:alarm`은 #51 결과 FROM-CACHE |
 
 redroid(에이전트, 2026-12-21 18:53~18:58 KST, Android 15 `redroid15_x86_64`, 커밋 `151ad3cf`을 이 LXC에서 `-PlarmuNext=true`로 빌드한 `app.larmu.next.debug`. 옛 `app.larmu.debug` 0.2.1이 깔려 있어 덮지 않으려고 나란히 설치):
 
@@ -43,3 +44,27 @@ redroid(에이전트, 2026-12-21 18:53~18:58 KST, Android 15 `redroid15_x86_64`,
 | 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, 옛 패키지 2개는 원래대로), `redroid-gms-intel` 중지 |
 
 사용자 실기기: 1부는 울리지 않으므로 대상 없음. 2부 뒤에 매트릭스 A 전부.
+
+### R2 1부 리뷰 수정(강제종료 복구, 저장 스낵바, 새 알람 시각), 2026-12-21
+
+LXC(자동, 커밋 전 작업 트리):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm:testDebugUnitTest` | 17 통과(13 → 17). 새 시험: Android 15 강제종료(알람·PendingIntent 둘 다 사라짐) → 같은 프로세스에서 다시 예약, Android 14 이하 강제종료(PendingIntent 남음) → 다음 프로세스의 첫 대사가 다시 예약·두 번째는 요청 없음, 검사는 정확인데 OS가 부정확으로 받음 → 제한 알림·권한이 돌아오면 다시 예약, Robolectric `FLAG_NO_CREATE` 확인. 원장 선기록 시험은 AlarmManager가 불릴 때 원장에 회차가 이미 있는지 본다 |
+| `:feature:today:testDebugUnitTest`(새로) | 4 통과: 예약됨·제한(울림 준비)·예약 실패 스낵바가 보이고, 보이는 동안 소비되지 않으며 사라진 뒤 소비, 새 알림이 앞 것을 대신함 |
+| `:app:testDebugUnitTest` | 5 통과: 새 알람이 기기 현재 분으로 저장되고 `Scheduled for Tomorrow …` 스낵바가 보임, 정확 권한 없음 → `Check Ring readiness so it rings on time.`이 보이고 부정확 예약 |
+| 변이 확인 | 소비를 스낵바 앞으로 되돌리면 `NoticeSnackbarTest` 4건·앱 시험 2건 실패. `isArmed` 확인을 빼면 Android 15 강제종료 시험, 첫 대사 재예약을 빼면 Android 14 이하 시험, 원장 기록을 OS 호출 뒤로 옮기면 선기록 시험이 각각 실패. 모두 되돌린 뒤 통과 |
+
+redroid(에이전트, 2026-12-21 20:31~20:33 KST, Android 15, 같은 방식으로 나란히 설치한 `app.larmu.next.debug`, 작업 트리 빌드):
+
+| 항목 | 결과 |
+|---|---|
+| 새 알람 | 편집기가 기기 현재 시각 20:31로 열림, `Rings in 23 hr 59 min` |
+| 매일 저장 | `Scheduled for Tomorrow 20:31` 스낵바가 보임(저장 1.5초 뒤 UI 덤프). `dumpsys alarm`에 alarm clock 2건(12-22·12-23 20:31 KST, `exactAllowReason=policy_permission`) |
+| `am force-stop` | 알람 0건, 프로세스 없음, `dumpsys activity intents`에 PendingIntent 없음 |
+| 다시 열기 | 알람 2건으로 돌아옴(같은 시각). `LarmuEngine`: 회차마다 `REARM`(`firstInProcess=true`)·`ARMED`, `RECONCILED armed=2` |
+| 홈 → 다시 열기(같은 프로세스) | `RECONCILED armed=0 firstInProcess=false`, 알람 2건 그대로 |
+| 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+예약까지만 봤다(울림은 2부). Android 14 이하의 강제종료(PendingIntent가 남는 경우)는 단위 시험으로만 확인했다.

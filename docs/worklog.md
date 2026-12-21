@@ -1265,3 +1265,12 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 버전 추가(착수 시 최신 안정판): Room 2.8.5, kotlinx-coroutines-test 1.11.0, AndroidX Test core 1.7.0. 근거는 `android/README.md` 버전 표.
 - 검증: LXC `:core:data` 8, `:core:alarm` 13, `:app` 4 통과. CI #51 17개 잡 초록(재실행 없음). redroid: 매일 알람 저장 → AlarmManager alarm clock 2건, 끄기 0건·켜기 2건(예약까지만, 울림은 2부). 기록 `docs/android-next-verification.md`.
 - redroid 시작 때 실수로 이 LXC의 로컬 docker `redroid` 컨테이너(3개월 전 종료된 것)를 `docker start`했다. 곧바로 종료(129)돼 원래 상태와 같다. 실제 시험은 VM의 `redroid-gms-intel`로 했고 끝에 중지했다.
+
+## 새 Android 앱 R2 1부 리뷰 수정(2026-12-21, 브랜치 `android-r2`)
+
+- 리뷰 반려 3건과 작은 남은 이슈 2건. 2부는 시작하지 않았다.
+- 강제종료 복구(PRD 6.3.10): 대사가 예약 기록만 믿고 같은 부팅이면 다시 묻지 않았다. 이제 `FLAG_NO_CREATE`로 PendingIntent가 아직 있는지 확인하고, 프로세스의 첫 대사는 모든 예약을 다시 묻는다(Android 14 이하는 강제종료 뒤에도 PendingIntent가 남아 확인만으로는 모른다).
+- 저장 스낵바: 알림을 키로 둔 효과 안에서 먼저 소비해 키가 null이 되며 스낵바가 시작하자마자 취소됐다. 스낵바가 사라진 뒤 소비한다(`NoticeSnackbar`). 화면을 떠나면 돌아왔을 때 다시 보인다.
+- 새 알람 시각: 07:00 대신 기기 현재 시각(분 단위, 2026-12-02 사용자 결정).
+- 제한 표시는 검사 결과가 아니라 OS가 실제로 받은 방식으로 정한다(검사와 호출 사이에 권한이 사라져도 맞게). 원장 선기록 시험은 AlarmManager가 불릴 때 원장에 회차가 있는지 본다.
+- 검증: LXC `:core:alarm` 17, `:feature:today` 4(새로), `:app` 5 통과, 변이 확인. redroid: 현재 시각으로 열림, 스낵바 보임, `am force-stop` 뒤 알람 0건 → 다시 열기 2건, 같은 프로세스 다시 열기는 요청 없음. 기록 `docs/android-next-verification.md`.
