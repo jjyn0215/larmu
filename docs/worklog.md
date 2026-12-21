@@ -1148,4 +1148,4 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - `sunTimes` 대표 위치 표를 `shared/fixtures/data/zone-coordinates.json`(tzdb 2025b zone.tab에서 생성)으로 옮겼다. `tools/zone-coordinates/generate.py`가 zone.tab → JSON → `ZoneCoordinates.kt` 두 단계로 만들고 Kotlin 표는 바이트 그대로다. places 위도·경도는 손계산 값으로 적었다(오클랜드 추가).
 - 매니페스트: 러너 폴더의 `fixture-manifest.json`(`runner`, `suites`: `"apply"` | `{"skip": 이유}` | 섹션 분할). Kotlin 러너 `shared/conformance/fixture-manifest.json`은 전부 적용, `ConformanceTest`가 fixture·매니페스트·러너 목록 일치를 검사한다.
 - `shared/fixtures/tools/lint.py`(새로): 표기 규칙, `data/` 참조와 고아 파일, 추적되는 모든 매니페스트를 검사한다. CI 웹·계약 검사에 reference.py 다음 단계로 넣었다. Kotlin 러너는 64비트 키를 문자열로만, 32비트 키를 숫자로만 받도록 엄격해졌다.
-- 적용 표(SPEC 7.4)는 계획 3.4 제안과 다르다: 서버는 단말 전용 recovery·reconcile·memberReducer와 클라이언트 전용 reconsent·draft·merge를 적용하지 않는 쪽으로 적었다(각 러너 매니페스트에서 확정).
+- 적용 표(SPEC 7.4)는 계획 3.3 제안과 다르다: 서버는 단말 전용 recovery·reconcile·memberReducer와 클라이언트 전용 reconsent·draft·merge를 적용하지 않는 쪽으로 적었다(각 러너 매니페스트에서 확정).
