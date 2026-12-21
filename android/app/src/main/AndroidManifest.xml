@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- R0: the application and its launcher only. The old app's component names, permissions and notification channels come
+     with the steps that need them (android/README.md 「옛 앱 위 업데이트」, native-migration-plan 2.2, R2·R5). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:name=".LarmuApp"
+        android:allowBackup="false"
+        android:label="@string/appName"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Larmu">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

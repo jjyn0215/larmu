@@ -1,6 +1,7 @@
 # UI 계약(단일 출처) — m4-m5-plan P4
 
-Android(`:shared:ui`)와 웹이 같이 쓰는 토큰·문자열. 화면 코드는 생성물을 쓰고, 값은 이 폴더에서만 고친다.
+모든 플랫폼(옛 Android·데스크톱 `:shared:ui`, 새 Android `android/`, 웹)이 같이 쓰는 토큰·문자열. 화면 코드는 생성물을 쓰고, 값은 이 폴더에서만 고친다.
+생성물은 플랫폼 표준 형식이다(ADR [0033](../docs/adr/0033-ui-contract-platform-outputs.md)): 새 Android는 아래 “새 Android” 행, Apple String Catalog는 I0 때 더한다.
 
 | 파일 | 원본 | 생성물 |
 |---|---|---|
@@ -9,6 +10,7 @@ Android(`:shared:ui`)와 웹이 같이 쓰는 토큰·문자열. 화면 코드�
 | `i18n/languages.json` | 앱의 언어 목록(다국어 S1, [i18n-plan](../docs/i18n-plan.md)). 언어마다 ID(BCP 47, 지역 없음)·자국어 이름·상태(`draft`/`shipped`)·CLDR 복수형·Android 엔진 한정자·Compose 디렉터리·사이트 경로·og 로캘·본문 글꼴·월 표기 | `LarmuLanguages.kt`(`offered` = shipped, `-Plarmu.i18n.drafts=true`면 draft도), 웹 `src/i18n/languages.ts`·공개 사이트 경로·hreflang, APK·locales_config·Robolectric 검사 |
 | `i18n/l10n/<id>.json` | ko/en 밖 언어의 번역. 키 → `{ "t": 번역, "src": en 문장 SHA-256 앞 8자 }`, 한 줄에 키 하나, 정렬 | Compose `values-<dir>/strings.xml`(최신 en에서 번역한 키만, 나머지는 `values/` en), 웹 `src/generated/strings/<id>.json`(`gen-strings.mjs`, 키마다 en 채움, 그 언어를 보일 때만 불러옴) |
 | `i18n/resolve-cases.json` | 시스템·브라우저 언어 태그 → 언어 ID 표(`zh-TW` → zh-Hant, `es-419` → es, 목록 밖 → en), 적용 태그, Compose 한정자 | Kotlin `LanguageTags`(desktopTest)와 `scripts/languages.mjs`(웹 vitest·test:gen)가 같은 표로 검사 |
+| 새 Android(`android/`) | 위 `strings.json`·`l10n/`·`languages.json`·`tokens.json` | `node ui-contract/scripts/android-res.mjs --write`가 `android/core/designsystem/src/generated/`에 쓴다(커밋, CI가 `--check`로 대조): `res/values*/strings.xml`(공개 언어만, en = `values/`, 나머지는 `languages.json` `android` 한정자, 번역은 최신 키만이고 나머지는 Android가 en으로 폴백, `{name}` → en 순서의 `%N$s`, `.one` → `<plurals>`)과 `LarmuTokens.kt` |
 | `i18n/glossary.json` | 번역 용어집: 언어별 말투·문장부호·성 중립 지침, 핵심 용어(ko/en과 언어별 고정 번역, S2에서 채움) | 번역·교차 검토 입력 |
 
 `strings.json`을 ko/en 짝 한 파일로 한 이유: 한 언어만 추가·수정하면 같은 줄에서 바로 보이고(두 파일이 따로 어긋나지 않음), 키당 한 줄·키 정렬이라 Android·웹 작업이 동시에 키를 더해도 diff와 병합이 한 줄 단위다. 정렬·한 줄 형식이 아니면 `--check`가 실패한다.
@@ -33,6 +35,7 @@ Android(`:shared:ui`)와 웹이 같이 쓰는 토큰·문자열. 화면 코드�
    node ui-contract/scripts/strings.mjs --format   # 정렬·한 줄 형식으로 다시 쓰고 검사
    node ui-contract/scripts/strings.mjs --check    # 형식, ko/en·자리표시자·{app}·괄호, 엔진 이름 충돌, 시안 포함
    ./gradlew :shared:ui:desktopTest                # 생성기 검사 + 모든 문자열 ko/en 왕복
+   node ui-contract/scripts/android-res.mjs --write # 새 Android 생성물 다시 쓰기(같은 커밋에 넣는다, 빠지면 CI --check 실패)
    pnpm -C web test:gen
    ```
 7. Compose에서 `{이름}`은 `%N$s`가 되고, N은 en 문장에 처음 나오는 순서다(`LarmuStringArgs.order`). 화면 코드는 순서를 외우지 않고 생성 함수
@@ -129,7 +132,9 @@ ko/en은 위 절차 그대로 `strings.json`에서만 쓴다(키 추가·en 문�
 node ui-contract/scripts/strings.mjs --check     # 문구 계약 + languages.json + l10n/(언어별 커버리지, draft는 경고)
 node ui-contract/scripts/strings.mjs --check --release  # 공개 언어의 allowStale도 거부(릴리스 전)
 node ui-contract/scripts/check-tokens.mjs        # tokens.json ↔ tokens.css(블록·값·@property)·motion.js·블러 반경·core.js 하늘 시작
-./gradlew generateUiContract                     # Kotlin·Compose 리소스 생성, 두 번 실행해도 같은 바이트
+./gradlew generateUiContract                     # Kotlin·Compose 리소스 생성(옛 :shared:ui), 두 번 실행해도 같은 바이트
+node ui-contract/scripts/android-res.mjs --check  # 새 Android strings.xml·LarmuTokens.kt가 원본과 같은지(--write로 다시 쓰기)
+node --test ui-contract/scripts/android-res.test.mjs  # 그 생성기의 시험(이스케이프, 복수형, 폴백, 이름 겹침)
 pnpm -C web test:gen                             # 웹 CSS 생성 결정성·디자인 값·스프링 일치, strings.json 규칙, 언어 목록·번역 검사·resolve-cases
 pnpm -C web gen:strings                          # 공개 언어의 웹 사전(src/generated/strings/, build·dev 때 자동, dev는 draft도)
 ```

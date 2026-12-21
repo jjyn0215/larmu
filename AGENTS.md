@@ -17,9 +17,11 @@ teamproject1 코드 복사 금지.
 법률 [docs/legal/README.md](docs/legal/README.md), Play [docs/play/](docs/play/release-checklist.md), UI 계약 [ui-contract/README.md](ui-contract/README.md).
 
 모듈 지위(2026-12-21, ADR [0031](docs/adr/0031-native-apps-with-per-platform-logic.md)·[0032](docs/adr/0032-desktop-electron.md)): **동결**이라고 적은 모듈은 옛 Android 0.2.x·데스크톱 0.1.x·Go 전환 전 서버용이다. 새 기능을 넣지 않고 울림·보안·서버 계약 대응 수정만 한다(삭제 시점은 native-migration-plan 6절, server-go-plan 6절).
-새 앱·서버는 예정 폴더에 만든다(아직 없음): `android/`(새 Android 앱, 독립 Gradle 빌드: Compose·Navigation Compose·ViewModel·Hilt·Room·Retrofit·strings.xml, `applicationId app.larmu`·릴리스 키 ADR 0027, `:shared` 의존 금지, 울림 정책 ADR 0016),
-`server-go/`(Go 서버: net/http·pgx+sqlc·slog, 스키마는 Flyway SQL 그대로·`/api/v1` 고정, 전환·삭제 뒤 `server/`로), `apple/`(iOS·macOS SwiftUI와 Swift 로직 패키지 `LarmuKit`), 데스크톱 Electron은 PoC 뒤 위치를 정한다.
+새 앱·서버의 폴더: `android/`(아래 줄, R0부터 있음), 예정(아직 없음) `server-go/`(Go 서버: net/http·pgx+sqlc·slog, 스키마는 Flyway SQL 그대로·`/api/v1` 고정, 전환·삭제 뒤 `server/`로),
+`apple/`(iOS·macOS SwiftUI와 Swift 로직 패키지 `LarmuKit`), 데스크톱 Electron은 PoC 뒤 위치를 정한다.
 알람 로직은 구현마다 따로 두고 `shared/fixtures` 러너로 판정한다(출시 차단 조건 native-migration-plan 3.4). 폴더가 생기면 그 검증 명령을 아래 검증 목록에 더한다.
+- android/(새 Android 앱, ADR [0034](docs/adr/0034-android-app-modules.md), [android/README.md](android/README.md)): 루트와 따로 도는 독립 Gradle 빌드(자체 wrapper·카탈로그). Compose·Navigation Compose·ViewModel·Hilt·Room·Retrofit·strings.xml, `applicationId app.larmu`·릴리스 키 ADR 0027, 울림 정책 ADR 0016.
+  `:shared*` 의존 금지(빌드가 달라 의존할 길도 없음). 모듈은 `:app`, `:feature:*`(서로 의존 금지), `:core:alarm`·`:core:data`, `:core:designsystem`(계약 문구·토큰), `:core:logic`(순수 JVM, Android SDK 없음). 계약 생성물 `core/designsystem/src/generated/`는 손으로 고치지 않는다(ADR [0033](docs/adr/0033-ui-contract-platform-outputs.md)).
 - shared/domain(**동결**): Go 전환 전 Kotlin 서버와 옛 앱이 쓰는 Kotlin 도메인(시간·회차·reducer·epoch·프로토콜). 새 앱·Go 서버는 의존하지 않고 각자 구현한다.
 - shared/storage(**동결**): SQLDelight 로컬 원장. 서버에는 로컬 DB 드라이버/UI/인증 SDK 의존 금지.
 - androidApp(**동결**, 옛 0.2.x, 새 앱은 `android/`): 네이티브 예약/DE/FGS 어댑터와 Android 전용 연동(권한·예측형 뒤로·블러·알림·위젯). Boot Receiver는 예약만.
@@ -43,6 +45,7 @@ teamproject1 코드 복사 금지.
 `pnpm -C web test:contract`(`:server:test` 또는 `--tests app.larmu.server.WebContractTest` 바로 뒤, 골든이 소스보다 오래되면 실패),
 `docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet`,
 `docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .`.
+새 Android(`android/`): `android/gradlew -p android test assembleDebug`(이 폴더의 wrapper, Firebase 없음, 플랫폼 `android-37.2` 필요), 계약 생성물 `node ui-contract/scripts/android-res.mjs --check`(고친 뒤 `--write`)와 `node --test ui-contract/scripts/android-res.test.mjs`.
 데스크톱(M10): `./gradlew :shared:engine:jvmTest :desktopApp:test :desktopApp:checkDesktopBoundary`(Android SDK 없이 `-PenableAndroid=false -PenableDesktop=true`).
 rpm `:desktopApp:packageRpm`(시스템 rpmbuild·createrepo_c, 이 LXC에 설치됨), Linux 저장소 스크립트는 `deploy/linux-repo/test-publish.sh`(VM 반영은 `vm-sync.sh`, VM에 rsync 없음), 클라이언트 검증 `larmu-heavy deploy/linux-repo/check-clients.sh`(docker). 저장소 서명 키는 `~/.larmu-signing/`에만. 실기 결과는 `docs/m10-linux-verification.md`에 LXC 결과와 나눠 적는다.
 서버만: `-PenableAndroid=false -PenableIos=false`. iOS는 Mac에서 `-PenableIos=true`.
@@ -62,8 +65,8 @@ CI 검증 흐름(2026-12-13): 무거운 검증은 LXC의 larmu-heavy 대신 GitH
   ci-status는 그 브랜치의 그 커밋 실행만 골라 끝날 때까지 기다리고, 잡별 결과·시간, 실패 스텝, 실패 줄(Gradle은 CI에서 실패 테스트 메시지 전체를 찍음)과 로그 꼬리, 아티팩트를 보여 준다.
   종료 0은 `CI` 워크플로가 돌았고 모두 초록일 때만, 1 실패, 2 진행 중·시간 초과·API 실패 지속, 3 `CI` 실행 없음.
   실패 리포트(테스트 결과 XML·HTML, Playwright trace)는 `gh run download <run-id> -R jjyn0215/larmu -n <artifact> -D <dir>`. 같은 브랜치에 새로 push하면 이전 run은 취소된다.
-- `.github/workflows/ci.yaml`이 위 검증 목록 전부를 모든 브랜치 push마다 병렬로 돌린다: 웹·계약 검사(fixtures, 문구·토큰, test:gen, test, build, build:release 가드, compose config),
-  JVM 테스트 바로 뒤 test:contract, Android 단위·assembleDebug·계측 APK 빌드(`-PlarmuFirebase=false`), shared UI 3샤드(LXC와 같은 Noto Sans JP), 데스크톱, e2e 6샤드(테스트 단위, 한글은 Noto Sans KR), 서버 이미지 amd64·arm64, push·CI 도구 시험(`tools/push-tools-test.sh`).
+- `.github/workflows/ci.yaml`이 위 검증 목록 전부를 모든 브랜치 push마다 병렬로 돌린다: 웹·계약 검사(fixtures, 문구·토큰, Android 계약 생성물, test:gen, test, build, build:release 가드, compose config),
+  JVM 테스트 바로 뒤 test:contract, Android 단위·assembleDebug·계측 APK 빌드(`-PlarmuFirebase=false`), 새 Android(`android/` 테스트·assembleDebug, 디버그 APK 아티팩트), shared UI 3샤드(LXC와 같은 Noto Sans JP), 데스크톱, e2e 6샤드(테스트 단위, 한글은 Noto Sans KR), 서버 이미지 amd64·arm64, push·CI 도구 시험(`tools/push-tools-test.sh`).
   Gradle 빌드 캐시를 쓰므로 입력이 그대로인 테스트는 FROM-CACHE로 끝난다. 캐시가 의심되면 `gh workflow run ci.yaml -R jjyn0215/larmu --ref <branch> -f build_cache=false`(결과는 그 run이 목록에 뜬 뒤 `tools/ci-status.sh <branch>`: 같은 커밋의 새 run이 그 워크플로의 이전 run을 대신한다).
   build:release는 시행일 가드에 걸리면 경고로만 두고 가짜 날짜로 다시 빌드해 나머지를 확인한다. shared UI 샤드는 패키지로 나누며 마지막 샤드가 나머지 전부를 돈다(샤드를 바꾸면 제외 목록을 함께 고친다).
 - 패키지(.deb/.rpm, dpkg-deb, 풀어서 `--self-check`, test-publish.sh)는 `.github/workflows/package.yaml`(수동, `v*` 태그, desktopApp·deploy/linux-repo 변경 때), 패키지는 아티팩트 `linux-packages`.

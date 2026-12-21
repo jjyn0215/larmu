@@ -19,7 +19,7 @@ ADR은 PRD와 다르게 정한 것, PRD가 정하지 않은 것, 저장소 운�
 | [0003](0003-module-boundaries.md) | 모듈 경계 | 채택, 일부 대체됨(→ 0031) | 2026-10-15(M1), 2026-10-23(P9·P10), 2026-12-01(M10) |
 | [0004](0004-naming-and-identifiers.md) | 이름 Larmu와 식별자 | 채택 | 2026-10-21(이름), 2026-10-22(rename 범위) |
 | [0005](0005-protocol-compatibility.md) | 프로토콜과 API 호환 | 채택 | 2026-10-15(M1 리뷰), 2026-10-23(P9 리뷰) |
-| [0006](0006-ui-contract.md) | UI 계약(토큰·문구)과 공용 화면 | 채택, 일부 대체됨(→ 0031) | 2026-10-23(P4·P10), 2026-12-02(언어 목록) |
+| [0006](0006-ui-contract.md) | UI 계약(토큰·문구)과 공용 화면 | 대체됨(→ 0033) | 2026-10-23(P4·P10), 2026-12-02(언어 목록) |
 | [0007](0007-public-repo-and-push.md) | 공개 저장소와 push 도구 | 채택 | 2026-12-09(공개), 2026-12-13(작업 브랜치 push), 2026-12-14(패턴을 저장소 밖으로) |
 | [0008](0008-ci-on-github-actions.md) | 무거운 검증은 GitHub Actions에서 | 채택 | 2026-12-13 |
 | [0009](0009-deployment-principles.md) | 배포 원칙 | 채택 | 2026-10-15(VM 사용 범위), 2026-10-28(서비스 지정 배포), 2026-12-02(서버 먼저, Flyway 순서) |
@@ -45,3 +45,5 @@ ADR은 PRD와 다르게 정한 것, PRD가 정하지 않은 것, 저장소 운�
 | [0029](0029-web-sign-in.md) | 웹 Google 로그인 방식 | 채택 | 2026-12-02(리디렉션), 2026-12-09(FedCM, 랜딩 버튼) |
 | [0031](0031-native-apps-with-per-platform-logic.md) | 네이티브 앱(Android 재작성, iOS·macOS SwiftUI), 서버 Go, 플랫폼별 알람 로직과 공통 fixture | 채택 | 2026-12-21 |
 | [0032](0032-desktop-electron.md) | 리눅스·윈도우 데스크톱은 Electron + 웹 v4, PoC 먼저 | 채택 | 2026-12-21 |
+| [0033](0033-ui-contract-platform-outputs.md) | UI 계약(토큰·문구)의 원본과 플랫폼 표준 생성물 | 채택 | 2026-12-21(Android R0) |
+| [0034](0034-android-app-modules.md) | 새 Android 앱의 빌드와 모듈 경계 | 채택 | 2026-12-21(R0) |

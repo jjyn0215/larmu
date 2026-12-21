@@ -295,8 +295,8 @@ CI·문서는 지우는 커밋에서 함께 고친다(AGENTS.md 검증 목록, `
 | ADR | 처리 | 시점 |
 |---|---|---|
 | 0002 기술 스택 | **0031로 대체**(공통 로직 한 벌 → 플랫폼별 구현 + fixture, 화면은 네이티브, 서버 Kotlin Ktor·Exposed → Go) | 0031 채택 때 |
-| 0003 모듈 경계 | **해당 부분을 0031이 대체**: "`shared` 도메인을 플랫폼에 복제하지 않는다", "Android와 데스크톱은 엔진·계정·동기화·화면 모델을 같은 코드로", `shared/ui`·`appcore`·`engine`·`client`·`storage`가 앱의 기반이라는 줄. 서버 경계·`ApiStatus` 하나·"예약 성공을 울림으로 보고 금지"는 남는다. `android/`·`apple/` 모듈 경계는 R0·I0 때 새 ADR | 0031 채택 때(부분), R0·I0(새 경계) |
-| 0006 UI 계약 | 새 ADR로 대체: 원본 그대로, 생성물을 Android `res`·Apple String Catalog·웹으로, "공통 Compose 화면" 삭제 | R0 |
+| 0003 모듈 경계 | **해당 부분을 0031이 대체**: "`shared` 도메인을 플랫폼에 복제하지 않는다", "Android와 데스크톱은 엔진·계정·동기화·화면 모델을 같은 코드로", `shared/ui`·`appcore`·`engine`·`client`·`storage`가 앱의 기반이라는 줄. 서버 경계·`ApiStatus` 하나·"예약 성공을 울림으로 보고 금지"는 남는다. `android/`·`apple/` 모듈 경계는 R0·I0 때 새 ADR | 0031 채택 때(부분), R0(→ 0034)·I0(새 경계) |
+| 0006 UI 계약 | 새 ADR로 대체: 원본 그대로, 생성물을 Android `res`·Apple String Catalog·웹으로, "공통 Compose 화면" 삭제 | R0(→ 0033) |
 | 0016 Android 정책 | 유지. 새 앱이 같은 정책을 다시 구현한다 | — |
 | 0018 다국어 | 중국어 지역 흉내 규칙을 새 앱에서 바꾸면 대체 | R4 |
 | 0025 데스크톱 | 데스크톱 결정 ADR이 대체 | 데스크톱 결정 때 |
@@ -304,18 +304,19 @@ CI·문서는 지우는 커밋에서 함께 고친다(AGENTS.md 검증 목록, `
 | 0005 프로토콜 호환 | 유지(`/api/v1`·wire 고정, Go 서버도 따름) | — |
 | 0009 배포 원칙 | 유지. Go 전환 때 `migrate`(Flyway CLI 일회성) 서비스와 메모리 상한을 운영 기록에 적음 | Go 전환 때 |
 
-반영(2026-12-21): [0031](adr/0031-native-apps-with-per-platform-logic.md)·[0032](adr/0032-desktop-electron.md) 채택, 0002·0025 대체됨, 0003·0006 일부 대체됨, [ADR 색인](adr/README.md) 갱신. 0030은 `precommit` 브랜치(미병합)가 쓰고 있다. 0006 대체 ADR(생성물 형식)은 R0 때.
+반영(2026-12-21): [0031](adr/0031-native-apps-with-per-platform-logic.md)·[0032](adr/0032-desktop-electron.md) 채택, 0002·0025 대체됨, 0003·0006 일부 대체됨, [ADR 색인](adr/README.md) 갱신. 0030은 `precommit` 브랜치(미병합)가 쓰고 있다.
+R0 반영(2026-12-21, 브랜치 `android-r0`): [0033](adr/0033-ui-contract-platform-outputs.md)이 0006을 대체(원본 그대로, 생성물을 Android `res`·Apple String Catalog·웹으로), [0034](adr/0034-android-app-modules.md)가 `android/` 빌드와 모듈 경계.
 
-### 7.2 AGENTS.md에서 바뀔 줄 (2026-12-21: 모듈 지도의 지위·동결 표시·예정 폴더는 반영, 검증 명령은 폴더가 생길 때)
+### 7.2 AGENTS.md에서 바뀔 줄 (2026-12-21: 모듈 지도의 지위·동결 표시·예정 폴더는 반영, 검증 명령은 폴더가 생길 때. R0에서 `android/` 줄·검증 목록·CI 잡 반영)
 
 | 지금 | 바뀐 뒤 | 시점 |
 |---|---|---|
 | `shared/domain: UI/OS 비의존 공통 시간·회차·reducer·epoch·프로토콜. 플랫폼에 복제 금지.` | `shared/domain: Go 전환 전 Kotlin 서버와 옛 앱이 쓰는 Kotlin 도메인. 새 앱은 의존하지 않고 각자 구현하며, 일치는 shared/fixtures 러너로 판정(ADR 0031).` | 0031 채택 |
 | `fixtures: shared/fixtures가 모든 플랫폼 공통 입력 원본. …` | `fixtures: 모든 구현(서버, android/, apple/, 데스크톱)의 공통 입력 원본. 의미는 shared/fixtures/SPEC.md, 각 러너는 매니페스트로 적용 스위트를 선언하고 목록이 다르면 실패.` | SPEC 작성 |
-| (없음) | `android/: 새 Android 앱(독립 Gradle 빌드). Compose, Navigation Compose, ViewModel, Hilt, Room, Retrofit, strings.xml. applicationId app.larmu, 릴리스 키 ADR 0027. :shared 의존 금지. 알람 정책은 ADR 0016.` | R0 |
+| (없음) | `android/: 새 Android 앱(독립 Gradle 빌드). Compose, Navigation Compose, ViewModel, Hilt, Room, Retrofit, strings.xml. applicationId app.larmu, 릴리스 키 ADR 0027. :shared 의존 금지. 알람 정책은 ADR 0016.` | R0(반영) |
 | `androidApp: …`, `shared/ui: …`, `shared/engine(M10): …`, `shared/appcore(M10): …`, `shared/client: …`, `desktopApp(M10): …` | 각 줄 앞에 `동결(ADR 0031): 옛 앱용, 수정만.` 삭제 때 줄도 삭제 | 0031 채택 / 6절 |
 | (없음) | `apple/: iOS·macOS SwiftUI 앱과 Swift 로직 패키지 LarmuKit. 검증은 CI macOS 잡.` | I0 |
-| 검증 목록 | `android/` 빌드·테스트(`./gradlew -p android test assembleDebug`), Swift `swift test`(CI macOS) 추가. 옛 모듈 명령은 삭제 때 뺌 | R0, I0 |
+| 검증 목록 | `android/` 빌드·테스트(`android/gradlew -p android test assembleDebug`: 루트 `./gradlew`는 루트 빌드의 Gradle이라 `android/`의 wrapper를 쓴다), Swift `swift test`(CI macOS) 추가. 옛 모듈 명령은 삭제 때 뺌 | R0(반영), I0 |
 | `server: shared 도메인 의존, …` | `server-go/: Go 서버(net/http, pgx+sqlc, slog). 스키마는 Flyway SQL 그대로(migrate 컨테이너), /api/v1 고정, 알람 로직은 internal/domain + fixture 러너.` Kotlin `server/`는 삭제 전까지 동결 | G1 / server-go-plan 6절 |
 
 ### 7.3 PRD (개정 17, 2026-12-21 반영)

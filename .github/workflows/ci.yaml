@@ -1,7 +1,7 @@
 name: CI
 # The AGENTS.md verification set on every push (work branches too: tools/push-branch.sh, then tools/ci-status.sh), in parallel
-# jobs: web and contract checks, the JVM tests, Android, the shared UI in three shards, desktop, the web e2e in shards, and the
-# server image on amd64 and arm64 (native runners, no emulation). The .deb/.rpm checks are package.yaml.
+# jobs: web and contract checks, the JVM tests, Android, the new Android app (android/), the shared UI in three shards, desktop,
+# the web e2e in shards, and the server image on amd64 and arm64 (native runners, no emulation). The .deb/.rpm checks are package.yaml.
 on:
   push:
     branches: ['**']
@@ -34,6 +34,9 @@ jobs:
       # UI contract: strings.json rules + design snapshot inclusion, tokens.json = tokens.css/motion.js; test:gen has the web CSS
       # generator, the B2 tokens (= design/web-v4/b2/tokens.css) and the B2 CSS lint.
       - run: node ui-contract/scripts/strings.mjs --check && node ui-contract/scripts/check-tokens.mjs
+      # The new Android app's strings.xml and LarmuTokens.kt (android/core/designsystem/src/generated, ADR 0033) are what the
+      # contract makes, and the generator's own tests.
+      - run: node ui-contract/scripts/android-res.mjs --check && node --test ui-contract/scripts/android-res.test.mjs
       - run: pnpm -C web test:gen
       - run: pnpm -C web test
       - run: pnpm -C web build
@@ -92,6 +95,34 @@ jobs:
           path: |
             **/build/reports/tests/
             **/build/test-results/**/*.xml
+          retention-days: 7
+
+  android-next:
+    # The new Android app (android/, ADR 0031 and 0034): its own Gradle build and wrapper (not the root build's), host tests
+    # (Robolectric) and the debug APK, without Firebase. It compiles against platform 37.2 (Compose 1.13 needs 37.1+).
+    name: android (new app)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/gradle
+        with:
+          android: 'true'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" > /dev/null'
+      - run: android/gradlew -p android test assembleDebug
+      # The debug APK (runner's debug key: it never installs over a debug build made elsewhere) for emulator and redroid checks.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-next-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-next-test-reports
+          path: |
+            android/**/build/reports/tests/
+            android/**/build/test-results/**/*.xml
           retention-days: 7
 
   ui:
