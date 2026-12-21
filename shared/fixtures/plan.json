@@ -1575,5 +1575,103 @@
    },
    "deletedAt": null
   }
+ ],
+ "invalidRules": [
+  {
+   "name": "one-time-with-end-date",
+   "note": "a one-time rule (no weekdays) with an endDate after its startDate",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-12",
+     "endDate": "2026-10-14",
+     "enabled": true
+    }
+   ],
+   "deletedAt": null
+  },
+  {
+   "name": "one-time-with-end-date-same-day",
+   "note": "a one-time rule whose endDate is its startDate is refused too: one-time has no endDate at all",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-12",
+     "endDate": "2026-10-12",
+     "enabled": true
+    }
+   ],
+   "deletedAt": null
+  },
+  {
+   "name": "later-version-one-time-with-end-date",
+   "note": "version 1 is valid, version 2 is one-time with an endDate: every version is checked",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-12",
+     "endDate": null,
+     "enabled": true
+    },
+    {
+     "version": "2",
+     "effectiveAt": "2026-10-05T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-12",
+     "endDate": "2026-10-13",
+     "enabled": true
+    }
+   ],
+   "deletedAt": null
+  },
+  {
+   "name": "end-date-before-start-date",
+   "note": "a repeating rule whose endDate is the day before its startDate",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-14",
+     "endDate": "2026-10-13",
+     "enabled": true
+    }
+   ],
+   "deletedAt": null
+  }
  ]
 }

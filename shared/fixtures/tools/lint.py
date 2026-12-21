@@ -43,7 +43,7 @@ SECTIONS = {
     "memberReducer": {"scenarios": list, "revokedRedelivery": list, "serverView": list},
     "merge": {"cases": list},
     "occurrenceId": {"namespace": dict, "effectNamespace": dict, "rfcExamples": list, "cases": list, "invalid": list, "effects": list},
-    "plan": {"cases": list, "invalid": list},
+    "plan": {"cases": list, "invalid": list, "invalidRules": list},
     "protocol": {"golden": list, "oversize": dict, "sizeBoundary": list, "decimal": dict, "forwardCompat": dict, "validator": dict,
                  "leftGroup": list, "priority": list, "actionRequests": dict, "instants": list},
     "reconcile": {"scenarios": list},

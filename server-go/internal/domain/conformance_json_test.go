@@ -65,6 +65,18 @@ func (o *obj) str(k string) string {
 	return s
 }
 
+// enum reads a string that must be one of the listed values (SPEC.md 7.1-5: an unknown enumerated input fails).
+func (o *obj) enum(k string, values ...string) string {
+	s := o.str(k)
+	for _, v := range values {
+		if s == v {
+			return s
+		}
+	}
+	o.bad(k, fmt.Sprintf("one of %v", values))
+	return ""
+}
+
 func (o *obj) strOrNil(k string) *string {
 	if o.isNull(k) {
 		return nil
@@ -125,12 +137,13 @@ func (o *obj) i32(k string) int {
 	return int(n)
 }
 
-var rfc3339 = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$`)
+var rfc3339 = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-]([0-9]{2}):([0-9]{2}))$`)
 
-// instant reads an RFC 3339 instant at full precision (SPEC.md 2.3).
+// instant reads an RFC 3339 instant at full precision (SPEC.md 2.3); the offset is 00:00..23:59 (time.Parse takes more).
 func (o *obj) instant(k string) time.Time {
 	s, ok := o.req(k).(string)
-	if !ok || !rfc3339.MatchString(s) {
+	m := rfc3339.FindStringSubmatch(s)
+	if !ok || m == nil || m[2] != "Z" && (m[3] > "23" || m[4] > "59") {
 		o.bad(k, "an RFC 3339 instant")
 	}
 	t, err := time.Parse(time.RFC3339Nano, s)

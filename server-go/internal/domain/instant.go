@@ -6,13 +6,18 @@ import (
 )
 
 // RFC 3339 with the seconds field, at most nine fraction digits and an offset (SPEC.md 2.3). time.Parse alone is looser
-// about the fraction separator and lower-case letters, so the shape is checked first.
-var instantShape = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$`)
+// about the fraction separator, lower-case letters and the offset's range (it takes +24:00 and +09:60), so the shape and
+// the offset (RFC 3339 time-numoffset: hours 00..23, minutes 00..59) are checked first.
+var instantShape = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-]([0-9]{2}):([0-9]{2}))$`)
 
 // ParseInstant reads an RFC 3339 instant, keeping every fraction digit; offsets name the same moment (SPEC.md 2.3).
 func ParseInstant(s string) (time.Time, error) {
-	if !instantShape.MatchString(s) {
+	m := instantShape.FindStringSubmatch(s)
+	if m == nil {
 		return time.Time{}, invalidf("instant %q is not RFC 3339 with seconds and an offset", s)
+	}
+	if m[2] != "Z" && (m[3] > "23" || m[4] > "59") {
+		return time.Time{}, invalidf("instant %q has an offset outside 00:00..23:59", s)
 	}
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {

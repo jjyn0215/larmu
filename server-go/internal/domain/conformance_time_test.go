@@ -75,7 +75,7 @@ func init() {
 				o.bad("local", "YYYY-MM-DDTHH:MM[:SS]")
 			}
 			n := func(i int) int { x, _ := strconv.Atoi(m[i]); return x }
-			loc, err := domain.LoadZone(o.str("zone"))
+			loc, err := domain.LoadZone(useZone(o.str("zone")))
 			if err != nil {
 				it.failf("zone: %v", err)
 				return
@@ -117,7 +117,7 @@ func init() {
 					if zones != nil {
 						d := e.child(it, "display")
 						for _, z := range zones {
-							text, err := domain.WallClockText(o.PlannedAt, z)
+							text, err := domain.WallClockText(o.PlannedAt, useZone(z))
 							if err != nil {
 								it.failf("display %s: %v", z, err)
 								continue
@@ -129,10 +129,18 @@ func init() {
 					}
 					// SPEC.md 3.2 검증: the occurrence is found again by (version, plannedAt), and not under version + 1.
 					again, ok := tl.OccurrenceAt(o.ScheduleVersion, o.PlannedAt)
-					it.eq(fmt.Sprintf("expected[%d] found again", i), fmt.Sprintf("true %s %s", o.ID, o.LocalDate), fmt.Sprintf("%t %s %s", ok, again.ID, again.LocalDate))
+					it.eq(fmt.Sprintf("expected[%d] found again", i), fmt.Sprintf("true %s v%d %s %s", o.ID, o.ScheduleVersion, instantText(o.PlannedAt), o.LocalDate),
+						fmt.Sprintf("%t %s v%d %s %s", ok, again.ID, again.ScheduleVersion, instantText(again.PlannedAt), again.LocalDate))
 					_, forged := tl.OccurrenceAt(o.ScheduleVersion+1, o.PlannedAt)
 					it.eq(fmt.Sprintf("expected[%d] under version + 1", i), false, forged)
 				}
+			})
+		},
+		"invalidRules": func(s *suite, sec *section, v any) {
+			sec.each(v, func(it *item, c *obj) {
+				// The fixture's values are read first; building the timeline from them is what must be refused (SPEC.md 3.2).
+				alarm, versions, deletedAt := c.str("alarmId"), readVersions(it, c), c.instantOrNil("deletedAt")
+				it.refusesInput("timeline", func() error { _, err := domain.NewTimeline(alarm, versions, deletedAt); return err })
 			})
 		},
 		"invalid": func(s *suite, sec *section, v any) {
@@ -181,7 +189,7 @@ func init() {
 		},
 		"effects": func(s *suite, sec *section, v any) {
 			sec.each(v, func(it *item, o *obj) {
-				id, err := domain.EffectID(o.str("originActionId"), o.str("targetUserId"), domain.ActionType(o.str("type")))
+				id, err := domain.EffectID(o.str("originActionId"), o.str("targetUserId"), domain.ActionType(o.enum("type", "DISMISS", "SNOOZE")))
 				it.eq("id", o.str("id"), fmt.Sprint(id, errText(err)))
 			})
 		},
@@ -223,19 +231,25 @@ func namespaceJudge(constant string) func(s *suite, sec *section, v any) {
 	}
 }
 
-// readTimeline builds a plan case's timeline (SPEC.md 3.2 inputs).
-func readTimeline(it *item, c *obj) *domain.Timeline {
+// readVersions reads a plan case's versions (SPEC.md 3.2 inputs).
+func readVersions(it *item, c *obj) []domain.ScheduleVersion {
 	var versions []domain.ScheduleVersion
 	for _, v := range c.children(it, "versions") {
 		versions = append(versions, domain.ScheduleVersion{
 			Version:     v.dec("version"),
 			EffectiveAt: v.instant("effectiveAt"),
 			Rule: domain.ScheduleRule{
-				LocalTime: v.wallClock("localTime"), Weekdays: v.weekdayNames("weekdays"), Zone: v.str("zoneId"),
+				LocalTime: v.wallClock("localTime"), Weekdays: v.weekdayNames("weekdays"), Zone: useZone(v.str("zoneId")),
 				StartDate: v.date("startDate"), EndDate: v.dateOrNil("endDate"), Enabled: v.boolean("enabled"),
 			},
 		})
 	}
+	return versions
+}
+
+// readTimeline builds a plan case's timeline.
+func readTimeline(it *item, c *obj) *domain.Timeline {
+	versions := readVersions(it, c)
 	tl, err := domain.NewTimeline(c.str("alarmId"), versions, c.instantOrNil("deletedAt"))
 	if err != nil {
 		panic(fixtureError{"the domain refused the timeline: " + err.Error()})

@@ -1270,3 +1270,19 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - tzdb: 러너가 2025b 이상(`America/Coyhaique`)인지 먼저 확인. CI `server-go` 잡이 시스템 tzdb와 Go 내장 tzdb(1.27.5 = 2026c)로 러너를 두 번 돌린다. `time/tzdata` 임포트는 시스템 tzdb가 없을 때만 쓰여 버전 고정이 아니다(운영 이미지 선택은 G8).
 - 변이 확인(로컬): 틈·겹침, 창 한도·뒤집힘, `next` 100, 버전 창 아래·위 끝, 삭제 경계, 같은 순간, 위조 버전, 비활성, 제목 바이트 세기, 거부 오류 종류, +1ms, 제목만 편집, 승계 30일, epoch null, UUID 버전 비트, 소수 초, prune 경계, 소리 id 65자, 영수증 결과 22개 모두 러너가 실패. fixture 복사본으로 모르는 키·섹션·매개변수, 64비트 수 표기, 32비트 문자열, 모르는 kind·op, 빠진 섹션, 스위트 목록 차이, 판정 수 부족도 실패하는 것을 확인.
 - AGENTS.md 러너 목록, SPEC.md 7.3 표, fixtures README에 Go 러너를 더했다.
+- 1단계 리뷰 반려 수정:
+  - `ParseInstant`와 러너의 시각 읽기는 오프셋을 RFC 3339 범위(시 00~23, 분 00~59)로만 받는다(`+24:00`·`+09:60` 거부).
+  - `LoadZone`은 Go 1.27.5 zoneinfo.zip(tzdb 2026c)에서 생성한 정식 이름 595개(`zonenames.go`, Zone과 backward 링크, `Factory`·`GMT±0` 제외)만 받는다. `localtime`·`right/…`·`posix/…`·경로 꼴은 거부된다. 옛 Kotlin과의 차이(`SystemV/*`는 Kotlin만, `EST`·`HST`·`MST`·`ROC`는 Go만 받음)는 `server-go/README.md`.
+  - 러너가 엄격해졌다. 빈 섹션(배열·객체)은 실패이고, 승계 `role`과 effect `type` 같은 열거 입력도 모르는 값이면 실패다. `OccurrenceAt` 재조회는 ID·버전·시각·날짜를 모두 비교한다.
+  - tzdb는 이름이 있는지로 판정하던 방식을 버렸다. 이제 러너가 쓴 시간대마다 Go의 찾는 순서로 실제 출처를 정하고, 그 출처의 버전(`tzdata.zi`, GOROOT `update.bash` `DATA=`)을 읽는다. 출처가 섞이거나, 버전을 모르거나, 2025b보다 오래되면 실패한다.
+  - server-go-plan 2절의 "`time/tzdata` 임포트로 버전 고정"은 틀린 내용이라 고쳤다. 운영 tzdb 선택은 7절 아래에 G8 결정 대기로 적었다(권장: Go 내장본 지정).
+- 일회성 규칙에 끝 날짜가 있으면 거부한다(SPEC.md 3.2 규칙 검사, 5.7):
+  - `plan`에 새 섹션 `invalidRules`를 더했다. 경우는 일회성 + 끝 날짜, 같은 날 끝 날짜, 두 번째 버전만 해당, 끝 날짜 < 시작 날짜 네 가지다. `reference.py`가 `check_rule`로 거부를 확인하고 만든다.
+  - 세 러너(Kotlin, Android, Go)가 이 섹션을 판정한다.
+  - 새 Android `ScheduleVersion`이 일회성 + 끝 날짜를 받던 것을 고쳤다(core:logic `AlarmPlan.kt`만).
+  - 옛 Kotlin은 원래 거부한다(`Schedule.kt:58-59`).
+- 변이 확인(로컬, Go):
+  - `OccurrenceAt`가 돌려주는 버전 +1이나 시각 +1초
+  - fixture 복사본: 빈 `plan.invalid`, 빈 `revision.prune`, 승계 `role` `OWNER`, effect `type` `SNOOZED`, `invalidRules`에 유효한 규칙
+  - `ZONEINFO`: 일부 시간대만 있는 디렉터리(출처 섞임), `tzdata.zi` 없는 디렉터리, `# version 2024a`
+  - 모두 실패로 잡혔다.

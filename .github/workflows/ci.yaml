@@ -206,7 +206,8 @@ jobs:
       - run: go mod tidy -diff
       - run: go vet ./...
       # shared/fixtures runner (internal/domain, fixture-manifest.json): with the runner's tzdb, then with the tzdb this Go
-      # release embeds (time/tzdata, what a binary uses where the system has none).
+      # release embeds (time/tzdata, what a binary uses where the system has none). Each run fails if the zones it used came
+      # from more than one tzdb or from one whose version is unknown or older than 2025b (conformance_tzdb_test.go).
       - name: fixture runner (system tzdb)
         run: go test -count=1 -v -run '^TestFixtureConformance$' ./internal/domain
       - name: fixture runner (Go's tzdb)

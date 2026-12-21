@@ -138,7 +138,7 @@
 | 속도 제한 | 프로세스 메모리(지금과 같음), `golang.org/x/time/rate` 또는 고정 창 직접 구현 | 지금 키·한도·창을 그대로 |
 | 이미지 | distroless static nonroot(또는 같은 수준의 최소 이미지), healthcheck는 바이너리의 `healthcheck` 하위 명령 | 지금 healthcheck가 `curl`을 쓰므로 최소 이미지에는 대체가 필요 |
 | 운영 명령 | `server unseal-receipts`·`reapply-revocations`·`start-sync-generation`을 같은 하위 명령 이름으로 | 런북 변경 최소 |
-| 도메인 | `internal/domain`: 회차 계획(IANA·DST), UUIDv5 회차 ID, 서버 reducer, 동의 정책, 게이트, 승계, fan-out, revision·epoch, 프로토콜 코덱 | 시간대는 표준 `time` + 이미지에 tzdata 포함(`time/tzdata` 임포트로 바이너리에 넣어 tzdb 버전 고정) |
+| 도메인 | `internal/domain`: 회차 계획(IANA·DST), UUIDv5 회차 ID, 서버 reducer, 동의 정책, 게이트, 승계, fan-out, revision·epoch, 프로토콜 코덱 | 시간대는 표준 `time`. `time/tzdata` 임포트로 바이너리에 tzdb를 넣지만 버전은 고정되지 않는다: `time.LoadLocation`은 이름마다 `$ZONEINFO` → 시스템 zoneinfo → 내장본 순으로 찾으므로, 시스템 tzdb가 있으면 그것을 쓴다(운영 이미지 distroless에는 Debian tzdata가 있다). 운영에서 쓸 tzdb는 **G8 결정 대기**(7절 아래) |
 | 테스트 | `testing` + **testcontainers-go**(PostgreSQL 17.5, 지금 시험과 같은 이미지) | |
 
 ---
@@ -149,7 +149,7 @@
 
 - 위치: `server-go/internal/domain/conformance_test.go`. `shared/fixtures`를 직접 읽고 매니페스트(스위트 → 적용/해당 없음과 이유)를 둔다. 서버 대상 스위트는 native-migration-plan 3.3절 표의 "서버" 열.
 - `shared/fixtures/SPEC.md`(native-migration-plan 3.2절)가 먼저 있어야 한다. Go 러너는 SPEC을 검증하는 첫 비Kotlin 러너다.
-- 출시 차단 조건 7가지(native-migration-plan 3.4절)를 그대로 적용한다. 서버의 "단말 tzdb" 항목은 이미지에 넣은 tzdata 버전을 고정하고 기록하는 것으로 대신한다.
+- 출시 차단 조건 7가지(native-migration-plan 3.4절)를 그대로 적용한다. 서버의 "단말 tzdb" 항목은 운영 이미지가 쓰는 tzdb 하나를 정해 그 버전을 고정하고 기록하는 것으로 대신한다(어느 것을 쓸지는 G8 결정 대기, 7절 아래). 러너는 자기가 쓴 시간대가 어느 tzdb에서 읽혔는지와 그 버전을 판정해, 출처가 섞이거나 버전을 모르거나 2025b보다 오래되면 실패한다(`server-go/README.md`).
 
 ### 3.2 블랙박스 비교 시험(두 서버에 같은 시나리오)
 
@@ -278,6 +278,13 @@ native-migration-plan 3.5절의 "Kotlin 서버를 서버 전용으로 좁히기"
 | S8 | Kotlin 서버 삭제까지 관찰 기간 | 2주 / 4주 | **4주** | 롤백 이미지·런북을 유지할 기간 |
 | S9 | 메모리 상한 | 512m로 시작 / 지금 2g 유지 후 줄임 | **512m로 시작, 실측 뒤 조정** | 공용 VM 여유분. 실측이 크면 그대로 늘림 |
 | S10 | 폴더 이름 | 병행 중 `server-go/`, 삭제 뒤 `server/` / 처음부터 다른 이름 고정 | **병행 중 `server-go/` → 삭제 뒤 `server/`** | 최종 구조가 지금과 같은 이름 |
+
+**결정 대기(G8에서 정함, 2026-12-21 G2 리뷰에서 나옴)**: 운영 이미지가 쓰는 tzdb. `time/tzdata` 임포트만으로는 고정되지 않는다(2절 도메인 행).
+
+| 선택지 | 버전이 정해지는 곳 | 비고 |
+|---|---|---|
+| **Go 내장본**: 이미지에 `ZONEINFO`로 빌드에 쓴 Go의 `lib/time/zoneinfo.zip`을 지정(권장) | Go 툴체인 버전(1.27.5 = 2026c) | `LoadZone`의 이름 목록(`zonenames.go`)과 같은 출처. CI 러너의 두 번째 실행과 같다. tzdb를 올리려면 Go를 올린다 |
+| 기반 이미지의 시스템 tzdata(지금 상태) | distroless 이미지 digest(Debian tzdata 패키지) | 따로 할 일이 없지만 버전을 이미지마다 확인해 기록해야 하고, 이름 목록과 출처가 다르다 |
 
 ---
 

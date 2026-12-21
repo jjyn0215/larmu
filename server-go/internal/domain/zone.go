@@ -2,25 +2,26 @@ package domain
 
 import (
 	"math"
-	"regexp"
 	"sync"
 	"time"
-	_ "time/tzdata" // the tzdb Go embeds, used only where the system has none (docs/server-go-plan.md 2절 도메인)
+	_ "time/tzdata" // the tzdb Go embeds: time.LoadLocation falls back to it for a name the system's tzdb lacks
 )
 
-var (
-	zoneCache     sync.Map // name → *time.Location
-	offsetZoneIDs = regexp.MustCompile(`^(UTC|GMT|UT)[+-]`)
-)
+//go:generate go run zonenames_gen.go
 
-// LoadZone resolves an IANA zone name (Asia/Seoul) with the tzdb of this process: the system's, or Go's embedded copy when
-// the system has none. Not a zone name: the empty name and Local (which time.LoadLocation reads as UTC and the host's zone),
-// a name not starting with a letter, and offset forms such as UTC+09:00.
+var zoneCache sync.Map // name → *time.Location
+
+// LoadZone resolves an IANA zone name (Asia/Seoul) with the tzdb of this process. The name must be one of the tzdb's zone
+// or link names (zonenames.go, from the tzdb named there, less Factory and the links GMT+0 and GMT-0): time.LoadLocation
+// alone also reads "" as UTC, Local as the host's zone and any file under the zoneinfo directories (localtime,
+// posixrules, right/…, posix/…). The rules come from time.LoadLocation's sources in its order: $ZONEINFO, the system's
+// zoneinfo directories, then the copy time/tzdata embeds, per name; which tzdb version serves a zone is therefore the
+// deployment's choice (docs/server-go-plan.md, G8).
 func LoadZone(name string) (*time.Location, error) {
 	if loc, ok := zoneCache.Load(name); ok {
 		return loc.(*time.Location), nil
 	}
-	if name == "" || name == "Local" || !isASCIILetter(name[0]) || offsetZoneIDs.MatchString(name) {
+	if !zoneNames[name] {
 		return nil, invalidf("zone %q is not an IANA zone name", name)
 	}
 	loc, err := time.LoadLocation(name)
@@ -30,8 +31,6 @@ func LoadZone(name string) (*time.Location, error) {
 	zoneCache.Store(name, loc)
 	return loc, nil
 }
-
-func isASCIILetter(b byte) bool { return 'A' <= b && b <= 'Z' || 'a' <= b && b <= 'z' }
 
 // Readings are within ±16 hours of the instants they name (no zone has ever been further from UTC), so the zone periods
 // that can matter for one reading all intersect this span around it.

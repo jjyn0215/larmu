@@ -11,13 +11,17 @@ import (
 )
 
 func TestLoadZoneRefusesNonIANANames(t *testing.T) {
-	// time.LoadLocation reads "" as UTC and "Local" as the host's zone: neither may reach a rule.
-	for _, name := range []string{"", "Local", "UTC+09:00", "GMT-3", "+09:00", "Nowhere/City", "asia/../etc"} {
+	// time.LoadLocation reads "" as UTC, "Local" as the host's zone and any file under the zoneinfo directories: none of
+	// them may reach a rule. SystemV/* are Java's, not the tzdb's (removed in 2020b); the frozen Kotlin took them.
+	for _, name := range []string{"", "Local", "localtime", "posixrules", "right/America/New_York", "posix/Asia/Seoul",
+		"Factory", "GMT+0", "GMT-0", "UTC+09:00", "GMT-3", "+09:00", "Nowhere/City", "asia/seoul", "Asia/Seoul/",
+		"/Asia/Seoul", "Asia/../Asia/Seoul", "SystemV/EST5", "zone.tab", "tzdata.zi"} {
 		if _, err := domain.LoadZone(name); !errors.Is(err, domain.ErrInvalidInput) {
 			t.Errorf("LoadZone(%q) = %v, want an input refusal", name, err)
 		}
 	}
-	for _, name := range []string{"Asia/Seoul", "UTC", "Etc/GMT+9", "America/Coyhaique"} {
+	// Backward links are IANA names too; EST, HST, MST and ROC are links Java's tzdb lacks (the frozen Kotlin refused them).
+	for _, name := range []string{"Asia/Seoul", "UTC", "Etc/UTC", "Etc/GMT+9", "America/Coyhaique", "US/Eastern", "Asia/Calcutta", "EST", "ROC"} {
 		if _, err := domain.LoadZone(name); err != nil {
 			t.Errorf("LoadZone(%q): %v", name, err)
 		}
@@ -76,7 +80,9 @@ func TestInstantText(t *testing.T) {
 			t.Errorf("%s → %s %v, want %s", in, domain.FormatInstant(got), err, want)
 		}
 	}
-	for _, in := range []string{"2026-10-12T22:00Z", "2026-10-12 22:00:00Z", "2026-10-12T22:00:00.1234567890Z", "2026-10-12T22:00:00", "2026-10-12T22:00:00,5Z"} {
+	for _, in := range []string{"2026-10-12T22:00Z", "2026-10-12 22:00:00Z", "2026-10-12T22:00:00.1234567890Z", "2026-10-12T22:00:00",
+		"2026-10-12T22:00:00,5Z", "2026-10-13T07:00:00+24:00", "2026-10-13T07:00:00+09:60", "2026-10-12T22:00:00-24:00",
+		"2026-10-12T24:00:00Z", "2026-10-12T22:00:60Z", "2026-10-12T22:00:00z"} {
 		if _, err := domain.ParseInstant(in); !errors.Is(err, domain.ErrInvalidInput) {
 			t.Errorf("ParseInstant(%q) = %v, want an input refusal", in, err)
 		}

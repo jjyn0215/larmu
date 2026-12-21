@@ -125,10 +125,19 @@ pgx v5.13.0은 연결 문자열 아래 기본값으로 환경 변수 25개(`pgco
 
 - `internal/domain`은 `shared/fixtures/SPEC.md`와 fixture를 보고 새로 썼다. 동결 Kotlin은 동작 확인용으로만 읽었다. 잘못된 입력은 `ErrInvalidInput`을 감싼 오류로 거부하고(HTTP 400 자리), 러너는 그 오류만 입력 거부로 인정한다(다른 오류·panic은 실패).
 - 러너 `conformance_test.go`(`package domain_test`, 공개 API만 씀)는 fixture 디렉터리를 바이트 그대로 읽고(`LARMU_FIXTURES`로 바꿀 수 있음), `fixture-manifest.json`과 스위트 목록을 대조하고, 섹션마다 판정한 항목 수를 센다(SPEC.md 7.1). 판정 값을 읽는 도우미는 러너 자체 것이다(도메인의 파서·표기 함수에 기대지 않음).
-  판정 키도 엄격하다: 항목·객체 섹션·매개변수에서 읽지 않은 키, 모르는 섹션·`op`·`kind`는 실패다(SPEC.md 7.1-5 권장).
+  판정 키도 엄격하다: 항목·객체 섹션·매개변수에서 읽지 않은 키, 모르는 섹션·`op`·`kind`는 실패다(SPEC.md 7.1-5 권장). 빈 섹션(빈 배열·빈 객체, 7.1-3)과 모르는 열거 입력(승계 `role`, effect `type` 등, 7.1-5)도 실패다.
 - 적용 범위는 SPEC.md 7.4 서버 열이다. `sha1`(UUIDv5가 쓰는 `crypto/sha1`)과 `stringEscaping`(Go raw string)도 적용한다. 2단계(memberReducer `serverView`, snoozeGate, consent, consentMatrix, protocol)는 매니페스트에 "G2 phase 2"로 적어 두고 그 단계에서 적용으로 바꾼다.
-- **tzdb**: 도메인은 `time.LoadLocation`으로 프로세스의 tzdb를 쓰고, 시스템에 없을 때만 `time/tzdata`가 넣은 Go 내장본(Go 1.27.5 = 2026c)을 쓴다. 그래서 내장본 임포트만으로는 버전이 고정되지 않는다(server-go-plan 2절 도메인 행의 "임포트로 고정"은 시스템 tzdb가 없는 이미지에서만 맞다). 러너는 tzdb가 2025b 이상인지(`America/Coyhaique` 있음) 먼저 보고, CI는 시스템 tzdb와 Go 내장본(`ZONEINFO=$(go env GOROOT)/lib/time/zoneinfo.zip`)으로 두 번 돈다. 운영 이미지에서 어느 쪽을 쓸지는 G8(이미지)에서 정한다.
-- `LoadZone`은 `time.LoadLocation`이 받아 주는 `""`(UTC)와 `Local`(호스트 시간대), `UTC+09:00` 같은 오프셋 꼴을 거부한다.
+- **tzdb 출처와 버전**: `time.LoadLocation`은 이름마다 `$ZONEINFO`(디렉터리나 비압축 zip) → 시스템 디렉터리(`/usr/share/zoneinfo/` 등) → `time/tzdata` 내장본(Go 1.27.5 = 2026c) 순으로 찾고, 처음 찾은 곳의 것을 쓴다(`time.LoadLocation`·`time/tzdata` 문서). 그래서 내장본 임포트만으로는 버전이 고정되지 않고, 한 프로세스에서 출처가 섞일 수도 있다.
+  러너(`conformance_tzdb_test.go`)는 도메인에 넘긴 시간대마다 이 순서대로 실제 출처를 정하고, 그 출처의 버전을 읽는다: 디렉터리는 `tzdata.zi` 첫 줄(`# version 2025b`), Go의 `lib/time/zoneinfo.zip`과 내장본은 `GOROOT/lib/time/update.bash`의 `DATA=`. 출처가 둘 이상이거나, 버전을 알 수 없거나(예: `tzdata.zi` 없는 디렉터리, Go 것이 아닌 zip), 2025b보다 오래되면 실패한다. 판정은 Go가 문서로 정한 찾는 순서를 러너가 따라 한 것이고, 내장본은 "앞의 출처에 그 이름이 없음"으로 추정한다.
+  CI는 시스템 tzdb와 Go의 zip(`ZONEINFO=$(go env GOROOT)/lib/time/zoneinfo.zip`)으로 두 번 돈다. 운영 이미지가 쓸 tzdb는 G8 결정 대기다(server-go-plan 7절 아래).
+- **시간대 이름**(SPEC.md 5.7 유효한 규칙: 시간대 DB가 아는 정규 IANA 이름): `LoadZone`은 `zonenames.go`의 목록에 있는 이름만 받는다. 목록은 `go generate`(`zonenames_gen.go`)가 Go 1.27.5의 `lib/time/zoneinfo.zip`(tzdb 2026c, Zone과 `backward` 링크)에서 만들고 `Factory`·`GMT+0`·`GMT-0`을 뺀 595개다. 2025b 시스템 tzdb의 이름 집합과 같다. `zonenames_test.go`가 목록과 GOROOT의 zip을 대조한다(Go를 올리면 다시 생성).
+  그래서 `""`·`Local`·`localtime`·`posixrules`·`right/…`·`posix/…`·`UTC+09:00` 같은 오프셋 꼴·대소문자가 다른 이름·경로 꼴(`/Asia/Seoul`, `Asia/../Asia/Seoul`)·`zone.tab` 같은 파일 이름은 거부된다.
+  옛 Kotlin(`Schedule.kt:30-34`: 첫 글자 영문자, `^(UTC|GMT|UT)[+-]` 아님, `TimeZone.of(id).id == id`)과는 Java tzdb의 이름 집합 차이만큼 다르다(Java 17, tzdb 2026a로 비교):
+  - Kotlin만 받는 것: `SystemV/*` 13개. tzdb에는 없는 이름(Java가 옛 호환으로 남김)이라 Go는 거부한다.
+  - Go만 받는 것: `EST`·`HST`·`MST`·`ROC`. tzdb `backward`의 링크인데 Java의 tzdb 컴파일러가 제외 목록으로 뺀다(`EST`·`HST`·`MST`는 `ZoneId.SHORT_IDS`로 따로 다룬다).
+  - `GMT+0`·`GMT-0`은 Kotlin도 오프셋 꼴로 거부하고, `Factory`는 둘 다 거부한다.
+  - Go 목록은 생성한 tzdb에 묶인다. 그 뒤 tzdb에 새 이름이 생기면 시스템 tzdb가 알아도 Go를 올려 다시 생성할 때까지 거부한다.
+- **시각 표기**: `ParseInstant`(SPEC.md 2.3)는 오프셋을 RFC 3339 범위(시 00~23, 분 00~59)로만 받는다. `+24:00`·`+09:60`은 거부한다. 러너의 시각 읽기도 같다. 이 거부는 Go 단위 시험(`TestInstantText`)만 확인하고, 공통 fixture는 아직 없다.
 - 벽시계 → instant(SPEC.md 2.4)는 `time.Date`가 틈·겹침에서 고르는 쪽을 보장하지 않으므로 `ZoneBounds`로 시간대 구간을 직접 훑는다.
 - `domain.ParseDecimal`은 `httpx.ParseDecimalLong`과 같은 규칙이다. 도메인이 HTTP 패키지에 기대지 않게 따로 두었고, 라우트가 생기는 G3에서 한쪽으로 합친다.
 

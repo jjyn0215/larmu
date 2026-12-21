@@ -37,7 +37,7 @@ func init() {
 		"edits": func(s *suite, sec *section, v any) {
 			// A personal alarm whose rule is localTime every day in Asia/Seoul from 2026-10-01 (SPEC.md 5.1 edits).
 			rule := func(o *obj) domain.ScheduleRule {
-				return domain.ScheduleRule{LocalTime: o.wallClock("localTime"), Weekdays: domain.EveryDay, Zone: "Asia/Seoul",
+				return domain.ScheduleRule{LocalTime: o.wallClock("localTime"), Weekdays: domain.EveryDay, Zone: useZone("Asia/Seoul"),
 					StartDate: domain.Date{Year: 2026, Month: time.October, Day: 1}, Enabled: true}
 			}
 			var current domain.Alarm
@@ -118,7 +118,7 @@ func init() {
 				var candidates []domain.SuccessionCandidate
 				for _, x := range c.children(it, "candidates") {
 					candidates = append(candidates, domain.SuccessionCandidate{
-						UserID: x.str("userId"), Role: domain.GroupRole(x.str("role")), JoinedAt: x.instant("joinedAt"),
+						UserID: x.str("userId"), Role: domain.GroupRole(x.enum("role", "ADMIN", "MEMBER")), JoinedAt: x.instant("joinedAt"),
 						LastActiveAt: x.instantOrNil("lastActiveAt"), Leaving: x.optBool("leaving", false),
 					})
 				}

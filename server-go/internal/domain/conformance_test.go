@@ -80,25 +80,7 @@ func readManifest(t *testing.T) (string, map[string]suiteRule) {
 	return m.Runner, rules
 }
 
-// tzdb older than 2025b (which added America/Coyhaique) lacks rules the fixtures assume (SPEC.md 8 tzdata 버전).
-func requireTzdb2025b(t *testing.T) {
-	if _, err := time.LoadLocation("America/Coyhaique"); err != nil {
-		t.Fatalf("the tzdb in use is older than 2025b (no America/Coyhaique): %v", err)
-	}
-	src := "system"
-	if z := os.Getenv("ZONEINFO"); z != "" {
-		src = "ZONEINFO=" + z
-	}
-	if b, err := os.ReadFile("/usr/share/zoneinfo/tzdata.zi"); err == nil && os.Getenv("ZONEINFO") == "" {
-		if line, _, _ := strings.Cut(string(b), "\n"); strings.HasPrefix(line, "# version ") {
-			src += " " + strings.TrimPrefix(line, "# version ")
-		}
-	}
-	t.Logf("tzdb: %s", src)
-}
-
 func TestFixtureConformance(t *testing.T) {
-	requireTzdb2025b(t)
 	dir := fixturesDir(t)
 	runner, rules := readManifest(t)
 	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
@@ -137,6 +119,7 @@ func TestFixtureConformance(t *testing.T) {
 	if len(rep.failures) > 0 {
 		t.Errorf("%s: %d fixture failure(s):\n%s", runner, len(rep.failures), strings.Join(rep.failures, "\n"))
 	}
+	checkTzdb(t)
 }
 
 // suiteJudge judges one suite: params (counted in no section, SPEC.md 7.1-3) and a judge per section.
@@ -298,6 +281,8 @@ func (sec *section) verify() string {
 		}
 	}
 	switch {
+	case sec.expect == 0 || sec.expect < 0 && sec.topObj != nil && len(sec.topObj.m) == 0:
+		sec.rep.fail(path, "empty section (SPEC.md 1, 7.1-3)")
 	case sec.expect >= 0 && (sec.judged != sec.expect || sec.created != sec.expect):
 		sec.rep.fail(path, fmt.Sprintf("judged %d of %d items (%d visited)", sec.judged, sec.expect, sec.created))
 	case sec.expect < 0 && (sec.judged == 0 || sec.judged != sec.created):

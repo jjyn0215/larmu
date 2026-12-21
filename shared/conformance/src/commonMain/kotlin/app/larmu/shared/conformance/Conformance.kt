@@ -392,13 +392,16 @@ private fun occurrenceId(ctx: Ctx, root: JsonObject) {
     }
 }
 
-private fun version(o: JsonObject, zoneId: String? = null, startDate: String? = null) = ScheduleVersion(
-    o.long("version"), o.instant("effectiveAt"),
-    ScheduleRule(
-        minute(o.str("localTime")), weekdays(o.opt("weekdays")?.jsonArray), zoneId ?: o.str("zoneId"),
-        LocalDate.parse(startDate ?: o.str("startDate")), o.optStr("endDate")?.let(LocalDate::parse), o.optBool("enabled") ?: true,
-    ),
-)
+private fun version(o: JsonObject, zoneId: String? = null, startDate: String? = null) = versionFields(o, zoneId, startDate)()
+
+/** Reads a plan version's fields now; the returned function builds the [ScheduleVersion], whose [ScheduleRule] checks may refuse it. */
+private fun versionFields(o: JsonObject, zoneId: String? = null, startDate: String? = null): () -> ScheduleVersion {
+    val version = o.long("version"); val effectiveAt = o.instant("effectiveAt")
+    val localTime = minute(o.str("localTime")); val days = weekdays(o.opt("weekdays")?.jsonArray); val zone = zoneId ?: o.str("zoneId")
+    val start = LocalDate.parse(startDate ?: o.str("startDate")); val end = o.optStr("endDate")?.let(LocalDate::parse)
+    val enabled = o.optBool("enabled") ?: true
+    return { ScheduleVersion(version, effectiveAt, ScheduleRule(localTime, days, zone, start, end, enabled)) }
+}
 
 private fun plan(ctx: Ctx, root: JsonObject) {
     planCases(ctx, root)
@@ -413,6 +416,15 @@ private fun plan(ctx: Ctx, root: JsonObject) {
                 "next" -> { val after = q.instant("after"); val count = q.int("count"); ctx.rejects("next") { OccurrencePlanner.next(timeline, after, count) } }
                 else -> error("unknown query kind ${q.str("kind")}")
             }
+        }
+    }
+    // SPEC.md 3.2 규칙 검사: a one-time version with an endDate, or an endDate before startDate, cannot be built (Schedule.kt ScheduleRule).
+    ctx.items(root, "invalidRules") { c ->
+        ctx.case("invalidRules ${c.str("name")}") {
+            // The fixture's values are read first; only building the versions and the timeline from them may be refused.
+            val alarm = c.str("alarmId"); val deletedAt = c.optInstant("deletedAt")
+            val builds = c.objs("versions").map { v -> versionFields(v) }
+            ctx.rejects("timeline") { ScheduleTimeline(alarm, builds.map { it() }, deletedAt) }
         }
     }
 }

@@ -130,6 +130,8 @@ Python `zoneinfo`의 `fold=0`, java.time `ZonedDateTime.of`, JS Temporal `disamb
 - **질의 한도**(2026-12-21 결정, 옛 구현 값): `plan`은 `from ≤ until`이고 `until − from ≤ 366일`이어야 한다. 366일은 달력이 아니라 경과 시간(366 × 24시간)이다. `next`의 `count`는 0~100이다.
   벗어난 질의는 오류로 거부해야 하고, 한도까지 잘라 돌려주면 안 된다. 경계값 0일·366일, 0개·100개는 받는다(`window-exactly-366-days`, `window-empty`, `next-count-zero`, `next-count-100`).
 - **`invalid[]`**: 케이스와 같은 입력(`name`, `note`, `alarmId`, `versions`, `deletedAt`, `query`, `expected` 없음)으로, 질의를 거부해야 한다(366일 + 1ms·1ns, 1ms·1ns 뒤집힌 창, 101개, 음수). 창은 전체 정밀도(2.3)로 재므로 1ns 넘침도 거부한다.
+- **규칙 검사**: 일회성 버전(`weekdays` `[]`)은 `endDate`가 없어야 하고(`startDate`와 같은 날이어도 거부), `endDate`가 있으면 `startDate` 이후(같은 날 포함)여야 한다(5.7 유효한 규칙과 같다). 벗어난 버전이 하나라도 있으면 그 버전 목록으로 계획을 만드는 것(타임라인 생성)을 거부해야 한다.
+- **`invalidRules[]`**: `name`, `note`, `alarmId`, `versions`, `deletedAt`(질의·`expected` 없음). 규칙 검사에 걸리는 버전 목록이라 계획을 만들 수 없어야 한다(일회성 + 끝 날짜, 같은 날 끝 날짜, 두 번째 버전만 일회성 + 끝 날짜, 끝 날짜 < 시작 날짜).
 - **기대값**: `expected[]`는 순서까지 같아야 한다. 항목은 `id`(3.3), `scheduleVersion`, `plannedAt`, `localDate`(알람 시간대 날짜), `display`(질의에 `display`가 있을 때 시간대 → 그 시간대 벽시계 `YYYY-MM-DDTHH:MM`).
 - **검증**: 러너는 나온 회차마다 `(scheduleVersion, plannedAt)`로 다시 확인해 같은 회차를 얻고, `scheduleVersion + 1`로는 아무것도 얻지 못해야 한다(서버가 위조·낡은 회차를 거르는 연산).
 
