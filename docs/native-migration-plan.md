@@ -1,6 +1,6 @@
 # 네이티브 전환 계획 (native-migration-plan)
 
-2026-12-21 · 개정 2(사용자 결정 반영) · 상태: 계획(코드 변경 없음, 빌드 안 돌림)
+2026-12-21 · 개정 3(서버 Go 결정 반영) · 상태: 계획(코드 변경 없음, 빌드 안 돌림)
 
 표기: **[사실]**은 저장소나 출처로 확인한 것, **[추정]**은 확인하지 않은 판단이다. ADR 초안은 [0031](adr/0031-native-apps-with-per-platform-logic.md)(상태 "제안").
 
@@ -12,7 +12,7 @@
 2. **Android는 빈 프로젝트에서 완전히 새로 쓴다.** 알람 핵심(예약, Direct Boot, FGS, 부팅 복구, 원장)까지 새로 쓰고 지금 코드는 참고만 한다.
    구조는 Jetpack Compose, Navigation Compose, ViewModel, Hilt, strings.xml.
 3. **알람 로직은 플랫폼마다 따로 둔다.** 서버, 새 Android 앱, iOS·macOS(Swift)가 각자 구현하고, 일치는 `shared/fixtures`를 각 구현의 판정 러너로 CI에서 돌려 보장한다.
-4. **서버는 스택 미정(결정 대기)이다.** 확정은 "서버가 어떤 스택이든 알람 로직을 서버가 따로 가진다"뿐이다. 지금 운영 중인 서버는 Kotlin Ktor이고 `shared` 도메인을 쓴다.
+4. **서버는 Go로 새로 쓴다**(같은 날 결정). DB 스키마(Flyway `V1`~`V13`)와 `/api/v1` 계약은 그대로 두고, 알람 로직은 서버가 Go로 따로 가진다. 계획은 [server-go-plan](server-go-plan.md). 전환 전까지 운영 서버는 지금의 Kotlin Ktor(`shared` 도메인 사용)다.
 5. 리눅스·윈도우는 결정 대기다(`desktop-review` 브랜치 `docs/desktop-platform-review.md`, 권장 웹 v4 + Electron, TS 로직, PoC 기준).
 
 요약:
@@ -121,7 +121,7 @@
 | **R0** | 빈 프로젝트, 모듈 뼈대, Hilt, CI 잡(`android/` 빌드·테스트), 생성기의 Android `res`·토큰 출력 | CI 초록, 빈 앱 설치 | M |
 | **R1** | `:core:logic` + fixture 러너. 3.3절 매니페스트의 Android 대상 스위트 전부 | **해당 fixture 전부 통과(차단)** | XL |
 | **R2** | 로컬 알람(로그인 없이): 편집·저장, 예약, 울림 FGS·울림 화면, 스누즈·해제, DE, 부팅·시간 변경 복구, 지연 복구, 권한 안내·제한 알림 | 2.5절 실기기 매트릭스 A(로컬) | XL |
-| **R3** | 계정: 로그인, 기기 등록·한도, 동기화(스냅샷·cursor·SSE), outbox·멱등, FCM, 세션 철회, 기기 목록 | 지금 서버에 대해 계약 시험 + 실기기 B | L |
+| **R3** | 계정: 로그인, 기기 등록·한도, 동기화(스냅샷·cursor·SSE), outbox·멱등, FCM, 세션 철회, 기기 목록 | Go 서버(전환 뒤, server-go-plan 5.1)에 대해 계약 시험 + 실기기 B | L |
 | **R4** | 그룹·초대·동의·원격 행동·현황·기록, 권리(내보내기·삭제), QR 승인, 언어·설정·알람음, 시작 화면·법률 문서 링크 | 기능 대조표 전부, 실기기 C | XL |
 | **R5** | 옛 앱 데이터 가져오기(2.2절), 옛 앱 위 업데이트 시험 | 실기기 D(업데이트) | M |
 | **R6** | 기능 대조 리뷰, Play 비공개 테스트 트랙과 직접 전달 APK로 베타, 단계적 출시 | 베타 기간 동안 울림 실패·크래시 0건 보고, 출시 차단 조건(3.4) 충족 | L |
@@ -151,7 +151,7 @@
 
 | 구현 | 언어 | 위치 | 비고 |
 |---|---|---|---|
-| 서버 | 스택 미정(결정 대기). 지금은 Kotlin | 지금은 `shared`(domain·protocol) | 서버가 따로 가진다는 것만 확정 |
+| 서버 | Go(전환 전까지 Kotlin) | `server-go/internal/domain`(전환 전 운영은 `shared`) | [server-go-plan](server-go-plan.md) |
 | 새 Android | Kotlin | `android/core/logic` | `:shared`를 의존하지 않는다 |
 | iOS·macOS | Swift | `apple/LarmuKit`(Swift 패키지) | 4절 |
 | 리눅스·윈도우 | (결정 대기, 권장안이면 TypeScript) | Electron 메인 프로세스 | 5절 |
@@ -183,7 +183,7 @@
 
 | 러너 | 위치 | 실행 | fixture 읽는 법 |
 |---|---|---|---|
-| 서버 | 지금: `shared/conformance` + `server/src/test/.../SharedConformanceTest.kt`. 스택이 바뀌면 그 언어의 테스트로 | CI JVM 잡 | 디렉터리 직접 읽기(지금과 같음) |
+| 서버 | Go: `server-go/internal/domain/conformance_test.go`(server-go-plan 3.1). Kotlin 서버가 있는 동안은 `shared/conformance` + `SharedConformanceTest.kt`도 | CI Go 잡(+ 전환 전 JVM 잡) | 디렉터리 직접 읽기 |
 | 새 Android | `android/core/logic/src/test/.../FixtureConformanceTest.kt` | CI `android/` 잡(호스트 JVM) | Gradle이 저장소의 `shared/fixtures` 경로를 시스템 속성으로 넘기고 테스트 입력으로 선언 |
 | 새 Android(단말) | `android/core/logic` 계측 테스트 또는 디버그 빌드의 자체 판정 화면 | 실기기 4대(출시 전) | fixture를 assets로 복사 |
 | Swift | `apple/LarmuKit/Tests/LarmuKitTests/FixtureConformanceTests.swift` | CI macOS 잡(`swift test`, 시뮬레이터) | `#filePath` 기준 상대 경로로 `shared/fixtures` |
@@ -212,14 +212,12 @@
 6. 계획 알고리즘 버전(`planAlgorithmVersion`)을 올리려면 모든 구현과 fixture가 같은 변경에 들어 있어야 한다. 서버가 모르는 버전을 보내는 클라이언트는 기존 계약의 복구 경로를 따른다(ADR 0005).
 7. 통과는 계산 일치일 뿐이다. 실제 울림은 실기기 매트릭스로 따로 승인한다(AGENTS.md "예약 성공을 실제 울림으로 보고 금지").
 
-### 3.5 서버와 `shared/domain`
+### 3.5 서버
 
-**서버를 Kotlin으로 두는 경우의 정리 제안**(서버 스택 결정과 별개, 제안만): 옛 Android와 데스크톱 0.1.x가 퇴역하면 `shared` 중 단말만 쓰는 부분(`Recovery`, `Draft`, 단말 쪽 `Reconsent`·임시 동의, `SunTimes`·`ZoneCoordinates`, 단말 reducer 경로)을 지우고 `shared`를 서버 전용 모듈(예: `server/domain`)로 옮긴다. KMP 플러그인과 Android 대상도 함께 없앤다. 서버 러너는 서버 대상 스위트만 돌린다.
+서버는 Go로 새로 쓴다. 기능 전수, Go 구성, 동등성 보증(Go fixture 러너, 두 서버 블랙박스 비교, 계약 골든, 실서버 스모크), 전환·롤백, 단계, Kotlin `server/`·`shared` 정리 시점은 [server-go-plan](server-go-plan.md)에 있다.
+이 문서와 맞물리는 점: 출시 차단 조건(3.4)을 Go 서버에도 그대로 적용하고, `shared/fixtures/SPEC.md`는 Go·Android·Swift 러너가 함께 쓴다. 새 Android 앱의 서버 통합(R3)은 Go 전환 뒤에 한다(server-go-plan 5.1).
 
-**서버 스택을 바꾸는 경우의 범위**(권장 없음, 결정은 따로 받는다):
-
-| 범위 | 지금 [사실] |
-|---|---|
+---|---|
 | DB | PostgreSQL, Flyway 마이그레이션 `V1`~`V13` 12개(`V10` 없음, `server/src/main/resources/db/migration`), Exposed·HikariCP |
 | 서버 도메인 | `shared`(domain·protocol) 사용, 서버 쪽 fixture 판정 |
 | API 계약 | `/api/v1/...`, `/api/health`, SSE, 상태 판정 `ApiStatus` |
@@ -259,10 +257,10 @@
 | 맞물림 | 내용 |
 |---|---|
 | 로직 구현 수 | 권장안이 채택되면 TS가 네 번째 클라이언트 구현이 된다(서버, Android, Swift, TS). 그 문서도 `shared/fixtures`를 TS와 기존 JVM 양쪽에서 판정하고 불일치를 CI 실패로 둔다고 적었다(4절 4항) → **3.2절 SPEC과 3.3절 매니페스트 방식을 함께 쓴다** |
-| 문서의 전제 | 그 문서는 "서버 Kotlin과 `shared`를 규칙 기준으로 유지"를 전제로 했다. 서버 스택이 미정이 되었으므로 기준은 Kotlin 코드가 아니라 **fixture와 SPEC**이 된다 |
+| 문서의 전제 | 그 문서는 "서버 Kotlin과 `shared`를 규칙 기준으로 유지"를 전제로 했다. 서버가 Go로 바뀌므로 기준은 Kotlin 코드가 아니라 **fixture와 SPEC**이 된다 |
 | PRD 예외 | 그 문서는 TS 포팅을 "공통 로직 1벌"의 예외로 적었다. 이 계획(ADR 0031)이 그 원칙 자체를 바꾸므로 예외가 아니라 일반 규칙이 된다 |
 | 데이터 이전 | 데스크톱 0.1.x의 `larmu.db`(SQLDelight)·설치 ID·세션 이전은 Android의 2.2절과 같은 원칙(읽기 전용 가져오기, 설치 ID 유지, 완료 표시, 옛 파일 보존) |
-| 서버 계약 | 데스크톱 QR(`POST /pairings`), PKCE loopback, SSE, 기기 유형 `DESKTOP`은 서버 스택 결정에서도 지켜야 할 계약 목록에 들어간다 |
+| 서버 계약 | 데스크톱 QR(`POST /pairings`), SSE, 기기 유형 `DESKTOP`은 Go 서버도 그대로 지킨다(`/api/v1` 고정). PKCE loopback은 데스크톱 앱이 Google과 직접 하므로 서버 기능이 아니다 |
 | 문구·토큰 | `ui-contract` 생성물: Android `res`, Apple String Catalog, 웹(데스크톱 화면도 웹 v4면 웹 생성물). Compose 리소스 출력은 Compose 데스크톱이 남을 때만 |
 | `shared/ui`·`desktopApp` | Electron이면 데스크톱 0.1.x 사용자 이전이 끝난 뒤 지운다. Compose 유지면 데스크톱 전용으로 남긴다(6절) |
 | macOS | 데스크톱 재검토 범위 밖, Swift(4절) |
@@ -282,7 +280,8 @@
 | `shared/client` | 옛 Android, 데스크톱 | `shared/ui`와 같음(서버는 안 씀) | 같음 |
 | `shared/storage` | 옛 Android, 데스크톱 | `shared/ui`와 같음 | 같음. 새 앱 R5의 가져오기는 옛 스키마를 SQL로 직접 읽으므로 이 모듈에 의존하지 않는다 |
 | `desktopApp` | 데스크톱 0.1.x | 데스크톱 결정 + 새 데스크톱으로 0.1.x 이전 완료 | 삭제(apt·rpm 저장소는 ADR 0026에 따라 새 패키지로) |
-| `shared`(domain·protocol) + `conformance` | 서버, 위 모듈들 | 서버 스택 결정에 따름 | Kotlin 서버 유지면 3.5절 제안, 바뀌면 새 서버 이전 뒤 삭제 |
+| `shared`(domain·protocol) + `conformance` | Kotlin 서버(전환 전), 위 모듈들 | Kotlin 서버 삭제 **그리고** 위 옛 모듈 삭제 | 삭제(server-go-plan 6절) |
+| Kotlin `server/` | 운영 서버(Go 전환 전) | Go 전환 + 관찰 4주 | 태그 후 삭제, `server-go/` → `server/`(server-go-plan 6절) |
 | `shared/fixtures` | 모든 러너 | 지우지 않는다 | 이름을 `fixtures/`(최상위)로 옮길지는 선택 |
 
 CI·문서는 지우는 커밋에서 함께 고친다(AGENTS.md 검증 목록, `ci.yaml` 잡, 경계 검사 `checkUiBoundary`·`checkEngineBoundary`·`checkAppcoreBoundary`·`checkDesktopBoundary`·`checkReleaseApkBoundary`).
@@ -295,14 +294,15 @@ CI·문서는 지우는 커밋에서 함께 고친다(AGENTS.md 검증 목록, `
 
 | ADR | 처리 | 시점 |
 |---|---|---|
-| 0002 기술 스택 | **0031로 대체**(공통 로직 한 벌 → 플랫폼별 구현 + fixture, 화면은 네이티브, 서버 스택은 결정 대기) | 0031 채택 때 |
+| 0002 기술 스택 | **0031로 대체**(공통 로직 한 벌 → 플랫폼별 구현 + fixture, 화면은 네이티브, 서버 Kotlin Ktor·Exposed → Go) | 0031 채택 때 |
 | 0003 모듈 경계 | **해당 부분을 0031이 대체**: "`shared` 도메인을 플랫폼에 복제하지 않는다", "Android와 데스크톱은 엔진·계정·동기화·화면 모델을 같은 코드로", `shared/ui`·`appcore`·`engine`·`client`·`storage`가 앱의 기반이라는 줄. 서버 경계·`ApiStatus` 하나·"예약 성공을 울림으로 보고 금지"는 남는다. `android/`·`apple/` 모듈 경계는 R0·I0 때 새 ADR | 0031 채택 때(부분), R0·I0(새 경계) |
 | 0006 UI 계약 | 새 ADR로 대체: 원본 그대로, 생성물을 Android `res`·Apple String Catalog·웹으로, "공통 Compose 화면" 삭제 | R0 |
 | 0016 Android 정책 | 유지. 새 앱이 같은 정책을 다시 구현한다 | — |
 | 0018 다국어 | 중국어 지역 흉내 규칙을 새 앱에서 바꾸면 대체 | R4 |
 | 0025 데스크톱 | 데스크톱 결정 ADR이 대체 | 데스크톱 결정 때 |
 | 0027 릴리스 APK | 유지(같은 키). versionCode 줄만 새 앱 값으로 이어 적음 | R6 |
-| 0005 프로토콜 호환 | 유지. 서버 스택 결정 때 다시 본다 | 서버 결정 때 |
+| 0005 프로토콜 호환 | 유지(`/api/v1`·wire 고정, Go 서버도 따름) | — |
+| 0009 배포 원칙 | 유지. Go 전환 때 `migrate`(Flyway CLI 일회성) 서비스와 메모리 상한을 운영 기록에 적음 | Go 전환 때 |
 
 0031 초안: [0031 네이티브 앱과 플랫폼별 알람 로직](adr/0031-native-apps-with-per-platform-logic.md). 0030은 `precommit` 브랜치(미병합)가 쓰고 있다. 채택 전이라 [ADR 색인](adr/README.md)에는 넣지 않았다.
 
@@ -310,13 +310,13 @@ CI·문서는 지우는 커밋에서 함께 고친다(AGENTS.md 검증 목록, `
 
 | 지금 | 바뀐 뒤 | 시점 |
 |---|---|---|
-| `shared/domain: UI/OS 비의존 공통 시간·회차·reducer·epoch·프로토콜. 플랫폼에 복제 금지.` | `shared/domain: 지금 서버(스택 결정 대기)와 옛 앱이 쓰는 Kotlin 도메인. 새 앱은 의존하지 않고 각자 구현하며, 일치는 shared/fixtures 러너로 판정(ADR 0031).` | 0031 채택 |
+| `shared/domain: UI/OS 비의존 공통 시간·회차·reducer·epoch·프로토콜. 플랫폼에 복제 금지.` | `shared/domain: Go 전환 전 Kotlin 서버와 옛 앱이 쓰는 Kotlin 도메인. 새 앱은 의존하지 않고 각자 구현하며, 일치는 shared/fixtures 러너로 판정(ADR 0031).` | 0031 채택 |
 | `fixtures: shared/fixtures가 모든 플랫폼 공통 입력 원본. …` | `fixtures: 모든 구현(서버, android/, apple/, 데스크톱)의 공통 입력 원본. 의미는 shared/fixtures/SPEC.md, 각 러너는 매니페스트로 적용 스위트를 선언하고 목록이 다르면 실패.` | SPEC 작성 |
 | (없음) | `android/: 새 Android 앱(독립 Gradle 빌드). Compose, Navigation Compose, ViewModel, Hilt, Room, Retrofit, strings.xml. applicationId app.larmu, 릴리스 키 ADR 0027. :shared 의존 금지. 알람 정책은 ADR 0016.` | R0 |
 | `androidApp: …`, `shared/ui: …`, `shared/engine(M10): …`, `shared/appcore(M10): …`, `shared/client: …`, `desktopApp(M10): …` | 각 줄 앞에 `동결(ADR 0031): 옛 앱용, 수정만.` 삭제 때 줄도 삭제 | 0031 채택 / 6절 |
 | (없음) | `apple/: iOS·macOS SwiftUI 앱과 Swift 로직 패키지 LarmuKit. 검증은 CI macOS 잡.` | I0 |
 | 검증 목록 | `android/` 빌드·테스트(`./gradlew -p android test assembleDebug`), Swift `swift test`(CI macOS) 추가. 옛 모듈 명령은 삭제 때 뺌 | R0, I0 |
-| `server: shared 도메인 의존, …` | 서버 스택 결정 뒤 | 서버 결정 |
+| `server: shared 도메인 의존, …` | `server-go/: Go 서버(net/http, pgx+sqlc, slog). 스키마는 Flyway SQL 그대로(migrate 컨테이너), /api/v1 고정, 알람 로직은 internal/domain + fixture 러너.` Kotlin `server/`는 삭제 전까지 동결 | G1 / server-go-plan 6절 |
 
 ### 7.3 PRD (개정 17)
 
@@ -324,20 +324,20 @@ CI·문서는 지우는 커밋에서 함께 고친다(AGENTS.md 검증 목록, `
 |---|---|
 | 머리말·1절 플랫폼 행 | 앱 로직은 KMP 공통 → 플랫폼별 구현 + 공통 fixture. 화면: Android Jetpack Compose, iOS·macOS SwiftUI, 리눅스·윈도우 결정 대기 |
 | 4절(139·158행) | Compose Multiplatform 공유 UI 문장 삭제, 문구는 ui-contract에서 생성한 플랫폼 리소스 |
-| 6.1 대안 표·"공통 로직 1벌" 문단·최종 스택 | 선정안을 "플랫폼별 네이티브 앱 + 플랫폼별 로직 + 언어 중립 fixture"로. "Android/Swift에서 계획 로직을 복제하지 않는다"를 "각 구현이 fixture 판정을 통과한다"로. 서버 스택은 결정 대기로 표시 |
-| 6.2 컴포넌트 표 | shared 도메인 행을 서버 전용(스택 미정)으로, SQLDelight 원장 행을 플랫폼별 원장(Android Room, Apple 미정)으로 |
+| 6.1 대안 표·"공통 로직 1벌" 문단·최종 스택 | 선정안을 "플랫폼별 네이티브 앱 + 플랫폼별 로직 + 언어 중립 fixture"로. "Android/Swift에서 계획 로직을 복제하지 않는다"를 "각 구현이 fixture 판정을 통과한다"로. 서버는 Go(net/http, pgx, Flyway SQL 유지, Firebase Admin Go SDK) |
+| 6.2 컴포넌트 표 | shared 도메인 행을 Go 서버 도메인으로, SQLDelight 원장 행을 플랫폼별 원장(Android Room, Apple 미정)으로 |
 | 6.3 | 회차 ID는 "서버·Android·iOS·Desktop이 같은 UUIDv5 규칙(fixture `occurrenceId`)으로" |
 | 6.5 iOS·Desktop 행 | Swift 로직, macOS SwiftUI, 리눅스·윈도우 결정 대기 |
 | NFR-012 | "KMP 공통 fixture가 서버 JVM/Android/iOS·Desktop에서 동일 결과" → "각 구현의 러너가 같은 fixture에서 동일 결과, 3.4절 출시 차단 조건". SQLDelight migration 검증 → 플랫폼별 DB 마이그레이션 검증 |
 | 9.1 "KMP 동일성" 행 | "fixture 동일성(구현별 러너)", 단말 tzdb 판정 포함 |
-| 10절 | M4 문구, 새 Android R0~R7, iOS I0~I3, macOS M1, 서버·데스크톱 결정 대기 |
+| 10절 | M4 문구, 새 Android R0~R7, Go 서버 G0~G9, iOS I0~I3, macOS M1, 데스크톱 결정 대기 |
 | 12절 부록 | "KMP shared 도메인+Compose UI" → "플랫폼별 구현 + 공통 fixture 판정" |
 
 ---
 
 ## 8. 사용자 결정이 필요한 항목
 
-서버 스택과 리눅스·윈도우 스택은 따로 결정을 받으므로 이 표에 넣지 않았다.
+서버(Go) 쪽 결정은 [server-go-plan](server-go-plan.md) 7절(S1~S10)에 있다. 리눅스·윈도우 스택은 따로 결정을 받으므로 넣지 않았다.
 
 | # | 결정 | 선택지 | 권장 | 이유 |
 |---|---|---|---|---|
