@@ -27,7 +27,11 @@ cleanup() {
   if [ "$code" -ne 0 ]; then
     echo "::group::compose state and logs"
     "${compose[@]}" ps -a || true
-    "${compose[@]}" logs --no-color migrate server 2>&1 | tail -n 150 || true
+    local pg
+    pg=$("${compose[@]}" ps -aq postgres 2>/dev/null || true)
+    [ -z "$pg" ] || docker inspect --format 'postgres: restarts={{.RestartCount}} oom={{.State.OOMKilled}} status={{.State.Status}}' "$pg" || true
+    "${compose[@]}" logs --no-color --timestamps postgres 2>&1 | tail -n 120 || true
+    "${compose[@]}" logs --no-color --timestamps migrate server 2>&1 | tail -n 150 || true
     echo "::endgroup::"
   fi
   "${compose[@]}" down -v --remove-orphans > /dev/null 2>&1 || true
