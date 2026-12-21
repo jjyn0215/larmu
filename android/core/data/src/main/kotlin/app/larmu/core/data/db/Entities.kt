@@ -99,3 +99,10 @@ data class ReservationEntity(
     @ColumnInfo(name = "registered_at") val registeredAt: Long,
     @ColumnInfo(name = "delivered_at") val deliveredAt: Long? = null,
 )
+
+/** A value of the alarm core's own state by [name]: `sentinel_boot`, the boot its sentinel job was scheduled in (`AlarmEngine`). */
+@Entity(tableName = "engine_state")
+data class EngineStateEntity(
+    @PrimaryKey val name: String,
+    val value: Long?,
+)

@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "999f17980e9be10960c32772c210df3a",
+    "identityHash": "5641b5908fc2ad457ad2ce2c288f0092",
     "entities": [
       {
         "tableName": "alarm",
@@ -347,11 +347,34 @@
             "occurrence_id"
           ]
         }
+      },
+      {
+        "tableName": "engine_state",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`name` TEXT NOT NULL, `value` INTEGER, PRIMARY KEY(`name`))",
+        "fields": [
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "value",
+            "columnName": "value",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "name"
+          ]
+        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '999f17980e9be10960c32772c210df3a')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '5641b5908fc2ad457ad2ce2c288f0092')"
     ]
   }
 }

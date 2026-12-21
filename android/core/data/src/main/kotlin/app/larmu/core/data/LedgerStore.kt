@@ -1,6 +1,7 @@
 package app.larmu.core.data
 
 import androidx.room.withTransaction
+import app.larmu.core.data.db.EngineStateEntity
 import app.larmu.core.data.db.LarmuDatabase
 import app.larmu.core.data.db.OccurrenceEntity
 import app.larmu.core.data.db.OccurrenceEventEntity
@@ -116,6 +117,11 @@ interface LedgerStore {
     /** Records that the trigger of [occurrenceId]'s reservation came (once); false when there is no reservation or it was already. */
     suspend fun markDelivered(occurrenceId: String, at: Instant): Boolean
 
+    /** The boot the alarm core's sentinel job was scheduled in; null when it was not since it was refused, or never. */
+    suspend fun sentinelBoot(): Int?
+
+    suspend fun setSentinelBoot(boot: Int?)
+
     /** Runs [block] in one database transaction. */
     suspend fun <T> transaction(block: suspend () -> T): T
 }
@@ -159,7 +165,17 @@ class RoomLedgerStore @Inject constructor(private val database: Lazy<LarmuDataba
 
     override suspend fun markDelivered(occurrenceId: String, at: Instant): Boolean = dao.markDelivered(occurrenceId, at.toEpochMilli()) > 0
 
+    override suspend fun sentinelBoot(): Int? = dao.state(SENTINEL_BOOT)?.toInt()
+
+    override suspend fun setSentinelBoot(boot: Int?) {
+        dao.putState(EngineStateEntity(SENTINEL_BOOT, boot?.toLong()))
+    }
+
     override suspend fun <T> transaction(block: suspend () -> T): T = db.withTransaction { block() }
+
+    private companion object {
+        const val SENTINEL_BOOT = "sentinel_boot"
+    }
 }
 
 private fun OccurrenceWithEvents.toModel() = LedgerEntry(

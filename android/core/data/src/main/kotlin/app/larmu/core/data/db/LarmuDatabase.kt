@@ -9,7 +9,10 @@ import androidx.room.RoomDatabase
  * schema changes in place; from then on every change is a migration tested against the exported schema.
  */
 @Database(
-    entities = [AlarmEntity::class, ScheduleVersionEntity::class, OccurrenceEntity::class, OccurrenceEventEntity::class, ReservationEntity::class],
+    entities = [
+        AlarmEntity::class, ScheduleVersionEntity::class, OccurrenceEntity::class, OccurrenceEventEntity::class, ReservationEntity::class,
+        EngineStateEntity::class,
+    ],
     version = 1,
     exportSchema = true,
 )

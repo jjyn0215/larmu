@@ -93,4 +93,10 @@ interface LedgerDao {
 
     @Query("UPDATE os_reservation SET delivered_at = :at WHERE occurrence_id = :occurrenceId AND delivered_at IS NULL")
     suspend fun markDelivered(occurrenceId: String, at: Long): Int
+
+    @Query("SELECT value FROM engine_state WHERE name = :name")
+    suspend fun state(name: String): Long?
+
+    @Upsert
+    suspend fun putState(state: EngineStateEntity)
 }
