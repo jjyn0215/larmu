@@ -52,6 +52,8 @@ data class ReconcileReport(
  *   was scheduled in is written down ([LedgerStore.sentinelBoot]), and a refusal clears that: a sentinel that never stood
  *   this boot, or that JobScheduler does not tell of, proves nothing.
  * - Its PendingIntent is gone ([OsAlarms.isArmed]; Android 15+ cancels them at a force-stop).
+ * - An alarm clock while the exact permission is not there ([OsAlarms.exactAllowed]): revoking it (API 31–32) cancels every
+ *   exact alarm of the app, and nothing else.
  * - An alarm clock still to come that is not the next alarm clock, nor anything before it ([OsAlarms.nextAlarmClock]): only
  *   alarm clocks show there, so this tells nothing of an inexact reservation, nor of an alarm clock the next one is not later
  *   than.
@@ -259,6 +261,8 @@ class AlarmEngine @Inject constructor(
             if (sentinel == Sentinel.GONE) return "SENTINEL_GONE"
             if (!os.isArmed(arm.id)) return "PENDING_INTENT_GONE"
             val alarmClock = existing.api == ReservationApi.ALARM_CLOCK
+            // Revoking the exact permission (API 31–32) cancels every exact alarm of the app.
+            if (alarmClock && !exact) return "EXACT_REVOKED"
             if (alarmClock && alarmClockGone(existing.triggerAt)) return "NEXT_ALARM_CLOCK_LATE"
             val past = existing.triggerAt.isBefore(now.minus(NEAR))
             if (alarmClock && past) return "TRIGGER_PAST"

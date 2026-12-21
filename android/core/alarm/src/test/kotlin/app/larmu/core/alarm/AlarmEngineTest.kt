@@ -309,11 +309,26 @@ class AlarmEngineTest {
         os.revokeExact()
         clock.now = tue0700.minusSeconds(10)
         val calls = os.calls.size
-        // Wednesday's alarm clock is not the next one (there is none): it is asked again. Nothing tells of Tuesday's inexact
-        // reservation, and asking for it again could only push it back.
+        // Wednesday's alarm clock went with the permission (and is not the next one: there is none): it is asked again. Nothing
+        // tells of Tuesday's inexact reservation, and asking for it again could only push it back.
         assertEquals(listOf(wed), nextProcess().reconcileAll("APP_START").armed)
         assertFalse("arm $tue" in os.calls.drop(calls))
         assertEquals(TriggerKind.PLANNED to tue0700, os.armed[tue])
+    }
+
+    @Test
+    fun aRevokedExactPermissionTellsOfEveryAlarmClockThoughAnotherHidesThem() = runTest {
+        val alarm = create()
+        val tue = id(alarm, 1, tue0700)
+        val wed = id(alarm, 1, wed0700)
+        // Android 12, 40 seconds before 07:00: the exact permission is revoked, and AlarmManager lets every exact alarm of the
+        // app go. Another app's alarm clock at 06:59:50 comes before both, so the next alarm clock tells nothing of them.
+        os.otherAlarmClock = tue0700.minusSeconds(10)
+        clock.now = tue0700.minusSeconds(40)
+        os.revokeExact()
+        // Both are asked again, inexactly, the one 40 seconds away too: nothing is there to replace.
+        assertEquals(setOf(tue, wed), nextProcess().reconcileAll("APP_START").armed.toSet())
+        assertEquals(listOf(ReservationApi.INEXACT, ReservationApi.INEXACT), ledger.reservations().map { it.api })
     }
 
     @Test
