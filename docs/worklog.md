@@ -1149,3 +1149,7 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 매니페스트: 러너 폴더의 `fixture-manifest.json`(`runner`, `suites`: `"apply"` | `{"skip": 이유}` | 섹션 분할). Kotlin 러너 `shared/conformance/fixture-manifest.json`은 전부 적용, `ConformanceTest`가 fixture·매니페스트·러너 목록 일치를 검사한다.
 - `shared/fixtures/tools/lint.py`(새로): 표기 규칙, `data/` 참조와 고아 파일, 추적되는 모든 매니페스트를 검사한다. CI 웹·계약 검사에 reference.py 다음 단계로 넣었다. Kotlin 러너는 64비트 키를 문자열로만, 32비트 키를 숫자로만 받도록 엄격해졌다.
 - 적용 표(SPEC 7.4)는 계획 3.3 제안과 다르다: 서버는 단말 전용 recovery·reconcile·memberReducer와 클라이언트 전용 reconsent·draft·merge를 적용하지 않는 쪽으로 적었다(각 러너 매니페스트에서 확정).
+- 리뷰(Codex) 반려 5건 반영: memberReducer에 서버 투영 섹션 `serverView`(확정 본인 상태 + 적용된 그룹 effect → 상태·dismissSource, 손계산, reference.py가 독립 공식으로 재검사)를 더하고 서버는 이 섹션만 적용하도록 적용 표를 고쳤다.
+  reconsent의 서버 쪽 계약(철회 응답 revision·epoch는 `consent.policy`, 낡은 baseRevision의 409와 최신 participation은 server-go-plan 3.2 블랙박스 비교 시험)을 SPEC 5.5·7.4에 적었다.
+  병합 기본 값(양쪽이 같은 값으로 바꾸면 그 값), 버전 창(후속 버전의 수락 순간 회차는 이전 버전 것, plan에 `edit-exactly-at-occurrence`·`deleted-exactly-at-occurrence` 추가), REJECTED의 흔적(거부된 effect 기록) 규칙을 실제 동작대로 고쳤다.
+  섹션 단위 판정: lint는 `SECTIONS` 목록으로 모르는·빠진·빈 섹션을 거부하고, Kotlin 러너는 섹션마다 실행 수를 fixture와 대조한다. 모르는 op·kind·polar를 다른 연산으로 대신 실행하던 곳(`revision` alarmSequences·edits, consent policy, plan query, sunTimes polar)은 실패로 바꿨다. 음성 시험은 ConformanceTest `sectionsAndOpsAreChecked`.

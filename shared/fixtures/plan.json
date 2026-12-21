@@ -588,6 +588,75 @@
    ]
   },
   {
+   "name": "edit-exactly-at-occurrence",
+   "note": "v2 accepted at 07:00 KST: the 07:00 occurrence is v1's (its upper bound is inclusive), v2 starts at 07:30",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    },
+    {
+     "version": "2",
+     "effectiveAt": "2026-10-12T22:00:00Z",
+     "localTime": "07:30",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-12T00:00:00Z",
+    "until": "2026-10-14T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "eb2f75a7-4c1d-5202-b059-9d3c42a2c342",
+     "scheduleVersion": "1",
+     "plannedAt": "2026-10-12T22:00:00Z",
+     "localDate": "2026-10-13"
+    },
+    {
+     "id": "f12b7920-4605-5f34-8936-b3f31496e123",
+     "scheduleVersion": "2",
+     "plannedAt": "2026-10-12T22:30:00Z",
+     "localDate": "2026-10-13"
+    },
+    {
+     "id": "944c62f7-72c5-5021-914e-c01454a03acc",
+     "scheduleVersion": "2",
+     "plannedAt": "2026-10-13T22:30:00Z",
+     "localDate": "2026-10-14"
+    }
+   ]
+  },
+  {
    "name": "end-date-inclusive",
    "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
    "versions": [
@@ -982,6 +1051,45 @@
     }
    ],
    "deletedAt": "2026-10-12T22:02:00Z",
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-12T00:00:00Z",
+    "until": "2026-10-20T00:00:00Z"
+   },
+   "expected": [
+    {
+     "id": "eb2f75a7-4c1d-5202-b059-9d3c42a2c342",
+     "scheduleVersion": "1",
+     "plannedAt": "2026-10-12T22:00:00Z",
+     "localDate": "2026-10-13"
+    }
+   ]
+  },
+  {
+   "name": "deleted-exactly-at-occurrence",
+   "note": "deletedAt is an inclusive upper bound: deleted at 07:00 KST, today's 07:00 stays",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "deletedAt": "2026-10-12T22:00:00Z",
    "query": {
     "kind": "plan",
     "from": "2026-10-12T00:00:00Z",

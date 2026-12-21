@@ -13,15 +13,16 @@
 |---|---|
 | `<suite>.json` (최상위) | **스위트** 하나. 파일 이름(lowerCamelCase)이 스위트 이름이다. 최상위 `*.json`은 모두 스위트다 |
 | `data/*.json` | 스위트가 경로로 가리키는 언어 중립 데이터 표(지금은 `data/zone-coordinates.json`). 구현이 런타임 표를 이 파일에서 만들어도 된다 |
-| `tools/reference.py` | Kotlin과 따로 쓴 Python 참조 구현. 생성 대상 스위트를 다시 쓰고 `wallTimeToUtc`를 재검사한다 |
-| `tools/lint.py` | 이 SPEC의 표기 규칙(2절)과 모든 러너 매니페스트(7절)를 검사한다 |
+| `tools/reference.py` | Kotlin과 따로 쓴 Python 참조 구현. 생성 대상 스위트를 다시 쓰고 `wallTimeToUtc`와 `memberReducer` `serverView`를 재검사한다 |
+| `tools/lint.py` | 이 SPEC의 표기 규칙(2절), 스위트별 섹션 목록(아래), 모든 러너 매니페스트(7절)를 검사한다 |
 | `SPEC.md`, `README.md` | 이 명세, 스위트 목록과 기대값 출처 |
 
 스위트 안의 구조:
 
 - **매개변수**: 최상위 키 중 값이 문자열·숫자·불리언·null인 것(`alarm`, `plannedAt`, `toleranceMinutes` …). 스위트 전체가 쓰는 입력이나 상수다.
   값이 `data/`로 시작하는 문자열이면 fixture 디렉터리 기준 데이터 파일 경로다.
-- **섹션**: 최상위 키 중 값이 배열이나 객체인 것(`cases`, `scenarios`, `policy`, `fanOut` …). 매니페스트는 섹션 단위로 적용을 나눌 수 있다(6절).
+- **섹션**: 최상위 키 중 값이 배열이나 객체인 것(`cases`, `scenarios`, `policy`, `fanOut` …). 스위트마다 섹션 이름과 종류(배열·객체)는 이 문서의 해당 절이 정하고, `tools/lint.py`의 `SECTIONS`가 같은 목록을 갖는다.
+  목록에 없는 섹션, 빠진 섹션, 빈 섹션(빈 배열·빈 객체)은 lint가 거부하고 러너도 실패한다(7.1). 섹션을 더하려면 이 문서, `SECTIONS`, 모든 러너를 같은 변경에서 고친다. 매니페스트는 섹션 단위로 적용을 나눌 수 있다(7절).
 - `description`(최상위), `name`, `note`는 사람이 읽는 설명과 케이스 이름이다. 판정에 쓰지 않는다. 러너는 실패를 `스위트/케이스 이름` 경로로 알린다.
 
 ## 2. 공통 표기와 규칙
@@ -75,7 +76,8 @@ Python `zoneinfo`의 `fold=0`, java.time `ZonedDateTime.of`, JS Temporal `disamb
 ### 2.5 판정 공통
 
 - **단계 배열**(`steps`): 차례대로 적용한다. `{"check": {...}}` 단계는 상태를 바꾸지 않고, 적힌 키만 그 시점 상태와 비교한다. 연산 단계의 `expect`는 결과, `reason`은 적혀 있을 때만 비교한다.
-- **실패 기대**: `expect: "ERROR"`, `expected.error: true`, `invalid` 목록은 연산이 거부(예외나 오류 결과)되어야 한다는 뜻이다. 거부된 연산은 상태를 바꾸지 않는다.
+- **실패 기대**: `expect: "ERROR"`, `expected.error: true`, `invalid` 목록은 연산이 오류(잘못된 입력이나 전제 조건 위반)로 거부(예외나 오류 결과)되어야 한다는 뜻이다. 이렇게 거부된 연산은 상태를 바꾸지 않는다.
+  아래 결과 enum의 `REJECTED`는 오류가 아니라 판정 결과이고, 상태에 흔적을 남길지는 스위트 규칙이 정한다(예: memberReducer는 거부한 effect도 기록해 그 `snoozeCount`가 `totalSnoozeCount`를 올린다, 4.2).
 - **렌더 문자열**: 일부 기대값은 여러 값을 공백이나 `|`로 이은 문자열이다(스위트마다 형식을 적는다). 없는 값은 `null`로 쓰고 instant는 2.3 표기다.
 - **기본값**: fixture가 생략한 입력 필드는 스위트마다 적은 기본값을 쓴다. 여러 epoch 필드는 **키 없음**(기본값)과 **`null`**(값 없음)을 구별한다.
 - **오차**: `sunTimes`만 허용 오차가 있다(±`toleranceMinutes`분, 좌표 ±1e-6°). 나머지는 정확히 같아야 한다.
@@ -117,7 +119,8 @@ Python `zoneinfo`의 `fold=0`, java.time `ZonedDateTime.of`, JS Temporal `disamb
 - 버전: `version`(64비트, 양수), `effectiveAt`, `localTime`, `weekdays`(이름 배열, `[]`=일회성), `zoneId`, `startDate`, `endDate`(null=끝 없음, 그날 포함), `enabled`.
   버전은 `version` 순이고 `effectiveAt`도 그 순서로 커져야 한다.
 - **버전 창**: 버전 k는 `effectiveAt_k < plannedAt ≤ min(effectiveAt_(k+1), deletedAt)`인 회차를 갖는다(아래 끝은 열림, 위 끝은 닫힘. 마지막 버전의 위 끝은 `deletedAt` 또는 없음).
-  수락 순간과 같은 회차는 어느 버전에도 속하지 않는다(`created-exactly-at-occurrence`). 알람 단위 `lastTriggeredDate`는 없다. 당일 수정으로 더 늦은 시각이 되면 그날 새 회차가 생긴다.
+  첫 버전의 수락 순간과 같은 회차는 생기지 않는다(`created-exactly-at-occurrence`). 후속 버전의 수락 순간과 같은 회차는 이전 버전의 것이다(이전 버전의 위 끝이 닫혀 있다, `edit-exactly-at-occurrence`). `deletedAt`과 같은 회차도 남는다(`deleted-exactly-at-occurrence`).
+  알람 단위 `lastTriggeredDate`는 없다. 당일 수정으로 더 늦은 시각이 되면 그날 새 회차가 생긴다.
 - **날짜**: `enabled=false`면 없음. 일회성은 `startDate` 하루, 반복은 `startDate ≤ d ≤ endDate`이고 알람 시간대의 날짜 `d`의 요일이 `weekdays`에 있는 날. `plannedAt = 벽시계(d, localTime, zoneId)`(2.4).
 - **같은 순간**: 한 버전에서 두 날짜가 같은 instant가 되면 회차 하나만 두고 `localDate`는 늦은 날짜다(Apia).
 - **질의**: `{"kind": "plan", "from", "until"}` → `from ≤ plannedAt < until`. `{"kind": "next", "after", "count"}` → `plannedAt > after`인 처음 `count`개. 둘 다 `plannedAt` 오름차순이고 버전 경계를 넘는다.
@@ -160,7 +163,7 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 
 ### 4.2 memberReducer (PRD 6.4, 7.1)
 
-한 기기에서 (회차, 사용자) 하나의 상태 기계. 매개변수 `occurrenceId`, `self`(사용자), `plannedAt`(만료 = +60분). `scenarios[]`: `membershipEpoch`(64비트|null, 생략=null), `steps[]`.
+한 기기에서 (회차, 사용자) 하나의 상태 기계와 그 파생값의 서버 투영. 매개변수 `occurrenceId`, `self`(사용자), `plannedAt`(만료 = +60분). 섹션 `scenarios[]`(기기의 이벤트 재생: `membershipEpoch`(64비트|null, 생략=null), `steps[]`)와 `serverView[]`(아래 끝).
 
 **상태**: 확정 본인 상태(OwnState: `kind` NONE/SNOOZED/DISMISSED, `snoozeUntil`, `ownSnoozeCount`, `remoteSnoozeCount`, `revision`, `actionAt`, `lastActionId`), 행동 일지(actionId, 종류, 시각, 스누즈 끝, 상태 PENDING/ACCEPTED/REJECTED), effect 기록(적용 여부, 거부 이유, 철회 여부), 표식(울림 시작·누락·이 기기만 해제), 본 eventId 목록.
 모든 반영에 기기 안의 증가 순번을 붙이고 "가장 최근"은 이 순번으로 정한다(기기 간 시계를 쓰지 않는다).
@@ -192,12 +195,21 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 **확정 반영**: revision guard(5.1, 지금 값이 0이면 없음으로 본다)가 APPLIED가 아니면 그 결과(DUPLICATE/STALE). 확정이 DISMISSED인데 새 값이 DISMISSED가 아니면 REJECTED `TERMINAL`.
 그 밖에는 값을 받고, `lastActionId`와 같은 일지 항목이 있으면 그 항목까지(순번 이하)의 대기 중 항목을 ACCEPTED로 바꾼다. 확정 값의 인과 위치는 그 일지 항목이고, 없으면 도착 순간이다. 그 뒤의 로컬 행동은 더 새롭다.
 
+**거부의 흔적**: `serverState`의 `MEMBERSHIP_EPOCH` 거부와 `effect`의 거부는 eventId를 본 것으로 남긴다(같은 eventId는 다시 오면 DUPLICATE). `effect` 거부는 기록(적용 안 됨, 이유, 그 effect의 `snoozeCount`·`remoteSnoozeCount`)도 남기므로, 거부된 원격 스누즈도 `remoteSnoozeCount`·`totalSnoozeCount`를 올린다(`remote-snooze-only-while-ringing-same-cycle`). 그 밖의 REJECTED는 상태를 바꾸지 않는다.
+
 **수신 검사**(GROUP_REMOTE effect, 순서대로 처음 걸린 이유): `WRONG_TARGET`(회차·대상 사용자 다름), `MEMBERSHIP_EPOCH`(상태 epoch·동의 epoch가 effect epoch와 정확히 같지 않음), `TTL_EXPIRED`(`at ≥ effect.expiresAt`), `OCCURRENCE_CLOSED`(`at ≥ 만료`), `PENDING_REVOKE`, `CONSENT_OFF`, `CONSENT_EPOCH`(동의 epoch ≠ `targetConsentEpoch`), `TERMINAL`, SNOOZE만: `NOT_RINGING`, `CYCLE_MISMATCH`(현재 울림 cycle ≠ `ringingCycleId`), `INVALID_SNOOZE`(`snoozeUntil` 없음, `≤ at`, `≥ 만료`).
 
 **입력 기본값**: OwnState 생략 필드는 NONE·null·0·`"0"`. `effect`: `effectId`, `type`, `targetConsentEpoch`, `expiresAt` 필수, `originActionId` 아무 값, `occurrenceId`·`targetUserId` 기본은 매개변수, `membershipEpoch` 키 없음=시나리오 값, `snoozeUntil`·`snoozeCount`·`remoteSnoozeCount`·`ringingCycleId` 선택.
 `consent`(수신 기기의 그 종류 동의): `allow` 기본 true, `epoch` 기본 `targetConsentEpoch`, `pendingRevoke` 기본 false, `membershipEpoch` 키 없음=시나리오 값.
 
 **check 키**: `at`(필수, 판정 시각), `status`, `nextRingAt`(null 가능), `totalSnoozeCount`, `canSnooze`(정수 m이면 `canSnooze(at, m)`이 참, `null`이면 `canSnooze(at, 5)`가 거짓), `dismissSource`, `ownKind`(확정 `kind`), `dismissedHere`, `journal`({actionId: 일지 상태}), `effects`({effectId: 적용 여부}).
+
+**serverView[]** (서버 투영: 그룹 현황과 개인 기록의 한 사람 행, PRD 5.3·FR-012·FR-013): `own`(OwnState, 생략=NONE, SNOOZED면 `snoozeUntil` 필수), `applied[]`(적용된 그룹 effect를 적용 순서대로: `type`, `appliedAt`, SNOOZE면 `snoozeUntil`), `views[]`(`now`, `status`, `dismissSource`).
+서버에는 울림·누락 표식과 행동 일지가 없으므로 위 파생값을 확정 본인 상태와 적용된 effect만으로 계산한다. 거부·취소된 effect는 입력에 넣지 않는다(서버가 적용 결과로 거른다).
+
+- `dismissSource`: own `kind=DISMISSED` → `SELF`, 아니면 적용된 DISMISS가 있으면 `GROUP_APPLIED`, 아니면 null.
+- `status`: `dismissSource`가 있으면 `DISMISSED`(만료 뒤에도), 아니면 `now ≥ 만료`면 `EXPIRED`, own SNOOZED이거나 적용된 SNOOZE가 있으면 `SNOOZED`(스누즈 끝이 지나도 만료 전까지), 아니면 `SCHEDULED`. 서버 투영은 `RINGING`·`MISSED`를 내지 않는다.
+- 이 섹션이 판정하지 않는 것: 그룹 현황에서 보이는 행 선택과 `publicUpdatedAt`은 5.3 `groupView`, 행의 `respondedAt`(own `actionAt`과 적용 시각 중 가장 늦은 것)은 server-go-plan 3.2 블랙박스 비교 시험이다.
 
 ### 4.3 reconcile (PRD 6.3.6·6.3.7·6.3.9, FR-014)
 
@@ -330,6 +342,12 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
   - `clearUnmet`: unmet을 비운다. `applyServer`·`revokeSettled`·`revokeDropped`는 5.3과 같다.
   - check: `allows`, `pendingRevoke`, `pendingGrant`(종류 목록|null), `grantBase`, `baseAllowed`, `revokedSince`, `source`, `unmet`, `revision`, `dismissConsentEpoch`, `receiver`. 종류 목록은 정렬해 비교한다.
 
+**서버 쪽 계약**(이 스위트의 섹션은 모두 기기 쪽 판정이다):
+
+- 철회 응답의 revision·epoch는 서버가 5.3 policy `revoke`로 만든다(꺼지는 종류마다 epoch + 1·scope `SELF_DEVICES`·revision + 1, 이미 꺼진 종류는 그대로). 서버 러너는 `consent` `policy`로 판정한다. `simulated`는 이 규칙으로 서버를 흉내 낸 기기 쪽 판정이다.
+- 철회 요청은 `baseRevision` 없이 멱등이다. 참여 변경의 `baseRevision`이 서버 revision과 다르면 409 `REVISION_CONFLICT`와 함께 최신 participation을 돌려준다(기기는 그것을 `adopt` `REJECTED`로 받는다).
+  HTTP 동작이라 fixture가 아니라 server-go-plan 3.2 블랙박스 비교 시험으로 판정한다(지금 Kotlin 근거는 `server` `S1aTest`).
+
 ### 5.6 draft (대기 초안, P8)
 
 매개변수 `alarm`, `group`, `now`. **기본 내용**: 제목 `Wake`, `07:00`, 매일(127), `Asia/Seoul`, 시작 2026-10-20, 끝 없음, 켜짐. 확정 정의 `{revision, title}` = 그룹 `group`의 GROUP 알람, 기본 규칙, 버전 1(2026-10-19T00:00:00Z).
@@ -349,8 +367,8 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 `mine`·`latest`는 `base` 위의 변경이다(키가 있으면 그 값, `endDate: null`은 지움).
 
 - 필드는 `TITLE`, `TIME`, `REPEAT`(요일 + 끝 날짜를 한 필드로: 일회성은 끝 날짜가 없다), `ZONE`, `START_DATE`, `ENABLED` 순서다.
-- 필드마다 mine 바뀜 = mine ≠ base, latest 바뀜 = latest ≠ base, 충돌 = 둘 다 바뀌고 mine ≠ latest. 기본 쪽: 충돌 → LATEST, mine만 → MINE, latest만 → LATEST, 그 밖 BASE.
-- `resolve(choices)`: 고른 필드는 그 쪽(`BASE`/`MINE`/`LATEST`), 나머지는 기본 쪽. 결과가 유효한 규칙이 아니면(끝 날짜 < 시작 날짜, 일회성에 끝 날짜 등) null.
+- 필드마다 mine 바뀜 = mine ≠ base, latest 바뀜 = latest ≠ base, 충돌 = 둘 다 바뀌고 mine ≠ latest. 기본 값: 충돌이면 latest 값, 아니면 바뀐 쪽의 값(한쪽만 바뀌면 그 쪽, 양쪽이 같은 값으로 바꾸면 그 값: `same-change-on-both-sides-is-no-conflict`에서 07:00 → 07:30), 아무도 안 바꾸면 base 값.
+- `resolve(choices)`: 고른 필드는 그 쪽(`BASE`/`MINE`/`LATEST`)의 값, 나머지는 기본 값. 결과가 유효한 규칙이 아니면(끝 날짜 < 시작 날짜, 일회성에 끝 날짜 등) null.
 - `expected`: `merged` = `resolve({})`, `valid`(생략=true) = merged가 null 아님, `conflicts`·`mineOnly`(mine만 바뀜)·`latestOnly`(필드 순서),
   `needsChoice`(생략=conflicts) = 유효하면 conflicts, 아니면 mine ≠ latest인 모든 필드(한쪽 변경 포함). 자동 병합은 이 이상 하지 않는다.
 - 렌더: `"<title>|<HH:MM>|<weekdays 비트셋>|<zone>|<startDate>|<endDate|null>|<true|false>"`, 결과 없음은 JSON null.
@@ -416,9 +434,10 @@ fixture를 런타임에 JSON으로 읽기만 하는 러너는 해당 없음으�
 
 1. `shared/fixtures`를 저장소에서 직접(또는 바이트 그대로 복사해) 읽는다. 기대값을 러너 코드에 옮겨 적지 않는다.
 2. 자기 **매니페스트**를 읽고, fixture 최상위 `*.json` 목록과 매니페스트의 스위트 목록이 다르면 실패한다.
-3. 적용하는 스위트·섹션의 항목은 하나도 빠짐없이 실행하고 실행한 수를 보고한다. 적용 섹션에서 실행한 항목이 0이면 실패한다.
+3. 적용하는 섹션마다 실행한 항목 수를 세어 fixture의 선언과 대조한다. 배열 섹션은 원소 하나가 항목 하나이고 원소마다 정확히 한 번 실행해야 한다(실행 수 = 원소 수). 객체 섹션은 객체 전체가 항목 하나이고 판정이 하나 이상이어야 한다.
+   러너가 읽지 않는 섹션(모르는 섹션), 빈 섹션, 수가 맞지 않는 섹션은 실패다. 매개변수에 대한 판정(`stringEscaping` `value`, `sunTimes` `zoneTable`, `recovery`의 모든 행동 포함 검사, `succession` `inactiveAfterDays`)은 어느 섹션에도 세지 않는다. 섹션 목록은 lint도 따로 검사한다(1절).
 4. 판정 실패는 `스위트/케이스: 무엇 기대 <x> 실제 <y>` 꼴로 모두 모아 보고한다(첫 실패에서 멈추지 않는 것을 권장).
-5. 모르는 `event`·`op`·`kind`는 실패한다. `check`·`expected` 안의 모르는 키도 실패하는 것을 권장한다(Kotlin 러너는 무시한다, 8절).
+5. 모르는 `event`·`op`·`kind`와 열거 입력(`polar` 등)은 실패한다. 다른 연산으로 대신 실행하면 안 된다. `check`·`expected` 안의 모르는 키도 실패하는 것을 권장한다(Kotlin 러너는 무시한다, 8절).
 
 ### 7.2 매니페스트 형식
 
@@ -430,7 +449,8 @@ fixture를 런타임에 JSON으로 읽기만 하는 러너는 해당 없음으�
  "description": "자유 설명",
  "suites": {
   "plan": "apply",
-  "memberReducer": {"skip": "서버는 울리지 않는다: 회차 상태는 snoozeGate의 서버 수락으로 판정"},
+  "recovery": {"skip": "서버는 울리지 않는다"},
+  "memberReducer": {"apply": ["serverView"], "skip": {"scenarios": "기기 이벤트 재생"}},
   "consent": {"apply": ["policy", "fanOut", "visibility", "groupView"], "skip": {"localConsent": "기기 사본 전용"}}
  }
 }
@@ -460,14 +480,16 @@ fixture를 런타임에 JSON으로 읽기만 하는 러너는 해당 없음으�
 | 스위트 | 서버(Go) | 단말(Android·Swift·데스크톱 TS) |
 |---|---|---|
 | wallTimeToUtc, plan, occurrenceId | 적용 | 적용 |
-| recovery, reconcile, memberReducer | **해당 없음**(울림·기기 원장 없음) | 적용 |
-| revision | `guard`, `epochs`, `prune`, `edits`, `receipts` 적용, `alarmSequences` 해당 없음(기기 사본) | `receipts` 해당 없음(서버 영수증), 나머지 적용 |
-| snoozeGate, consentMatrix, succession | 적용 | 해당 없음(단말 상한은 memberReducer) |
+| recovery, reconcile | **해당 없음**(울림·기기 원장 없음) | 적용 |
+| memberReducer | `serverView` 적용(그룹 현황·기록의 상태와 `dismissSource`), **`scenarios` 해당 없음**(기기 이벤트 재생) | `scenarios` 적용, `serverView` 해당 없음(서버 투영) |
+| revision | `guard`, `epochs`, `prune`, `edits`, `receipts` 적용, **`alarmSequences` 해당 없음**(기기 사본) | **`receipts` 해당 없음**(서버 영수증), 나머지 적용 |
+| snoozeGate, consentMatrix, succession | 적용 | succession 해당 없음, **snoozeGate·consentMatrix 해당 없음**(서버 수락·전파 판정, 단말 상한은 memberReducer) |
 | consent | `policy`, `fanOut`, `visibility`, `groupView` 적용, `localConsent` 해당 없음 | `policy`, `localConsent` 적용, `fanOut`·`visibility`·`groupView` 해당 없음(서버 투영) |
-| reconsent, draft, merge | **해당 없음**(기기 쪽 CAS·초안·병합) | 적용 |
+| reconsent | **해당 없음**(섹션이 모두 기기 쪽 CAS). 서버 쪽 계약(5.5)은 철회 응답의 revision·epoch를 `consent` `policy`로, 낡은 `baseRevision`의 409와 최신 participation을 server-go-plan 3.2 블랙박스 비교 시험으로 판정 | 적용 |
+| draft, merge | **해당 없음**(기기 쪽 초안·병합. 서버의 편집 CAS는 `revision` `edits`) | 적용 |
 | sound | `constants`, `ids` 적용, `resolve`·`resourcePath` 해당 없음 | `constants`, `ids`, `resolve` 적용, `resourcePath`는 자원 경로가 같을 때만 |
 | sunTimes | 해당 없음 | 편집 다이얼이 해·달을 그리면 적용 |
-| protocol | `golden`, `oversize`, `sizeBoundary`, `decimal`, `priority`, `actionRequests`, `instants` 적용, `forwardCompat`·`validator` 해당 없음 | `golden`, `decimal`, `forwardCompat`, `validator`, `instants` 적용, 나머지 해당 없음 |
+| protocol | `golden`, `oversize`, `sizeBoundary`, `decimal`, `priority`, `actionRequests`, `instants` 적용, **`forwardCompat`·`validator` 해당 없음**(수신 쪽) | `golden`, `decimal`, `forwardCompat`, `validator`, `instants` 적용, **나머지 해당 없음**(송신 쪽) |
 | sha1, stringEscaping | 구현에 따라(3.4, 6.4) | 구현에 따라 |
 
 ## 8. 미정과 남은 정리
@@ -481,13 +503,16 @@ fixture를 런타임에 JSON으로 읽기만 하는 러너는 해당 없음으�
 | 같은 순간에 여러 조건이 걸릴 때의 이유 | 4.2·5.2·5.3·6.3의 검사 순서를 규칙으로 적었지만 조합마다 fixture가 있지는 않다 | 이유 코드가 API·로그 밖으로 보이는 곳만 고정할지 |
 | `actionResult`의 이유 | 대기 중이던 항목에 확정 반영이 거부돼도 결과는 APPLIED이고 Kotlin은 이유를 함께 돌려준다 | 이유를 비교 대상으로 둘지 |
 | 웹 merge 러너 매니페스트 | 웹이 `merge.json`만 읽고 매니페스트가 없다 | 웹에도 매니페스트(merge만 적용)를 둘지 |
-| 판정 키 엄격성 | Kotlin 러너는 `check`·`expected`의 모르는 키를 무시하고, `plan`의 모르는 `query.kind`를 `next`로 읽는다 | Kotlin 러너도 실패하게 할지(동결 모듈 수정) |
+| 판정 키 엄격성 | Kotlin 러너는 `check`·`expected`의 모르는 키를 무시한다(모르는 `event`·`op`·`kind`·`polar`와 섹션 수 불일치는 실패) | Kotlin 러너도 실패하게 할지(동결 모듈 수정) |
+| `plan` `display` 비교 | Kotlin 러너는 기대 `display` 객체를 문자열로 이어 비교해 키 순서에 기댄다(2.1과 어긋남). 지금 fixture는 질의 `display` 순서로 적혀 통과한다 | 시간대별 비교로 바꿀지 |
+| lint 정수 범위 | lint는 64비트 decimal string의 2^63−1 상한과 32비트 값의 범위를 검사하지 않는다(러너가 읽을 때 걸린다) | lint에 범위 검사를 더할지 |
+| 서버 투영의 Kotlin 판정 | `serverView`는 Kotlin 러너가 서버와 같은 방식(확정 상태 + 적용 순서의 effect)으로 상태를 만들어 판정한다. 동결된 Kotlin 서버의 투영 함수 자체는 부르지 않는다(DB 필요) | Go 러너는 실제 투영 함수를 부르게 할 것(권장) |
 | 키 이름 | `consent` `localConsent` check는 `pending`, `reconsent` `local` check는 `pendingRevoke`로 같은 값을 부른다. `draft`의 `status`는 HTTP 상태(정수)와 초안 상태(문자열) 두 뜻이다 | 다음 fixture 정리 때 이름을 맞출지 |
 
 ## 9. 바꾸는 절차
 
 1. 기대값은 손으로 쓰거나 `tools/reference.py`처럼 따로 쓴 참조 구현으로 만든다. 어느 구현의 출력도 기대값으로 복사하지 않는다(native-migration-plan 3.4-4).
-2. 의미가 바뀌면 이 SPEC을 같은 변경에서 고친다. 새 키는 2.2 표기를 따르고 `tools/lint.py`의 키 표에 넣는다.
-3. 생성 대상(`sha1`, `occurrenceId`, `plan`, `protocol`, `consentMatrix`)은 `python3 -I shared/fixtures/tools/reference.py`로 다시 쓰고 diff가 없어야 한다. 그다음 `python3 -I shared/fixtures/tools/lint.py`.
+2. 의미가 바뀌면 이 SPEC을 같은 변경에서 고친다. 새 키는 2.2 표기를 따르고 `tools/lint.py`의 키 표에 넣는다. 새 섹션은 해당 절과 `tools/lint.py` `SECTIONS`에 함께 적는다.
+3. 생성 대상(`sha1`, `occurrenceId`, `plan`, `protocol`, `consentMatrix`)은 `python3 -I shared/fixtures/tools/reference.py`로 다시 쓰고 diff가 없어야 한다(같은 명령이 `wallTimeToUtc`와 `memberReducer` `serverView`의 손계산을 재검사한다). 그다음 `python3 -I shared/fixtures/tools/lint.py`.
 4. `shared/fixtures`나 SPEC을 바꾸는 커밋은 모든 러너가 CI에서 통과해야 병합한다(경로 필터 없음). 스위트를 더하거나 섹션 이름을 바꾸면 모든 매니페스트를 함께 고친다.
 5. 회차 계획·ID 규칙을 바꾸면 `planAlgorithmVersion`과 namespace를 올리고, 모든 구현과 fixture를 같은 변경에 넣는다(native-migration-plan 3.4-6, ADR 0005).

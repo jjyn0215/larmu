@@ -2,7 +2,8 @@
 """Independent reference for time/ID fixtures (PRD 9.1 KMP 동일성).
 
 Writes sha1.json, occurrenceId.json and plan.json expected values with the Python standard library
-(hashlib, uuid, zoneinfo) instead of the Kotlin code under test, and re-checks wallTimeToUtc.json.
+(hashlib, uuid, zoneinfo) instead of the Kotlin code under test, and re-checks wallTimeToUtc.json and the
+hand-derived memberReducer.json serverView section.
 Run with `python3 -I shared/fixtures/tools/reference.py` from the repository root; output is deterministic.
 Planning semantics mirrored here (PRD 6.3): version k owns effectiveAt_k < plannedAt <= effectiveAt_(k+1)
 (or deletedAt); a DST gap shifts forward by the gap (zoneinfo fold=0 on a non-existent time), an overlap takes
@@ -149,6 +150,10 @@ PLAN_CASES = [
     {"name": "created-exactly-at-occurrence", "note": "effectiveAt is exclusive: an occurrence at the acceptance instant belongs to nobody",
      "alarmId": A1, "versions": [v(1, "2026-10-12T22:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-01")],
      "query": {"kind": "next", "after": "2026-10-12T21:00:00Z", "count": 2}},
+    {"name": "edit-exactly-at-occurrence", "note": "v2 accepted at 07:00 KST: the 07:00 occurrence is v1's (its upper bound is inclusive), v2 starts at 07:30",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-01"),
+                                 v(2, "2026-10-12T22:00:00Z", "07:30", EVERY, "Asia/Seoul", "2026-10-01")],
+     "query": {"kind": "plan", "from": "2026-10-12T00:00:00Z", "until": "2026-10-14T00:00:00Z"}},
     {"name": "end-date-inclusive", "alarmId": A1,
      "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-12", "2026-10-14")],
      "query": {"kind": "plan", "from": "2026-10-01T00:00:00Z", "until": "2026-11-01T00:00:00Z"}},
@@ -175,6 +180,10 @@ PLAN_CASES = [
     {"name": "delete-tombstone", "note": "deleted 07:02 KST: today's 07:00 stays (in progress), later ones are gone",
      "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-01")],
      "deletedAt": "2026-10-12T22:02:00Z",
+     "query": {"kind": "plan", "from": "2026-10-12T00:00:00Z", "until": "2026-10-20T00:00:00Z"}},
+    {"name": "deleted-exactly-at-occurrence", "note": "deletedAt is an inclusive upper bound: deleted at 07:00 KST, today's 07:00 stays",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-01")],
+     "deletedAt": "2026-10-12T22:00:00Z",
      "query": {"kind": "plan", "from": "2026-10-12T00:00:00Z", "until": "2026-10-20T00:00:00Z"}},
     {"name": "next-two-across-versions", "note": "Android keeps the next two armed; crosses the v1->v2 boundary",
      "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-01"),
@@ -270,7 +279,6 @@ if __name__ == "__main__":
     if mismatches:
         print("wallTimeToUtc mismatches:", mismatches)
         sys.exit(1)
-    print("ok")
 
 
 # ---- protocol.json: wire bytes are produced here with explicit field order (PRD 7.3) ----
@@ -452,3 +460,41 @@ def consent_matrix():
 
 if __name__ == "__main__":
     consent_matrix()
+
+
+# ---- memberReducer.json serverView: the server's row projection, re-checked with an independent formula (SPEC.md 4.2) ----
+def server_view(planned, own, applied, now):
+    kind = (own or {}).get("kind", "NONE")
+    if kind == "DISMISSED":
+        source = "SELF"
+    elif any(e["type"] == "DISMISS" for e in applied):
+        source = "GROUP_APPLIED"
+    else:
+        source = None
+    if source:
+        return "DISMISSED", source
+    if now >= planned + dt.timedelta(minutes=60):  # occurrence expiry (SPEC.md 2.6)
+        return "EXPIRED", None
+    if kind == "SNOOZED" or any(e["type"] == "SNOOZE" for e in applied):
+        return "SNOOZED", None
+    return "SCHEDULED", None
+
+
+def check_server_view():
+    data = json.loads((ROOT / "memberReducer.json").read_text(encoding="utf-8"))
+    planned = parse_utc(data["plannedAt"])
+    bad = []
+    for c in data["serverView"]:
+        for view in c["views"]:
+            got = server_view(planned, c.get("own"), c["applied"], parse_utc(view["now"]))
+            if got != (view["status"], view["dismissSource"]):
+                bad.append((c["name"], view["now"], got))
+    return bad
+
+
+if __name__ == "__main__":
+    mismatches = check_server_view()
+    if mismatches:
+        print("memberReducer serverView mismatches:", mismatches)
+        sys.exit(1)
+    print("ok")

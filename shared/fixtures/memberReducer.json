@@ -1,5 +1,5 @@
 {
- "description": "PRD 6.4/7.1 per (occurrence, member) reducer on one device. Expected values are hand-derived from the PRD rules (see note per scenario). Defaults: occurrence plannedAt 2026-10-13T07:00:00Z (expires 08:00Z), user = self, effect target/occurrence/membershipEpoch = scenario values, consent = allow true with the effect's epoch.",
+ "description": "PRD 6.4/7.1 per (occurrence, member) reducer on one device. Expected values are hand-derived from the PRD rules (see note per scenario). Defaults: occurrence plannedAt 2026-10-13T07:00:00Z (expires 08:00Z), user = self, effect target/occurrence/membershipEpoch = scenario values, consent = allow true with the effect's epoch. serverView: the server's projection of one member's row for the group view and history (confirmed own state + applied group effects in applied order, no device marks), hand-derived.",
  "occurrenceId": "5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b",
  "self": "11111111-1111-4111-8111-111111111111",
  "plannedAt": "2026-10-13T07:00:00Z",
@@ -203,6 +203,41 @@
    {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
    {"event": "ringTimedOut", "cycleId": "c1", "at": "2026-10-13T07:10:00Z", "expect": "APPLIED"},
    {"event": "dismissedHere", "at": "2026-10-13T07:11:00Z", "expect": "REJECTED", "reason": "MISSED"}
+  ]}
+ ],
+ "serverView": [
+  {"name": "nothing-yet", "note": "the server never learns of a ring or a miss: SCHEDULED until expiry, then EXPIRED", "applied": [], "views": [
+   {"now": "2026-10-13T06:59:00Z", "status": "SCHEDULED", "dismissSource": null},
+   {"now": "2026-10-13T07:05:00Z", "status": "SCHEDULED", "dismissSource": null},
+   {"now": "2026-10-13T07:59:59Z", "status": "SCHEDULED", "dismissSource": null},
+   {"now": "2026-10-13T08:00:00Z", "status": "EXPIRED", "dismissSource": null}
+  ]},
+  {"name": "own-snooze-stays-until-expiry", "note": "the server does not see the snooze ring again: SNOOZED past snoozeUntil, EXPIRED at plannedAt + 60 min", "own": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:05:00Z", "ownSnoozeCount": 1, "revision": "1", "actionAt": "2026-10-13T07:00:30Z"}, "applied": [], "views": [
+   {"now": "2026-10-13T07:01:00Z", "status": "SNOOZED", "dismissSource": null},
+   {"now": "2026-10-13T07:10:00Z", "status": "SNOOZED", "dismissSource": null},
+   {"now": "2026-10-13T08:00:00Z", "status": "EXPIRED", "dismissSource": null}
+  ]},
+  {"name": "own-dismiss-outlives-expiry", "note": "a dismissal stays DISMISSED after expiry", "own": {"kind": "DISMISSED", "revision": "1", "actionAt": "2026-10-13T07:01:00Z"}, "applied": [], "views": [
+   {"now": "2026-10-13T07:02:00Z", "status": "DISMISSED", "dismissSource": "SELF"},
+   {"now": "2026-10-13T09:00:00Z", "status": "DISMISSED", "dismissSource": "SELF"}
+  ]},
+  {"name": "group-dismiss-applied", "note": "an applied group DISMISS ends the row as GROUP_APPLIED", "applied": [{"type": "DISMISS", "appliedAt": "2026-10-13T07:01:00Z"}], "views": [
+   {"now": "2026-10-13T07:02:00Z", "status": "DISMISSED", "dismissSource": "GROUP_APPLIED"},
+   {"now": "2026-10-13T08:30:00Z", "status": "DISMISSED", "dismissSource": "GROUP_APPLIED"}
+  ]},
+  {"name": "own-dismiss-beats-group", "note": "own dismissal wins over an earlier applied group DISMISS", "own": {"kind": "DISMISSED", "revision": "1", "actionAt": "2026-10-13T07:03:00Z"}, "applied": [{"type": "DISMISS", "appliedAt": "2026-10-13T07:01:00Z"}], "views": [
+   {"now": "2026-10-13T07:04:00Z", "status": "DISMISSED", "dismissSource": "SELF"}
+  ]},
+  {"name": "group-snooze-applied", "note": "an applied group SNOOZE is SNOOZED until expiry", "applied": [{"type": "SNOOZE", "appliedAt": "2026-10-13T07:00:20Z", "snoozeUntil": "2026-10-13T07:05:20Z"}], "views": [
+   {"now": "2026-10-13T07:01:00Z", "status": "SNOOZED", "dismissSource": null},
+   {"now": "2026-10-13T07:30:00Z", "status": "SNOOZED", "dismissSource": null},
+   {"now": "2026-10-13T08:00:00Z", "status": "EXPIRED", "dismissSource": null}
+  ]},
+  {"name": "group-snooze-then-group-dismiss", "note": "a later applied group DISMISS ends it", "applied": [{"type": "SNOOZE", "appliedAt": "2026-10-13T07:00:20Z", "snoozeUntil": "2026-10-13T07:05:20Z"}, {"type": "DISMISS", "appliedAt": "2026-10-13T07:06:00Z"}], "views": [
+   {"now": "2026-10-13T07:07:00Z", "status": "DISMISSED", "dismissSource": "GROUP_APPLIED"}
+  ]},
+  {"name": "own-snooze-then-group-dismiss", "note": "own SNOOZED is not a dismissal: the applied group DISMISS decides the source", "own": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:05:00Z", "ownSnoozeCount": 1, "revision": "1", "actionAt": "2026-10-13T07:00:30Z"}, "applied": [{"type": "DISMISS", "appliedAt": "2026-10-13T07:06:00Z"}], "views": [
+   {"now": "2026-10-13T07:07:00Z", "status": "DISMISSED", "dismissSource": "GROUP_APPLIED"}
   ]}
  ]
 }

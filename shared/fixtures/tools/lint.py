@@ -5,6 +5,7 @@ Run from the repository root: `python3 -I shared/fixtures/tools/lint.py [manifes
 tracked `fixture-manifest.json` (git ls-files). Exit 1 with one line per problem; nothing is rewritten.
 
 - Layout (SPEC.md 1): suites are the top-level *.json; data/ holds tables a suite names; tools/, README.md and SPEC.md.
+- Sections (SPEC.md 1, 7.1): each suite has exactly the sections SECTIONS lists, of the listed kind, none empty.
 - Notation (SPEC.md 2.2): 64-bit integers are canonical decimal strings (or null), 32-bit counts are JSON integers (or null),
   instants are RFC 3339 text. FCM data maps hold strings by definition and are skipped.
 - Manifests (SPEC.md 7): every suite named once; "apply", {"skip": reason} or a section split covering every section once.
@@ -31,6 +32,31 @@ INSTANTS = {"plannedAt", "effectiveAt", "deletedAt", "ringableFrom", "now", "at"
             "actionAt", "clientActionAt", "serverReceivedAt", "reportedAt", "ringingReportedAt", "acceptedAt", "joinedAt",
             "lastActiveAt", "respondedAt", "publicUpdatedAt", "retainAfter", "issuedAt", "dueAt", "nextRingAt", "utc"}
 STRING_MAPS = {"fcmData", "fcmWithUnknownKey"}  # FCM data: every value a string (SPEC.md 6.3)
+
+# SPEC.md 1 and 7.1: the sections of every suite as SPEC.md names them (list = array section, dict = object section). Runners count
+# items per section, so a section must be added here and in SPEC.md before a fixture may carry it; none may be empty.
+SECTIONS = {
+    "consent": {"policy": list, "localConsent": list, "fanOut": list, "visibility": list, "groupView": list},
+    "consentMatrix": {"cases": list},
+    "draft": {"outcomes": list, "flows": list},
+    "memberReducer": {"scenarios": list, "serverView": list},
+    "merge": {"cases": list},
+    "occurrenceId": {"namespace": dict, "effectNamespace": dict, "rfcExamples": list, "cases": list, "invalid": list, "effects": list},
+    "plan": {"cases": list},
+    "protocol": {"golden": list, "oversize": dict, "sizeBoundary": list, "decimal": dict, "forwardCompat": dict, "validator": dict,
+                 "priority": list, "actionRequests": dict, "instants": list},
+    "reconcile": {"scenarios": list},
+    "reconsent": {"base": list, "simulated": list, "adopt": list, "local": list},
+    "recovery": {"cases": list},
+    "revision": {"guard": list, "epochs": list, "alarmSequences": list, "prune": dict, "edits": dict, "receipts": list},
+    "sha1": {"cases": list},
+    "snoozeGate": {"matrix": list, "cooldown": list, "ownActions": list},
+    "sound": {"constants": dict, "ids": list, "resolve": list, "resourcePath": list},
+    "stringEscaping": {},
+    "succession": {"cases": list},
+    "sunTimes": {"cases": list, "places": list},
+    "wallTimeToUtc": {"cases": list},
+}
 
 DECIMAL = re.compile(r"0|[1-9][0-9]*")
 INSTANT = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)")
@@ -78,6 +104,27 @@ def walk(value, where, suite, key=None):
 def sections(root):
     """SPEC.md 1: a section is a top-level key holding an array or an object; scalars are parameters."""
     return [k for k, v in root.items() if isinstance(v, (list, dict))]
+
+
+def check_sections(suites):
+    for suite, root in suites.items():
+        expected = SECTIONS.get(suite)
+        if expected is None:
+            problem(suite, "suite has no section list (add it to SECTIONS and SPEC.md)")
+            continue
+        own = sections(root)
+        for x in own:
+            if x not in expected:
+                problem(f"{suite}.{x}", "unknown section (not in SECTIONS/SPEC.md)")
+            elif not isinstance(root[x], expected[x]):
+                problem(f"{suite}.{x}", f"section must be an {'array' if expected[x] is list else 'object'}")
+            elif not root[x]:
+                problem(f"{suite}.{x}", "empty section")
+        for x in expected:
+            if x not in root:
+                problem(f"{suite}.{x}", "section missing")
+            elif x not in own:
+                problem(f"{suite}.{x}", f"section must be an {'array' if expected[x] is list else 'object'}")
 
 
 def load_suites():
@@ -181,6 +228,7 @@ def main(args):
     suites = load_suites()
     for suite, root in suites.items():
         walk(root, suite, suite)
+    check_sections(suites)
     check_data(suites)
     if args:
         manifests = [pathlib.Path(a).resolve() for a in args]
