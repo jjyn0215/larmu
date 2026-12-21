@@ -47,12 +47,12 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
 - `protocol` 본문 DTO는 fixture가 판정하는 것(ALARM_UPSERT, STOP_OCCURRENCE, SYNC_FETCH_HINT, fixture에 있는 필드)만 있다. 다른 형식의 본문과 서버 계약의 나머지 필드는 R3(동기화)에서 Go 서버 계약에 맞춰 더한다.
 - 단말 tzdb 판정(계획 3.4-5, 실기기 4대)은 R1 범위 밖이다(계획 3.3 "새 Android(단말)" 행).
 
-## 로컬 알람 (R2, native-migration-plan 2.4 R2, PRD 6.3, ADR 0016)
+## 로컬 알람 (R2, native-migration-plan 2.4 R2, PRD 6.3, ADR 0016·0035)
 
 판정은 모두 `:core:logic`이 한다(회차 계획 `AlarmPlan`, 편집 CAS `AlarmEdits`, 대사 `Reconciler`, 지연 복구, 멤버 reducer). Android 쪽은 저장과 OS 호출만 한다.
 
 - 저장(`:core:data`, Room `larmu.db`, 자격 증명 암호화 저장소): `alarm`(제목·revision·삭제 표시·스누즈 간격·알람음·울림 방식), `schedule_version`(규칙 버전, 바뀌지 않음),
-  `occurrence`(이 기기가 다룬 회차: 취소 표시·종료), `occurrence_event`(reducer가 받아들인 사건만, 순서대로 다시 돌리면 같은 상태), `os_reservation`(AlarmManager에 요청한 것: 종류·시각·정확/부정확·부팅 번호·전달 시각).
+  `occurrence`(이 기기가 다룬 회차: 취소 표시·종료), `occurrence_event`(reducer가 받아들인 사건만, 순서대로 다시 돌리면 같은 상태), `os_reservation`(AlarmManager에 요청한 것: 종류·시각·요청 방식(알람 시계/부정확/둘 다)·부팅 번호·전달 시각).
   스키마는 `core/data/schemas/`로 내보낸다. 첫 출시(R6) 전까지는 버전 1을 그대로 고치고, 그 뒤로는 마이그레이션과 시험을 붙인다. 데이터베이스는 `dagger.Lazy`로만 닿는다(ADR 0034).
 - 편집(FR-001): 규칙이 바뀌면 저장한 순간부터 유효한 새 버전(`AlarmEdits`, 밀리초로 저장), 설정·제목만 바꾸면 버전은 그대로. 시간대는 만든 때 기기의 IANA 이름으로 고정(PRD 6.3.8).
   일회성은 그 시각의 다음 날짜(오늘 지나면 내일). 울린 뒤의 일회성은 꺼진 것으로 보이고(옛 앱의 spent), 켜면 다음 날짜로 옮긴다. 편집은 꺼진 알람을 켜지 않는다. 빈 이름은 저장할 때 `alarm.default`(그때 언어)로 넣는다(옛 앱과 같음). 새 알람은 기기 현재 시각(분 단위)에서 시작한다(2026-12-02 사용자 결정, 그대로 저장하면 내일 그 시각).
@@ -62,14 +62,23 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
   - 이 부팅에 건 감시 작업이 없다: 모두. 모두 요청한 대사 뒤에 JobScheduler 작업 하나(`AlarmSentinelService`, 영속 아님, 10년 뒤라 실행되지 않음)를 걸고 건 부팅 번호를 원장(`engine_state`)에 적는다. 강제종료는 알람과 함께 이것을 지우고(Android 14 이하에서 PendingIntent가 남아도), 재부팅·앱 비활성화·삭제도 지운다. 최근 앱 화면에서 밀어 닫기·작업 관리자 중지·메모리 회수·충돌·업데이트는 남긴다.
     프로세스 첫 대사에서 읽는다(강제종료는 프로세스를 끝낸다). 없으면 곧 울릴 것까지 모두 다시 묻고, 그 대사가 끝까지 간 뒤에만 다시 건다. 등록이 거부되면 기록을 지운다. 이 부팅에 선 적이 없는 감시 작업이 없는 것과 JobScheduler가 답하지 않는 것은 증거가 아니다(아래 직접 증거만 쓴다).
     앱 비활성화는 감시 작업만 지우고 알람은 남길 수 있다(redroid Android 15에서 확인). 다시 켠 뒤 첫 대사가 모두 다시 물어, 그때 5초 안 트리거는 늦어지고 전달 중인 것은 두 번 올 수 있다.
-  - 그 회차의 PendingIntent가 없다(`FLAG_NO_CREATE`, Android 15+ 강제종료는 PendingIntent도 취소한다). 있다고 알람이 있는 것은 아니다.
-  - 정확 알람 시계 예약인데 지금 정확 권한이 없다: 정확 알람 시계 예약 모두. 권한을 회수하면(API 31·32) OS가 앱의 정확 알람을 모두 취소하고 부정확 예약은 남긴다. 다른 앱의 더 이른 알람 시계가 아래 증거를 가려도 1분 안 회차까지 다시 묻는다.
+  - 그 회차의 PendingIntent가 없다(`FLAG_NO_CREATE`, Android 15+ 강제종료는 PendingIntent도 취소한다). 있다고 알람이 있는 것은 아니다(시스템은 잡고 있는 것이 없어진 PendingIntent를 얼마 뒤에야 거둔다).
+    알람 시계와 부정확 알람을 함께 요청한 회차는 정확 권한이 있으면 알람 시계의 것을, 없으면 부정확 알람의 것을 본다.
   - 정확 알람 시계 예약이 아직 오지 않았고(다음 알람 시계를 읽은 때보다 5초 넘게 남음) 다음 알람 시계(`getNextAlarmClock`, 모든 앱)가 없거나 그보다 늦다: 그 예약만. AlarmManager는 가진 알람 시계 중 가장 이른 것을 보여 주므로, 우리 것이 있으면 그것이나 더 이른 것이 보인다. 부정확 예약은 여기 보이지 않아 이것으로 판단하지 않는다.
   - 정확 알람 시계 예약이 1분 넘게 지났는데 전달 기록이 없다(알람 시계는 제때 온다). 부정확 예약은 늦게 올 수 있어 지났다는 것만으로는 묻지 않는다.
-  증거가 없으면 기록이 계획과 같은 예약은 그대로 둔다. 기록이 다르면(종류·시각·정확 권한) 다시 묻되, 트리거 앞뒤 1분 안이면 곧 오거나 전달 중이니 그대로 둔다(같은 시각의 두 알람도 서로를 다시 묻지 않는다). 지연·재개는 물은 때부터 유효해 시각을 비교하지 않는다(다시 물으면 뒤로 밀린다).
-  다른 부팅에 요청한 예약은 남아 있지 않으니 곧 울릴 것까지 다시 묻는다. 수신기는 받은 회차 ID를 넘기고, 대사는 먼저 그 예약에 전달 시각(`delivered_at`)을 적는다. 전달된 예약은 그 시각이나 그 전 시각으로도, 그 회차의 지연·재개로도 다시 묻지 않는다(다른 프로세스, 재부팅·강제종료·시계를 돌린 뒤에도).
-  제한 표시는 검사 결과가 아니라 OS가 실제로 받은 방식(부정확 대체 포함)으로 정한다. 편집 뒤, 앱이 앞에 올 때(`MainActivity.onStart`), 트리거를 받을 때 돈다. 부팅·시간 변경·권한 변화·주기 대사는 2부.
-- 예약(`AndroidOsAlarms`): 정확 권한이 있으면 `setAlarmClock`, 없으면 `setAndAllowWhileIdle`(부정확, 제한으로 표시, ADR 0016). PendingIntent는 회차마다 하나, 식별은 옛 앱과 같다(아래 표). 실패하면 저장은 남기고 `예약 실패`로 알린다.
+  증거가 없으면 기록이 계획과 같은 예약은 그대로 둔다. 기록이 다르면(종류·시각, 정확 권한이 돌아왔는데 부정확 기록) 다시 묻되, 트리거 앞뒤 1분 안이면 곧 오거나 전달 중이니 그대로 둔다(같은 시각의 두 알람도 서로를 다시 묻지 않는다). 지연·재개는 물은 때부터 유효해 시각을 비교하지 않는다(다시 물으면 뒤로 밀린다).
+  다른 부팅에 요청한 예약은 남아 있지 않으니 곧 울릴 것까지 다시 묻는다.
+  정확 권한이 지금 없다는 것은 증거가 아니다(ADR 0035). API 31·32에서 `canScheduleExactAlarms()`는 권한을 회수해도(OS가 앱의 정확 알람을 모두 취소하고 프로세스를 끝낸다), 권한 대신 쓰이던 배터리 최적화 예외만 해제해도(아무것도 취소하지 않는다) false가 되고, 둘을 가를 방법이 없다. 그래서 이 이유로는 아무것도 바꾸지 않는다:
+  - 부정확 알람은 알람 시계와 다른 PendingIntent를 써서, 요청해도 알람 시계 예약을 바꾸지 않는다.
+  - 권한을 회수할 수 있는 API 31·32에서는 알람 시계를 요청할 때 부정확 알람을 같은 시각으로 함께 요청한다(원장 `BOTH`). 회수는 정확 알람만 지우므로 회차마다 트리거가 남는다. 대사는 OS에 아무것도 요청하지 않고 원장만 `INEXACT`로 고친다(제한 표시).
+  - 알람 시계만 요청한 기록이면 부정확 알람을 곁에 더한다. 교체가 아니라서 트리거 직전에도 한다. 살아 있는 알람 시계는 제때 울리고, 사라졌으면 부정확 알람이 온다.
+  - 권한이 돌아오면 부정확 기록은 계획과 달라 위 규칙대로 알람 시계를 다시 묻는다. 회수 뒤 대사 없이 곧바로 다시 허용한 경우는 기록이 그대로라 위 증거로만 안다: 사라진 알람 시계의 PendingIntent는 잡고 있는 것이 없어 곧 거둬지고(redroid Android 15에서 6초 뒤), 그 뒤의 대사가 다시 묻는다.
+    아직 거둬지지 않았고 다음 알람 시계도 다른 앱에 가려져 있으면 알 수 없어, 그동안은 부정확 알람이 대신 온다(2부: 권한 허용 방송에서 알람 시계를 다시 묻는다).
+  수신기는 받은 회차 ID와 그 트리거가 요청된 시각(extra `at`)을 넘기고, 대사는 먼저 그 시각으로 요청한 예약에 전달 시각(`delivered_at`)을 적는다. 전달된 예약은 그 시각이나 그 전 시각으로도, 그 회차의 지연·재개로도 다시 묻지 않는다(다른 프로세스, 재부팅·강제종료·시계를 돌린 뒤에도).
+  한 회차에 트리거가 두 번 올 수 있다(API 31·32의 쌍, 곁에 더한 부정확 알람). 두 번째는 이미 적힌 것을 보고 아무것도 하지 않는다. 스누즈로 다시 요청한 뒤에 도착한 앞 시각의 트리거는 시각이 달라 새 예약에 적히지 않는다.
+  제한 표시는 원장에 적힌 방식으로 정한다: OS가 부정확으로 받은 예약(검사는 통과했는데 부정확으로 대체된 것 포함)과 권한이 없어 `INEXACT`로 고쳐 적은 쌍. 편집 뒤, 앱이 앞에 올 때(`MainActivity.onStart`), 트리거를 받을 때 돈다. 부팅·시간 변경·권한 변화·주기 대사는 2부.
+- 예약(`AndroidOsAlarms`): 정확 권한이 있으면 `setAlarmClock`(API 31·32는 부정확 알람도 함께), 없으면 `setAndAllowWhileIdle`만(부정확, 제한으로 표시, ADR 0016). PendingIntent는 회차마다 요청 방식별로 하나씩이다: 알람 시계는 옛 앱과 같은 식별, 부정확 알람은 요청 코드만 다르다(아래 표, ADR 0035).
+  같은 회차를 다른 시각으로 다시 요청하면 요청하지 않은 방식의 옛 예약은 취소한다. 취소(`disarm`)는 둘 다 지운다. 실패하면 저장은 남기고 `예약 실패`로 알린다.
 - 1부의 `AlarmReceiver`는 트리거를 로그(`TRIGGER_NO_RING`)로 남기고 대사만 한다. **아직 울리지 않는다**(울림 FGS·울림 화면·fail-open은 2부). 첫 잠금 해제 전에는 원장을 읽지 못해 로그만 남긴다(DE 사본은 2부).
 - 로그: Logcat 태그 `LarmuEngine`, 한 줄에 JSON 하나(`ARMED`, `OCCURRENCE_CANCELLED`, `DISARMED`, `RECONCILED` …, 회차 ID·시각·코드만, 제목 없음). `adb logcat -s LarmuEngine`.
 
@@ -104,7 +113,7 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
 | 울림 Activity | `app.larmu.engine.AlarmActivity`(directBootAware, showWhenLocked, turnScreenOn) | 없음 |
 | 수신기 | `app.larmu.engine.AlarmReceiver`(예약 트리거), `app.larmu.engine.AlarmActionReceiver`(알림 행동), `app.larmu.engine.RecoveryReceiver`(BOOT_COMPLETED, LOCKED_BOOT_COMPLETED, USER_UNLOCKED, MY_PACKAGE_REPLACED, TIME_SET, TIMEZONE_CHANGED, SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED), 모두 directBootAware | `AlarmReceiver`만 같은 이름(R2 1부, `:core:alarm`) |
 | 서비스 | `app.larmu.engine.AlarmRingingService`(FGS `systemExempted\|mediaPlayback`, directBootAware), `app.larmu.net.LarmuMessagingService`(FCM) | 없음 |
-| 예약 PendingIntent | `AlarmReceiver`, action `app.larmu.action.ALARM_TRIGGER`, data `larmu://occurrence/<occurrenceId>`, requestCode 0, `FLAG_IMMUTABLE`(extras `kind`·`alarmId`는 식별에 안 들어감). 알림 행동은 action `app.larmu.action.ALARM_ACTION` | 예약 트리거는 같은 식별(R2 1부, `AndroidOsAlarmsTest`). 알림 행동은 2부 |
+| 예약 PendingIntent | `AlarmReceiver`, action `app.larmu.action.ALARM_TRIGGER`, data `larmu://occurrence/<occurrenceId>`, requestCode 0, `FLAG_IMMUTABLE`(extras `kind`·`alarmId`는 식별에 안 들어감). 정확·부정확 예약이 같은 식별을 썼다. 알림 행동은 action `app.larmu.action.ALARM_ACTION` | 알람 시계는 같은 식별, 부정확 알람은 requestCode 2(ADR 0035, extras에 요청 시각 `at` 추가, R2 1부, `AndroidOsAlarmsTest`). 옛 앱의 부정확 예약(requestCode 0)은 새 앱이 그 회차를 요청하거나 취소할 때 함께 지워진다. 알림 행동은 2부 |
 | WorkManager | 작업 클래스 `app.larmu.engine.ReconcileWorker`(고유 `larmu.reconcile`, 주기), `app.larmu.net.AccountSyncWorker`(`larmu.account-sync`), `app.larmu.net.ActionSendWorker`(`larmu.action-send`, `larmu.report-send`) | 없음. 클래스가 없으면 WorkManager가 그 작업을 실패시키므로 같은 이름으로 두거나 고유 이름으로 취소한다 |
 | 알림 채널 | `alarm_ringing_v1`, `alarm_ringing_shown_v1`, `alarm_limited_v1`, `alarm_limited_sound_v1`, `alarm_limited_vibrate_v1` | 없음. 같은 ID를 쓴다(사용자가 바꾼 소리·중요도 유지) |
 | 권한 | INTERNET, ACCESS_NETWORK_STATE, SCHEDULE_EXACT_ALARM(maxSdk 32), USE_EXACT_ALARM, USE_FULL_SCREEN_INTENT, FOREGROUND_SERVICE(+SYSTEM_EXEMPTED, MEDIA_PLAYBACK), RECEIVE_BOOT_COMPLETED, POST_NOTIFICATIONS, VIBRATE, WAKE_LOCK, CAMERA(카메라 기능 선택) | R2 1부: SCHEDULE_EXACT_ALARM(maxSdk 32), USE_EXACT_ALARM, RECEIVE_BOOT_COMPLETED, WAKE_LOCK. 나머지는 쓰는 단계에서(R5 전에 옛 목록과 같게) |
