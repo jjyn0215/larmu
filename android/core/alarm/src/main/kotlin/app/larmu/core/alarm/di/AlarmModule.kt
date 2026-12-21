@@ -1,9 +1,9 @@
 package app.larmu.core.alarm.di
 
 import app.larmu.core.alarm.AndroidOsAlarms
-import app.larmu.core.alarm.EngineLog
-import app.larmu.core.alarm.LogcatEngineLog
+import app.larmu.core.alarm.AndroidProcessExits
 import app.larmu.core.alarm.OsAlarms
+import app.larmu.core.alarm.ProcessExits
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -27,7 +27,7 @@ abstract class AlarmModule {
     abstract fun osAlarms(impl: AndroidOsAlarms): OsAlarms
 
     @Binds
-    abstract fun engineLog(impl: LogcatEngineLog): EngineLog
+    abstract fun processExits(impl: AndroidProcessExits): ProcessExits
 
     companion object {
         @Provides

@@ -15,6 +15,7 @@ import app.larmu.core.logic.ring.Reconciler
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -37,12 +38,17 @@ data class ReconcileReport(
  * reservation nothing wants any more.
  *
  * Idempotent and serialized: it runs after every edit, at app start and (part 2) at every trigger, boot, clock change and
- * periodic check. A reservation is asked again unless this boot (`BOOT_COUNT`) already asked for it with the same kind,
- * moment and API **and** AlarmManager still has it. The record alone is not trusted (PRD 6.3.10 재실행 복구): a force-stop
- * drops the app's alarms within the same boot. From Android 15 it also cancels the app's PendingIntents, which
- * [OsAlarms.isArmed] (`FLAG_NO_CREATE`) sees; before that the PendingIntent outlives its alarm, so the first pass of a process
- * asks for everything again (a force-stop always ends the process). A registered occurrence is written to the ledger before
- * the OS is asked, so a later change of the rule finds it and cancels it.
+ * periodic check. A registered occurrence is written to the ledger before the OS is asked, so a later change of the rule
+ * finds it and cancels it.
+ *
+ * A reservation this boot (`BOOT_COUNT`) already asked for with the same kind, moment and API is not asked again, except:
+ * - its PendingIntent is gone ([OsAlarms.isArmed], `FLAG_NO_CREATE`; it sees that a PendingIntent exists, not that
+ *   AlarmManager holds the alarm). Android 15+ cancels them on a force-stop, so there is nothing to replace.
+ * - the first pass after a force-stop ([ProcessExits], API 30+; before Android 15 the PendingIntent outlives the alarm a
+ *   force-stop dropped) or, on Android 10, which keeps no exit reasons, the first pass of every process (PRD 6.3.10 재실행 복구).
+ *   Asking again replaces the alarm, and AlarmManager puts a new trigger at least 5 seconds out: so a reservation whose
+ *   trigger is past or within [NEAR] is left alone there.
+ * A trigger the receiver just delivered ([reconcileAll] `delivered`) is not asked again for a moment already due.
  */
 @Singleton
 class AlarmEngine @Inject constructor(
@@ -51,22 +57,40 @@ class AlarmEngine @Inject constructor(
     private val os: OsAlarms,
     private val clock: Clock,
     private val log: EngineLog,
+    private val exits: ProcessExits,
 ) {
     private val mutex = Mutex()
 
     /** Whether a pass already ran in this process (guarded by [mutex]). */
     private var processChecked = false
 
-    suspend fun reconcileAll(cause: String): ReconcileReport = mutex.withLock { Pass(cause).run() }
+    /** [delivered]: the occurrence whose trigger the receiver is handling. */
+    suspend fun reconcileAll(cause: String, delivered: String? = null): ReconcileReport = mutex.withLock {
+        val previous = if (processChecked) null else exits.previous()
+        val suspect = when (previous) {
+            is PreviousExit.ForceStopped -> "FORCE_STOPPED"
+            PreviousExit.Unknown -> "EXIT_UNKNOWN"
+            PreviousExit.Kept, null -> null
+        }
+        val report = Pass(cause, delivered, suspect).run()
+        if (previous is PreviousExit.ForceStopped) exits.handled(previous)
+        processChecked = true
+        report
+    }
+
+    companion object {
+        /** A trigger this close is not replaced on suspicion alone: AlarmManager would put it at least 5 seconds out. */
+        val NEAR: Duration = Duration.ofMinutes(1)
+    }
 
     private class Arm(val id: String, val alarmId: String, val key: OccurrenceKey, val kind: TriggerKind, val at: Instant, val until: Instant?)
 
-    private inner class Pass(private val cause: String) {
+    /** [suspect]: why the alarms this boot asked for may be gone though their PendingIntents are there (null: they are not). */
+    private inner class Pass(private val cause: String, private val delivered: String?, private val suspect: String?) {
         private val now = clock.instant()
         private val boot = os.bootCount()
         private val exact = os.exactAllowed()
         private val api = if (exact) ReservationApi.ALARM_CLOCK else ReservationApi.INEXACT
-        private val firstInProcess = !processChecked
         private lateinit var held: Map<String, Reservation>
         private val wanted = mutableSetOf<String>()
         /** How each reservation that stays was actually asked (the OS may answer inexactly though the check said exact). */
@@ -122,11 +146,10 @@ class AlarmEngine @Inject constructor(
                 disarmed += it.occurrenceId
                 log.event("DISARMED", "cause" to cause, "occurrenceId" to it.occurrenceId)
             }
-            processChecked = true
             val inexact = asked.values.any { it == ReservationApi.INEXACT }
             log.event(
                 "RECONCILED", "cause" to cause, "armed" to armed.size, "disarmed" to disarmed.size, "failed" to failed.size, "exact" to exact,
-                "inexact" to inexact, "firstInProcess" to firstInProcess,
+                "inexact" to inexact, "suspect" to suspect, "delivered" to delivered,
             )
             return ReconcileReport(armed, disarmed, failed, inexact)
         }
@@ -134,15 +157,31 @@ class AlarmEngine @Inject constructor(
         private suspend fun apply(arm: Arm) {
             wanted += arm.id
             val existing = held[arm.id]
-            // A late or resumed ring is asked once (per boot and process, while the OS holds it): its trigger is due now, asking
-            // again would only push it back.
-            val sameMoment = existing?.triggerAt == arm.at || arm.kind == TriggerKind.LATE || arm.kind == TriggerKind.RESUME
-            val recorded = existing != null && boot != null && existing.bootCount == boot && existing.api == api && existing.kind == arm.kind && sameMoment
-            if (recorded && !firstInProcess && os.isArmed(arm.id)) {
-                asked[arm.id] = existing!!.api
+            if (arm.id == delivered && !arm.at.isAfter(now)) {
+                // That delivery was this trigger: asking again for a moment already due would deliver it twice.
+                existing?.let { asked[arm.id] = it.api }
+                log.event("KEPT_DELIVERED", "cause" to cause, "occurrenceId" to arm.id, "kind" to arm.kind.name)
                 return
             }
-            if (recorded) log.event("REARM", "cause" to cause, "occurrenceId" to arm.id, "firstInProcess" to firstInProcess)
+            // A late or resumed ring is asked once (while its PendingIntent is there): its trigger is due now, asking again would
+            // only push it back.
+            val sameMoment = existing?.triggerAt == arm.at || arm.kind == TriggerKind.LATE || arm.kind == TriggerKind.RESUME
+            if (existing != null && boot != null && existing.bootCount == boot && existing.api == api && existing.kind == arm.kind && sameMoment) {
+                val why = when {
+                    !os.isArmed(arm.id) -> "PENDING_INTENT_GONE"
+                    suspect == null -> null
+                    arm.at.isAfter(now.plus(NEAR)) -> suspect
+                    else -> {
+                        log.event("KEPT_NEAR", "cause" to cause, "occurrenceId" to arm.id, "suspect" to suspect)
+                        null
+                    }
+                }
+                if (why == null) {
+                    asked[arm.id] = existing.api
+                    return
+                }
+                log.event("REARM", "cause" to cause, "occurrenceId" to arm.id, "why" to why)
+            }
             ledger.ensure(arm.id, arm.alarmId, arm.key.version, arm.key.plannedAt, now)
             val got = os.arm(arm.id, arm.alarmId, arm.kind, arm.at)
             if (got == null) {

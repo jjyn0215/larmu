@@ -38,7 +38,8 @@ class AlarmEngineTest {
     private val ledger = RoomLedgerStore(Lazy { db })
     private val os = FakeOsAlarms()
     private val clock = MutableClock(Instant.parse("2026-12-21T09:00:00Z")) // Mon 18:00 in Seoul
-    private val engine = AlarmEngine(repository, ledger, os, clock, NoLog)
+    private val exits = FakeProcessExits()
+    private val engine = AlarmEngine(repository, ledger, os, clock, NoLog, exits)
     private val local = LocalAlarms(repository, engine, clock)
     private val seoul = ZoneId.of("Asia/Seoul")
     private val every = DayOfWeek.entries.toSet()
@@ -51,6 +52,12 @@ class AlarmEngineTest {
     private suspend fun create(time: LocalTime = LocalTime.of(7, 0), days: Set<DayOfWeek> = every): String = local.create(draft(time, days), seoul).alarmId
 
     private fun id(alarmId: String, version: Long, at: Instant) = OccurrenceIds.occurrenceId(alarmId, version, at)
+
+    /** The engine of the next process, started after the previous one ended with [exit]. */
+    private fun nextProcess(exit: PreviousExit): AlarmEngine {
+        exits.last = exit
+        return AlarmEngine(repository, ledger, os, clock, NoLog, exits)
+    }
 
     @After
     fun close() = db.close()
@@ -70,25 +77,84 @@ class AlarmEngineTest {
     }
 
     @Test
-    fun aForceStopOnAndroid15IsSeenAndAskedAgain() = runTest {
+    fun aProcessTheSystemEndedReplacesNothing() = runTest {
         val alarm = create()
-        // Android 15+: the force-stop cancelled the PendingIntents too; the records alone would say all is registered.
+        // The process was reclaimed (not a force-stop) and starts again two seconds before 07:00: asking again would replace the
+        // alarm, and AlarmManager would put the new trigger at least 5 seconds out.
+        clock.now = tue0700.minusSeconds(2)
+        val calls = os.calls.size
+        assertEquals(ReconcileReport(), nextProcess(PreviousExit.Kept).reconcileAll("APP_START"))
+        assertEquals(calls, os.calls.size)
+        assertEquals(TriggerKind.PLANNED to tue0700, os.armed[id(alarm, 1, tue0700)])
+    }
+
+    @Test
+    fun aForceStopOnAndroid15IsSeenAndAskedAgainEvenWhenAboutToRing() = runTest {
+        val alarm = create()
+        // Android 15+: the force-stop cancelled the PendingIntents too, so nothing is there to replace; the records alone would
+        // say all is registered.
         os.forceStop(cancelsPendingIntents = true)
-        val report = engine.reconcileAll("APP_START")
+        clock.now = tue0700.minusSeconds(30)
+        val report = nextProcess(PreviousExit.ForceStopped(1_000)).reconcileAll("APP_START")
         assertEquals(setOf(id(alarm, 1, tue0700), id(alarm, 1, wed0700)), report.armed.toSet())
         assertEquals(setOf(id(alarm, 1, tue0700), id(alarm, 1, wed0700)), os.armed.keys)
     }
 
     @Test
-    fun aForceStopBeforeAndroid15IsAskedAgainByTheNextProcess() = runTest {
+    fun aForceStopBeforeAndroid15IsAskedAgainOnce() = runTest {
         val alarm = create()
-        // Before Android 15 the PendingIntents outlive the dropped alarms, so FLAG_NO_CREATE still finds them. The force-stop
-        // ended the process: the next process's first pass asks for everything again.
+        // Before Android 15 the PendingIntents outlive the alarms a force-stop dropped, so FLAG_NO_CREATE still finds them; the
+        // exit reason tells.
         os.forceStop(cancelsPendingIntents = false)
-        val nextProcess = AlarmEngine(repository, ledger, os, clock, NoLog)
-        assertEquals(2, nextProcess.reconcileAll("APP_START").armed.size)
+        val engine = nextProcess(PreviousExit.ForceStopped(1_000))
+        assertEquals(2, engine.reconcileAll("APP_START").armed.size)
         assertEquals(setOf(id(alarm, 1, tue0700), id(alarm, 1, wed0700)), os.armed.keys)
-        assertEquals("and only the first pass", ReconcileReport(), nextProcess.reconcileAll("TEST"))
+        assertEquals(listOf(1_000L), exits.handledAt)
+        assertEquals("not the next pass", ReconcileReport(), engine.reconcileAll("TEST"))
+        // Nor the next process: that force-stop is handled.
+        assertEquals("nor the next process", ReconcileReport(), AlarmEngine(repository, ledger, os, clock, NoLog, exits).reconcileAll("APP_START"))
+    }
+
+    @Test
+    fun onSuspicionATriggerAboutToComeIsNotReplaced() = runTest {
+        val alarm = create()
+        clock.now = tue0700.minusSeconds(30)
+        val calls = os.calls.size
+        // Android 10 keeps no exit reasons: the first pass of each process asks again, but not for the trigger due within a minute.
+        assertEquals(listOf(id(alarm, 1, wed0700)), nextProcess(PreviousExit.Unknown).reconcileAll("APP_START").armed)
+        assertEquals(listOf("arm ${id(alarm, 1, wed0700)}"), os.calls.drop(calls))
+        // The same for a force-stop whose PendingIntents are there (a swipe from Recents has the same exit reason).
+        assertEquals(listOf(id(alarm, 1, wed0700)), nextProcess(PreviousExit.ForceStopped(2_000)).reconcileAll("APP_START").armed)
+    }
+
+    @Test
+    fun aLateTriggerAlreadyDeliveredIsNotAskedAgain() = runTest {
+        val alarm = create()
+        val late = id(alarm, 1, tue0700)
+        clock.now = tue0700.plusSeconds(300)
+        engine.reconcileAll("BOOT")
+        assertEquals(TriggerKind.LATE to clock.now, os.armed[late])
+        // The late trigger comes and starts a new process. On Android 10 its first pass asks again for what is a minute or
+        // more away, never for the late ring: due already (and delivered, the receiver tells).
+        clock.now = clock.now.plusSeconds(3)
+        val calls = os.calls.size
+        assertFalse(late in nextProcess(PreviousExit.Unknown).reconcileAll("TRIGGER", delivered = late).armed)
+        assertFalse(late in nextProcess(PreviousExit.Unknown).reconcileAll("APP_START").armed)
+        assertFalse("arm $late" in os.calls.drop(calls))
+        assertEquals(TriggerKind.LATE to tue0700.plusSeconds(300), os.armed[late])
+    }
+
+    @Test
+    fun theTriggerJustDeliveredIsNotAskedAgainForItsDueMoment() = runTest {
+        val alarm = create()
+        val planned = id(alarm, 1, tue0700)
+        // 07:00 is delivered. The plan now calls the occurrence due (a late ring, until it rings: part 2), which would ask for
+        // the same occurrence again right away, a second delivery.
+        clock.now = tue0700.plusSeconds(1)
+        val calls = os.calls.size
+        engine.reconcileAll("TRIGGER", delivered = planned)
+        assertEquals(listOf("arm ${id(alarm, 1, thu0700)}"), os.calls.drop(calls))
+        assertEquals(TriggerKind.PLANNED to tue0700, os.armed[planned])
     }
 
     @Test
@@ -262,6 +328,21 @@ class FakeOsAlarms : OsAlarms {
     fun forceStop(cancelsPendingIntents: Boolean) {
         armed.clear()
         if (cancelsPendingIntents) pendingIntents.clear()
+    }
+}
+
+/** The exit reasons Android keeps: the latest one, until it is handled. */
+class FakeProcessExits : ProcessExits {
+    var last: PreviousExit = PreviousExit.Kept
+    val handledAt = mutableListOf<Long>()
+
+    override fun previous(): PreviousExit = when (val exit = last) {
+        is PreviousExit.ForceStopped -> if (handledAt.any { it >= exit.timestamp }) PreviousExit.Kept else exit
+        else -> exit
+    }
+
+    override fun handled(exit: PreviousExit.ForceStopped) {
+        handledAt += exit.timestamp
     }
 }
 

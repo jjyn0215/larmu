@@ -17,8 +17,9 @@ import javax.inject.Inject
 /**
  * The trigger of a reservation (`app.larmu.engine.AlarmReceiver`, the old app's name and PendingIntent identity).
  *
- * R2 part 1: it records the trigger and reconciles (the next occurrences are registered from the plan). It does not ring yet:
- * the ringing service, the Direct Boot copy and fail-open come in part 2, so a trigger now is logged as `TRIGGER_NO_RING`.
+ * R2 part 1: it records the trigger and reconciles (the next occurrences are registered from the plan), telling the reconcile
+ * which occurrence was delivered so that trigger is not asked for again. It does not ring yet: the ringing service, the Direct
+ * Boot copy and fail-open come in part 2, so a trigger now is logged as `TRIGGER_NO_RING`.
  */
 @AndroidEntryPoint
 class AlarmReceiver : BroadcastReceiver() {
@@ -36,7 +37,7 @@ class AlarmReceiver : BroadcastReceiver() {
         val pending = goAsync()
         scope.launch {
             try {
-                engine.get().reconcileAll("TRIGGER")
+                engine.get().reconcileAll("TRIGGER", delivered = occurrenceId)
             } finally {
                 pending.finish()
             }
