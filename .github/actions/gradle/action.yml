@@ -6,6 +6,19 @@ inputs:
   android:
     description: Install the Android SDK platform and build tools the build compiles against (the runner has the SDK itself).
     default: 'false'
+  robolectric:
+    description: >-
+      The Gradle build (its directory, '.' or 'android') whose host tests run Robolectric. Robolectric fetches its android-all
+      jars from Maven Central into ~/.m2 when a host test runs (not when it comes FROM-CACHE); fetched by every job of a run
+      without the build cache, Maven Central answered 429 (run 50737738114). They are cached, keyed by that build's Robolectric
+      version and the SDKs its tests ask for. Empty: none.
+    default: ''
+outputs:
+  robolectric-hit:
+    description: >-
+      'true' when Robolectric's jars came from the cache under the exact key. On a miss the job reruns its Robolectric tests
+      (--rerun) so that they fetch the jars and the cache is saved, even when the tests would come FROM-CACHE.
+    value: ${{ steps.robolectric-cache.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -36,3 +49,24 @@ runs:
         sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
         yes | "$sdkmanager" --licenses > /dev/null || true
         "$sdkmanager" 'platforms;android-37.0' 'build-tools;36.0.0' > /dev/null
+    - if: inputs.robolectric != ''
+      id: robolectric
+      shell: bash
+      env:
+        ROOT: ${{ inputs.robolectric }}
+      run: |
+        version=$(sed -nE 's/^robolectric = "([^"]+)"$/\1/p' "$ROOT/gradle/libs.versions.toml")
+        [ -n "$version" ] || { echo "::error::no robolectric version in $ROOT/gradle/libs.versions.toml"; exit 1; }
+        # The SDKs the host tests ask for (@Config(sdk = [..]), robolectric.properties' sdk=); the root build skips android/.
+        sdks=$(find "$ROOT" \( -name node_modules -o -name build -o -name .git -o -path ./android \) -prune -o \
+          -path '*/src/test*' \( -name '*.kt' -o -name robolectric.properties \) -print0 \
+          | xargs -0 grep -hoE 'sdk *= *\[[0-9, ]+\]|^sdk=[0-9, ]+' | grep -oE '[0-9]+' | sort -un | paste -sd- -)
+        echo "key=robolectric-$GITHUB_JOB-$version-sdk-${sdks:-default}" >> "$GITHUB_OUTPUT"
+        echo "prefix=robolectric-$GITHUB_JOB-$version-" >> "$GITHUB_OUTPUT"
+    - if: inputs.robolectric != ''
+      id: robolectric-cache
+      uses: actions/cache@v6
+      with:
+        path: ~/.m2/repository/org/robolectric
+        key: ${{ steps.robolectric.outputs.key }}
+        restore-keys: ${{ steps.robolectric.outputs.prefix }}
