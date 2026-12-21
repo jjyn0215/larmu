@@ -100,7 +100,7 @@ val revision = SuiteRunner(
                     }
                     // SPEC.md 5.1: a title outside 1..80 code points is refused, and the alarm stays as it was.
                     if (step.str("expect") == "ERROR") {
-                        refuses(op) { apply() }
+                        refusesInput(op) { apply() }
                         return@item
                     }
                     val result = apply()

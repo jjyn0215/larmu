@@ -67,12 +67,12 @@ val plan = SuiteRunner(mapOf("cases" to { _, value, section ->
             "plan" -> {
                 query.forEachKey(setOf("kind", "from", "until")) { _, _ -> }
                 val from = query.instant("from"); val until = query.instant("until")
-                refuses("plan window") { alarm.between(from, until) }
+                refusesInput("plan window") { alarm.between(from, until) }
             }
             "next" -> {
                 query.forEachKey(setOf("kind", "after", "count")) { _, _ -> }
                 val after = query.instant("after"); val count = query.int("count")
-                refuses("next count") { alarm.next(after, count) }
+                refusesInput("next count") { alarm.next(after, count) }
             }
             else -> error("unknown query kind \"$kind\"")
         }

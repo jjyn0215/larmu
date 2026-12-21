@@ -304,6 +304,14 @@
    {"event": "serverState", "eventId": "ev-01", "at": "2026-10-13T06:01:07Z", "state": {"revision": "1"}, "expect": "STALE"},
    {"event": "serverState", "eventId": "ev-02", "at": "2026-10-13T06:01:08Z", "state": {"revision": "2"}, "expect": "STALE"},
    {"check": {"at": "2026-10-13T06:05:00Z", "status": "SCHEDULED", "ownKind": "NONE", "nextRingAt": "2026-10-13T07:00:00Z"}}
+  ]},
+  {"name": "epoch-rejected-event-stays-seen", "note": "an eventId refused for its membership epoch is still recorded: the same eventId again, now with the right epoch, is a DUPLICATE and changes nothing; a new eventId with the same state applies", "membershipEpoch": "3", "steps": [
+   {"event": "serverState", "eventId": "e1", "membershipEpoch": "2", "at": "2026-10-13T06:00:00Z", "state": {"kind": "DISMISSED", "revision": "5"}, "expect": "REJECTED", "reason": "MEMBERSHIP_EPOCH"},
+   {"check": {"at": "2026-10-13T06:00:01Z", "status": "SCHEDULED", "ownKind": "NONE", "nextRingAt": "2026-10-13T07:00:00Z"}},
+   {"event": "serverState", "eventId": "e1", "membershipEpoch": "3", "at": "2026-10-13T06:00:02Z", "state": {"kind": "DISMISSED", "revision": "5"}, "expect": "DUPLICATE"},
+   {"check": {"at": "2026-10-13T06:00:03Z", "status": "SCHEDULED", "ownKind": "NONE", "nextRingAt": "2026-10-13T07:00:00Z"}},
+   {"event": "serverState", "eventId": "e2", "membershipEpoch": "3", "at": "2026-10-13T06:00:04Z", "state": {"kind": "DISMISSED", "revision": "5"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T06:00:05Z", "status": "DISMISSED", "ownKind": "DISMISSED", "nextRingAt": null}}
   ]}
  ],
  "revokedRedelivery": [

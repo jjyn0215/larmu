@@ -218,6 +218,19 @@ private class Ctx {
         checks++
         if (runCatching(block).isSuccess) failures += "$current: $label expected failure but succeeded"
     }
+
+    // SPEC.md 3.2 query limits and 5.1 title limit: the domain refuses bad input with require, an IllegalArgumentException
+    // (Occurrence.kt OccurrencePlanner, Schedule.kt AlarmDefinition). Any other throwable is a bug that happened to stop the
+    // operation, not a refusal, so it fails the case.
+    fun rejects(label: String, block: () -> Unit) {
+        checks++
+        val error = runCatching(block).exceptionOrNull()
+        when {
+            error == null -> failures += "$current: $label expected IllegalArgumentException but succeeded"
+            error !is IllegalArgumentException ->
+                failures += "$current: $label expected IllegalArgumentException but threw ${error::class.simpleName}: ${error.message}"
+        }
+    }
 }
 
 // ---- JSON helpers ----
@@ -396,8 +409,8 @@ private fun plan(ctx: Ctx, root: JsonObject) {
             val timeline = ScheduleTimeline(c.str("alarmId"), c.objs("versions").map { v -> version(v) }, c.optInstant("deletedAt"))
             val q = c.obj("query")
             when (q.str("kind")) {
-                "plan" -> { val from = q.instant("from"); val until = q.instant("until"); ctx.fails("plan") { OccurrencePlanner.plan(timeline, from, until) } }
-                "next" -> { val after = q.instant("after"); val count = q.int("count"); ctx.fails("next") { OccurrencePlanner.next(timeline, after, count) } }
+                "plan" -> { val from = q.instant("from"); val until = q.instant("until"); ctx.rejects("plan") { OccurrencePlanner.plan(timeline, from, until) } }
+                "next" -> { val after = q.instant("after"); val count = q.int("count"); ctx.rejects("next") { OccurrencePlanner.next(timeline, after, count) } }
                 else -> error("unknown query kind ${q.str("kind")}")
             }
         }
@@ -1008,7 +1021,7 @@ private fun revision(ctx: Ctx, root: JsonObject) {
             }
             // SPEC.md 5.1: a title outside 1..80 code points is refused, and the alarm stays as it was.
             if (step.str("expect") == "ERROR") {
-                ctx.fails("step$i refused") { apply() }
+                ctx.rejects("step$i refused") { apply() }
                 return@forEachIndexed
             }
             val result = apply()

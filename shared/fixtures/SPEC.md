@@ -129,7 +129,7 @@ Python `zoneinfo`의 `fold=0`, java.time `ZonedDateTime.of`, JS Temporal `disamb
 - **질의**: `{"kind": "plan", "from", "until"}` → `from ≤ plannedAt < until`. `{"kind": "next", "after", "count"}` → `plannedAt > after`인 처음 `count`개. 둘 다 `plannedAt` 오름차순이고 버전 경계를 넘는다.
 - **질의 한도**(2026-12-21 결정, 옛 구현 값): `plan`은 `from ≤ until`이고 `until − from ≤ 366일`이어야 한다. 366일은 달력이 아니라 경과 시간(366 × 24시간)이다. `next`의 `count`는 0~100이다.
   벗어난 질의는 오류로 거부해야 하고, 한도까지 잘라 돌려주면 안 된다. 경계값 0일·366일, 0개·100개는 받는다(`window-exactly-366-days`, `window-empty`, `next-count-zero`, `next-count-100`).
-- **`invalid[]`**: 케이스와 같은 입력(`name`, `note`, `alarmId`, `versions`, `deletedAt`, `query`, `expected` 없음)으로, 질의를 거부해야 한다(366일 + 1ms, 뒤집힌 창, 101개, 음수).
+- **`invalid[]`**: 케이스와 같은 입력(`name`, `note`, `alarmId`, `versions`, `deletedAt`, `query`, `expected` 없음)으로, 질의를 거부해야 한다(366일 + 1ms·1ns, 1ms·1ns 뒤집힌 창, 101개, 음수). 창은 전체 정밀도(2.3)로 재므로 1ns 넘침도 거부한다.
 - **기대값**: `expected[]`는 순서까지 같아야 한다. 항목은 `id`(3.3), `scheduleVersion`, `plannedAt`, `localDate`(알람 시간대 날짜), `display`(질의에 `display`가 있을 때 시간대 → 그 시간대 벽시계 `YYYY-MM-DDTHH:MM`).
 - **검증**: 러너는 나온 회차마다 `(scheduleVersion, plannedAt)`로 다시 확인해 같은 회차를 얻고, `scheduleVersion + 1`로는 아무것도 얻지 못해야 한다(서버가 위조·낡은 회차를 거르는 연산).
 
@@ -202,7 +202,7 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 **확정 반영**: revision guard(5.1, 지금 값이 0이면 없음으로 본다)가 APPLIED가 아니면 그 결과(DUPLICATE/STALE). 확정이 DISMISSED인데 새 값이 DISMISSED가 아니면 REJECTED `TERMINAL`.
 그 밖에는 값을 받고, `lastActionId`와 같은 일지 항목이 있으면 그 항목까지(순번 이하)의 대기 중 항목을 ACCEPTED로 바꾼다. 확정 값의 인과 위치는 그 일지 항목이고, 없으면 도착 순간이다. 그 뒤의 로컬 행동은 더 새롭다.
 
-**eventId 기록**: `serverState`·`effect`·`effectRevoked`는 eventId를 가장 먼저 본다. 이미 본 eventId면 다른 검사 없이 DUPLICATE이고, 처음 보는 eventId는 결과(APPLIED·DUPLICATE·STALE·REJECTED)와 상관없이 본 것으로 기록한 뒤 나머지 규칙(epoch, revision guard, 끝난 상태, 수신 검사)을 적용한다.
+**eventId 기록**: `serverState`·`effect`·`effectRevoked`는 eventId를 가장 먼저 본다. 이미 본 eventId면 다른 검사 없이 DUPLICATE이고, 처음 보는 eventId는 결과(APPLIED·DUPLICATE·STALE·REJECTED)와 상관없이 본 것으로 기록한 뒤 나머지 규칙(epoch, revision guard, 끝난 상태, 수신 검사)을 적용한다(`epoch-rejected-event-stays-seen`: epoch로 거부된 eventId가 맞는 epoch로 다시 와도 DUPLICATE).
 그래서 확정이 DISMISSED인데 revision이 더 높은 SNOOZED가 오면 처음은 REJECTED `TERMINAL`, 같은 이벤트가 다시 오면 DUPLICATE이고, 확정 상태는 그대로다(`server-state-terminal-records-event`).
 기억은 (회차, 사용자)마다 처음 본 eventId 가장 최근 **64개**다(2026-12-21 결정, 옛 구현 값). 65번째 새 eventId가 오면 가장 먼저 본 것을 잊는다. 이미 기억하는 eventId가 다시 와서 DUPLICATE가 되어도 순서는 바뀌지 않는다.
 잊은 eventId가 다시 오면 처음 보는 것으로 다루고 나머지 규칙이 판정한다(`event-memory-keeps-64`: revision guard가 STALE로 버린다).

@@ -1421,6 +1421,29 @@
    "deletedAt": null
   },
   {
+   "name": "window-366-days-and-1ns",
+   "note": "one nanosecond over 366 x 24 h: the window is compared at full precision",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-12-01T00:00:00Z",
+     "localTime": "23:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2028-01-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2027-01-01T00:00:00Z",
+    "until": "2028-01-02T00:00:00.000000001Z"
+   },
+   "deletedAt": null
+  },
+  {
    "name": "window-reversed",
    "note": "until one millisecond before from",
    "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
@@ -1439,6 +1462,29 @@
    "query": {
     "kind": "plan",
     "from": "2027-01-01T00:00:00.001Z",
+    "until": "2027-01-01T00:00:00Z"
+   },
+   "deletedAt": null
+  },
+  {
+   "name": "window-reversed-1ns",
+   "note": "until one nanosecond before from",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-12-01T00:00:00Z",
+     "localTime": "23:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2028-01-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2027-01-01T00:00:00.000000001Z",
     "until": "2027-01-01T00:00:00Z"
    },
    "deletedAt": null
