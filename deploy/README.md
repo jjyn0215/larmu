@@ -1,9 +1,9 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-12-21 01:34 UTC = 10:34 KST~):** `current`는 release **`20261221T013345Z`**다(운영 기록 (19)). 0.2.4다.
+> **현재 상태(2026-12-21 04:21 UTC = 13:21 KST~):** `current`는 release **`20261221T042002Z`**다(운영 기록 (20)). 0.2.4다.
 > - 서버: 이미지 `letsalarm-server:20261221T005608Z`(master `21061c86`, 운영 기록 (18)), **Firebase 모드(`auth=FIREBASE, push=FCM`)**. Flyway는 **V1~V9, V11~V13**이다(V10 없음, 아래 운영 기록 (10)의 번호 주의. V13은 `device_pairings` 플랫폼 제약에 `WEB`을 더함). 웹 QR 로그인과 그룹 삭제가 들어갔다.
-> - 웹: master `05b21628`의 `build:release`(랜딩 Google 버튼 켬 `VITE_LANDING_GIS=1`, 클라이언트 ID는 `gis-*`·`googleSignIn-*` 청크에만). 랜딩은 로그아웃한 방문자에게 Google 버튼을 그린다(첫 페이지에서 Google 스크립트·스타일·버튼 프레임 요청, 처리방침 7절).
->   대기 중인 버튼 자리는 첫 화면부터 잡혀 있고 투명·`aria-hidden`·`inert`라 버튼이 와도 히어로가 움직이지 않는다((19). (18)의 `visibility: hidden`에서는 Google이 버튼 크기를 정하지 않아 버튼이 끝내 보이지 않았다). 웹 v4는 `?ui=v4` 플래그 뒤(기본 꺼짐).
+> - 웹: master `31808638`의 `build:release`(랜딩 Google 버튼 켬 `VITE_LANDING_GIS=1`, 클라이언트 ID는 `gis-*`·`googleSignIn-*` 청크에만). 랜딩은 로그아웃한 방문자에게 Google 버튼을 그린다(첫 페이지에서 Google 스크립트·스타일·버튼 프레임 요청, 처리방침 7절).
+>   대기 중인 버튼 자리는 첫 화면부터 잡혀 있고 투명·`aria-hidden`·`inert`라 버튼이 와도 히어로가 움직이지 않는다((19). (18)의 `visibility: hidden`에서는 Google이 버튼 크기를 정하지 않아 버튼이 끝내 보이지 않았다). 버튼 칸은 `color-scheme: light`라 다크 화면에서도 Google 프레임 둘레가 희게 칠해지지 않는다((20)). 웹 v4는 `?ui=v4` 플래그 뒤(기본 꺼짐).
 > - 개인정보처리방침 2026-12-21 시행(개정 B·D, 새 계정 정책 버전 `2026-12-21`), 약관 2026-12-04 그대로. `/support/#delete`에 계정 삭제 안내(ko·en·ja).
 > - Caddyfile·compose·`backup/`·`server-runtime.Dockerfile`은 (17)과 같다(`cmp`·`diff -rq`). 로그인 화면은 브라우저의 Google 계정 선택 창(FedCM) 먼저, 못 쓰면 리디렉션(아래 “로그인 방식 2”), 그 아래 웹 QR.
 >   CSP: 공개 페이지에 Google 버튼 출처(`gsi/client`·`gsi/style`·`gsi/`)와 `style-src 'unsafe-inline'`, 앱은 `connect-src`의 `https://accounts.google.com/gsi/`만(`style-src 'self'` 그대로). 처리방침 9절에 `larmu.fedcm`·`larmu:fedcmSkip`.
@@ -11,7 +11,8 @@
 > 웹은 그 밖에 v3 앱과 랜딩(B2, 아침 하늘·밤 하늘, 3D 폰 무대), 서드파티 고지(`/third-party-notices.txt`), Larmu 알람음 7개(`/assets/*.ogg`, Safari는 `.wav`)다. 인앱 브라우저에는 실제 브라우저로 가라는 안내가 나온다.
 > 응답 헤더는 `Referrer-Policy: no-referrer`다(모든 경로). 랜딩 HTML 3개(`/`·`/en/`·`/ja/`)의 referrer meta만 `strict-origin`(Google 버튼이 출처만 받음), 그 밖의 HTML은 `no-referrer`. 공개 페이지 CSP에만 Cloudflare Web Analytics 비컨 경로가 있다(운영 기록 (14)).
 > auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
-> 되돌릴 때(아래 운영 기록 (19)·(18)·(17)·(16)·(15)·(14)·(13)·(12)·(11)·(10)):
+> 되돌릴 때(아래 운영 기록 (20)·(19)·(18)·(17)·(16)·(15)·(14)·(13)·(12)·(11)·(10)):
+> - 다크 흰 상자 수정만 되돌리기(서버·DB·`.env`·Caddyfile 무관): release `20261221T013345Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261221T013345Z`로(다크 화면에서 버튼 둘레가 다시 흰 상자로 보일 뿐이라 쓸 일은 없다).
 > - Google 버튼 표시 수정만 되돌리기(서버·DB·`.env`·Caddyfile 무관): release `20261221T005608Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261221T005608Z`로(랜딩 버튼이 다시 안 보이게 될 뿐이라 쓸 일은 없다).
 > - 0.2.4 웹을 (17)의 웹으로(DB·서버 무관): release `20261209T055326Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261209T055326Z`로. 2026-12-21 판 방침과 랜딩 버튼이 함께 빠진다(그 번들은 버튼이 꺼진 빌드와 12-04 판).
 >   저장소 소스의 날짜는 고치지 않고 다시 빌드하지 않는다. 다시 낼 때는 “웹 배포 절차” 1번부터 그날 날짜로(같은 절 7).
@@ -43,8 +44,35 @@
 > - 2026-12-02 00:20 `20261202T000752Z-proxy`(`/__/auth` 프록시만) → 00:33 `20261202T000752Z`(웹 GIS·auth 도메인) → 04:29 `20261202T042607Z`(서버 V9·V11·스누즈 범위, 새 랜딩) → 04:35 `20261202T043514Z`(웹 리디렉션 로그인·Caddyfile) → 06:32 `20261202T063056Z`(서버·웹 sound, Flyway V12) → 13:34 `20261202T133315Z`(서버·웹 today-fixes·ring-fixes, DB 변경 없음, 운영 기록 (13)).
 > - 2026-12-03 17:36 UTC(2026-12-04 02:36 KST) **`20261203T173424Z`**(0.2.3: 서버·웹·Caddyfile, 약관·방침 시행 2026-12-04, DB 변경 없음, 아래 운영 기록 (14)).
 > - 2026-12-09 04:20 UTC(13:20 KST) **`20261209T041822Z`**(caddy만: Linux 저장소 apt·rpm, 데스크톱 0.1.1, 아래 운영 기록 (15)) → 04:38 UTC(13:38 KST) **`20261209T043745Z`**(caddy·backup: 웹 web-fedcm·Caddyfile CSP, 아래 운영 기록 (16)) → 05:54 UTC(14:54 KST) **`20261209T055326Z`**(caddy·backup: 웹 fedcm-dismiss, 방침 `larmu:fedcmSkip`, 아래 운영 기록 (17)).
-> - 2026-12-21 00:57 UTC(09:57 KST) **`20261221T005608Z`**(0.2.4: 서버 Flyway V13·웹 랜딩 Google 버튼 켬·방침 시행 2026-12-21, 리눅스 0.1.2 01:10 UTC, 아래 운영 기록 (18)) → 01:34 UTC(10:34 KST) **`20261221T013345Z`**(caddy·backup: 랜딩 Google 버튼이 보이게, 아래 운영 기록 (19)).
+> - 2026-12-21 00:57 UTC(09:57 KST) **`20261221T005608Z`**(0.2.4: 서버 Flyway V13·웹 랜딩 Google 버튼 켬·방침 시행 2026-12-21, 리눅스 0.1.2 01:10 UTC, 아래 운영 기록 (18)) → 01:34 UTC(10:34 KST) **`20261221T013345Z`**(caddy·backup: 랜딩 Google 버튼이 보이게, 아래 운영 기록 (19)) → 04:21 UTC(13:21 KST) **`20261221T042002Z`**(caddy·backup: 다크 화면 Google 버튼 흰 상자 없앰, 아래 운영 기록 (20)).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-21 (20) — release `20261221T042002Z` (caddy·backup: 다크 화면 Google 버튼 흰 상자 없앰, 서버·DB·`.env`·Caddyfile 변경 없음, 사용자 승인 2026-12-21)
+
+대상: master `31808638`(브랜치 `release-0.2.4-gsi-dark` 병합, 수정 `6b4fb6fe`, 그사이 들어온 fixture-spec 병합 `4af96739` 포함). 배포 시각 UTC 2026-12-21 04:21(KST 13:21). (19)(`05b21628`)과 다른 것:
+- **웹**: 랜딩 Google 버튼 칸(`.lp-gsi-slot`)에 `color-scheme: light`. 다크 페이지 안의 Google 프레임은 라이트 문서라, 색 구성표가 다르면 Chrome이 프레임을 불투명한 흰색으로 칠했다(버튼 양옆 10px와 모서리가 흰 상자). e2e “Google’s button: under the title”이 칸의 `color-scheme`을 본다.
+  번들에서 바뀐 것은 랜딩 CSS(`landing-BEQW2oMw.css`, 이 선언 하나), 그 이름을 가리키는 랜딩 JS(`landing-ZsbC4JTx.js`, CSS 이름만 다름), 랜딩 HTML 3개(자산 이름만 다름)뿐이다(313개 중 나머지 같음, 운영 (19) 파일과 비교).
+- **서버·`.env`·Caddyfile·compose·`backup/` 변경 없음**: fixture-spec은 웹·배포 파일 밖(`shared/`·`server` 시험·fixture 도구·CI·문서)만 바꿔 웹 번들과 배포 파일에 닿지 않는다(`git diff 6b4fb6fe 31808638 -- web ui-contract docs/legal` 비어 있음). `server/`는 (19) release에서 복사(`diff -rq` 같음).
+
+배포 전 검증:
+- CI #25 `6b4fb6fe` 모두 초록(https://github.com/jjyn0215/larmu/actions/runs/50708822018), fixture-spec 병합 뒤 master CI #28 초록(사용자 확인).
+- 로컬(병합 커밋, 워크트리 `alarm-gsifix`): `build:release`(Google 버튼 켬, 가드 0, 로그의 클라이언트 ID 0, 클라이언트 ID는 `gis-*`·`googleSignIn-*` 청크에만), 번들 확인(랜딩 HTML `lp-gsi` 대기 마크업·`strict-origin`, 그 밖의 HTML 8개 `no-referrer`, `/privacy/` 2026년 12월 21일·`/en/privacy/` December 21, 2026과 이전 판 줄), e2e caddy 12 통과(Caddy 2.10.0, 건너뜀 2), e2e landing GIS 켬 38 통과(건너뜀 1). 웹 파일 목록 해시 `1db5686b…`.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | Mem 가용 10Gi, 디스크 47%. DB: Flyway `1~9, 11~13`, 감사 389, 페어링 1(WEB, (18) 확인 때 생긴 것) — (19) 뒤와 같음 |
+| 2 release | `prepare-web.sh`: tarball sha256 `1636fd60…` 일치, server·backup·Dockerfile·compose·linux-repo/empty 같음, Caddyfile `357bd756…`(= (17)~(19)), 웹 313개 해시 `1db5686b…`(= 로컬). `.env` 같음(`.env.bak-20261221T042002Z`), config ok, 설정 해시 postgres·server·cloudflared 같음, caddy·backup 바뀜, 서비스 지정 dry-run은 caddy·backup만 |
+| 3 올리기 | `up-web.sh` → 17초에 healthy, `current` → `20261221T042002Z`, backup 시작 백업 `alarm-20261221T042104-7.dump`(176,594 B, 600, `sha256sum -c` OK) |
+
+스모크(로컬 LXC → `https://larmu.app`, 배포 뒤, 헤드리스 Chrome, 버튼은 누르지 않음):
+- 다크 흰 상자: 프레임 양옆(안쪽 3px) 픽셀이 페이지 배경과 같다(ko·en·ja 다크 1440, en 다크 1024, ko·ja 다크 390). 대조로 칸의 `color-scheme`을 페이지 것으로 되돌리는 CSS를 이 브라우저에만 넣으면 같은 자리가 (255,255,255)로 돌아온다(측정이 흰 상자를 잡는다는 확인). 라이트(ko 1440, ja 390)도 배경과 같다.
+- 진짜 Google 버튼: 위 8개 모두 2.5~3.6초 뒤 보인다(`data-wait`·`aria-hidden`·`inert` 없음, opacity 1, 프레임 420×44·369×44·370×44). CSP 위반 0, 1초 이후 이동 0~0.0003, 전체 CLS 1440 0.0011~0.0033, 1024 0.0126, 390 0.0019~0.0025.
+- 원본(Tailscale `:80`)의 `/`·`/en/`·`/ja/`와 엣지의 랜딩 CSS가 빌드와 바이트가 같다. 주요 경로(`/`·`/en/`·`/ja/`·`/privacy/`·`/en/privacy/`·`/terms/`·`/support/`·`/schedules`·`/login`·`/app.html`·assetlinks·고지·`/api/health`·`/updates/linux.json`·InRelease·repomd) 200, `linux.json` 0.1.2, `/privacy/` 2026년 12월 21일.
+- 사후 비교: 다른 컨테이너·TCP·네트워크·라우트·DB·`.env` 같음. 바뀐 것은 caddy·backup·`current`(리슨 목록의 veth mDNS 주소와 containerd 소켓은 컨테이너 재생성에 따른 것, sikr-backup-1 재시작 4584→4585는 배포 전부터, 우리와 무관). 로그 server·backup·postgres·cloudflared ERROR·WARN 0, caddy는 같은 설정 안내 WARN 6줄.
+
+VM 기록은 `~/letsalarm/records/20261221T042002Z-*`(snap·prepare-web·up-web·logs와 출력 `pre`·`prepare`·`up`·`post`·`logs`)다. 스크립트 4개는 (19)와 바이트가 같다. 비밀값은 출력하지 않았다.
+
+롤백 지점: release `20261221T013345Z`의 compose로 `docker compose -p letsalarm --env-file ~/letsalarm/.env --env-file ~/letsalarm/firebase.env -f ~/letsalarm/releases/20261221T013345Z/deploy/compose.oracle.yaml up -d --no-build --no-deps --wait --wait-timeout 180 caddy backup`, `current`를 `20261221T013345Z`로(다크 흰 상자가 돌아올 뿐). 그보다 앞은 위 “현재 상태”의 되돌리기.
 
 ## 운영 기록 2026-12-21 (19) — release `20261221T013345Z` (caddy·backup: 랜딩 Google 버튼이 보이게, 서버·DB·`.env`·Caddyfile 변경 없음, 사용자 결정 2026-12-21 “고쳐서 웹만 다시 배포”)
 
@@ -71,7 +99,7 @@
 - `/`·`/en/`·`/ja/`·`/app.html`·`/privacy/` 원본(Tailscale `:80`)이 빌드와 바이트가 같다. 주요 경로 200, `/updates/linux.json` 0.1.2.
 - 사후 비교: 다른 컨테이너·포트·네트워크·DB·`.env` 같음. 바뀐 것은 caddy·backup·`current`(sikr-backup-1 재시작 4418→4421, 우리와 무관). 로그 server·backup·postgres·cloudflared ERROR·WARN 0, caddy는 같은 설정 안내 WARN 6줄.
 
-남은 것: **다크 화면에서 Google 버튼 둘레가 흰 사각형으로 보인다.** 페이지는 다크, Google 프레임은 라이트 문서라 Chrome이 색 구성표가 다른 프레임을 불투명하게 칠한다. 버튼 칸에 `color-scheme: light`를 주면 사라진다(운영 페이지에 주입해 확인). 수정은 브랜치 `release-0.2.4-gsi-dark`(`6b4fb6fe`)에 준비했고 배포는 사용자 결정 대기다.
+남은 것: **다크 화면에서 Google 버튼 둘레가 흰 사각형으로 보인다.** 페이지는 다크, Google 프레임은 라이트 문서라 Chrome이 색 구성표가 다른 프레임을 불투명하게 칠한다. 버튼 칸에 `color-scheme: light`를 주면 사라진다(운영 페이지에 주입해 확인). 수정은 브랜치 `release-0.2.4-gsi-dark`(`6b4fb6fe`)에 준비했고 (20)에서 배포했다.
 
 VM 기록은 `~/letsalarm/records/20261221T013345Z-*`(snap·prepare-web·up-web·logs와 출력 `pre`·`prepare`·`up`·`post`·`logs`)다. 비밀값은 출력하지 않았다.
 

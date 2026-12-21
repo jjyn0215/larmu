@@ -19,7 +19,6 @@
 - **다음 순서:** 커밋 전 가벼운 검사(문구·토큰·lint-b2·gitleaks), 미리보기 서버 고정(systemd user).
 
 ## 승인 대기 (준비 완료)
-- **랜딩 다크 화면 Google 버튼 흰 사각형 수정:** 브랜치 `release-0.2.4-gsi-dark`(`6b4fb6fe`, 버튼 칸 `color-scheme: light`). 운영 페이지에 주입해 사라지는 것 확인. 웹만(caddy·backup) 재배포 승인 대기(운영 기록 (19) 남은 것).
 - **웹 v4 V8:** V0~V7 master 병합 완료(플래그 꺼짐). V8 결정 완료(2026-12-21, docs/web-v4-plan.md 8절). 남은 문구 2건 반영 뒤 실기기 확인(Chrome·Firefox, 휴대폰 브라우저, 화면 낭독기)과 배포 승인.
 
 ## 사용자 할 일
