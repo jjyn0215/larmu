@@ -13,7 +13,11 @@ object Sha1 {
     fun hex(bytes: ByteArray): String = digest(bytes).toHex()
 }
 
-internal fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it.toInt() and 0xff) }
+internal fun ByteArray.toHex(): String = buildString(size * 2) {
+    for (b in this@toHex) { val v = b.toInt() and 0xff; append(HEX[v shr 4]); append(HEX[v and 0x0f]) }
+}
+
+private const val HEX = "0123456789abcdef"
 
 /** UUIDs as the wire writes them: lowercase, hyphenated, 36 characters. */
 object Uuids {

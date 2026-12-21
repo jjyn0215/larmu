@@ -83,6 +83,9 @@ class MemberReducer(
     private class EffectRecord(val effectId: String) {
         var effect: GroupEffect? = null
         var applied = false
+        /** The counts every delivery of this effect carried, applied or refused (SPEC.md 4.2 거부의 흔적). */
+        var snoozeCount = 0
+        var remoteSnoozeCount = 0
         var reason: String? = null
         var revoked = false
         var seq = 0L
@@ -124,16 +127,16 @@ class MemberReducer(
     private fun snoozes(): List<SnoozeStep> = buildList {
         val c = confirmed
         if (c != null && c.kind == OwnKind.SNOOZED && c.snoozeUntil != null) {
-            add(SnoozeStep(confirmedSeq, c.snoozeUntil, confirmedArrivedAt ?: c.actionAt ?: plannedAt, rank = 0))
+            add(SnoozeStep(confirmedSeq, c.snoozeUntil, confirmedArrivedAt ?: c.actionAt ?: plannedAt, rank = 1))
         }
-        journal.filter { it.type == ActionType.SNOOZE && it.snoozeUntil != null }.forEach { add(SnoozeStep(it.seq, it.snoozeUntil!!, it.at, rank = 1)) }
+        journal.filter { it.type == ActionType.SNOOZE && it.snoozeUntil != null }.forEach { add(SnoozeStep(it.seq, it.snoozeUntil!!, it.at, rank = 0)) }
         effects.values.filter { it.applied && it.effect?.type == ActionType.SNOOZE && it.effect?.snoozeUntil != null }
-            .forEach { add(SnoozeStep(it.seq, it.effect!!.snoozeUntil!!, it.arrivedAt!!, rank = 1)) }
+            .forEach { add(SnoozeStep(it.seq, it.effect!!.snoozeUntil!!, it.arrivedAt!!, rank = 0)) }
     }
 
     /**
      * The latest of the ring marks, miss marks and snoozes. A confirmed snooze shares its number with the journal entry it
-     * confirmed; that entry is the step then (this device knew the snooze when it acted).
+     * confirmed; on that tie the confirmed snooze is the step, with its own end and the moment it arrived (SPEC.md 4.2).
      */
     private fun latestStep(): Step? {
         val steps: List<Step> = rings.map { RingStep(it) } + misses.map { MissStep(it) } + snoozes()
@@ -167,13 +170,13 @@ class MemberReducer(
 
     private fun currentCycle(): String? = (latestStep() as? RingStep)?.ring?.cycleId
 
-    fun remoteSnoozeCount(): Int = maxOf(confirmed?.remoteSnoozeCount ?: 0, effects.values.maxOfOrNull { it.effect?.remoteSnoozeCount ?: 0 } ?: 0)
+    fun remoteSnoozeCount(): Int = maxOf(confirmed?.remoteSnoozeCount ?: 0, effects.values.maxOfOrNull { it.remoteSnoozeCount } ?: 0)
 
     fun totalSnoozeCount(): Int {
         val journalSnoozes = journal.count { it.type == ActionType.SNOOZE }
         val pendingSnoozes = journal.count { it.type == ActionType.SNOOZE && it.status == JournalStatus.PENDING }
         val own = maxOf((confirmed?.ownSnoozeCount ?: 0) + pendingSnoozes, journalSnoozes)
-        return maxOf(own + remoteSnoozeCount(), effects.values.maxOfOrNull { it.effect?.snoozeCount ?: 0 } ?: 0)
+        return maxOf(own + remoteSnoozeCount(), effects.values.maxOfOrNull { it.snoozeCount } ?: 0)
     }
 
     fun canSnooze(now: Instant, minutes: Int): Boolean =
@@ -256,8 +259,13 @@ class MemberReducer(
         if (!seenEvents.add(eventId)) return Outcome.DUPLICATE
         val known = effects[effect.effectId]
         if (known != null && !known.revoked) return Outcome.DUPLICATE
-        if (known != null) return Outcome.rejected("REVOKED")
-        val record = EffectRecord(effect.effectId).also { it.effect = effect; it.arrivedAt = at }
+        if (known != null) {
+            // Revoked (before it came or after it was applied): refused, but its counts still count; an applied one stays applied.
+            known.count(effect)
+            if (known.effect == null) { known.effect = effect; known.arrivedAt = at; known.reason = "REVOKED" }
+            return Outcome.rejected("REVOKED")
+        }
+        val record = EffectRecord(effect.effectId).also { it.effect = effect; it.arrivedAt = at; it.count(effect) }
         effects[effect.effectId] = record
         val reason = receiveCheck(effect, consent, at)
         if (reason != null) {
@@ -276,6 +284,11 @@ class MemberReducer(
         if (record.revoked) return Outcome.DUPLICATE
         record.revoked = true
         return Outcome.APPLIED
+    }
+
+    private fun EffectRecord.count(e: GroupEffect) {
+        snoozeCount = maxOf(snoozeCount, e.snoozeCount ?: 0)
+        remoteSnoozeCount = maxOf(remoteSnoozeCount, e.remoteSnoozeCount ?: 0)
     }
 
     /** SPEC.md 4.2 수신 검사, in order. */

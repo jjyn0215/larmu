@@ -41,6 +41,7 @@ val draft = SuiteRunner(
                     val step = stepElement.obj
                     val where = "steps[$i]"
                     if ("check" in step) {
+                        step.forEachKey(setOf("check")) { _, _ -> } // a check step carries nothing else (an op beside it would be skipped)
                         step.req("check").obj.forEachKey(setOf("request", "baseRevision", "baseTitle", "draftTitle", "status", "rejectCode", "key", "dropped")) { key, v ->
                             if (key == "dropped") { eq("$where dropped", v.bool(), d == null); return@forEachKey }
                             val x = d ?: error("$where: no draft to check $key")
@@ -89,7 +90,7 @@ private fun JsonObject.over(base: AlarmContent): AlarmContent {
 }
 
 private fun AlarmContent?.render(): String? = this?.let {
-    "${it.title}|${"%02d:%02d".format(it.time.hour, it.time.minute)}|${it.weekdays}|${it.zone}|${it.startDate}|${it.endDate ?: "null"}|${it.enabled}"
+    "${it.title}|${it.time.hour.toString().padStart(2, '0')}:${it.time.minute.toString().padStart(2, '0')}|${it.weekdays}|${it.zone}|${it.startDate}|${it.endDate ?: "null"}|${it.enabled}"
 }
 
 private fun JsonElement.fields(): List<String> = arr.map { it.enum<MergeField>().name }

@@ -177,6 +177,19 @@
    {"op": "revokeSettled", "types": ["DISMISS"], "answer": {"revision": "12", "dismissConsentEpoch": "6"}},
    {"op": "base", "response": null, "expect": "USE 12"},
    {"op": "reject", "server": {"revision": "14", "dismissConsentEpoch": "6", "snoozeMinutes": 10}},
-   {"check": {"allows": {"DISMISS": false}, "pendingGrant": null, "source": "SNAPSHOT", "unmet": ["DISMISS"], "revision": "14"}}]}
+   {"check": {"allows": {"DISMISS": false}, "pendingGrant": null, "source": "SNAPSHOT", "unmet": ["DISMISS"], "revision": "14"}}]},
+  {"name": "answers-for-another-row-are-errors", "note": "a base response, an accepted grant or a rejection's server value for another user or another alarm is an error and changes nothing", "confirmed": {"revision": "4", "allowRemoteDismiss": false, "dismissConsentEpoch": "2"}, "steps": [
+   {"op": "grantLocally", "types": ["DISMISS"]},
+   {"op": "base", "response": {"userId": "33333333-3333-4333-8333-333333333333", "revision": "5", "dismissConsentEpoch": "3"}, "expect": "ERROR"},
+   {"op": "base", "response": null, "expect": "USE 4"},
+   {"op": "accept", "response": {"userId": "33333333-3333-4333-8333-333333333333", "revision": "5", "allowRemoteDismiss": true, "dismissConsentEpoch": "3", "dismissScope": "CONSENTED_GROUP"}, "expect": "ERROR"},
+   {"op": "reject", "server": {"alarmId": "0f8fad5b-d9cb-469f-a165-70867728950e", "revision": "5", "allowRemoteDismiss": false, "dismissConsentEpoch": "2"}, "expect": "ERROR"},
+   {"check": {"allows": {"DISMISS": false}, "pendingGrant": ["DISMISS"], "grantBase": "4", "revision": "4", "source": "EXPLICIT"}}
+  ]},
+  {"name": "revoke-outside-the-grant-is-remembered", "note": "revokeLocally while a grant is pending: the revoked type joins revokedSince and pendingRevoke even when the grant does not name it (SPEC 5.5)", "confirmed": {"revision": "5", "allowRemoteSnooze": true, "snoozeConsentEpoch": "2", "snoozeScope": "CONSENTED_GROUP", "allowRemoteDismiss": false, "dismissConsentEpoch": "1"}, "steps": [
+   {"op": "grantLocally", "types": ["DISMISS"]},
+   {"op": "revokeLocally", "types": ["SNOOZE"]},
+   {"check": {"allows": {"DISMISS": false, "SNOOZE": false}, "pendingGrant": ["DISMISS"], "revokedSince": ["SNOOZE"], "pendingRevoke": ["SNOOZE"]}}
+  ]}
  ]
 }

@@ -131,7 +131,8 @@ fun runFixtures(dir: Path, manifest: Manifest, runners: Map<String, SuiteRunner>
         val runner = runners[name]
         if (runner == null) { report.fail(name, "no runner for an applied suite"); continue }
         val applied: List<String> = when (entry) {
-            Manifest.ApplyAll -> suite.sections.sorted()
+            // The whole suite: every section the fixture has and every section this runner reads (one gone from the fixture fails).
+            Manifest.ApplyAll -> (suite.sections + runner.sections.keys).sorted()
             is Manifest.Split -> entry.apply
             is Manifest.SkipAll -> emptyList()
         }
@@ -143,7 +144,11 @@ fun runFixtures(dir: Path, manifest: Manifest, runners: Map<String, SuiteRunner>
             try { judge(suite, item) } catch (e: Throwable) { report.fail(item.path, "stopped: ${e::class.simpleName}: ${e.message}") }
         }
         for (sectionName in applied) {
-            val value = root[sectionName] ?: continue
+            val value = root[sectionName]
+            if (value == null) {
+                if (entry == Manifest.ApplyAll) report.fail("$name/$sectionName", "applied section missing from the fixture")
+                continue // a split names it: reported above
+            }
             val judge = runner.sections[sectionName]
             if (judge == null) { report.fail("$name/$sectionName", "unknown section: this runner does not read it"); continue }
             val section = Section(name, sectionName, report)
@@ -221,6 +226,12 @@ fun JsonObject.forEachKey(known: Set<String>, block: (String, JsonElement) -> Un
     val unknown = keys - known
     require(unknown.isEmpty()) { "unknown keys $unknown" }
     forEach { (k, v) -> block(k, v) }
+}
+
+/** Keys an `expected` must carry (a missing one would silently drop that comparison). */
+fun JsonObject.requireKeys(vararg required: String) {
+    val missing = required.filter { it !in this }
+    require(missing.isEmpty()) { "missing keys $missing" }
 }
 
 /** An epoch field where a missing key (the default) and `null` (no value) differ (SPEC.md 2.5). */

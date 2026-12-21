@@ -27,8 +27,8 @@ data class Participation(
     fun consentEpoch(type: ActionType): Long = when (type) { ActionType.DISMISS -> dismissConsentEpoch; ActionType.SNOOZE -> snoozeConsentEpoch }
     fun scope(type: ActionType): ActionScope = when (type) { ActionType.DISMISS -> dismissScope; ActionType.SNOOZE -> snoozeScope }
 
-    /** Same participation (alarm and person). */
-    fun sameAs(other: Participation): Boolean = alarmId.equals(other.alarmId, true) && userId.equals(other.userId, true)
+    /** Same participation (alarm and person), as the wire writes the IDs. */
+    fun sameAs(other: Participation): Boolean = alarmId == other.alarmId && userId == other.userId
 
     /** Strictly newer by revision and lowering neither consent epoch: the only server value a device takes. */
     fun isNewerThan(current: Participation): Boolean =

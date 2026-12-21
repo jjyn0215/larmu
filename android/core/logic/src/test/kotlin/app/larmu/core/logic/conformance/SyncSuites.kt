@@ -44,6 +44,7 @@ val revision = SuiteRunner(
                 s.req("steps").arr.forEachIndexed { i, stepElement ->
                     val step = stepElement.obj
                     if ("check" in step) {
+                        step.forEachKey(setOf("check")) { _, _ -> } // a check step carries nothing else
                         step.req("check").obj.forEachKey(setOf("revision", "versions", "tombstoned", "title", "deletedAt")) { key, v ->
                             when (key) {
                                 "revision" -> eq("steps[$i] revision", v.dec(), copy.revision)

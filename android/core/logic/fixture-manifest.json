@@ -13,14 +13,14 @@
   "consentMatrix": {"skip": "server: the GROUP fan-out matrix (the same function as consent fanOut)"},
   "draft": "apply",
   "memberReducer": {
-   "apply": ["scenarios"],
+   "apply": ["scenarios", "revokedRedelivery"],
    "skip": {"serverView": "server projection: status from the confirmed state and applied effects only"}
   },
   "merge": "apply",
   "occurrenceId": "apply",
   "plan": "apply",
   "protocol": {
-   "apply": ["golden", "decimal", "forwardCompat", "validator", "instants"],
+   "apply": ["golden", "decimal", "forwardCompat", "validator", "leftGroup", "instants"],
    "skip": {
     "oversize": "sending side (server): demoting an oversized envelope to a hint",
     "sizeBoundary": "sending side (server): the FCM size limit",

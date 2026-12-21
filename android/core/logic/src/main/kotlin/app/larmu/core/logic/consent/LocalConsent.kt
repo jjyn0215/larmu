@@ -49,8 +49,16 @@ class LocalConsent(confirmed: Participation) {
         unmet = unmet - types
     }
 
+    /**
+     * Every server answer must be about this participation (same alarm and person): one for another is refused before
+     * anything changes (SPEC.md 5.3, 5.5).
+     */
+    private fun requireSame(answer: Participation) =
+        require(answer.sameAs(confirmed)) { "an answer for another participation (${answer.alarmId}, ${answer.userId})" }
+
     /** A server value: the revision guard, then only a strictly newer one that lowers no epoch. */
     fun applyServer(server: Participation): ApplyResult {
+        requireSame(server)
         val guard = Revisions.guard(confirmed.revision, server.revision)
         if (guard != ApplyResult.APPLIED) return guard
         if (!server.isNewerThan(confirmed)) return ApplyResult.STALE
@@ -60,6 +68,7 @@ class LocalConsent(confirmed: Participation) {
 
     /** The revoke's own answer: those kinds stop blocking; the answer is taken only when newer. */
     fun revokeSettled(types: Set<ActionType>, answer: Participation) {
+        requireSame(answer)
         pendingRevoke = pendingRevoke - types
         if (answer.isNewerThan(confirmed)) confirmed = answer
     }
@@ -85,7 +94,9 @@ class LocalConsent(confirmed: Participation) {
     fun base(response: Participation? = null): Reconsent.Base {
         val g = pendingGrant ?: throw IllegalStateException("no pending grant")
         check(pendingRevoke.isEmpty()) { "a revoke is not answered yet" }
-        return Reconsent.decide(g.baseRevision, g.baseAllowed, g.revokedSince, response ?: confirmed)
+        val answer = response ?: confirmed
+        requireSame(answer)
+        return Reconsent.decide(g.baseRevision, g.baseAllowed, g.revokedSince, answer)
     }
 
     /** The grant was accepted (200) with [response]. */
@@ -97,6 +108,7 @@ class LocalConsent(confirmed: Participation) {
     fun clearUnmet() { unmet = emptySet() }
 
     private fun settleGrant(value: Participation, sourceIfNewer: ConsentSource, replaceUnmet: Boolean) {
+        requireSame(value)
         val grant = pendingGrant?.types.orEmpty()
         pendingGrant = null
         if (!value.isNewerThan(confirmed)) {

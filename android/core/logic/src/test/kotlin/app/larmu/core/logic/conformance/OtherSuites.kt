@@ -19,6 +19,7 @@ import app.larmu.core.logic.sun.ZoneTable
 import app.larmu.core.logic.time.Instants
 import app.larmu.core.logic.time.WallClock
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
@@ -131,7 +132,7 @@ private fun Item.near(what: String, expected: Instant, actual: Instant, toleranc
 private fun Item.within(what: String, expected: Double, actual: Double?) =
     truth("$what 기대 <$expected ±1e-6> 실제 <$actual>", actual != null && abs(actual - expected) <= 1e-6)
 
-/** SPEC.md 6.3, the receiving side: golden, decimal, forwardCompat, validator, instants. */
+/** SPEC.md 6.3, the receiving side: golden, decimal, forwardCompat, validator, leftGroup, instants. */
 val protocol = SuiteRunner(mapOf(
     "golden" to { _, value, section ->
         section.each(value) { c ->
@@ -162,7 +163,7 @@ val protocol = SuiteRunner(mapOf(
     },
     "forwardCompat" to { _, value, section ->
         val o = value.obj
-        o.forEachKey(setOf("base", "withUnknownFields", "fcmWithUnknownKey", "newerSchema", "unknownTypeSameSchema")) { _, _ -> }
+        o.forEachKey(setOf("base", "withUnknownFields", "fcmWithUnknownKey", "newerSchema", "unknownTypeSameSchema", "notAnObject", "notJson")) { _, _ -> }
         val base = Wire.decode(o.str("base"))
         section.item("forwardCompat/base") { truth("base 기대 <decoded> 실제 <$base>", base is Decoded.Ok) }
         section.item("forwardCompat/withUnknownFields") {
@@ -182,23 +183,19 @@ val protocol = SuiteRunner(mapOf(
             val text = o.str("unknownTypeSameSchema")
             eq("ack", Decoded.Rejected(AckStatus.FAILED, AckReason.MALFORMED, eventIdOf(text)), Wire.decode(text))
         }
+        for (key in listOf("notAnObject", "notJson")) section.item("forwardCompat/$key") {
+            eq("ack", Decoded.Rejected(AckStatus.FAILED, AckReason.NOT_JSON_OBJECT, null), Wire.decode(o.str(key)))
+        }
     },
     "validator" to { _, value, section ->
         val o = value.obj
         o.forEachKey(setOf("base", "ctx", "cases")) { _, _ -> }
-        val base = o.req("base").obj
-        val baseCtx = o.req("ctx").obj
-        section.each(o.req("cases")) { c ->
-            c.forEachKey(setOf("name", "set", "remove", "ctx", "now", "expect", "reason")) { _, _ -> }
-            val removed = c["remove"]?.arr?.map { it.str }.orEmpty().toSet()
-            val message = JsonObject(base + c["set"]?.obj.orEmpty() - removed)
-            val ctx = receiverContext(JsonObject(baseCtx + c["ctx"]?.obj.orEmpty()))
-            val result = Receiver.receive(Wire.decode(message), ctx, c.instant("now"))
-            val expect = c.strOrNull("expect")
-            val actual = (result as? Decoded.Rejected)?.let { "${it.status} ${it.reason}" }
-            eq("ack", expect?.let { "$it ${c.str("reason")}" }, actual)
-            if (expect == null) require("reason" !in c || c.req("reason").isNull) { "a reason without an expected ack" }
-        }
+        receiverCases(section, o.req("base").obj, o.req("ctx").obj, o.req("cases"))
+    },
+    // The same checks on validator's base and ctx: a group message where this device is in no such group.
+    "leftGroup" to { suite, value, section ->
+        val v = suite.root.req("validator").obj
+        receiverCases(section, v.req("base").obj, v.req("ctx").obj, value)
     },
     "instants" to { _, value, section ->
         section.each(value) { c ->
@@ -207,6 +204,21 @@ val protocol = SuiteRunner(mapOf(
         }
     },
 ))
+
+/** SPEC.md 6.3 `validator`: [base] with each case's `set` and `remove`, [baseCtx] with its `ctx`, checked at `now`. */
+private fun receiverCases(section: Section, base: JsonObject, baseCtx: JsonObject, cases: JsonElement) {
+    section.each(cases) { c ->
+        c.forEachKey(setOf("name", "set", "remove", "ctx", "now", "expect", "reason")) { _, _ -> }
+        val removed = c["remove"]?.arr?.map { it.str }.orEmpty().toSet()
+        val message = JsonObject(base + c["set"]?.obj.orEmpty() - removed)
+        val ctx = receiverContext(JsonObject(baseCtx + c["ctx"]?.obj.orEmpty()))
+        val result = Receiver.receive(Wire.decode(message), ctx, c.instant("now"))
+        val expect = c.strOrNull("expect")
+        val actual = (result as? Decoded.Rejected)?.let { "${it.status} ${it.reason}" }
+        eq("ack", expect?.let { "$it ${c.str("reason")}" }, actual)
+        if (expect == null) require("reason" !in c || c.req("reason").isNull) { "a reason without an expected ack" }
+    }
+}
 
 /** SPEC.md 6.3 golden: a STOP command stays compact. */
 private const val STOP_COMPACT_BYTES = 1_500

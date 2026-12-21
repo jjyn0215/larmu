@@ -163,7 +163,7 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 
 ### 4.2 memberReducer (PRD 6.4, 7.1)
 
-한 기기에서 (회차, 사용자) 하나의 상태 기계와 그 파생값의 서버 투영. 매개변수 `occurrenceId`, `self`(사용자), `plannedAt`(만료 = +60분). 섹션 `scenarios[]`(기기의 이벤트 재생: `membershipEpoch`(64비트|null, 생략=null), `steps[]`)와 `serverView[]`(아래 끝).
+한 기기에서 (회차, 사용자) 하나의 상태 기계와 그 파생값의 서버 투영. 매개변수 `occurrenceId`, `self`(사용자), `plannedAt`(만료 = +60분). 섹션 `scenarios[]`(기기의 이벤트 재생: `membershipEpoch`(64비트|null, 생략=null), `steps[]`), `revokedRedelivery[]`(형식은 `scenarios`와 같다: 적용된 뒤 철회된 effect가 다시 올 때, 아래 이벤트 표의 `effect`)와 `serverView[]`(아래 끝).
 
 **상태**: 확정 본인 상태(OwnState: `kind` NONE/SNOOZED/DISMISSED, `snoozeUntil`, `ownSnoozeCount`, `remoteSnoozeCount`, `revision`, `actionAt`, `lastActionId`), 행동 일지(actionId, 종류, 시각, 스누즈 끝, 상태 PENDING/ACCEPTED/REJECTED), effect 기록(적용 여부, 거부 이유, 철회 여부), 표식(울림 시작·누락·이 기기만 해제), 본 eventId 목록.
 모든 반영에 기기 안의 증가 순번을 붙이고 "가장 최근"은 이 순번으로 정한다(기기 간 시계를 쓰지 않는다).
@@ -173,6 +173,7 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 - `dismissSource`: 확정 `kind=DISMISSED`이거나 일지에 DISMISS가 있으면(일지 상태와 무관) `SELF`, 아니면 적용된 DISMISS effect가 있으면 `GROUP_APPLIED`, 아니면 null.
 - `status`: `dismissSource`가 있거나 이 기기만 해제했으면 `DISMISSED`. 아니면 가장 최근 단계(울림 표식, 누락 표식, 스누즈 중 최신 순번)가 누락이면 `MISSED`, `now ≥ 만료`면 `EXPIRED`, 울림이면 `RINGING`, 스누즈면 `SNOOZED`, 없으면 `SCHEDULED`.
   스누즈는 확정 상태의 SNOOZED(`snoozeUntil` 있음, 순번은 그 상태가 확인한 일지 항목 또는 도착 순번), 일지의 SNOOZE, 적용된 SNOOZE effect다.
+  확정 SNOOZED와 그것이 확인한 일지 SNOOZE는 순번이 같다. 이 동점에서는 확정 SNOOZED가 최신 스누즈다: 끝은 확정 `snoozeUntil`, 안 시각은 확정 상태의 도착 시각(`confirmed-snooze-wins-its-own-action`, `confirmed-snooze-known-when-it-arrived`).
 - `nextRingAt`: SCHEDULED면 `plannedAt`. SNOOZED면 최신 스누즈의 끝인데, 그 스누즈를 안 시각 < 끝 < 만료일 때만(지난 스누즈로 새 울림 금지). 그 밖은 null.
   안 시각은 일지 항목은 행동 시각, effect는 도착 시각, 확정 상태는 도착 시각(없으면 `actionAt`, 그것도 없으면 `plannedAt`).
 - `remoteSnoozeCount` = max(확정의 값, 모든 effect 기록의 값). `totalSnoozeCount` = max(본인 + 원격, 모든 effect 기록의 `snoozeCount`), 본인 = max(확정 `ownSnoozeCount` + 대기 중 일지 SNOOZE 수, 일지 SNOOZE 수).
@@ -189,7 +190,7 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 | `localAction` | `actionId`, `type`, `scope`(기본 `SELF_DEVICES`), `snoozeMinutes`(SNOOZE) | 같은 actionId → DUPLICATE. 끝난 상태(DISMISSED·MISSED·EXPIRED) → `TERMINAL`. SNOOZE: 분 없음 → `INVALID_SNOOZE`, RINGING 아님 → `NOT_RINGING`, 단계 밖 → `INVALID_SNOOZE`, total ≥ 3 → `SNOOZE_LIMIT`, `at + 분 ≥ 만료` → `PAST_EXPIRY`. 그 밖 APPLIED(일지 PENDING, 스누즈 끝 = `at + 분`) |
 | `actionResult` | `actionId`, `accepted`, `state`(OwnState, 선택) | 모르는 actionId → REJECTED `UNKNOWN_ACTION`. 대기 중이면 ACCEPTED/REJECTED로 표시. `state`가 있으면 아래 확정 반영. 결과는 대기 중이던 항목이면 APPLIED, 아니면 확정 반영 결과(없으면 DUPLICATE) |
 | `serverState` | `eventId`, `membershipEpoch`(키 없음=시나리오 값), `state` | 본 eventId → DUPLICATE. 시나리오 epoch와 정확히 같지 않으면(null끼리는 같음) REJECTED `MEMBERSHIP_EPOCH`. 그 밖 확정 반영 |
-| `effect` | `eventId`, `effect`, `consent` | 본 eventId → DUPLICATE. 같은 effectId 기록이 있고 철회되지 않았으면 DUPLICATE. 철회된 기록이면 REJECTED `REVOKED`, 아니면 수신 검사. 통과 APPLIED(적용), 실패 REJECTED `<이유>`(기록은 남긴다) |
+| `effect` | `eventId`, `effect`, `consent` | 본 eventId → DUPLICATE. 같은 effectId 기록이 있고 철회되지 않았으면 DUPLICATE. 철회된 기록이면 REJECTED `REVOKED`: 그 effect의 `snoozeCount`·`remoteSnoozeCount`는 기록에 남기고(각각 큰 값), 이미 적용된 기록은 적용된 채로 둔다(`revoked-snooze-still-counts`, `revokedRedelivery`). 아니면 수신 검사. 통과 APPLIED(적용), 실패 REJECTED `<이유>`(기록은 남긴다) |
 | `effectRevoked` | `eventId`, `effectId` | 본 eventId 또는 이미 철회 → DUPLICATE, 그 밖 APPLIED. 이미 적용된 effect는 되돌리지 않는다(자동 재울림 없음), 아직 없던 effect는 앞으로 오면 거부된다 |
 
 **확정 반영**: revision guard(5.1, 지금 값이 0이면 없음으로 본다)가 APPLIED가 아니면 그 결과(DUPLICATE/STALE). 확정이 DISMISSED인데 새 값이 DISMISSED가 아니면 REJECTED `TERMINAL`.
@@ -198,7 +199,7 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 **eventId 기록**: `serverState`·`effect`·`effectRevoked`는 eventId를 가장 먼저 본다. 이미 본 eventId면 다른 검사 없이 DUPLICATE이고, 처음 보는 eventId는 결과(APPLIED·DUPLICATE·STALE·REJECTED)와 상관없이 본 것으로 기록한 뒤 나머지 규칙(epoch, revision guard, 끝난 상태, 수신 검사)을 적용한다.
 그래서 확정이 DISMISSED인데 revision이 더 높은 SNOOZED가 오면 처음은 REJECTED `TERMINAL`, 같은 이벤트가 다시 오면 DUPLICATE이고, 확정 상태는 그대로다(`server-state-terminal-records-event`).
 
-**거부의 흔적**: 위 eventId 기록에 더해 `effect` 거부는 기록(적용 안 됨, 이유, 그 effect의 `snoozeCount`·`remoteSnoozeCount`)도 남기므로, 거부된 원격 스누즈도 `remoteSnoozeCount`·`totalSnoozeCount`를 올린다(`remote-snooze-only-while-ringing-same-cycle`). 그 밖의 REJECTED는 상태를 바꾸지 않는다.
+**거부의 흔적**: 위 eventId 기록에 더해 `effect` 거부는 기록(적용 안 됨, 이유, 그 effect의 `snoozeCount`·`remoteSnoozeCount`)도 남기므로, 거부된 원격 스누즈도 `remoteSnoozeCount`·`totalSnoozeCount`를 올린다(`remote-snooze-only-while-ringing-same-cycle`). 철회 때문에 거부된 effect(`REVOKED`)도 같다. 그 밖의 REJECTED는 상태를 바꾸지 않는다.
 
 **수신 검사**(GROUP_REMOTE effect, 순서대로 처음 걸린 이유): `WRONG_TARGET`(회차·대상 사용자 다름), `MEMBERSHIP_EPOCH`(상태 epoch·동의 epoch가 effect epoch와 정확히 같지 않음), `TTL_EXPIRED`(`at ≥ effect.expiresAt`), `OCCURRENCE_CLOSED`(`at ≥ 만료`), `PENDING_REVOKE`, `CONSENT_OFF`, `CONSENT_EPOCH`(동의 epoch ≠ `targetConsentEpoch`), `TERMINAL`, SNOOZE만: `NOT_RINGING`, `CYCLE_MISMATCH`(현재 울림 cycle ≠ `ringingCycleId`), `INVALID_SNOOZE`(`snoozeUntil` 없음, `≤ at`, `≥ 만료`).
 
@@ -297,9 +298,10 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 **localConsent[]** (`confirmed` + `steps[]`): 기기의 내 participation 사본. `confirmed`(받은 서버 값 중 최신)와 `pendingRevoke`(이 기기가 철회했지만 서버가 아직 받지 않은 종류)를 따로 둔다.
 - `allows(t)` = confirmed가 허용 ∧ t ∉ pendingRevoke. `receiver(t)` = (confirmed allow, confirmed epoch, t ∈ pendingRevoke).
 - **더 새로움** = 서버 revision > confirmed revision ∧ 두 consentEpoch가 줄지 않음.
+- **같은 participation**: 서버 값과 응답(`applyServer`의 `server`, `revokeSettled`의 `answer`, 5.5 `local`의 `base` 응답·`accept`·`reject`)은 `alarmId`·`userId`가 confirmed와 정확히 같아야 한다. 다르면 오류(`expect: "ERROR"`)이고 사본은 바뀌지 않는다(`answers-for-another-row-are-errors`).
 - `revokeLocally`(`types`): pendingRevoke에 더한다(즉시 막음).
 - `applyServer`(`server`, `expect`): guard가 APPLIED가 아니면 그 결과, 더 새롭지 않으면 `STALE`, 그 밖 confirmed를 바꾸고 `APPLIED`. **서버 값은 pendingRevoke를 풀지 않는다**(다른 기기의 철회 뒤 재동의일 수 있다).
-- `revokeSettled`(`types`, `answer`): 그 종류를 pendingRevoke에서 빼고, answer가 더 새로우면 confirmed로 받는다. `revokeDropped`(`types`): 빼기만 한다(서버의 최종 거절).
+- `revokeSettled`(`types`, `answer`, `expect` 선택: `"ERROR"`만): 그 종류를 pendingRevoke에서 빼고, answer가 더 새로우면 confirmed로 받는다. `revokeDropped`(`types`): 빼기만 한다(서버의 최종 거절).
 - check: `allows`({종류: 불리언}), `pending`(종류 집합), `receiver`(`{type, allow, epoch, pendingRevoke}`), `revision`(confirmed).
 
 **fanOut[]** (서버의 GROUP 대상 선정): `alarmScope`, `actor`(`userId`, `participation`, `membershipActive` 기본 true, `shareResponse` 기본 false), `request`(`type`, `requestedScope`, `clientActionAt`, actionId는 매개변수), `serverReceivedAt`, `candidates[]`, `expected`.
@@ -337,11 +339,11 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 - `simulated[]`: 서버를 5.3 policy로 흉내 낸다. 서버 = `confirmed`에 `otherWrites`(`setAllow`, `bump`=revision + 1)를 적용하고, 철회 응답 = 그 서버에 `revoke(revoked)`. → `expected`: `decision`, `revision`, `dismissConsentEpoch`, `snoozeConsentEpoch`.
 - `adopt[]`: `result` `ACCEPTED`(grant 200)면 source `EXPLICIT`, `REJECTED`(전송 전 거절·409)면 `SNAPSHOT`. 둘 다 서버 값을 그대로 받고 `unmet` = 대기 grant 중 서버가 허용하지 않는 종류. → `source`, `unmet`, dismiss 쪽 필드, `revision`.
 - `local[]`: 5.3 localConsent에 아래를 더한 사본. `pendingGrant` = {종류, `baseRevision`(R0), `baseAllowed`(R0에서 켜진 종류), `revokedSince`}, `source`(`SNAPSHOT`/`LOCAL_REVOKE`/`EXPLICIT`), `unmet`.
-  - `revokeLocally`: pendingRevoke에 더하고, 대기 grant에서 그 종류를 빼 `revokedSince`에 더한다(종류가 비면 grant 없음). source `LOCAL_REVOKE`, unmet에서 뺀다.
+  - `revokeLocally`: pendingRevoke에 더한다. 대기 grant가 있으면 그 종류를 `revokedSince`에 더하고(grant에 없던 종류도: `revoke-outside-the-grant-is-remembered`) grant에서 뺀다(종류가 비면 grant 없음). source `LOCAL_REVOKE`, unmet에서 뺀다.
   - `grantLocally`(`types`): 빈 집합은 오류(`expect: "ERROR"`). 대기 grant가 없으면 지금 confirmed로 R0·`baseAllowed`를, 지금 pendingRevoke로 `revokedSince`를 고정해 만든다(R0는 그 뒤 움직이지 않는다). 종류를 더하고 source `EXPLICIT`, unmet에서 뺀다. 임시 켜기는 수신을 허용하지 않는다.
-  - `base`(`response` 선택, `expect`): 대기 grant 없음 또는 pendingRevoke 남음 → `ERROR`. 응답 기본은 confirmed. `ReconsentCas` base 규칙(저장된 R0·baseAllowed·revokedSince로) → `"USE <revision>"`/`"REJECTED <revision>"`.
-  - `accept`(`response`): 더 새롭지 않으면 confirmed 기준으로 정리(grant 버림, source `SNAPSHOT`, unmet에 confirmed가 허용하지 않는 grant 종류를 더함). 더 새로우면 confirmed = 응답, grant 없음, source `EXPLICIT`, unmet = 응답이 허용하지 않는 grant 종류.
-  - `reject`(`server`): 더 새롭지 않으면 위와 같이 정리. 더 새로우면 confirmed = 서버 값, grant 없음, source `SNAPSHOT`, unmet에 서버가 허용하지 않는 grant 종류를 더한다.
+  - `base`(`response` 선택, `expect`): 대기 grant 없음 또는 pendingRevoke 남음 → `ERROR`. 다른 participation의 응답 → `ERROR`(5.3 같은 participation). 응답 기본은 confirmed. `ReconsentCas` base 규칙(저장된 R0·baseAllowed·revokedSince로) → `"USE <revision>"`/`"REJECTED <revision>"`.
+  - `accept`(`response`, `expect` 선택: `"ERROR"`만, 5.3 같은 participation): 더 새롭지 않으면 confirmed 기준으로 정리(grant 버림, source `SNAPSHOT`, unmet에 confirmed가 허용하지 않는 grant 종류를 더함). 더 새로우면 confirmed = 응답, grant 없음, source `EXPLICIT`, unmet = 응답이 허용하지 않는 grant 종류.
+  - `reject`(`server`, `expect` 선택: `"ERROR"`만, 5.3 같은 participation): 더 새롭지 않으면 위와 같이 정리. 더 새로우면 confirmed = 서버 값, grant 없음, source `SNAPSHOT`, unmet에 서버가 허용하지 않는 grant 종류를 더한다.
   - `clearUnmet`: unmet을 비운다. `applyServer`·`revokeSettled`·`revokeDropped`는 5.3과 같다.
   - check: `allows`, `pendingRevoke`, `pendingGrant`(종류 목록|null), `grantBase`, `baseAllowed`, `revokedSince`, `source`, `unmet`, `revision`, `dismissConsentEpoch`, `receiver`. 종류 목록은 정렬해 비교한다.
 
@@ -366,16 +368,19 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 
 ### 5.7 merge (409 3-way 비교)
 
-`cases[]`: `base`, `mine`, `latest`, `expected`, `resolve[]`(선택). 내용 필드 `title`, `time`(HH:MM), `weekdays`(비트셋), `zone`, `startDate`, `endDate`(null=없음), `enabled`, 생략은 5.6 기본 내용.
+`cases[]`: `base`, `mine`, `latest`, `expected`, `resolve[]`(선택). 내용 필드 `title`, `time`(HH:MM, 유효성을 보는 입력은 HH:MM:SS도 쓴다), `weekdays`(비트셋), `zone`, `startDate`, `endDate`(null=없음), `enabled`, 생략은 5.6 기본 내용.
 `mine`·`latest`는 `base` 위의 변경이다(키가 있으면 그 값, `endDate: null`은 지움).
 
 - 필드는 `TITLE`, `TIME`, `REPEAT`(요일 + 끝 날짜를 한 필드로: 일회성은 끝 날짜가 없다), `ZONE`, `START_DATE`, `ENABLED` 순서다.
 - 필드마다 mine 바뀜 = mine ≠ base, latest 바뀜 = latest ≠ base, 충돌 = 둘 다 바뀌고 mine ≠ latest. 기본 값: 충돌이면 latest 값, 아니면 바뀐 쪽의 값(한쪽만 바뀌면 그 쪽, 양쪽이 같은 값으로 바꾸면 그 값: `same-change-on-both-sides-is-no-conflict`에서 07:00 → 07:30), 아무도 안 바꾸면 base 값.
-- `resolve(choices)`: 고른 필드는 그 쪽(`BASE`/`MINE`/`LATEST`)의 값, 나머지는 기본 값. 결과가 유효한 규칙이 아니면(끝 날짜 < 시작 날짜, 일회성에 끝 날짜 등) null.
+- `resolve(choices)`: 고른 필드는 그 쪽(`BASE`/`MINE`/`LATEST`)의 값, 나머지는 기본 값. 결과가 유효한 규칙이 아니면 null.
+  유효한 규칙은 다음을 모두 만족하는 것이다(이 목록이 전부다): `weekdays`가 0~127, 일회성(`weekdays` 0)이면 끝 날짜 없음, 끝 날짜 ≥ 시작 날짜, `time`이 분 단위(초·소수 초 0), `zone`이 정규 IANA 이름(첫 글자가 영문자, `UTC±`·`GMT±`·`UT±` 오프셋 꼴 아님, 시간대 DB가 알고 그 DB의 ID가 입력과 글자까지 같음).
+  제목 길이는 여기서 보지 않는다(8절 입력 한도).
 - `expected`: `merged` = `resolve({})`, `valid`(생략=true) = merged가 null 아님, `conflicts`·`mineOnly`(mine만 바뀜)·`latestOnly`(필드 순서),
   `needsChoice`(생략=conflicts) = 유효하면 conflicts, 아니면 mine ≠ latest인 모든 필드(한쪽 변경 포함). 자동 병합은 이 이상 하지 않는다.
 - 렌더: `"<title>|<HH:MM>|<weekdays 비트셋>|<zone>|<startDate>|<endDate|null>|<true|false>"`, 결과 없음은 JSON null.
 - 웹의 `web/src/schedules/merge.test.ts`도 이 스위트를 읽는다(매니페스트 없는 부분 러너, 8절).
+- 동결 Kotlin 도메인은 유효하지 않은 규칙을 내용으로 만들지 못한다(`ScheduleRule`이 만들 때 거부). 그래서 Kotlin 러너는 한쪽이라도 만들어지지 않는 케이스에서 `merged` null과 `valid` false만 판정한다.
 
 ### 5.8 succession (D1 소유권 자동 승계)
 
@@ -420,8 +425,9 @@ wire 형식. 기대 바이트는 `tools/reference.py`가 명시한 필드 순서
 | `oversize` | 한도를 넘는 봉투 → `SYNC_FETCH_HINT`로 강등: 같은 eventId·대상·세션·그룹·epoch·aggregate·revision·eventSeq·issuedAt, `STATE` 채널, `effectId`·`originActionId`·`source`·`targetConsentEpoch`·`effectiveAt`·`expiresAt` 제거, 본문 `{type, aggregateId, revision, cursor, reason: "PAYLOAD_TOO_LARGE"}`. `fcmBytes`(원래), `hintWire`, `hintBytes`, 명령 강등 아님 | 서버 |
 | `sizeBoundary[]` | `{"k": char×count + suffix}` 맵의 바이트 수와 한도 판정(ASCII·3바이트·이스케이프 2바이트·4바이트 경계) | 서버 |
 | `decimal` | `valid`는 decimal string 왕복, `invalid`(빈 값, 앞자리 0, 부호, 지수, 소수, 공백, 2^63, hex)는 거부 | 전부 |
-| `forwardCompat` | 클라이언트 디코드: 같은 schemaVersion에서 봉투·본문·중첩의 모르는 필드는 무시(FCM 맵의 모르는 키도), 더 높은 schemaVersion → `UNSUPPORTED` `SCHEMA_VERSION`(eventId 유지), 같은 schema의 모르는 type → `FAILED` `MALFORMED`(eventId 유지), JSON 객체 아님 → `FAILED` `NOT_JSON_OBJECT`(eventId 없음). Kotlin은 엄격 디코더가 모르는 필드를 거부하는지도 본다(구현 세부) | 단말 |
-| `validator` | `base` 봉투에 케이스의 `set`(덮어쓰기)·`remove`(필드 제거)를, `ctx`에 케이스 `ctx`를 덮어 `now`에 검사 → `expect`(ACK 상태|null=받음)·`reason`. 순서: schemaVersion 지원 → `UNSUPPORTED SCHEMA_VERSION`, planAlgorithmVersion 다름 → `UNSUPPORTED PLAN_ALGORITHM`, 채널 ≠ type의 채널 → `FAILED CHANNEL_MISMATCH`, 명령인데 `expiresAt` 없음 → `FAILED COMMAND_TTL_MISSING`, `expiresAt − issuedAt > 120초` → `FAILED COMMAND_TTL_TOO_LONG`, 대상 사용자·기기 다름 → `STALE TARGET_MISMATCH`, sessionEpoch 다름 → `STALE SESSION_EPOCH`, groupId가 있고 `membershipEpochs[groupId]`와 다름(없음 포함) → `STALE MEMBERSHIP_EPOCH`, `now ≥ expiresAt` → `STALE EXPIRED` | 단말 |
+| `forwardCompat` | 클라이언트 디코드: 같은 schemaVersion에서 봉투·본문·중첩의 모르는 필드는 무시(FCM 맵의 모르는 키도), 더 높은 schemaVersion → `UNSUPPORTED` `SCHEMA_VERSION`(eventId 유지), 같은 schema의 모르는 type → `FAILED` `MALFORMED`(eventId 유지), JSON 객체 아님(배열 `notAnObject`, JSON으로 읽히지 않는 텍스트 `notJson`) → `FAILED` `NOT_JSON_OBJECT`(eventId 없음). Kotlin은 엄격 디코더가 모르는 필드를 거부하는지도 본다(구현 세부) | 단말 |
+| `validator` | `base` 봉투에 케이스의 `set`(덮어쓰기)·`remove`(필드 제거)를, `ctx`에 케이스 `ctx`를 덮어 `now`에 검사 → `expect`(ACK 상태|null=받음)·`reason`. 순서: schemaVersion 지원 → `UNSUPPORTED SCHEMA_VERSION`, planAlgorithmVersion 다름 → `UNSUPPORTED PLAN_ALGORITHM`, 채널 ≠ type의 채널 → `FAILED CHANNEL_MISMATCH`, 명령인데 `expiresAt` 없음 → `FAILED COMMAND_TTL_MISSING`, 명령인데 `expiresAt − issuedAt > 120초` → `FAILED COMMAND_TTL_TOO_LONG`(PRD 7.3 제어 TTL: `STATE` 메시지에는 이 한도가 없다, `state-ttl-is-not-a-command-ttl`), 대상 사용자·기기 다름 → `STALE TARGET_MISMATCH`, sessionEpoch 다름 → `STALE SESSION_EPOCH`, groupId가 있고 이 기기의 `membershipEpochs[groupId]`가 없거나(그 그룹에 없음: 봉투가 epoch를 생략해도) 봉투의 epoch와 다름(생략 포함) → `STALE MEMBERSHIP_EPOCH`, `expiresAt`이 있고 `now ≥ expiresAt`(채널과 무관) → `STALE EXPIRED` | 단말 |
+| `leftGroup[]` | `validator`의 `base`·`ctx` 위에 같은 형식의 케이스: 이 기기가 그 그룹에 없는데(`membershipEpochs`에 그 그룹 없음) 봉투가 `membershipEpoch`를 생략한 그룹 메시지 → `STALE MEMBERSHIP_EPOCH`. 동결 Kotlin은 없음끼리 같다고 받아들이는 결함이 있어 이 섹션을 건너뛴다(7.3) | 단말 |
 | `priority[]` | `type`, `ringing` → `HIGH`/`NORMAL` | 서버 |
 | `actionRequests` | 서버의 행동 요청 디코드: `valid`는 받고, `invalid`(모르는 필드 `targetUserIds`, 수로 쓴 `baseMemberRevision`, 앞자리 0)는 거부. 대상 목록은 서버만 정한다. Kotlin은 관대한 디코더가 그 필드를 버리는지도 본다(구현 세부) | 서버 |
 | `instants[]` | `in` → `out`(2.3 표기) | 전부 |
@@ -472,7 +478,7 @@ fixture를 런타임에 JSON으로 읽기만 하는 러너는 해당 없음으�
 
 | 러너 | 매니페스트 | 실행 |
 |---|---|---|
-| Kotlin(`shared/conformance`, 동결 도메인 판정) | `shared/conformance/fixture-manifest.json`(전부 `apply`) | `:shared` commonTest(JVM·Android 호스트), `:server` `SharedConformanceTest` |
+| Kotlin(`shared/conformance`, 동결 도메인 판정) | `shared/conformance/fixture-manifest.json`(모든 스위트 적용, 동결 도메인의 결함이 드러나는 memberReducer `revokedRedelivery`·protocol `leftGroup`만 skip, 고치지 않음) | `:shared` commonTest(JVM·Android 호스트), `:server` `SharedConformanceTest` |
 | 웹 merge(`web/src/schedules/merge.test.ts`) | 없음(8절) | `pnpm -C web test` |
 | 새 Android(`android/core/logic`, R1) | `android/core/logic/fixture-manifest.json`(섹션 분할, 7.4 단말 열) | `android/gradlew -p android :core:logic:test`(CI `android-next` 잡) |
 
@@ -486,7 +492,7 @@ fixture를 런타임에 JSON으로 읽기만 하는 러너는 해당 없음으�
 |---|---|---|
 | wallTimeToUtc, plan, occurrenceId | 적용 | 적용 |
 | recovery, reconcile | **해당 없음**(울림·기기 원장 없음) | 적용 |
-| memberReducer | `serverView` 적용(그룹 현황·기록의 상태와 `dismissSource`), **`scenarios` 해당 없음**(기기 이벤트 재생) | `scenarios` 적용, `serverView` 해당 없음(서버 투영) |
+| memberReducer | `serverView` 적용(그룹 현황·기록의 상태와 `dismissSource`), **`scenarios`·`revokedRedelivery` 해당 없음**(기기 이벤트 재생) | `scenarios`, `revokedRedelivery` 적용, `serverView` 해당 없음(서버 투영) |
 | revision | `guard`, `epochs`, `prune`, `edits`, `receipts` 적용, **`alarmSequences` 해당 없음**(기기 사본) | **`receipts` 해당 없음**(서버 영수증), 나머지 적용 |
 | snoozeGate, consentMatrix, succession | 적용 | succession 해당 없음, **snoozeGate·consentMatrix 해당 없음**(서버 수락·전파 판정, 단말 상한은 memberReducer) |
 | consent | `policy`, `fanOut`, `visibility`, `groupView` 적용, `localConsent` 해당 없음 | `policy`, `localConsent` 적용, `fanOut`·`visibility`·`groupView` 해당 없음(서버 투영) |
@@ -494,7 +500,7 @@ fixture를 런타임에 JSON으로 읽기만 하는 러너는 해당 없음으�
 | draft, merge | **해당 없음**(기기 쪽 초안·병합. 서버의 편집 CAS는 `revision` `edits`) | 적용 |
 | sound | `constants`, `ids` 적용, `resolve`·`resourcePath` 해당 없음 | `constants`, `ids`, `resolve` 적용, `resourcePath`는 자원 경로가 같을 때만 |
 | sunTimes | 해당 없음 | 편집 다이얼이 해·달을 그리면 적용 |
-| protocol | `golden`, `oversize`, `sizeBoundary`, `decimal`, `priority`, `actionRequests`, `instants` 적용, **`forwardCompat`·`validator` 해당 없음**(수신 쪽) | `golden`, `decimal`, `forwardCompat`, `validator`, `instants` 적용, **나머지 해당 없음**(송신 쪽) |
+| protocol | `golden`, `oversize`, `sizeBoundary`, `decimal`, `priority`, `actionRequests`, `instants` 적용, **`forwardCompat`·`validator`·`leftGroup` 해당 없음**(수신 쪽) | `golden`, `decimal`, `forwardCompat`, `validator`, `leftGroup`, `instants` 적용, **나머지 해당 없음**(송신 쪽) |
 | sha1, stringEscaping | 구현에 따라(3.4, 6.4) | 구현에 따라 |
 
 ## 8. 미정과 남은 정리
@@ -502,7 +508,7 @@ fixture를 런타임에 JSON으로 읽기만 하는 러너는 해당 없음으�
 | 항목 | 지금 | 정할 것 |
 |---|---|---|
 | tzdata 버전 | fixture는 tzdata 2025b의 규칙(2026~2028 미래 전이 포함)을 가정한다. 러너는 환경 tzdb를 쓴다 | fixture가 가정하는 최소 버전과 서버 이미지·단말 tzdb가 다를 때의 처리(PRD 6.3.8 "확정 UTC fallback") |
-| fixture에 없는 입력 한도 | Kotlin은 계획 창 366일, `next` 개수 0~100, eventId 기억 64개, 제목 1~80 code point, 오프셋·비정규 시간대 ID 거부를 강제한다 | 규칙으로 올릴지(그러면 fixture 추가), 구현 자유로 둘지 |
+| fixture에 없는 입력 한도 | 옛 구현(동결 Kotlin)에만 있다: 계획 창 366일, `next` 개수 0~100, eventId 기억 64개, 제목 1~80 code point(웹 병합도 제목 길이를 본다). 시간대 ID와 분 단위 시각은 5.7 병합 유효성으로 규칙이 됐다 | **Go G2 전에 결정**: 규칙으로 올릴지(그러면 fixture 추가), 구현 자유로 둘지 |
 | instant 정밀도 | `protocol` `instants`가 마이크로초 입력 → 9자리 표기를 고정한다. PostgreSQL은 마이크로초 | 나노초까지 필요한지, 마이크로초로 충분한지 |
 | wire 이스케이프 | `"`·`\`·줄바꿈·비ASCII만 fixture가 고정한다 | 다른 제어 문자, `/`, U+2028/2029 표기 |
 | 같은 순간에 여러 조건이 걸릴 때의 이유 | 4.2·5.2·5.3·6.3의 검사 순서를 규칙으로 적었지만 조합마다 fixture가 있지는 않다 | 이유 코드가 API·로그 밖으로 보이는 곳만 고정할지 |

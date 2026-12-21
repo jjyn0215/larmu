@@ -21,16 +21,25 @@ object Instants {
      */
     fun format(instant: Instant): String {
         val t = LocalDateTime.ofInstant(instant, ZoneOffset.UTC)
-        val base = "%04d-%02d-%02dT%02d:%02d:%02d".format(t.year, t.monthValue, t.dayOfMonth, t.hour, t.minute, t.second)
         val nanos = t.nano
         val fraction = when {
             nanos == 0 -> ""
-            nanos % 1_000_000 == 0 -> ".%03d".format(nanos / 1_000_000)
-            else -> ".%09d".format(nanos)
+            nanos % 1_000_000 == 0 -> "." + (nanos / 1_000_000).digits(3)
+            else -> "." + nanos.digits(9)
         }
-        return "${base}${fraction}Z"
+        return "${dateTime(t.toLocalDate(), t.hour, t.minute)}:${t.second.digits(2)}${fraction}Z"
     }
 }
+
+/**
+ * ASCII digits whatever the device's locale: `String.format("%d")` writes the locale's digits (Arabic-Indic under ar-EG),
+ * which would change occurrence IDs and wire text from one device to the next. [width] zeros in front.
+ */
+internal fun Int.digits(width: Int): String = if (this < 0) toString() else toString().padStart(width, '0')
+
+/** `YYYY-MM-DDTHH:MM`, ASCII. */
+internal fun dateTime(date: LocalDate, hour: Int, minute: Int): String =
+    "${date.year.digits(4)}-${date.monthValue.digits(2)}-${date.dayOfMonth.digits(2)}T${hour.digits(2)}:${minute.digits(2)}"
 
 /** Wall clock ↔ instant in a fixed IANA zone (PRD 6.3.8, SPEC.md 2.4). */
 object WallClock {
@@ -46,7 +55,5 @@ object WallClock {
     fun local(instant: Instant, zone: ZoneId): LocalDateTime = LocalDateTime.ofInstant(instant, zone)
 
     /** `YYYY-MM-DDTHH:MM` of [instant] on [zone]'s clock. */
-    fun minuteLabel(instant: Instant, zone: ZoneId): String = local(instant, zone).format(MINUTE)
-
-    private val MINUTE = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm")
+    fun minuteLabel(instant: Instant, zone: ZoneId): String = local(instant, zone).let { dateTime(it.toLocalDate(), it.hour, it.minute) }
 }

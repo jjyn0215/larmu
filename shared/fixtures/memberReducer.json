@@ -212,6 +212,42 @@
    {"event": "serverState", "eventId": "s3", "at": "2026-10-13T07:02:20Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:10:00Z", "ownSnoozeCount": 1, "revision": "2", "actionAt": "2026-10-13T07:01:30Z"}, "expect": "REJECTED", "reason": "TERMINAL"},
    {"event": "serverState", "eventId": "s4", "at": "2026-10-13T07:03:00Z", "state": {"kind": "DISMISSED", "revision": "1", "actionAt": "2026-10-13T07:01:00Z"}, "expect": "DUPLICATE"},
    {"check": {"at": "2026-10-13T07:03:10Z", "status": "DISMISSED", "ownKind": "DISMISSED", "dismissSource": "SELF"}}
+  ]},
+  {"name": "confirmed-snooze-wins-its-own-action", "note": "a confirmed SNOOZED shares its number with the journal SNOOZE it confirms; on that tie the confirmed snooze is the latest, with its own end", "membershipEpoch": null, "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:00:10Z", "snoozeMinutes": 5, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:00:15Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:05:10Z", "journal": {"a1": "PENDING"}}},
+   {"event": "serverState", "eventId": "s1", "at": "2026-10-13T07:00:20Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:06:00Z", "ownSnoozeCount": 1, "revision": "1", "actionAt": "2026-10-13T07:00:10Z", "lastActionId": "a1"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:00:30Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:06:00Z", "ownKind": "SNOOZED", "totalSnoozeCount": 1, "journal": {"a1": "ACCEPTED"}}}
+  ]},
+  {"name": "confirmed-snooze-known-when-it-arrived", "note": "on that tie the snooze is known when the confirmed state came, not when this device acted: one that came after its end makes no ring", "membershipEpoch": null, "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:00:10Z", "snoozeMinutes": 5, "expect": "APPLIED"},
+   {"event": "serverState", "eventId": "s1", "at": "2026-10-13T07:05:30Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:05:10Z", "ownSnoozeCount": 1, "revision": "1", "actionAt": "2026-10-13T07:00:10Z", "lastActionId": "a1"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:05:40Z", "status": "SNOOZED", "nextRingAt": null, "journal": {"a1": "ACCEPTED"}}}
+  ]},
+  {"name": "revoked-snooze-still-counts", "note": "an effect refused because its revocation came first still leaves its snoozeCount and remoteSnoozeCount: total 3 blocks an own snooze", "membershipEpoch": "3", "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "effectRevoked", "eventId": "r1", "effectId": "f1", "at": "2026-10-13T07:00:05Z", "expect": "APPLIED"},
+   {"event": "effect", "eventId": "x1", "at": "2026-10-13T07:00:10Z", "effect": {"effectId": "f1", "type": "SNOOZE", "targetConsentEpoch": "2", "expiresAt": "2026-10-13T07:02:00Z", "snoozeUntil": "2026-10-13T07:05:10Z", "snoozeCount": 3, "remoteSnoozeCount": 2, "ringingCycleId": "c1"}, "expect": "REJECTED", "reason": "REVOKED"},
+   {"check": {"at": "2026-10-13T07:00:11Z", "status": "RINGING", "totalSnoozeCount": 3, "canSnooze": null, "effects": {"f1": false}}},
+   {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:00:12Z", "snoozeMinutes": 5, "expect": "REJECTED", "reason": "SNOOZE_LIMIT"}
+  ]}
+ ],
+ "revokedRedelivery": [
+  {"name": "applied-snooze-stays-applied", "note": "a revocation after application does not undo it; the same effect delivered again is REJECTED REVOKED and the record stays applied", "membershipEpoch": "3", "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "effect", "eventId": "x1", "at": "2026-10-13T07:00:10Z", "effect": {"effectId": "f1", "type": "SNOOZE", "targetConsentEpoch": "2", "expiresAt": "2026-10-13T07:02:00Z", "snoozeUntil": "2026-10-13T07:05:10Z", "snoozeCount": 1, "remoteSnoozeCount": 1, "ringingCycleId": "c1"}, "expect": "APPLIED"},
+   {"event": "effectRevoked", "eventId": "r1", "effectId": "f1", "at": "2026-10-13T07:00:20Z", "expect": "APPLIED"},
+   {"event": "effect", "eventId": "x2", "at": "2026-10-13T07:00:30Z", "effect": {"effectId": "f1", "type": "SNOOZE", "targetConsentEpoch": "2", "expiresAt": "2026-10-13T07:02:00Z", "snoozeUntil": "2026-10-13T07:05:10Z", "snoozeCount": 1, "remoteSnoozeCount": 1, "ringingCycleId": "c1"}, "expect": "REJECTED", "reason": "REVOKED"},
+   {"check": {"at": "2026-10-13T07:00:31Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:05:10Z", "totalSnoozeCount": 1, "effects": {"f1": true}}}
+  ]},
+  {"name": "applied-dismiss-stays-applied", "note": "the same for a DISMISS: still dismissed by the group after the redelivery", "membershipEpoch": "3", "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "effect", "eventId": "x1", "at": "2026-10-13T07:00:10Z", "effect": {"effectId": "f1", "type": "DISMISS", "targetConsentEpoch": "2", "expiresAt": "2026-10-13T07:02:00Z"}, "expect": "APPLIED"},
+   {"event": "effectRevoked", "eventId": "r1", "effectId": "f1", "at": "2026-10-13T07:00:20Z", "expect": "APPLIED"},
+   {"event": "effect", "eventId": "x2", "at": "2026-10-13T07:00:30Z", "effect": {"effectId": "f1", "type": "DISMISS", "targetConsentEpoch": "2", "expiresAt": "2026-10-13T07:02:00Z"}, "expect": "REJECTED", "reason": "REVOKED"},
+   {"check": {"at": "2026-10-13T07:00:31Z", "status": "DISMISSED", "dismissSource": "GROUP_APPLIED", "nextRingAt": null, "effects": {"f1": true}}}
   ]}
  ],
  "serverView": [

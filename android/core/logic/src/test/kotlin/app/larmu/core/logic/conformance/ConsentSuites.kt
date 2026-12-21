@@ -177,6 +177,7 @@ private fun runLocal(item: Item, c: JsonObject, alarm: String, user: String?) {
         val step = stepElement.obj
         val where = "steps[$i]"
         if ("check" in step) {
+            step.forEachKey(setOf("check")) { _, _ -> } // a check step carries nothing else
             step.req("check").obj.forEachKey(LOCAL_CHECK_KEYS) { key, v ->
                 when (key) {
                     "allows" -> v.obj.forEach { (t, b) -> item.eq("$where allows[$t]", b.bool(), local.allows(t.let { ActionType.valueOf(it) })) }
@@ -200,21 +201,34 @@ private fun runLocal(item: Item, c: JsonObject, alarm: String, user: String?) {
             return@forEachIndexed
         }
         step.forEachKey(setOf("op", "types", "server", "answer", "response", "expect")) { _, _ -> }
-        val expectError = step.strOrNull("expect") == "ERROR"
+        val expect = step.strOrNull("expect")
+        // The inputs are read before the operation: a bad input is a fixture error, never the implementation's refusal.
+        fun types() = step.req("types").types()
+        /** `expect: "ERROR"`: the operation must refuse (and change nothing, which a later check sees); no other `expect` here. */
+        fun refusable(name: String, block: () -> Unit) = when (expect) {
+            null -> block()
+            "ERROR" -> item.refuses("$where $name", block)
+            else -> error("$where: $name takes no expect \"$expect\" but ERROR")
+        }
+        fun noExpect() = require(expect == null) { "$where: this op takes no expect" }
         when (val op = step.str("op")) {
-            "revokeLocally" -> local.revokeLocally(step.req("types").types())
-            "revokeSettled" -> local.revokeSettled(step.req("types").types(), p(step.req("answer")))
-            "revokeDropped" -> local.revokeDropped(step.req("types").types())
-            "applyServer" -> item.eq("$where applyServer", step.str("expect"), local.applyServer(p(step.req("server"))).name)
-            "grantLocally" -> if (expectError) item.refuses("$where grantLocally") { local.grantLocally(step.req("types").types()) } else local.grantLocally(step.req("types").types())
+            "revokeLocally" -> { noExpect(); local.revokeLocally(types()) }
+            "revokeSettled" -> { val t = types(); val a = p(step.req("answer")); refusable(op) { local.revokeSettled(t, a) } }
+            "revokeDropped" -> { noExpect(); local.revokeDropped(types()) }
+            "applyServer" -> {
+                val server = p(step.req("server"))
+                if (expect == "ERROR") item.refuses("$where applyServer") { local.applyServer(server) }
+                else item.eq("$where applyServer", step.str("expect"), local.applyServer(server).name)
+            }
+            "grantLocally" -> { val t = types(); refusable(op) { local.grantLocally(t) } }
             "base" -> {
                 val response = step.req("response").takeUnless { it.isNull }?.let(::p)
-                if (expectError) item.refuses("$where base") { local.base(response) }
+                if (expect == "ERROR") item.refuses("$where base") { local.base(response) }
                 else item.eq("$where base", step.str("expect"), local.base(response).let { "${it.decision} ${it.revision}" })
             }
-            "accept" -> local.accept(p(step.req("response")))
-            "reject" -> local.reject(p(step.req("server")))
-            "clearUnmet" -> local.clearUnmet()
+            "accept" -> { val r = p(step.req("response")); refusable(op) { local.accept(r) } }
+            "reject" -> { val r = p(step.req("server")); refusable(op) { local.reject(r) } }
+            "clearUnmet" -> { noExpect(); local.clearUnmet() }
             else -> error("unknown op \"$op\"")
         }
     }

@@ -12,12 +12,16 @@ import app.larmu.core.logic.ring.OwnKind
 import app.larmu.core.logic.ring.OwnState
 import app.larmu.core.logic.ring.ReceiverConsent
 import app.larmu.core.logic.time.Instants
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
-/** SPEC.md 4.2 `scenarios`: a device's events replayed in order, each `expect` and `check` judged. */
-val memberReducer = SuiteRunner(mapOf("scenarios" to { suite, value, section ->
+/** SPEC.md 4.2 `scenarios` and `revokedRedelivery` (the same form): a device's events replayed in order, each `expect` and `check` judged. */
+val memberReducer = SuiteRunner(mapOf("scenarios" to ::replay, "revokedRedelivery" to ::replay))
+
+private fun replay(suite: Suite, value: JsonElement, section: Section) {
     val p = suite.params
     section.each(value) { s ->
+        s.forEachKey(setOf("name", "note", "membershipEpoch", "steps")) { _, _ -> }
         val epoch = s.longOrNull("membershipEpoch")
         val r = MemberReducer(p.str("occurrenceId"), p.str("self"), p.instant("plannedAt"), epoch)
         s.req("steps").arr.forEachIndexed { i, stepElement ->
@@ -34,7 +38,7 @@ val memberReducer = SuiteRunner(mapOf("scenarios" to { suite, value, section ->
             }
         }
     }
-}))
+}
 
 private val EVENT_KEYS = setOf(
     "event", "at", "expect", "reason", "cycleId", "actionId", "type", "scope", "snoozeMinutes", "accepted", "state", "eventId",

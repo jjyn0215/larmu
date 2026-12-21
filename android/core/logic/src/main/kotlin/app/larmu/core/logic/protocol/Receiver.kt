@@ -14,8 +14,9 @@ data class ReceiverContext(
 
 /**
  * The checks a message passes before any reducer runs (SPEC.md 6.3 `validator`), in this order: schema version, plan algorithm,
- * channel, a command's TTL (present, at most [COMMAND_TTL]), target user and install, session epoch, the group's membership epoch
- * (a group this device is not in counts as different), expiry.
+ * channel, a command's TTL (present, at most [COMMAND_TTL]; a STATE message's TTL is not limited here), target user and install,
+ * session epoch, the group's membership epoch (a group this device is not in is refused, even with no epoch in the envelope),
+ * expiry (any message that has one).
  */
 object Receiver {
     val COMMAND_TTL: Duration = Duration.ofSeconds(120)
@@ -32,7 +33,11 @@ object Receiver {
         if (envelope.targetUserId != ctx.userId || envelope.targetDeviceId != ctx.deviceId) return AckStatus.STALE to AckReason.TARGET_MISMATCH
         if (envelope.sessionEpoch != ctx.sessionEpoch) return AckStatus.STALE to AckReason.SESSION_EPOCH
         val group = envelope.groupId
-        if (group != null && ctx.membershipEpochs[group] != envelope.membershipEpoch) return AckStatus.STALE to AckReason.MEMBERSHIP_EPOCH
+        if (group != null) {
+            // Not in the group (left, or never): refused even when the envelope leaves its epoch out.
+            val mine = ctx.membershipEpochs[group] ?: return AckStatus.STALE to AckReason.MEMBERSHIP_EPOCH
+            if (mine != envelope.membershipEpoch) return AckStatus.STALE to AckReason.MEMBERSHIP_EPOCH
+        }
         val expires = envelope.expiresAt
         if (expires != null && !now.isBefore(expires)) return AckStatus.STALE to AckReason.EXPIRED
         return null

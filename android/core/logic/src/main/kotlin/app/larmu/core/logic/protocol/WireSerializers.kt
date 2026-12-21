@@ -1,6 +1,7 @@
 package app.larmu.core.logic.protocol
 
 import app.larmu.core.logic.time.Instants
+import app.larmu.core.logic.time.digits
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.PrimitiveKind
@@ -61,7 +62,7 @@ object MinuteText : KSerializer<LocalTime> {
     override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("app.larmu.MinuteText", PrimitiveKind.STRING)
     override fun serialize(encoder: Encoder, value: LocalTime) {
         require(value.second == 0 && value.nano == 0) { "not a whole minute: $value" }
-        encoder.encodeString("%02d:%02d".format(value.hour, value.minute))
+        encoder.encodeString("${value.hour.digits(2)}:${value.minute.digits(2)}")
     }
     override fun deserialize(decoder: Decoder): LocalTime = decoder.text("localTime").let { t ->
         if (!FORM.matches(t)) throw SerializationException("localTime: \"$t\" is not HH:mm")

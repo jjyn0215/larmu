@@ -35,6 +35,7 @@ val plan = SuiteRunner(mapOf("cases" to { _, value, section ->
         val expected = c.req("expected").arr.map { it.obj }
         eq("count", expected.size, found.size)
         expected.zip(found).forEachIndexed { i, (e, o) ->
+            e.requireKeys("id", "scheduleVersion", "plannedAt", "localDate")
             e.forEachKey(setOf("id", "scheduleVersion", "plannedAt", "localDate", "display")) { key, v ->
                 when (key) {
                     "id" -> eq("[$i].id", v.str, o.id)
