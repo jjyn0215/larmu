@@ -5,6 +5,8 @@
 
 ## 결정 대기
 
+- **운영 서버 tzdb(Go G8 때 결정)**: Go는 시스템 tzdb를 먼저 쓰므로 `time/tzdata` 임포트로는 고정되지 않는다(계획서 정정, G2). 지금 이미지는 distroless의 Debian tzdata. 권장안은 Go 내장본 지정(`docs/server-go-plan.md` 7절 아래).
+
 ### 그 밖
 - Android 앱 B2 적용: 웹 v4 완료 뒤 비교해서 결정(권장: 색·글자색 단계·포커스만).
 - 순서(2026-12-21 결정): 웹 V8·데스크톱 넓은 배치 → `larmu.app/pair` 웹 페이지 → 다국어 zh-Hans·zh-Hant·es·de·fr(V8 문구가 자리 잡은 뒤).
