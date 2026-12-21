@@ -22,9 +22,21 @@ export APP_MASTER_KEY
 APP_MASTER_KEY=$(openssl rand -base64 32)
 export SERVER_GO_IMAGE=$image POSTGRES_IMAGE=lets-alarm-postgres:local
 compose=(docker compose -p larmu-go-smoke --env-file deploy/.env.example -f deploy/compose.yaml -f deploy/compose.server-go.yaml)
-cleanup() { "${compose[@]}" down -v --remove-orphans > /dev/null 2>&1 || true; }
+cleanup() {
+  local code=$?
+  if [ "$code" -ne 0 ]; then
+    echo "::group::compose state and logs"
+    "${compose[@]}" ps -a || true
+    "${compose[@]}" logs --no-color migrate server 2>&1 | tail -n 150 || true
+    echo "::endgroup::"
+  fi
+  "${compose[@]}" down -v --remove-orphans > /dev/null 2>&1 || true
+  exit "$code"
+}
 trap cleanup EXIT
 
+# Flyway itself on this architecture, before any database.
+"${compose[@]}" run --rm --no-deps migrate version
 "${compose[@]}" up -d --no-build server
 status=""
 for _ in $(seq 1 60); do
