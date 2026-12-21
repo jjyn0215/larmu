@@ -86,7 +86,10 @@ class AlarmEngine @Inject constructor(
         /** It is there: no force-stop since it was scheduled, after a pass that asked for everything. */
         STANDING,
 
-        /** It was scheduled this boot and is gone: a force-stop (or the app disabled) took the alarms with it. */
+        /**
+         * It was scheduled this boot and is gone: a force-stop took the alarms with it. Disabling the app takes it too, and may
+         * leave the alarms: they are asked again all the same.
+         */
         GONE,
 
         /** It is not there and was not scheduled this boot (refused, or not yet): it proves nothing. */
