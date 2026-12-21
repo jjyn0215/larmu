@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
-import { googleStandIn } from './gisStub';
+import { expectGoogleButton, googleStandIn } from './gisStub';
 
 /*
  * W13: the deploy Caddyfile's headers on the built app, served by a real Caddy (`LARMU_CADDY` = path to a caddy binary, the
@@ -486,7 +486,8 @@ test.describe('deploy Caddyfile on the built app', () => {
     for (const base of [BASE, TUNNEL]) {
       toGoogle.length = 0;
       await page.goto(base + '/');
-      await expect(page.locator('.lp-gsi')).toBeVisible(); // drawn: the stand-in's frame has its size
+      await expectGoogleButton(page.locator('.lp-gsi'), true); // drawn: the stand-in's frame got its size where it could be seen
+      expect(await page.locator('.lp-gsi-slot iframe').evaluate((f: HTMLIFrameElement) => f.offsetHeight)).toBe(44);
       await expect(page.locator('.lp-gsi-slot iframe')).toHaveAttribute('src', /^https:\/\/accounts\.google\.com\/gsi\/button/);
       expect(await page.locator('.lp-gsi-slot .nsm7Bb-HzV7m-LgbsSe').evaluate((el) => getComputedStyle(el).display)).toBe('block'); // its <style> applied
       await page.waitForLoadState('networkidle');

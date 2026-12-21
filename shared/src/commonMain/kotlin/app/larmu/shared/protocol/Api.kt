@@ -60,7 +60,7 @@ data class ApiError(
  */
 object PolicyVersions {
     const val TERMS = "2026-12-04"
-    const val PRIVACY = "2026-12-04"
+    const val PRIVACY = "2026-12-21"
 }
 
 /**

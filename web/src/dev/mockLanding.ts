@@ -5,8 +5,10 @@ import { mockApi } from './mockApi';
 /**
  * Development and browser tests: the landing's Google button without Google (dev server, `/?mock=out` or `/?mock=new`). The
  * “button” is ours, shaped like Google's personalised one (“지민(으)로 계속”), and hands over a mock credential; the session goes to
- * this page's own mock API (dev/mockApi.ts), and the app opens signed in (`?mock`). `?gis=off` acts as Google not drawing it.
- * Clicks are counted on `window.__larmuGis`.
+ * this page's own mock API (dev/mockApi.ts), and the app opens signed in (`?mock`). `?gis=off` acts as Google not drawing it,
+ * `?gisWait=<ms>` as Google's script on a slow line (its answer that much later; 50 ms otherwise). As Google's, the button counts
+ * as drawn only once its place can be seen (Google sizes its frame only then: a `visibility: hidden` place kept the real one
+ * 0 × 0, release 0.2.4), within session/gis.ts's 5 s. Clicks are counted on `window.__larmuGis`.
  */
 export function mockLanding(mode: string): LandingSignInDeps {
   const query = new URLSearchParams(window.location.search);
@@ -17,7 +19,7 @@ export function mockLanding(mode: string): LandingSignInDeps {
   const gis: GisPort = {
     async start(onCredential) {
       callback = onCredential;
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, Number(query.get('gisWait') ?? 50)));
       return query.get('gis') !== 'off';
     },
     renderButton(el, options) {
@@ -31,7 +33,7 @@ export function mockLanding(mode: string): LandingSignInDeps {
         background: '#FFFFFF', color: '#3C4043', font: 'inherit', fontWeight: '550', cursor: 'pointer' });
       button.addEventListener('click', () => { seen.clicks += 1; callback?.('mock-google-credential'); });
       el.replaceChildren(button);
-      return Promise.resolve(true);
+      return drawnWhereSeen(el);
     },
     takeNonce: () => true,
     renew() {},
@@ -43,4 +45,18 @@ export function mockLanding(mode: string): LandingSignInDeps {
     go: (path) => window.location.replace(`${path}?mock`),
     fetch,
   };
+}
+
+/** Google's button counts as drawn once [el] can be seen (not `visibility: hidden`, laid out), within 5 s (session/gis.ts). */
+function drawnWhereSeen(el: HTMLElement): Promise<boolean> {
+  const started = Date.now();
+  return new Promise((resolve) => {
+    const check = () => {
+      if (!el.isConnected) resolve(false);
+      else if (getComputedStyle(el).visibility === 'visible' && el.getClientRects().length > 0) resolve(true);
+      else if (Date.now() - started >= 5_000) resolve(false);
+      else setTimeout(check, 50);
+    };
+    check();
+  });
 }

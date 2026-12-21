@@ -8,6 +8,17 @@ import { PRIVACY_VERSION, TERMS_VERSION } from '../../session/policy';
 import { setSessionHint } from '../../session/sessionHint';
 import { shownScheme } from '../../theme/schemeCore';
 
+/**
+ * The Google button's place waiting (`data-wait`, from the page's markup) or shown: while waiting it is laid out but transparent
+ * (landing.css), unannounced (`aria-hidden`) and out of reach of pointer and keyboard (`inert`) — not `visibility: hidden`, which
+ * keeps Google from sizing its button's frame (release 0.2.4).
+ */
+export function setGsiWaiting(root: HTMLElement, waiting: boolean): void {
+  root.toggleAttribute('data-wait', waiting);
+  if (waiting) root.setAttribute('aria-hidden', 'true'); else root.removeAttribute('aria-hidden');
+  root.toggleAttribute('inert', waiting);
+}
+
 /*
  * The landing's Google button (user decision 2026-12-09): Google draws it under the hero's title (GIS, session/gis.ts) — the
  * personalised “Continue as …” where Google knows the person — and hands over a Google ID token. Here it becomes a Firebase ID
@@ -57,7 +68,9 @@ export const WELCOME_WAIT_MS = 1_500;
 
 /**
  * Shows Google's button in [root] (the landing's `.lp-gsi`) once GIS starts and Google drew it; resolves whether it shows.
- * The caller starts this only for a browser that is not signed in (site/common.ts).
+ * [root]'s place is laid out from the first paint, waiting (`data-wait`, [setGsiWaiting]): showing it moves nothing, and when
+ * Google never draws the button it stays waiting, unseen in its place (release 0.2.4). The caller starts this only for a browser that is not
+ * signed in (site/common.ts).
  */
 export async function startGoogleButton(root: HTMLElement, lang: Lang, deps: LandingSignInDeps): Promise<boolean> {
   const gis = deps.gis;
@@ -210,9 +223,9 @@ export async function startGoogleButton(root: HTMLElement, lang: Lang, deps: Lan
   };
 
   if (!(await gis.start((credential) => { void onCredential(credential); }))) return false;
-  root.hidden = false;
-  // Google's white button on the hero's night sky, as wide as the column allows (Google's 200–400 px).
+  // Google's white button on the hero's night sky, as wide as the column allows (Google's 200–400 px), drawn in its transparent
+  // place — Google sizes its frame only where it can be seen — then shown, in reach and announced.
   const shown = await gis.renderButton(slot, { theme: 'outline', lang, width: Math.min(400, slot.clientWidth || 400) });
-  if (!shown) root.hidden = true;
+  if (shown) setGsiWaiting(root, false);
   return shown;
 }
