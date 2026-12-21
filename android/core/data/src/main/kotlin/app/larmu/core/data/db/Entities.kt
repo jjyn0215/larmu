@@ -84,7 +84,8 @@ data class OccurrenceEventEntity(
 /**
  * What this device asked AlarmManager for (it cannot be asked what it holds): one per occurrence, the PendingIntent's
  * identity. [api] is how it was asked (exact alarm clock or the inexact fallback), [bootCount] the boot it was asked in (the
- * OS forgets every alarm at a reboot), [until] the ring's end for a late or resumed ring.
+ * OS forgets every alarm at a reboot), [until] the ring's end for a late or resumed ring, [deliveredAt] when its trigger
+ * reached the receiver (AlarmManager holds nothing for it any more).
  */
 @Entity(tableName = "os_reservation")
 data class ReservationEntity(
@@ -96,4 +97,5 @@ data class ReservationEntity(
     val api: String,
     @ColumnInfo(name = "boot_count") val bootCount: Int?,
     @ColumnInfo(name = "registered_at") val registeredAt: Long,
+    @ColumnInfo(name = "delivered_at") val deliveredAt: Long? = null,
 )

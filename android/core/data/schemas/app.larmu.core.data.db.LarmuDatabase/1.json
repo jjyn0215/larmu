@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "d2f8dbf0e5f7bfa16a32a8fd02274486",
+    "identityHash": "999f17980e9be10960c32772c210df3a",
     "entities": [
       {
         "tableName": "alarm",
@@ -287,7 +287,7 @@
       },
       {
         "tableName": "os_reservation",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`occurrence_id` TEXT NOT NULL, `alarm_id` TEXT NOT NULL, `kind` TEXT NOT NULL, `trigger_at` INTEGER NOT NULL, `until` INTEGER, `api` TEXT NOT NULL, `boot_count` INTEGER, `registered_at` INTEGER NOT NULL, PRIMARY KEY(`occurrence_id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`occurrence_id` TEXT NOT NULL, `alarm_id` TEXT NOT NULL, `kind` TEXT NOT NULL, `trigger_at` INTEGER NOT NULL, `until` INTEGER, `api` TEXT NOT NULL, `boot_count` INTEGER, `registered_at` INTEGER NOT NULL, `delivered_at` INTEGER, PRIMARY KEY(`occurrence_id`))",
         "fields": [
           {
             "fieldPath": "occurrenceId",
@@ -334,6 +334,11 @@
             "columnName": "registered_at",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "deliveredAt",
+            "columnName": "delivered_at",
+            "affinity": "INTEGER"
           }
         ],
         "primaryKey": {
@@ -346,7 +351,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd2f8dbf0e5f7bfa16a32a8fd02274486')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '999f17980e9be10960c32772c210df3a')"
     ]
   }
 }

@@ -25,6 +25,7 @@ enum class TriggerKind { PLANNED, SNOOZE, LATE, RESUME }
 /** How AlarmManager was asked: the exact alarm clock, or the inexact fallback without the exact permission (ADR 0016: limited). */
 enum class ReservationApi { ALARM_CLOCK, INEXACT }
 
+/** [deliveredAt]: when the trigger reached the receiver (null: not yet, or never told). */
 data class Reservation(
     val occurrenceId: String,
     val alarmId: String,
@@ -34,6 +35,7 @@ data class Reservation(
     val api: ReservationApi,
     val bootCount: Int?,
     val registeredAt: Instant,
+    val deliveredAt: Instant? = null,
 )
 
 /** An event of an occurrence as stored; [MemberEvent.replay] gives it back to a reducer. */
@@ -111,6 +113,9 @@ interface LedgerStore {
 
     suspend fun dropReservation(occurrenceId: String)
 
+    /** Records that the trigger of [occurrenceId]'s reservation came (once); false when there is no reservation or it was already. */
+    suspend fun markDelivered(occurrenceId: String, at: Instant): Boolean
+
     /** Runs [block] in one database transaction. */
     suspend fun <T> transaction(block: suspend () -> T): T
 }
@@ -151,6 +156,8 @@ class RoomLedgerStore @Inject constructor(private val database: Lazy<LarmuDataba
     override suspend fun dropReservation(occurrenceId: String) {
         dao.deleteReservation(occurrenceId)
     }
+
+    override suspend fun markDelivered(occurrenceId: String, at: Instant): Boolean = dao.markDelivered(occurrenceId, at.toEpochMilli()) > 0
 
     override suspend fun <T> transaction(block: suspend () -> T): T = db.withTransaction { block() }
 }
@@ -200,6 +207,7 @@ private fun ReservationEntity.toModel() = Reservation(
     api = ReservationApi.valueOf(api),
     bootCount = bootCount,
     registeredAt = Instant.ofEpochMilli(registeredAt),
+    deliveredAt = deliveredAt?.let(Instant::ofEpochMilli),
 )
 
 private fun Reservation.toEntity() = ReservationEntity(
@@ -211,4 +219,5 @@ private fun Reservation.toEntity() = ReservationEntity(
     api = api.name,
     bootCount = bootCount,
     registeredAt = registeredAt.toEpochMilli(),
+    deliveredAt = deliveredAt?.toEpochMilli(),
 )

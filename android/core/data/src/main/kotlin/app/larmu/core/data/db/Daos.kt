@@ -90,4 +90,7 @@ interface LedgerDao {
 
     @Query("DELETE FROM os_reservation WHERE occurrence_id = :occurrenceId")
     suspend fun deleteReservation(occurrenceId: String): Int
+
+    @Query("UPDATE os_reservation SET delivered_at = :at WHERE occurrence_id = :occurrenceId AND delivered_at IS NULL")
+    suspend fun markDelivered(occurrenceId: String, at: Long): Int
 }
