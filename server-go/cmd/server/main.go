@@ -20,10 +20,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"larmu.app/server/internal/auth"
+	"larmu.app/server/internal/clock"
 	"larmu.app/server/internal/config"
 	"larmu.app/server/internal/db"
 	"larmu.app/server/internal/redact"
 	"larmu.app/server/internal/server"
+	"larmu.app/server/internal/service"
 )
 
 // shutdownTimeout is Application.kt's server.stop(1_000, 10_000) upper bound; Compose's stop_grace_period is 20 s.
@@ -65,6 +70,9 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		log.Warn(w)
 	}
 	log.Info("starting", "config", cfg)
+	if hooks := testHooks(getenv); hooks != nil {
+		return hooks(ctx, log, cfg) // the parity build (-tags testhooks): per-scenario servers behind a control port
+	}
 	if cfg.WorkerEnabled {
 		log.Warn("WORKER_ENABLED: the delivery worker, LISTEN and housekeeping are not in this build yet (server-go G5/G6)")
 	}
@@ -83,9 +91,14 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	}
 	log.Info("database schema", "version", db.ExpectedSchemaVersion)
 
+	app, err := buildApp(cfg, pool, clock.System{}, log)
+	if err != nil {
+		return err
+	}
 	handler := server.Handler(server.Deps{
 		Log:    log,
 		PingDB: func(ctx context.Context) error { return db.Ping(ctx, pool) },
+		App:    app,
 	})
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
@@ -114,6 +127,22 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	return nil
+}
+
+// buildApp picks the ID-token verifier (Application.kt buildApp) and wires the service over the pool and clock source.
+func buildApp(cfg *config.Config, pool *pgxpool.Pool, src clock.Source, log *slog.Logger) (*service.App, error) {
+	var verifier auth.Verifier
+	switch cfg.AuthVerifier {
+	case config.AuthDevInsecure:
+		log.Warn("AUTH_VERIFIER=dev-insecure: local development only, never production")
+		verifier = auth.DevInsecure{Now: src.Now} // the raw clock, as there
+	case config.AuthDisabled:
+		verifier = auth.Disabled{}
+	default:
+		// Firebase ID-token verification arrives in G3 part 2; starting without it would answer every sign-in wrongly.
+		return nil, errors.New("AUTH_VERIFIER=firebase: not in this build yet (server-go G3 part 2)")
+	}
+	return service.NewApp(cfg, pool, src, verifier, log), nil
 }
 
 // healthcheck is the Compose healthcheck: the Kotlin image ran curl --fail on the same URL.

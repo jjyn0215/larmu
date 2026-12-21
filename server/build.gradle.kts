@@ -54,3 +54,14 @@ tasks.test {
     jvmArgumentProviders += CommandLineArgumentProvider { listOf("-Dlarmu.webContractDir=" + webContract.get().asFile.absolutePath) }
     testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
+
+// Parity harness (server-go/parity, docs/server-go-plan.md 3.2): the test runtime classpath in one file, for
+// `java -cp "$(cat server/build/parity/classpath.txt)" app.larmu.server.ParityServer` (test sources only, never the image).
+val parityClasspath by tasks.registering {
+    val classpath = sourceSets.test.get().runtimeClasspath
+    dependsOn(tasks.testClasses)
+    inputs.files(classpath).withPropertyName("testRuntimeClasspath")
+    val out = layout.buildDirectory.file("parity/classpath.txt")
+    outputs.file(out).withPropertyName("classpathFile")
+    doLast { out.get().asFile.apply { parentFile.mkdirs(); writeText(classpath.files.joinToString(File.pathSeparator)) } }
+}

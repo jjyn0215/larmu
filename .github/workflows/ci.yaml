@@ -1,7 +1,7 @@
 name: CI
 # The AGENTS.md verification set on every push (work branches too: tools/push-branch.sh, then tools/ci-status.sh), in parallel
 # jobs: web and contract checks, the JVM tests, Android, the new Android app (android/), the shared UI in three shards, desktop,
-# the web e2e in shards, the Go server (server-go), and the server images on amd64 and arm64 (native runners, no emulation).
+# the web e2e in shards, the Go server (server-go) and its parity with the Kotlin server, and the server images on amd64 and arm64 (native runners, no emulation).
 # The .deb/.rpm checks are package.yaml.
 on:
   push:
@@ -205,6 +205,15 @@ jobs:
       - run: test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::gofmt"; exit 1; }
       - run: go mod tidy -diff
       - run: go vet ./...
+      # The parity harness and the testhooks build are behind build tags (server-go/parity, cmd/server/hooks.go).
+      - run: go vet -tags parity,testhooks ./...
+      # internal/store is sqlc's output from the Flyway SQL and internal/store/queries (sqlc.yaml): it must be what sqlc makes.
+      - name: sqlc diff
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/sqlc.tar.gz" https://github.com/sqlc-dev/sqlc/releases/download/v1.31.1/sqlc_1.31.1_linux_amd64.tar.gz
+          echo "497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354  $RUNNER_TEMP/sqlc.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/sqlc.tar.gz" -C "$RUNNER_TEMP" sqlc
+          "$RUNNER_TEMP/sqlc" diff
       # shared/fixtures runner (internal/domain, fixture-manifest.json): with the runner's tzdb, then with the tzdb this Go
       # release embeds (time/tzdata, what a binary uses where the system has none). Each run fails if the zones it used came
       # from more than one tzdb or from one whose version is unknown or older than 2025b (conformance_tzdb_test.go).
@@ -218,6 +227,36 @@ jobs:
         run: go test -count=1 -v -run '^TestTzdbCheck$' ./internal/domain
       - run: go test -count=1 ./...
       - run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/larmu-server" ./cmd/server
+
+  parity:
+    # The comparison harness (docs/server-go-plan.md 3.2, server-go/parity): the frozen Kotlin server (ParityServer in its test
+    # sources, classpath from :server:parityClasspath) and the Go server (-tags testhooks) through the same scenarios on fresh
+    # copies of one Flyway-migrated database, and for a scenario that switches servers in the middle in both orders (the
+    # rollback gate, key derivation and ciphertexts both ways). The renderings and both servers' logs are the artifact (only
+    # values the test made up).
+    name: server parity (Kotlin vs Go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/gradle
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
+      - run: ./gradlew -PenableAndroid=false -PenableIos=false :server:parityClasspath
+      - name: parity
+        working-directory: server-go
+        run: go test -tags parity -count=1 -v -run '^TestParity$' ./parity
+        env:
+          PARITY_KOTLIN: required
+          PARITY_OUT: ${{ runner.temp }}/parity
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: parity
+          path: ${{ runner.temp }}/parity/
+          retention-days: 7
 
   e2e:
     # Browser tests of the web (web/e2e, Playwright) on the runner's Google Chrome (playwright.config.ts `channel: 'chrome'`, no

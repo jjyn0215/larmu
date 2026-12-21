@@ -1,7 +1,7 @@
 # server-go
 
 Larmu API 서버의 Go 재작성(ADR [0031](../docs/adr/0031-native-apps-with-per-platform-logic.md), [server-go-plan](../docs/server-go-plan.md)).
-병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작)와 **G2 도메인**(1·2단계, 아래 '도메인과 fixture 러너')이다. `/api/v1` 라우트·인증·워커는 G3~G6.
+병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3 1단계**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·로그인 속도 제한과 Kotlin 비교 시험 틀, 아래 '비교 시험')다. 기기 관리·Firebase 검증은 G3 2단계, 나머지 라우트·워커는 G4~G6.
 
 ## 명령
 
@@ -12,6 +12,11 @@ go test ./...            # DB 시험은 testcontainers-go(Docker 필요). -short
 go test -run TestFixtureConformance -v ./internal/domain   # shared/fixtures 러너(섹션별 판정 수를 찍음)
 LARMU_FLYWAY_TEST=1 go test ./internal/db   # Flyway CLI 이미지로 실제 마이그레이션까지(CI는 항상)
 go build -trimpath -o /tmp/larmu-server ./cmd/server
+go vet -tags parity,testhooks ./...   # 비교 시험 틀과 testhooks 빌드도 검사
+sqlc diff                # internal/store가 sqlc.yaml·queries에서 나온 그대로인지(sqlc v1.31.1)
+# Kotlin과 비교(저장소 루트에서 ./gradlew -PenableAndroid=false -PenableIos=false :server:parityClasspath 먼저, CI는 항상).
+# classpath가 없으면 Go끼리 비교한다. PARITY_MIGRATE=sql은 Flyway 이미지 없이 같은 SQL을 직접 적용(로컬 전용).
+PARITY_OUT=/tmp/parity go test -tags parity -count=1 -v -run '^TestParity$' ./parity
 docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local ..   # 저장소 루트가 컨텍스트
 ```
 
@@ -27,7 +32,13 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 | `internal/crypto` | HMAC-SHA256, 24자 참조, 용도별 하위 키 9개 | `Crypto.kt`, `Config.kt` Keys |
 | `internal/db` | `JDBC_URL` → pgx 변환, 풀 16(최소 1, READ COMMITTED), Flyway 기록 읽기 전용 확인(기대 V13) | `db/Db.kt` |
 | `internal/httpx` | 요청 ID, 오류 본문, 엄격 JSON, 본문 128Ki자 제한, 클라이언트 주소, Ktor식 404/405 라우터 | `http/Http.kt`, `Routes.kt` 앞부분 |
-| `internal/server` | `GET /api/health`, `GET /api/health/ready` | `Routes.kt` apiRoutes |
+| `internal/server` | `GET /api/health`, `GET /api/health/ready`, G3 라우트(가입·프로필·기기 로그인·세션), principal(Bearer·쿠키·CSRF·Origin·`X-Expected-User`), 403·429 감사 기록 | `Routes.kt` apiRoutes·accountRoutes·deviceRoutes, `Application.kt` module |
+| `internal/service` | 라우트 뒤의 동작: 요청마다 READ COMMITTED 트랜잭션 하나(40001·40P01은 3회까지), 계정·세션·기기, 감사·폐기 기록, 멱등 영수증, 동기화 이벤트 | `service/Accounts.kt`, `Core.kt`, `Events.kt`, `Entitlements.kt`, `Rights.kt` journal |
+| `internal/store` | sqlc가 만든 쿼리 코드(`queries/*.sql`이 원본, 스키마는 Flyway SQL 그대로) | Exposed 문장 |
+| `internal/api` | wire DTO(요청은 엄격 디코더, 64비트는 10진 문자열) | shared `protocol/Api.kt` |
+| `internal/auth` | ID 토큰 검증기: `disabled`, `dev-insecure`(운영 거부). `firebase`는 G3 2단계(지금은 기동 거부) | `auth/Identity.kt` |
+| `internal/clock`, `internal/ratelimit` | 밀리초로 자른 서버 시계, 메모리 안의 슬라이딩 창 속도 제한 | `Core.kt` ServerClock·RateLimiter |
+| `parity` | Kotlin 서버와 같은 시나리오를 돌려 비교하는 틀(`-tags parity`) | 계획서 3.2 |
 | `internal/redact` | 로그용 오류 표기(형식·SQLSTATE·코드 위치만, 메시지 없음) | `Http.kt` redacted |
 | `internal/testdb` | 시험용 PostgreSQL 17.5(testcontainers)와 Flyway CLI 실행 | `TestSupport.kt` |
 | `internal/domain` | 알람 로직(회차 계획·ID·revision·편집·승계, 멤버 투영·스누즈 게이트·본인 행동 수락, 동의·GROUP 전파·응답 공개, wire 형식), 표준 라이브러리만, 시계 없음. `conformance_test.go`가 shared/fixtures 러너 | SPEC.md로 새로 씀(동결 `shared` 비의존) |
@@ -43,6 +54,8 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 | testcontainers-go(+postgres 모듈) | v0.45.0 | proxy.golang.org `@latest`(2026-11-05), 시험 전용 |
 | 실행 이미지 | `gcr.io/distroless/static-debian13:nonroot`(digest 고정), 사용자 10001:10001 | plan 2절. uid는 Kotlin 이미지와 같게 해서 기존 `revocations` 볼륨을 그대로 씀 |
 | Flyway CLI | `flyway/flyway:11.8.1-alpine`(digest 고정, amd64·arm64) | 최신(13.x)이 아니라 Kotlin `flyway-core` 11.8.2와 같은 마이너: 체크섬·기록 행이 같아 Kotlin 롤백과 맞는다. Docker Hub `flyway/flyway`에 11.8.2 태그는 없고 `redgate/flyway:11.8.2`는 amd64 전용 |
+| sqlc | v1.31.1(생성 때만, CI는 릴리스 tar의 sha256을 확인) | GitHub 최신 릴리스(2026-12-22). 생성 코드는 pgx/v5만 쓴다 |
+| github.com/google/uuid | v1.6.0 | proxy.golang.org `@latest`. 이미 pgx·testcontainers를 통해 들어와 있던 판 |
 | PostgreSQL(시험) | `postgres:17.5-bookworm`(digest는 `deploy/postgres-pitr.Dockerfile`과 같음) | Kotlin 시험과 같은 이미지 |
 
 `encoding/json/v2`는 Go 1.27에서 실험 플래그가 기본으로 켜진 상태(`GOEXPERIMENT` 기본값)라 아직 쓰지 않고 `encoding/json`(v1) 위에 엄격 규칙을 얹었다. sqlc는 첫 제품 쿼리(G3)와 함께 들인다(G1의 쿼리는 Flyway 소유 표 하나라 pgx로 직접 읽는다).
@@ -106,6 +119,22 @@ pgx v5.13.0은 연결 문자열 아래 기본값으로 환경 변수 25개(`pgco
 | `PGTARGETSESSIONATTRS` `PGMINPROTOCOLVERSION` `PGMAXPROTOCOLVERSION` `PGCHANNELBINDING` `PGREQUIREAUTH` | pgJDBC 기본값으로 명시: `any`, 프로토콜 3.0만, `prefer`, 제한 없음 |
 | `PGAPPNAME` `PGOPTIONS` `PGTZ` | 시작 매개변수를 `JDBC_URL`이 정한 것(`ApplicationName`·`currentSchema`·`options`)으로 바꿔 끼워 버린다 |
 | `PGSERVICE`(·`PGSERVICEFILE`, `~/.pg_service.conf`) | `PGSERVICE`가 있으면 **기동 거부**(service 파일은 연결 문자열로 덮을 수 없음). 없으면 파일을 읽지 않는다 |
+
+## 비교 시험 (계획서 3.2, G3부터)
+
+Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남긴 것이 같은지 본다. `parity/`(빌드 태그 `parity`)와 두 서버의 시험용 진입점으로 이뤄진다.
+
+- **두 서버**: Go는 `-tags testhooks`로 빌드한 바이너리(`cmd/server/hooks.go`), Kotlin은 동결 서버의 시험 소스 `server/src/test/.../ParityServer.kt`. 둘 다 실제 배선(`buildApp`·`module`, `buildApp`·`server.Handler`)을 그대로 쓰고, 127.0.0.1의 제어 포트만 더한다.
+  - `POST /_test/reset {jdbcUrl, now}`: 그 DB 위에 새 API 서버(포트 0)를 띄우고 시계를 맞춘다. 메모리 상태(속도 제한)는 새로 시작한다.
+  - `POST /_test/clock`, `POST /_test/stop`, `POST /_test/plaintexts {jdbcUrl}`(그 DB의 암호문을 자기 키·형식으로 열어 돌려줌).
+  - 운영 바이너리에는 없다(`hooks_off.go`, 시험 `TestNoTestHooksInProductionBuild`). `DEPLOY_ENV=production`이면 둘 다 기동을 거부한다. Kotlin 쪽은 이미지에 들어가지 않는 시험 소스다.
+- **DB**: PostgreSQL 17.5 컨테이너 하나, Flyway CLI 이미지로 만든 템플릿 DB, 실행마다 `CREATE DATABASE … TEMPLATE`으로 새 사본.
+- **마스터 키**: 시험이 실행마다 무작위로 만들어 두 서버에 같이 준다(원문은 어디에도 찍지 않는다). 그래서 파생 키·HMAC·암호문을 서로 비교할 수 있다.
+- **실행 방식**: 시나리오마다 K와 G. 중간에 `Switch()`하는 시나리오는 KG·GK도 돈다. 한 서버가 쓴 DB를 다른 서버가 이어받는 것이라 롤백 관문이고, 키 파생과 암호문 호환을 양방향으로 본다. 끝난 DB의 암호문은 두 서버가 모두 열어 봐서 같은 평문이어야 한다.
+- **정규화**: 무작위 값만 처음 나온 순서로 이름을 붙인다(UUID → `id#n`, `las_` 토큰 → `token#n`, 웹 설치 ID → `web#n`, 암호문 → `<bytes:길이>`). 해시·HMAC·감사 참조는 시험이 같은 키로 다시 계산해 맞을 때만 이름으로 바꾼다(`<sha256(token#1)>`, `<hmac:csrf(id#4)>`, `<ref:audit-ref(ip:127.0.0.1)>`). 맞지 않으면 그대로 남아 차이로 드러난다. 시각은 시험이 정하므로 그대로 비교한다. 응답 헤더는 `Date`·`Content-Length`·`Connection`·`Transfer-Encoding`만 뺀다.
+- **판정**: 정규화한 기록(요청·상태·헤더·본문, 모든 테이블의 행, 암호문 평문)이 글자까지 같아야 한다. 시나리오마다 기대 상태 코드도 적어 두어, 두 서버가 똑같이 실패해서 통과하는 일을 막는다.
+- **Kotlin 없이**: classpath 파일이 없으면 Go끼리 두 번 돌려 비교한다. 정규화 뒤 무작위 값이 남지 않는지 보는 자체 시험이다. CI는 `PARITY_KOTLIN=required`라 classpath가 없으면 실패한다.
+- **CI**: `parity` 잡(JDK 17·Gradle·Go). `:server:parityClasspath` 뒤 `go test -tags parity`. 다른 잡과 병렬이라 전체 시간은 늘지 않는다. 기록과 두 서버 로그는 아티팩트 `parity`(시험이 만든 값만 있음).
 
 ## 알려진 차이 (G7 차이 목록 후보, 사용자 확인 필요)
 
