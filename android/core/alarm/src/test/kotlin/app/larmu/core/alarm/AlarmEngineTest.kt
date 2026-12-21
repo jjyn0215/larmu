@@ -223,6 +223,19 @@ class AlarmEngineTest {
     }
 
     @Test
+    fun aSentinelJobSchedulerDidNotTellOfIsReadAgainAtTheNextPass() = runTest {
+        // JobScheduler does not answer at the first pass: the sentinel is neither trusted nor scheduled.
+        os.jobSchedulerAnswers = false
+        create()
+        assertFalse(os.sentinel)
+        // It answers at the next pass of the same process: the sentinel is read then (never scheduled: no proof), and scheduled.
+        os.jobSchedulerAnswers = true
+        assertEquals(ReconcileReport(), engine.reconcileAll("TEST"))
+        assertTrue(os.sentinel)
+        assertEquals(7, ledger.sentinelBoot())
+    }
+
+    @Test
     fun aPendingIntentGoneIsAskedAgainThoughTheSentinelStands() = runTest {
         val alarm = create()
         val tue = id(alarm, 1, tue0700)
