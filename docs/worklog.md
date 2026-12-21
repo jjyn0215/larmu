@@ -1253,3 +1253,15 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 리뷰 반려(Codex) 수정: 64비트 decimal string을 `,string` 대신 전용 타입 `httpx.DecimalLong`으로 받는다(`"01"`·`"-1"`·`"null"`·2^63 거부, 경로가 붙은 오류, fixture `protocol.json` decimal 절로 시험, `,string`은 엄격 디코더가 패닉으로 막음). `JDBC_URL` TLS는 pgJDBC 42.7.5 jar를 직접 돌려 맞췄다: sslmode 대소문자 무관, 검사하지 않는 모드에서는 sslrootcert를 넘기지 않음(pgx는 require+sslrootcert를 verify-ca로 바꿈), verify 모드에 sslrootcert 없음·`system`·못 읽는 파일·DER은 기동 거부, pgx의 홈 디렉터리·PGSSL* 기본값은 명시 값으로 덮음. README에 TLS 지원 표, 알려진 차이 7~9(Content-Type 400, readiness 4초, `SUCCESSION_INACTIVE_DAYS` 넘침), G2~G7 항목 3개.
 - 2차 리뷰 반려(Codex) 수정: pgx v5.13.0이 읽는 환경 변수 25개와 `$HOME` 파일을 전부 막았다(`internal/db/pgxpin.go`). TLS는 `sslcertmode=allow`·`sslpassword=''`를 더 명시하고, `PGTARGETSESSIONATTRS`·프로토콜 버전·`PGCHANNELBINDING`·`PGREQUIREAUTH`는 pgJDBC 기본값으로, `PGPASSFILE`은 `passfile=''`로, `PGDATABASE`는 `dbname`을 늘 써서, `PGAPPNAME`·`PGOPTIONS`·`PGTZ`는 시작 매개변수를 `JDBC_URL`의 것으로 바꿔 막는다. `PGSERVICE`는 기동 거부. SNI는 pgJDBC를 Java 17에서 돌려 잰 규칙(점이 있는 LDH 이름만, IP·점 없는 이름·`_`는 안 보냄)과 같게 정하고, verify-full의 호스트 검사는 `VerifyConnection`으로 옮겼다. 비ASCII·`1.2.3` 같은 호스트와 빈 URL `user=`는 기동 거부.
   시험(`tls_test.go`): 설정 필드 대신 실제 TLS 핸드셰이크로 검사 수준과 SNI를 판정한다. 24개 변수를 엉뚱한 값으로 두고 HOME을 채운 채 pgproto3로 만든 가짜 PostgreSQL 서버에 실제로 붙어 결과가 깨끗한 환경과 같은지 보고, 대조 시험으로 pgx만 쓰면 `PGSSLCERTMODE=require`에 연결이 실패하고 `PGSSLSNI=0`에 SNI가 빠짐을 보인다. 고정을 하나씩 빼는 변이 확인에서 결과를 바꾸는 고정은 모두 시험이 잡았다. README TLS 표의 pgJDBC 열(sslrootcert 없음 → `~/.postgresql/root.crt`, 빈 값 → 실패, `system` → 일반 파일)을 고치고 환경 변수 표를 더했다. `SUCCESSION_INACTIVE_DAYS`는 1..106751만 받는다(넘치기 전에 검사, `-1000000000`이 양수로 넘쳐 통과하던 것을 막음).
+
+## 새 Android 앱 R2 1부: 편집·저장·예약(2026-12-21, 브랜치 `android-r2`, native-migration-plan 2.4 R2)
+
+- 범위: R2를 둘로 나눠 1부(편집·저장·예약)에서 리뷰를 받는다. 2부는 울림 FGS·울림 화면·스누즈·해제, Direct Boot 사본, 복구 수신기(부팅·시간 변경·권한), 주기 대사, 권한 안내·제한 알림, 디버그 울림 기록.
+- `:core:data`: Room `larmu.db`(alarm, schedule_version, occurrence, occurrence_event, os_reservation, 스키마 내보냄). 편집은 `:core:logic`의 `AlarmEdits`(규칙이 바뀌면 새 버전, revision CAS), 시간대는 만든 때 기기 것으로 고정,
+  일회성은 그 시각의 다음 날짜, 울린 일회성은 꺼진 것으로 보이고 켜면 다음 날짜로, 편집은 꺼진 알람을 켜지 않는다(FR-001, 옛 앱 동작과 같음). 회차 사건은 reducer가 받은 것만 저장해 다시 돌리면 같은 상태.
+- `:core:alarm`: `AlarmEngine`이 알람마다 `Reconciler` 결정을 적용(다음 2회차 예약, 계획 밖 회차 영구 취소, 지연 울림·놓침·종료, 원하지 않는 예약 취소). 같은 부팅·시각·정확 여부면 다시 묻지 않음.
+  `AndroidOsAlarms`는 `setAlarmClock`, 정확 권한이 없으면 `setAndAllowWhileIdle`(제한). PendingIntent 식별은 옛 앱과 같다. `AlarmReceiver`는 아직 울리지 않고 로그와 대사만 한다.
+- 화면: `:feature:today`(목록, 남은 시간, 켜기·끄기, 저장 알림), 새 `:feature:edit`(시각, 반복, 이름, 스누즈 간격, 울림 방식, 알람음, 삭제). 문구는 모두 계약 문구, 시각·요일 표기는 기기 로캘과 12/24시간.
+- 버전 추가(착수 시 최신 안정판): Room 2.8.5, kotlinx-coroutines-test 1.11.0, AndroidX Test core 1.7.0. 근거는 `android/README.md` 버전 표.
+- 검증: LXC `:core:data` 8, `:core:alarm` 13, `:app` 4 통과. CI #51 17개 잡 초록(재실행 없음). redroid: 매일 알람 저장 → AlarmManager alarm clock 2건, 끄기 0건·켜기 2건(예약까지만, 울림은 2부). 기록 `docs/android-next-verification.md`.
+- redroid 시작 때 실수로 이 LXC의 로컬 docker `redroid` 컨테이너(3개월 전 종료된 것)를 `docker start`했다. 곧바로 종료(129)돼 원래 상태와 같다. 실제 시험은 VM의 `redroid-gms-intel`로 했고 끝에 중지했다.
