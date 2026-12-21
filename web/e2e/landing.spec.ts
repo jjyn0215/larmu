@@ -538,6 +538,8 @@ test('Google’s button: under the title on the left (wide), after the actions (
   await page.goto('/?mock=out');
   await expect(googleButton(page)).toBeVisible();
   await expectGoogleButton(page.locator('.lp-gsi'), true);
+  // Google's frame keeps a light scheme in a dark page too: no white box around its pill (landing.css).
+  await expect(page.locator('.lp-gsi-slot')).toHaveCSS('color-scheme', 'light');
   const title = (await page.getByRole('heading', { level: 1 }).boundingBox())!;
   const gsi = (await page.locator('.lp-gsi').boundingBox())!;
   const side = (await page.locator('.lp-hero-side').boundingBox())!;
