@@ -1202,3 +1202,20 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   Kotlin 2.4.21에서 모듈 간 `@Inject` 주입(임시 실험, 커밋 안 함)도 Hilt 처리 통과. `android-res.mjs --check`, 생성기 시험 10/10, `strings.mjs --check`, `check-tokens.mjs`, `lint.py` 통과.
 - 검증(redroid 15, API 35, 2026-12-21): 옛 디버그 앱 `app.larmu.debug`가 깔려 있어 로컬 debug(같은 debug 키라 덮어씀) 대신 `-PlarmuNext=true` 빌드(`app.larmu.next.debug`, versionCode 100, target 37)를 설치. 콜드 시작 0.95초, `MainActivity` resumed, crash 버퍼 0건,
   앱별 언어 en·ko·ja에서 "Today"·"오늘"·"今日" 화면 확인. 설치한 패키지만 지우고 컨테이너 중지(기존 패키지는 그대로).
+
+## 새 Android 앱 R1(2026-12-21, 브랜치 `android-r1`, native-migration-plan 2.4 R1·3.3·3.4)
+
+- `:core:logic`(`app.larmu.core.logic`): `shared/fixtures/SPEC.md`와 fixture만 보고 새로 쓴 알람 로직(동결 `shared/domain`은 읽기만, 복사·의존 없음).
+  `time`, `plan`(회차 창, UUIDv5), `ring`(지연 복구, 멤버 reducer, 대사), `sync`(revision·epoch, 기기 사본, 편집 CAS), `consent`(행동별 동의, 임시 동의, 재동의 CAS), `draft`(대기 초안, 3-way 병합), `protocol`(wire 코덱, FCM data, 수신 검사), `sound`, `sun`(NOAA 근사, 대표 장소 표는 빌드 때 `shared/fixtures/data`에서 복사).
+  시간은 JDK `java.time`(kotlinx-datetime 안 씀, ADR 0034의 허용 목록 안), 라이브러리는 kotlinx-serialization-json 하나.
+- 러너 `FixtureConformanceTest`와 매니페스트 `android/core/logic/fixture-manifest.json`(SPEC 7.4 단말 열, `sunTimes`·`sha1`·`stringEscaping` 적용, `sound` `resourcePath` 제외). SPEC 7.1대로 목록·섹션 판정 수·모르는 섹션/연산/키를 검사하고 실패를 모아 보고한다.
+  SPEC 7.3 러너 표, 계획 3.3(R1 반영 줄), AGENTS.md(`android/` 줄, fixture를 고칠 때 돌릴 러너), `android/README.md`에 반영.
+- 검증(로컬, LXC, larmu-heavy): `:core:logic:test` 적용 스위트 전부 통과(경고 없음), `lint.py`(두 매니페스트)·`reference.py` 통과.
+  변이 검사: 스위트마다 한 줄씩 16곳을 깨뜨려 각각 실패로 잡힘(1곳은 동작이 바뀌지 않는 변이: 기본값 null 필드는 원래 쓰지 않음). 되돌린 뒤 다시 통과.
+- CI 손질(따로 커밋):
+  - Robolectric android-all을 두 Android 잡에서 캐시(`.github/actions/gradle` 입력 `robolectric`). 키는 Robolectric 버전과 테스트가 쓰는 SDK 목록이고, 캐시가 없을 때만 단위 테스트를 `--rerun`해서 그 run이 jar를 받아 저장한다.
+  - 흔들리던 테스트 3개 안정화:
+    - `DesktopBasicsTest`: EDT가 늦으면 폴링 사이에 0→2가 돼 하나를 놓쳤다.
+    - `DesktopSoundPort` 미리듣기: 교체된 미리듣기의 start가 새 것보다 늦게 도는 실제 경합. 동결 모듈의 운영 코드 수정.
+    - 웹 `ringScreen` P1-2: 울림이 대화상자보다 먼저 도착할 수 있었다.
+  - 캐시 끈 run 50742167308에서 셋 다 통과. 다른 흔들림 `BackGestureUiTest[desktop]`(shared UI 나머지 샤드) 1건이 새로 보였다(이번 변경과 무관, 미조사).

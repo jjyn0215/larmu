@@ -3,7 +3,7 @@
 2026-12-21 스택 전환(ADR [0031](../docs/adr/0031-native-apps-with-per-platform-logic.md))으로 빈 프로젝트에서 새로 쓰는 Android 앱이다. 계획은 [native-migration-plan](../docs/native-migration-plan.md) 2절, 모듈 경계는 ADR [0034](../docs/adr/0034-android-app-modules.md), 울림 정책은 ADR [0016](../docs/adr/0016-android-ringing-policy.md).
 옛 앱(`androidApp`, 0.2.x)과 `shared/*`는 동결이고 이 빌드는 그것들에 의존하지 않는다(의존할 길도 없다: 루트 빌드와 따로 도는 독립 Gradle 빌드).
 
-지금 단계: **R0**(빈 앱, 모듈 뼈대, Hilt, Navigation Compose, 생성된 문구·토큰, CI 잡). 다음은 R1(`:core:logic` + fixture 러너).
+지금 단계: **R1**(`:core:logic` 알람 로직 + `shared/fixtures` 러너, 아래 절). R0은 빈 앱, 모듈 뼈대, Hilt, Navigation Compose, 생성된 문구·토큰, CI 잡. 다음은 R2(로컬 알람).
 
 ## 명령
 
@@ -11,6 +11,7 @@
 
 ```sh
 android/gradlew -p android test assembleDebug     # CI android-next 잡과 같은 명령(Firebase 없음)
+android/gradlew -p android :core:logic:test       # fixture 러너만(실패하면 `스위트/케이스: 무엇 기대 <x> 실제 <y>` 목록)
 node ui-contract/scripts/android-res.mjs --write  # ui-contract를 고친 뒤 생성물 다시 쓰기
 node ui-contract/scripts/android-res.mjs --check  # 생성물이 원본과 같은지(CI web and contract checks 잡)
 ```
@@ -22,13 +23,27 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
 | 모듈 | 종류 | 내용 | 의존 |
 |---|---|---|---|
 | `:app` | Android 앱 | `Application`(Hilt 루트), `MainActivity`, 내비게이션 그래프, 매니페스트, 서명 | 전부 |
-| `:core:logic` | **순수 Kotlin/JVM** | 알람 로직과 `shared/fixtures` 러너(R1). Android SDK 없음 | (R1: kotlinx-datetime, kotlinx-serialization만) |
+| `:core:logic` | **순수 Kotlin/JVM** | 알람 로직과 `shared/fixtures` 러너(R1). Android SDK 없음 | kotlinx-serialization-json만(시간은 JDK `java.time`) |
 | `:core:data` | Android 라이브러리 | Room, DataStore, Retrofit, 리포지토리, 옛 앱 데이터 가져오기(R2·R3·R5) | `:core:logic` |
 | `:core:alarm` | Android 라이브러리 | 예약, 수신기, 울림 FGS·Activity, DE 사본, 복구(R2) | `:core:logic`, `:core:data` |
 | `:core:designsystem` | Android 라이브러리 | 테마, 토큰, 공용 컴포넌트, 모든 계약 문구(`R.string.*`) | — |
 | `:feature:today` | Android 라이브러리 | 오늘 화면(R0은 빈 화면: 경로·Hilt ViewModel·계약 문구) | `:core:designsystem` |
 
 다른 `:feature:*`(편집, 함께, 기록, 설정, 시작·로그인, QR 승인)는 그 단계에서 더한다. 기능 모듈이 늘어 같은 `android {}` 설정이 반복되면 그때 `build-logic` 컨벤션 플러그인으로 묶는다.
+
+## 알람 로직과 fixture 러너 (R1, native-migration-plan 3.3·3.4)
+
+`:core:logic`(`app.larmu.core.logic`)은 옛 `shared/domain`을 옮기지 않고 `shared/fixtures/SPEC.md`와 fixture만 보고 새로 썼다. 패키지:
+`time`(instant 표기, 벽시계 → instant), `plan`(회차 계획, UUIDv5 회차 ID), `ring`(지연 복구, 멤버 reducer, 대사), `sync`(revision·epoch, 기기 사본, 편집 CAS),
+`consent`(행동별 동의, 임시 동의, 오프라인 재동의), `draft`(대기 초안, 3-way 병합), `protocol`(wire 코덱, FCM data, 수신 검사), `sound`(알람음 id), `sun`(일출·일몰, 시간대 대표 장소).
+
+- 시간은 `kotlinx-datetime` 대신 JDK `java.time`을 쓴다. ADR 0034가 허용한 두 라이브러리 중 하나를 쓰지 않은 것이다. JVM에서는 kotlinx-datetime도 `java.time`에 맡기므로 결과(DST 공백·중복 처리 SPEC 2.4, tzdb)가 같고, Android(minSdk 29)에는 `java.time`이 기본으로 있어 예약·Room과 변환이 없다.
+- 러너: `src/test/.../conformance/FixtureConformanceTest.kt`. Gradle이 저장소의 `shared/fixtures`와 매니페스트를 시스템 속성으로 넘기고 테스트 입력으로 선언한다(fixture를 고치면 다시 돈다).
+  매니페스트 [`core/logic/fixture-manifest.json`](core/logic/fixture-manifest.json)이 스위트·섹션별 적용과 제외 이유를 적는다(SPEC 7.4의 단말 열, `sunTimes`·`sha1`·`stringEscaping`도 적용, `sound` `resourcePath`는 데스크톱 경로라 제외).
+- 러너는 SPEC 7.1대로 fixture 목록과 매니페스트가 다르거나, 적용 섹션의 판정 수가 원소 수와 다르거나, 모르는 섹션·`event`·`op`·`kind`나 `check`·`expected`의 모르는 키가 있으면 실패한다(동결된 `shared/conformance`와 달리 모르는 키도 실패).
+- 시간대 대표 장소 표(`sun`)는 빌드 때 `shared/fixtures/data/zone-coordinates.json`을 바이트 그대로 자원으로 복사한다(`zoneTable` 태스크).
+- `protocol` 본문 DTO는 fixture가 판정하는 것(ALARM_UPSERT, STOP_OCCURRENCE, SYNC_FETCH_HINT, fixture에 있는 필드)만 있다. 다른 형식의 본문과 서버 계약의 나머지 필드는 R3(동기화)에서 Go 서버 계약에 맞춰 더한다.
+- 단말 tzdb 판정(계획 3.4-5, 실기기 4대)은 R1 범위 밖이다(계획 3.3 "새 Android(단말)" 행).
 
 ## 문구와 토큰 (ADR [0033](../docs/adr/0033-ui-contract-platform-outputs.md))
 

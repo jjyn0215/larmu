@@ -21,7 +21,7 @@ teamproject1 코드 복사 금지.
 `apple/`(iOS·macOS SwiftUI와 Swift 로직 패키지 `LarmuKit`), 데스크톱 Electron은 PoC 뒤 위치를 정한다.
 알람 로직은 구현마다 따로 두고 `shared/fixtures` 러너로 판정한다(출시 차단 조건 native-migration-plan 3.4). 폴더가 생기면 그 검증 명령을 아래 검증 목록에 더한다.
 - android/(새 Android 앱, ADR [0034](docs/adr/0034-android-app-modules.md), [android/README.md](android/README.md)): 루트와 따로 도는 독립 Gradle 빌드(자체 wrapper·카탈로그). Compose·Navigation Compose·ViewModel·Hilt·Room·Retrofit·strings.xml, `applicationId app.larmu`·릴리스 키 ADR 0027, 울림 정책 ADR 0016.
-  `:shared*` 의존 금지(빌드가 달라 의존할 길도 없음). 모듈은 `:app`, `:feature:*`(서로 의존 금지), `:core:alarm`·`:core:data`, `:core:designsystem`(계약 문구·토큰), `:core:logic`(순수 JVM, Android SDK 없음). 계약 생성물 `core/designsystem/src/generated/`는 손으로 고치지 않는다(ADR [0033](docs/adr/0033-ui-contract-platform-outputs.md)).
+  `:shared*` 의존 금지(빌드가 달라 의존할 길도 없음). 모듈은 `:app`, `:feature:*`(서로 의존 금지), `:core:alarm`·`:core:data`, `:core:designsystem`(계약 문구·토큰), `:core:logic`(순수 JVM, Android SDK 없음, 알람 로직과 fixture 러너·매니페스트 `android/core/logic/fixture-manifest.json`). 계약 생성물 `core/designsystem/src/generated/`는 손으로 고치지 않는다(ADR [0033](docs/adr/0033-ui-contract-platform-outputs.md)).
 - shared/domain(**동결**): Go 전환 전 Kotlin 서버와 옛 앱이 쓰는 Kotlin 도메인(시간·회차·reducer·epoch·프로토콜). 새 앱·Go 서버는 의존하지 않고 각자 구현한다.
 - shared/storage(**동결**): SQLDelight 로컬 원장. 서버에는 로컬 DB 드라이버/UI/인증 SDK 의존 금지.
 - androidApp(**동결**, 옛 0.2.x, 새 앱은 `android/`): 네이티브 예약/DE/FGS 어댑터와 Android 전용 연동(권한·예측형 뒤로·블러·알림·위젯). Boot Receiver는 예약만.
@@ -29,7 +29,7 @@ teamproject1 코드 복사 금지.
 - shared/ui(**동결**): 공통 Compose 화면·상태·토큰·문자열(commonMain), 플랫폼 기능은 포트 인터페이스 뒤로. `:shared`·`:shared:storage`·`:shared:client`만 의존,
   `android.*`/`androidx.activity` 직접 import는 androidMain에서만. 서버는 shared/ui 미의존.
 - server(**동결**, Go 전환 전 운영 서버, server-go-plan): shared 도메인 의존, 인가/Exposed/Flyway, 단일 JVM 워커. 웹은 projection만.
-- fixtures: shared/fixtures가 모든 구현(서버, 새 Android, Swift, 데스크톱 TS, 옛 앱)의 공통 입력 원본. 의미(입력·출력·경계 규칙·값 표기·미정 목록)는 `shared/fixtures/SPEC.md`, 러너마다 자기 폴더의 `fixture-manifest.json`으로 적용 스위트를 선언한다(형식 SPEC.md 7). fixture를 고치면 `python3 -I shared/fixtures/tools/reference.py`(diff 없어야 함)와 `python3 -I shared/fixtures/tools/lint.py`를 돌린다. 예약 성공을 실제 울림으로 보고 금지.
+- fixtures: shared/fixtures가 모든 구현(서버, 새 Android, Swift, 데스크톱 TS, 옛 앱)의 공통 입력 원본. 의미(입력·출력·경계 규칙·값 표기·미정 목록)는 `shared/fixtures/SPEC.md`, 러너마다 자기 폴더의 `fixture-manifest.json`으로 적용 스위트를 선언한다(형식 SPEC.md 7). fixture를 고치면 `python3 -I shared/fixtures/tools/reference.py`(diff 없어야 함)와 `python3 -I shared/fixtures/tools/lint.py`를 돌리고, 모든 러너(지금 `shared/conformance`, `android/gradlew -p android :core:logic:test`)가 CI에서 통과해야 병합한다. 예약 성공을 실제 울림으로 보고 금지.
 - shared/client(**동결**): Android·Desktop API 클라이언트(P9). `:shared`·ktor-client만 의존(저장소는 `OutboxStore` 포트 뒤로), 서버 미의존(BoundaryTest).
   HTTP 응답 판정은 shared `protocol/ApiStatus` 하나(storage `OutboxRouting`·웹 `web/src/api`도 같은 규칙).
 - shared/engine(M10, **동결**): 울림 엔진(`EngineCore`, 엔진 포트), 서버 계약(`RemoteApplier`, `PushMessageAdapter`), 계정 핵심(`AccountCore`, `AccountLedger`, `SessionStore` 포트),

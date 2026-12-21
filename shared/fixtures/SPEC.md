@@ -474,6 +474,7 @@ fixture를 런타임에 JSON으로 읽기만 하는 러너는 해당 없음으�
 |---|---|---|
 | Kotlin(`shared/conformance`, 동결 도메인 판정) | `shared/conformance/fixture-manifest.json`(전부 `apply`) | `:shared` commonTest(JVM·Android 호스트), `:server` `SharedConformanceTest` |
 | 웹 merge(`web/src/schedules/merge.test.ts`) | 없음(8절) | `pnpm -C web test` |
+| 새 Android(`android/core/logic`, R1) | `android/core/logic/fixture-manifest.json`(섹션 분할, 7.4 단말 열) | `android/gradlew -p android :core:logic:test`(CI `android-next` 잡) |
 
 새 러너 위치는 native-migration-plan 3.3절(Go `server-go/internal/domain`, Android `android/core/logic`, Swift `apple/LarmuKit`, 데스크톱 TS).
 
