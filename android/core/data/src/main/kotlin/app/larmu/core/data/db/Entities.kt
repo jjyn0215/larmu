@@ -82,10 +82,10 @@ data class OccurrenceEventEntity(
 )
 
 /**
- * What this device asked AlarmManager for (it cannot be asked what it holds): one per occurrence, the PendingIntent's
- * identity. [api] is how it was asked (exact alarm clock or the inexact fallback), [bootCount] the boot it was asked in (the
- * OS forgets every alarm at a reboot), [until] the ring's end for a late or resumed ring, [deliveredAt] when its trigger
- * reached the receiver (AlarmManager holds nothing for it any more).
+ * What this device asked AlarmManager for (it cannot be asked what it holds): one per occurrence, the trigger's kind and
+ * moment. [api] is how it was asked (exact alarm clock, the inexact fallback, or both), [bootCount] the boot it was asked in
+ * (the OS forgets every alarm at a reboot), [until] the ring's end for a late or resumed ring, [deliveredAt] when a trigger
+ * asked for this moment first reached the receiver.
  */
 @Entity(tableName = "os_reservation")
 data class ReservationEntity(

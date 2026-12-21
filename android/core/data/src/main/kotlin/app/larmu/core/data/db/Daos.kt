@@ -91,8 +91,8 @@ interface LedgerDao {
     @Query("DELETE FROM os_reservation WHERE occurrence_id = :occurrenceId")
     suspend fun deleteReservation(occurrenceId: String): Int
 
-    @Query("UPDATE os_reservation SET delivered_at = :at WHERE occurrence_id = :occurrenceId AND delivered_at IS NULL")
-    suspend fun markDelivered(occurrenceId: String, at: Long): Int
+    @Query("UPDATE os_reservation SET delivered_at = :at WHERE occurrence_id = :occurrenceId AND trigger_at = :triggerAt AND delivered_at IS NULL")
+    suspend fun markDelivered(occurrenceId: String, triggerAt: Long, at: Long): Int
 
     @Query("SELECT value FROM engine_state WHERE name = :name")
     suspend fun state(name: String): Long?

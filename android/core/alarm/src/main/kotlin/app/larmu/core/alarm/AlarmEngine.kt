@@ -21,8 +21,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * What one reconcile did with the OS. [failed]: occurrences AlarmManager refused (예약 실패); [inexact]: what stays registered
- * was asked without the exact permission (limited, ADR 0016).
+ * What one reconcile did with the OS. [failed]: occurrences AlarmManager refused (예약 실패); [inexact]: something that stays
+ * registered is known to be held only inexactly: asked without the exact permission, or that permission went since (limited,
+ * ADR 0016).
  */
 data class ReconcileReport(
     val armed: List<String> = emptyList(),
@@ -30,6 +31,9 @@ data class ReconcileReport(
     val failed: List<String> = emptyList(),
     val inexact: Boolean = false,
 )
+
+/** A trigger the receiver is handling: its occurrence and the moment it was asked for (null: the trigger does not tell). */
+data class DeliveredTrigger(val occurrenceId: String, val at: Instant?)
 
 /**
  * Brings the alarms, this device's ledger and AlarmManager together (PRD 6.3.2·6.3.6·6.3.9, ADR 0016): for every alarm the
@@ -52,21 +56,31 @@ data class ReconcileReport(
  *   was scheduled in is written down ([LedgerStore.sentinelBoot]), and a refusal clears that: a sentinel that never stood
  *   this boot, or that JobScheduler does not tell of, proves nothing.
  * - Its PendingIntent is gone ([OsAlarms.isArmed]; Android 15+ cancels them at a force-stop).
- * - An alarm clock while the exact permission is not there ([OsAlarms.exactAllowed]): revoking it (API 31–32) cancels every
- *   exact alarm of the app, and nothing else.
  * - An alarm clock still to come that is not the next alarm clock, nor anything before it ([OsAlarms.nextAlarmClock]): only
  *   alarm clocks show there, so this tells nothing of an inexact reservation, nor of an alarm clock the next one is not later
  *   than.
  * - An alarm clock more than [NEAR] past whose trigger was not recorded: an alarm clock comes on time (an inexact one may come
  *   late).
  * Then it is asked as the plan says, a trigger about to come too: there is nothing to replace. Without proof it stands while
- * its record matches the plan; a different record (kind, moment, the exact permission) is asked again, except within [NEAR]
- * of its trigger, either side: it is about to come or being delivered. Moments are wall-clock times, as AlarmManager's are;
- * nothing is remembered by its time, so a clock set back hides no force-stop.
+ * its record matches the plan; a different record (kind, moment, an inexact one with the exact permission back) is asked
+ * again, except within [NEAR] of its trigger, either side: it is about to come or being delivered. Moments are wall-clock
+ * times, as AlarmManager's are; nothing is remembered by its time, so a clock set back hides no force-stop.
  *
- * The receiver tells which trigger came ([reconcileAll] `delivered`): that is recorded on the reservation, and the ring it was
- * for (a late or resumed ring due now, or that moment again) is never asked again, by this process or a later one, after a
- * reboot or a force-stop.
+ * The exact permission not being there ([OsAlarms.exactAllowed]) is no proof (ADR 0035). On API 31–32 it is so once the user
+ * revoked it, which cancels the app's exact alarms, and also once only the battery exemption that stood in for it went,
+ * which cancels nothing; nothing tells the two apart, and another app's earlier alarm clock keeps ours from showing as the
+ * next one. So nothing is replaced for it. The inexact alarm has a PendingIntent of its own, and where the permission can be
+ * revoked it was asked with the alarm clock ([ReservationApi.BOTH]): no revocation cancels it, so the reservation stands by
+ * it, and only its record is rewritten ([ReservationApi.INEXACT], shown as limited). An alarm clock asked alone gets the
+ * inexact alarm beside it, its trigger about to come too: adding one replaces nothing. An alarm clock that is still held
+ * rings on time either way, and with the permission back the inexact record differs from the plan: the alarm clock is asked
+ * again as above.
+ *
+ * The receiver tells which trigger came and the moment it was asked for ([reconcileAll] `delivered`): that is recorded on the
+ * reservation asked for that moment, and the ring it was for (a late or resumed ring due now, or that moment again) is never
+ * asked again, by this process or a later one, after a reboot or a force-stop. The other alarm of a pair comes for the same
+ * moment and finds it recorded; a trigger that left before the occurrence was asked for a later moment (a snooze) is not that
+ * reservation's, and leaves it as it is.
  */
 @Singleton
 class AlarmEngine @Inject constructor(
@@ -99,8 +113,8 @@ class AlarmEngine @Inject constructor(
         UNKNOWN,
     }
 
-    /** [delivered]: the occurrence whose trigger the receiver is handling. */
-    suspend fun reconcileAll(cause: String, delivered: String? = null): ReconcileReport = mutex.withLock {
+    /** [delivered]: the trigger the receiver is handling. */
+    suspend fun reconcileAll(cause: String, delivered: DeliveredTrigger? = null): ReconcileReport = mutex.withLock {
         val boot = os.bootCount()
         val sentinel = if (sentinelRead) Sentinel.STANDING else readSentinel(boot)
         val report = Pass(cause, delivered, boot, sentinel).run()
@@ -142,20 +156,23 @@ class AlarmEngine @Inject constructor(
 
     private class Arm(val id: String, val alarmId: String, val key: OccurrenceKey, val kind: TriggerKind, val at: Instant, val until: Instant?)
 
-    private inner class Pass(private val cause: String, private val delivered: String?, private val boot: Int?, private val sentinel: Sentinel) {
+    private inner class Pass(private val cause: String, private val trigger: DeliveredTrigger?, private val boot: Int?, private val sentinel: Sentinel) {
         private val now = clock.instant()
         private val exact = os.exactAllowed()
-        private val api = if (exact) ReservationApi.ALARM_CLOCK else ReservationApi.INEXACT
+        /** The occurrence whose trigger the receiver is handling. */
+        private val delivered = trigger?.occurrenceId
         private lateinit var held: Map<String, Reservation>
         private val wanted = mutableSetOf<String>()
-        /** How each reservation that stays was actually asked (the OS may answer inexactly though the check said exact). */
+        /** How each reservation that stays is held (the OS may answer inexactly though the check said exact). */
         private val asked = mutableMapOf<String, ReservationApi>()
         private val armed = mutableListOf<String>()
         private val failed = mutableListOf<String>()
         private val disarmed = mutableListOf<String>()
 
         suspend fun run(): ReconcileReport {
-            if (delivered != null && ledger.markDelivered(delivered, now)) log.event("DELIVERED", "cause" to cause, "occurrenceId" to delivered)
+            if (trigger?.at != null && ledger.markDelivered(trigger.occurrenceId, trigger.at, now)) {
+                log.event("DELIVERED", "cause" to cause, "occurrenceId" to delivered, "at" to trigger.at.toString())
+            }
             held = ledger.reservations().associateBy { it.occurrenceId }
             for (alarm in alarms.allForReconcile()) {
                 val entries = ledger.entries(alarm.id)
@@ -202,7 +219,7 @@ class AlarmEngine @Inject constructor(
                 disarmed += it.occurrenceId
                 log.event("DISARMED", "cause" to cause, "occurrenceId" to it.occurrenceId)
             }
-            val inexact = asked.values.any { it == ReservationApi.INEXACT }
+            val inexact = asked.values.any { !it.exact }
             log.event(
                 "RECONCILED", "cause" to cause, "armed" to armed.size, "disarmed" to disarmed.size, "failed" to failed.size, "exact" to exact,
                 "inexact" to inexact, "sentinel" to sentinel.name, "delivered" to delivered,
@@ -240,13 +257,16 @@ class AlarmEngine @Inject constructor(
             if (existing != null && existing.standing()) {
                 val why = whyAskAgain(existing, arm)
                 if (why == null) {
-                    asked[arm.id] = existing.api
+                    asked[arm.id] = if (existing.api == ReservationApi.BOTH && !exact) inexactOfThePair(existing) else existing.api
                     return
                 }
                 log.event("REARM", "cause" to cause, "occurrenceId" to arm.id, "why" to why)
             }
             ledger.ensure(arm.id, arm.alarmId, arm.key.version, arm.key.plannedAt, now)
-            val got = os.arm(arm.id, arm.alarmId, arm.kind, arm.at)
+            // The record is for this very trigger: its alarm clock, if AlarmManager still holds it, is the one asked for now, and
+            // an inexact alarm goes beside it. An alarm clock of any other moment does not stay.
+            val beside = existing != null && existing.kind == arm.kind && existing.triggerAt == arm.at
+            val got = os.arm(arm.id, arm.alarmId, arm.kind, arm.at, beside)
             if (got == null) {
                 failed += arm.id
                 ledger.dropReservation(arm.id)
@@ -259,17 +279,31 @@ class AlarmEngine @Inject constructor(
             log.event("ARMED", "cause" to cause, "occurrenceId" to arm.id, "kind" to arm.kind.name, "at" to arm.at.toString(), "api" to got.name, "boot" to boot)
         }
 
+        /**
+         * The pair's alarm clock may have gone with the exact permission; its inexact alarm has not. Nothing is asked: the record
+         * tells of the inexact alarm from now on, so the alarm clock is asked again once the permission is back.
+         */
+        private suspend fun inexactOfThePair(existing: Reservation): ReservationApi {
+            ledger.putReservation(existing.copy(api = ReservationApi.INEXACT))
+            log.event("EXACT_NOT_ALLOWED", "cause" to cause, "occurrenceId" to existing.occurrenceId, "stands" to ReservationApi.INEXACT.name)
+            return ReservationApi.INEXACT
+        }
+
         /** Why [existing] (standing) is asked again for [arm]; null: it stands. */
         private fun whyAskAgain(existing: Reservation, arm: Arm): String? {
             if (sentinel == Sentinel.GONE) return "SENTINEL_GONE"
-            if (!os.isArmed(arm.id)) return "PENDING_INTENT_GONE"
-            val alarmClock = existing.api == ReservationApi.ALARM_CLOCK
-            // Revoking the exact permission (API 31–32) cancels every exact alarm of the app.
-            if (alarmClock && !exact) return "EXACT_REVOKED"
-            if (alarmClock && alarmClockGone(existing.triggerAt)) return "NEXT_ALARM_CLOCK_LATE"
+            // Without the exact permission a pair stands by its inexact alarm, which no revocation cancels.
+            val api = if (existing.api == ReservationApi.BOTH && !exact) ReservationApi.INEXACT else existing.api
+            if (!os.isArmed(arm.id, api)) return "PENDING_INTENT_GONE"
             val past = existing.triggerAt.isBefore(now.minus(NEAR))
-            if (alarmClock && past) return "TRIGGER_PAST"
-            val same = existing.kind == arm.kind && existing.api == api &&
+            if (api.exact) {
+                if (alarmClockGone(existing.triggerAt)) return "NEXT_ALARM_CLOCK_LATE"
+                if (past) return "TRIGGER_PAST"
+                // An alarm clock alone, and whether it went with the permission cannot be told: the inexact alarm is asked beside
+                // it, which replaces nothing, so its trigger about to come is no reason to wait.
+                if (!exact && existing.kind == arm.kind && existing.triggerAt == arm.at) return "EXACT_NOT_ALLOWED"
+            }
+            val same = existing.kind == arm.kind && api.exact == exact &&
                 // A late or resumed ring is due from when it was asked: asking again would only push it back.
                 (existing.triggerAt == arm.at || arm.kind == TriggerKind.LATE || arm.kind == TriggerKind.RESUME)
             if (same) return null

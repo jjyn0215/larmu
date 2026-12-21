@@ -23,8 +23,19 @@ import javax.inject.Singleton
 /** What kind of ring a reservation starts (the trigger re-checks the ledger either way). */
 enum class TriggerKind { PLANNED, SNOOZE, LATE, RESUME }
 
-/** How AlarmManager was asked: the exact alarm clock, or the inexact fallback without the exact permission (ADR 0016: limited). */
-enum class ReservationApi { ALARM_CLOCK, INEXACT }
+/**
+ * How AlarmManager was asked: the exact alarm clock, the inexact fallback without the exact permission (ADR 0016: limited), or
+ * both, each with a PendingIntent of its own, where the exact permission can be taken back (ADR 0035).
+ */
+enum class ReservationApi {
+    ALARM_CLOCK,
+    INEXACT,
+    BOTH,
+    ;
+
+    /** Whether an alarm clock was asked for. */
+    val exact: Boolean get() = this != INEXACT
+}
 
 /** [deliveredAt]: when the trigger reached the receiver (null: not yet, or never told). */
 data class Reservation(
@@ -114,8 +125,11 @@ interface LedgerStore {
 
     suspend fun dropReservation(occurrenceId: String)
 
-    /** Records that the trigger of [occurrenceId]'s reservation came (once); false when there is no reservation or it was already. */
-    suspend fun markDelivered(occurrenceId: String, at: Instant): Boolean
+    /**
+     * Records that the trigger of [occurrenceId]'s reservation for [triggerAt] came (once); false when the reservation is for
+     * another moment (it was asked again since that trigger left), there is none, or it was already.
+     */
+    suspend fun markDelivered(occurrenceId: String, triggerAt: Instant, at: Instant): Boolean
 
     /** The boot the alarm core's sentinel job was scheduled in; null when it was not since it was refused, or never. */
     suspend fun sentinelBoot(): Int?
@@ -163,7 +177,8 @@ class RoomLedgerStore @Inject constructor(private val database: Lazy<LarmuDataba
         dao.deleteReservation(occurrenceId)
     }
 
-    override suspend fun markDelivered(occurrenceId: String, at: Instant): Boolean = dao.markDelivered(occurrenceId, at.toEpochMilli()) > 0
+    override suspend fun markDelivered(occurrenceId: String, triggerAt: Instant, at: Instant): Boolean =
+        dao.markDelivered(occurrenceId, triggerAt.toEpochMilli(), at.toEpochMilli()) > 0
 
     override suspend fun sentinelBoot(): Int? = dao.state(SENTINEL_BOOT)?.toInt()
 

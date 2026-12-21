@@ -17,13 +17,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
 import java.time.Duration
 import java.time.Instant
 
 /**
- * ADR 0016 and the old app's PendingIntent identity (android/README.md): what AlarmManager is asked; and what tells that it
- * forgot the app's alarms (the next alarm clock, the sentinel job).
+ * ADR 0016·0035 and the PendingIntent identities (android/README.md): what AlarmManager is asked, the alarm clock and the
+ * inexact alarm each with a PendingIntent of its own; and what tells that it forgot the app's alarms (the next alarm clock,
+ * the sentinel job).
  */
 @RunWith(RobolectricTestRunner::class)
 class AndroidOsAlarmsTest {
@@ -51,6 +53,87 @@ class AndroidOsAlarmsTest {
         assertEquals("larmu://occurrence/$occurrence", intent.dataString)
         assertEquals("app.larmu.engine.AlarmReceiver", intent.component!!.className)
         assertEquals("PLANNED", intent.getStringExtra("kind"))
+        assertEquals("the moment it was asked for", at.toEpochMilli(), intent.getLongExtra("at", -1))
+    }
+
+    /** The alarms AlarmManager holds, by the request code of their PendingIntent. */
+    private fun byRequestCode() = alarms.scheduledAlarms.associateBy { shadowOf(it.operation).requestCode }.also {
+        assertEquals("one alarm for each PendingIntent", it.size, alarms.scheduledAlarms.size)
+    }
+
+    @Test
+    @Config(sdk = [31, 32])
+    fun whereThePermissionCanBeRevokedTheInexactAlarmIsAskedWithTheAlarmClock() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        assertEquals(ReservationApi.BOTH, os.arm(occurrence, "alarm", TriggerKind.PLANNED, at.minusSeconds(60)))
+        assertEquals(ReservationApi.BOTH, os.arm(occurrence, "alarm", TriggerKind.PLANNED, at))
+
+        val held = byRequestCode()
+        assertEquals("arming again replaces each", setOf(0, 2), held.keys)
+        val alarmClock = held.getValue(0)
+        assertNotNull(alarmClock.alarmClockInfo)
+        assertEquals(at.toEpochMilli(), alarmClock.triggerAtMs)
+        val inexact = held.getValue(2)
+        assertNull(inexact.alarmClockInfo)
+        assertTrue(inexact.allowWhileIdle)
+        assertEquals(AlarmManager.RTC_WAKEUP, inexact.type)
+        assertEquals(at.toEpochMilli(), inexact.triggerAtMs)
+        val intent = shadowOf(inexact.operation).savedIntent
+        assertEquals("the same receiver and occurrence", shadowOf(alarmClock.operation).savedIntent.dataString, intent.dataString)
+        assertEquals("app.larmu.engine.AlarmReceiver", intent.component!!.className)
+        assertEquals("PLANNED", intent.getStringExtra("kind"))
+        assertEquals(at.toEpochMilli(), intent.getLongExtra("at", -1))
+        assertTrue(os.isArmed(occurrence, ReservationApi.BOTH))
+        assertTrue(os.isArmed(occurrence, ReservationApi.INEXACT))
+
+        os.disarm(occurrence)
+        assertEquals("both are cancelled", emptyList<Any>(), alarms.scheduledAlarms)
+        assertFalse(os.isArmed(occurrence, ReservationApi.BOTH))
+        assertFalse(os.isArmed(occurrence, ReservationApi.INEXACT))
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun belowAndroid12TheAlarmClockIsAskedAlone() {
+        assertTrue("no exact permission to hold", os.exactAllowed())
+        assertEquals(ReservationApi.ALARM_CLOCK, os.arm(occurrence, "alarm", TriggerKind.PLANNED, at))
+        assertNotNull(alarms.scheduledAlarms.single().alarmClockInfo)
+    }
+
+    @Test
+    fun theInexactAlarmGoesBesideAnAlarmClockOfTheSameTrigger() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        os.arm(occurrence, "alarm", TriggerKind.PLANNED, at)
+        // canScheduleExactAlarms turns false; whether AlarmManager cancelled the alarm clock cannot be told.
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        assertEquals(ReservationApi.INEXACT, os.arm(occurrence, "alarm", TriggerKind.PLANNED, at, beside = true))
+        val held = byRequestCode()
+        assertEquals(setOf(0, 2), held.keys)
+        assertNotNull("the alarm clock is left as it was", held.getValue(0).alarmClockInfo)
+        assertEquals(at.toEpochMilli(), held.getValue(0).triggerAtMs)
+        assertNull(held.getValue(2).alarmClockInfo)
+        assertEquals(at.toEpochMilli(), held.getValue(2).triggerAtMs)
+
+        // Asked for another moment, the alarm clock of the old one goes.
+        val later = at.plusSeconds(300)
+        assertEquals(ReservationApi.INEXACT, os.arm(occurrence, "alarm", TriggerKind.SNOOZE, later))
+        val left = alarms.scheduledAlarms.single()
+        assertEquals(2, shadowOf(left.operation).requestCode)
+        assertEquals(later.toEpochMilli(), left.triggerAtMs)
+        assertFalse(os.isArmed(occurrence, ReservationApi.ALARM_CLOCK))
+        assertTrue(os.isArmed(occurrence, ReservationApi.INEXACT))
+    }
+
+    @Test
+    fun anAlarmClockAskedAloneCancelsTheInexactAlarmOfBefore() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        os.arm(occurrence, "alarm", TriggerKind.PLANNED, at)
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        assertEquals(ReservationApi.ALARM_CLOCK, os.arm(occurrence, "alarm", TriggerKind.PLANNED, at))
+        val left = alarms.scheduledAlarms.single()
+        assertNotNull(left.alarmClockInfo)
+        assertEquals(0, shadowOf(left.operation).requestCode)
+        assertFalse(os.isArmed(occurrence, ReservationApi.INEXACT))
     }
 
     @Test
@@ -67,11 +150,12 @@ class AndroidOsAlarmsTest {
     @Test
     fun whetherThePendingIntentStillExists() {
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
-        assertFalse(os.isArmed(occurrence))
+        assertFalse(os.isArmed(occurrence, ReservationApi.ALARM_CLOCK))
         os.arm(occurrence, "alarm", TriggerKind.PLANNED, at)
-        assertTrue(os.isArmed(occurrence))
+        assertTrue(os.isArmed(occurrence, ReservationApi.ALARM_CLOCK))
+        assertFalse("each kind has its own", os.isArmed(occurrence, ReservationApi.INEXACT))
         os.disarm(occurrence)
-        assertFalse(os.isArmed(occurrence))
+        assertFalse(os.isArmed(occurrence, ReservationApi.ALARM_CLOCK))
     }
 
     @Test
@@ -83,6 +167,13 @@ class AndroidOsAlarmsTest {
         assertNull(scheduled.alarmClockInfo)
         assertTrue(scheduled.allowWhileIdle)
         assertEquals(AlarmManager.RTC_WAKEUP, scheduled.type)
+        val pending = shadowOf(scheduled.operation)
+        assertEquals("a PendingIntent of its own: it never replaces the alarm clock", 2, pending.requestCode)
+        assertEquals("larmu://occurrence/$occurrence", pending.savedIntent.dataString)
+        assertEquals("SNOOZE", pending.savedIntent.getStringExtra("kind"))
+        assertEquals(at.toEpochMilli(), pending.savedIntent.getLongExtra("at", -1))
+        assertTrue(os.isArmed(occurrence, ReservationApi.INEXACT))
+        assertFalse(os.isArmed(occurrence, ReservationApi.ALARM_CLOCK))
     }
 
     @Test

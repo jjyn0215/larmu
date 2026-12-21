@@ -18,6 +18,7 @@ import dagger.hilt.android.testing.UninstallModules
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,11 +28,15 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalTime
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.inject.Inject
 
-/** A trigger reaches the reconcile with its occurrence, which records it on the reservation: that ring is not asked for again. */
+/**
+ * A trigger reaches the reconcile with its occurrence and the moment it was asked for, which records it on the reservation of
+ * that moment: that ring is not asked for again.
+ */
 @HiltAndroidTest
 @UninstallModules(EngineLogModule::class)
 @RunWith(RobolectricTestRunner::class)
@@ -54,11 +59,11 @@ class AlarmReceiverTest {
 
     @Inject lateinit var ledger: LedgerStore
 
-    private fun trigger(occurrence: String): Map<String, Any?> {
+    private fun trigger(occurrence: String, at: Instant? = null): Map<String, Any?> {
         val context = RuntimeEnvironment.getApplication()
-        context.sendBroadcast(
-            Intent(context, AlarmReceiver::class.java).setAction(AndroidOsAlarms.ACTION_TRIGGER).setData(AndroidOsAlarms.occurrenceUri(occurrence)),
-        )
+        val intent = Intent(context, AlarmReceiver::class.java).setAction(AndroidOsAlarms.ACTION_TRIGGER).setData(AndroidOsAlarms.occurrenceUri(occurrence))
+        at?.let { intent.putExtra(AndroidOsAlarms.EXTRA_AT, it.toEpochMilli()) }
+        context.sendBroadcast(intent)
         shadowOf(Looper.getMainLooper()).idle()
         // The reconcile runs in the alarm scope (Dispatchers.Default).
         val deadline = System.currentTimeMillis() + 5_000
@@ -82,8 +87,13 @@ class AlarmReceiverTest {
             local.create(AlarmDraft("Wake", LocalTime.of(7, 0), DayOfWeek.entries.toSet(), AlarmSettings()))
             ledger.reservations().first()
         }
+        fun deliveredAt() = runBlocking { ledger.reservations().single { it.occurrenceId == reserved.occurrenceId } }.deliveredAt
+        // A trigger asked for another moment of this occurrence is not this reservation's.
         events.clear()
-        trigger(reserved.occurrenceId)
-        assertNotNull(runBlocking { ledger.reservations().single { it.occurrenceId == reserved.occurrenceId } }.deliveredAt)
+        trigger(reserved.occurrenceId, reserved.triggerAt.minusSeconds(300))
+        assertNull(deliveredAt())
+        events.clear()
+        trigger(reserved.occurrenceId, reserved.triggerAt)
+        assertNotNull(deliveredAt())
     }
 }
