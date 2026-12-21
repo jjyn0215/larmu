@@ -1,18 +1,23 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-12-09 05:54 UTC~):** `current`는 release **`20261209T055326Z`**다(운영 기록 (17)). 웹 번들은 master `d3c086cf`(fedcm-dismiss 병합 뒤)이고, Caddyfile·compose·`backup/`은 (16)과 같으며(`cmp`·`diff -rq`), 서버 파일은 0.2.3 release와 같다(복사, `diff -rq` 같음).
-> (17)은 (16)의 후속 수정이다: 선택 창을 닫은 것은 “고장”이 아니다(한 줄 안내, 이 탭의 다음 누름은 리디렉션, 7일 쉼은 확실한 고장일 때만), 처리방침 9절 세션 저장소 행에 `larmu:fedcmSkip`.
-> 이 release로 **caddy·backup만** 다시 만들었다(backup도 이제 이 release의 `deploy/backup`을 붙인다. 내용은 (14)와 같다). 로그인 화면의 “Google로 계속하기”는 **브라우저의 Google 계정 선택 창(FedCM)**을 먼저 열고,
-> 못 쓰면 리디렉션이다(아래 “로그인 방식 2”). 랜딩의 Google 버튼(`VITE_LANDING_GIS`)은 **꺼진 빌드**라 랜딩은 Google에 요청하지 않는다. CSP: 앱은 `connect-src`에 `https://accounts.google.com/gsi/`만 더했고(`style-src 'self'` 그대로),
-> 공개 페이지는 Google 버튼 출처(`gsi/client`·`gsi/style`·`gsi/`)와 `style-src 'unsafe-inline'`이 더해졌다. 개인정보처리방침 9절에 `larmu.fedcm`(localStorage)과 `larmu:fedcmSkip`(sessionStorage, (17))이 있다(시행일 그대로).
-> `https://larmu.app/apt`·`/rpm`·`/updates/linux.json`은 (15)대로 `~/letsalarm/linux-repo`(`.env` `LARMU_LINUX_REPO_DIR`)에서 나가고, 데스크톱 0.1.1이 있다. server 컨테이너는 (14)의 것 그대로다.
-> 0.2.3 배포(2026-12-03 17:38 UTC = 2026-12-04 02:38 KST~): release **`20261203T173424Z`**(master `68b709e`, 0.2.3. 서버 이미지 `letsalarm-server:20261203T173424Z`)를
-> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V9, V11, V12**다(V10 없음, 아래 운영 기록 (10)의 번호 주의). 웹은 v3 앱과 랜딩 시제품 3(3D 폰 무대),
-> 서드파티 고지(`/third-party-notices.txt`), Larmu 알람음 7개(`/assets/*.ogg`, Safari는 `.wav`)다. (16) 전까지 로그인은 리디렉션만이었다(“Google로 계속하기” → `larmu.app/__/auth/handler` → Google, GIS 없음).
-> 인앱 브라우저에는 실제 브라우저로 가라는 안내가 나온다. 응답 헤더는 `Referrer-Policy: no-referrer`다(모든 경로, 랜딩 HTML의 referrer meta도 `no-referrer`).
-> 약관과 개인정보처리방침 정식본이 2026-12-04 시행으로 게시돼 있고, 공개 페이지 CSP에만 Cloudflare Web Analytics 비컨 경로가 있다(운영 기록 (14)).
+> **현재 상태(2026-12-21 01:34 UTC = 10:34 KST~):** `current`는 release **`20261221T013345Z`**다(운영 기록 (19)). 0.2.4다.
+> - 서버: 이미지 `letsalarm-server:20261221T005608Z`(master `21061c86`, 운영 기록 (18)), **Firebase 모드(`auth=FIREBASE, push=FCM`)**. Flyway는 **V1~V9, V11~V13**이다(V10 없음, 아래 운영 기록 (10)의 번호 주의. V13은 `device_pairings` 플랫폼 제약에 `WEB`을 더함). 웹 QR 로그인과 그룹 삭제가 들어갔다.
+> - 웹: master `05b21628`의 `build:release`(랜딩 Google 버튼 켬 `VITE_LANDING_GIS=1`, 클라이언트 ID는 `gis-*`·`googleSignIn-*` 청크에만). 랜딩은 로그아웃한 방문자에게 Google 버튼을 그린다(첫 페이지에서 Google 스크립트·스타일·버튼 프레임 요청, 처리방침 7절).
+>   대기 중인 버튼 자리는 첫 화면부터 잡혀 있고 투명·`aria-hidden`·`inert`라 버튼이 와도 히어로가 움직이지 않는다((19). (18)의 `visibility: hidden`에서는 Google이 버튼 크기를 정하지 않아 버튼이 끝내 보이지 않았다). 웹 v4는 `?ui=v4` 플래그 뒤(기본 꺼짐).
+> - 개인정보처리방침 2026-12-21 시행(개정 B·D, 새 계정 정책 버전 `2026-12-21`), 약관 2026-12-04 그대로. `/support/#delete`에 계정 삭제 안내(ko·en·ja).
+> - Caddyfile·compose·`backup/`·`server-runtime.Dockerfile`은 (17)과 같다(`cmp`·`diff -rq`). 로그인 화면은 브라우저의 Google 계정 선택 창(FedCM) 먼저, 못 쓰면 리디렉션(아래 “로그인 방식 2”), 그 아래 웹 QR.
+>   CSP: 공개 페이지에 Google 버튼 출처(`gsi/client`·`gsi/style`·`gsi/`)와 `style-src 'unsafe-inline'`, 앱은 `connect-src`의 `https://accounts.google.com/gsi/`만(`style-src 'self'` 그대로). 처리방침 9절에 `larmu.fedcm`·`larmu:fedcmSkip`.
+> - `https://larmu.app/apt`·`/rpm`·`/updates/linux.json`은 (15)대로 `~/letsalarm/linux-repo`(`.env` `LARMU_LINUX_REPO_DIR`)에서 나가고, 데스크톱 **0.1.2**와 0.1.1이 있다(`{"version":"0.1.2"}`, 운영 기록 (18)).
+> 웹은 그 밖에 v3 앱과 랜딩(B2, 아침 하늘·밤 하늘, 3D 폰 무대), 서드파티 고지(`/third-party-notices.txt`), Larmu 알람음 7개(`/assets/*.ogg`, Safari는 `.wav`)다. 인앱 브라우저에는 실제 브라우저로 가라는 안내가 나온다.
+> 응답 헤더는 `Referrer-Policy: no-referrer`다(모든 경로). 랜딩 HTML 3개(`/`·`/en/`·`/ja/`)의 referrer meta만 `strict-origin`(Google 버튼이 출처만 받음), 그 밖의 HTML은 `no-referrer`. 공개 페이지 CSP에만 Cloudflare Web Analytics 비컨 경로가 있다(운영 기록 (14)).
 > auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
-> 되돌릴 때(아래 운영 기록 (17)·(16)·(15)·(14)·(13)·(12)·(11)·(10)):
+> 되돌릴 때(아래 운영 기록 (19)·(18)·(17)·(16)·(15)·(14)·(13)·(12)·(11)·(10)):
+> - Google 버튼 표시 수정만 되돌리기(서버·DB·`.env`·Caddyfile 무관): release `20261221T005608Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261221T005608Z`로(랜딩 버튼이 다시 안 보이게 될 뿐이라 쓸 일은 없다).
+> - 0.2.4 웹을 (17)의 웹으로(DB·서버 무관): release `20261209T055326Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261209T055326Z`로. 2026-12-21 판 방침과 랜딩 버튼이 함께 빠진다(그 번들은 버튼이 꺼진 빌드와 12-04 판).
+>   저장소 소스의 날짜는 고치지 않고 다시 빌드하지 않는다. 다시 낼 때는 “웹 배포 절차” 1번부터 그날 날짜로(같은 절 7).
+> - 0.2.4 서버까지(V13은 남김): `.env.bak-20261221T005608Z`를 `.env`로 복사하고 release `20261209T055326Z`의 compose로 `--no-deps server`, 이어서 `--no-deps caddy backup`, `current`를 `20261209T055326Z`로.
+>   V13은 CHECK를 넓히기만 해서 남겨 둔다(옛 이미지는 Flyway 기본값으로 앞선 버전 파일을 무시하고 뜬다). 옛 서버가 `platform='WEB'` 페어링 행을 읽을 수 있는지는 확인하지 않았다: 되돌리기 전에 그 행 수를 보고, 있으면(만료된 것 포함, (18) 확인 때 1행) 먼저 확인한다. 사전 dump는 `alarm-20261221T005659-134513.dump`(지우지 않는다).
+> - 리눅스 0.1.2: 저장소에서 내리지 않는다(캐시 1년, 같은 버전을 다른 내용으로 다시 못 씀). 잘못 냈으면 다음 버전으로 덮는다. 폴더를 (18) 전으로 돌려야 하면 `~/larmu-linux-repo-bak-20261221T0109Z.tar`(LXC, 600)를 풀어 아래 “Linux 저장소”의 두 줄로 올린다.
 > - fedcm-dismiss만 되돌리기(DB·서버·`.env`·Caddyfile 무관): release `20261209T043745Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261209T043745Z`로(웹은 (16)의 web-fedcm 번들, 방침에 `larmu:fedcmSkip` 줄 없음).
 > - web-fedcm만 되돌리기(DB·서버·`.env` 무관): release `20261209T041822Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261209T041822Z`로(웹은 리디렉션만인 0.2.3 번들, CSP에 `gsi` 없음, 저장소는 그대로 나감).
 > - Linux 저장소만 내리기(DB·서버·웹 무관): `.env`에서 `LARMU_LINUX_REPO_DIR` 줄을 지우고(= `.env.bak-20261209T041822Z` 복사) **현재 release**의 compose로 `--no-deps caddy`(세 경로 404, 폴더는 남김).
@@ -38,7 +43,101 @@
 > - 2026-12-02 00:20 `20261202T000752Z-proxy`(`/__/auth` 프록시만) → 00:33 `20261202T000752Z`(웹 GIS·auth 도메인) → 04:29 `20261202T042607Z`(서버 V9·V11·스누즈 범위, 새 랜딩) → 04:35 `20261202T043514Z`(웹 리디렉션 로그인·Caddyfile) → 06:32 `20261202T063056Z`(서버·웹 sound, Flyway V12) → 13:34 `20261202T133315Z`(서버·웹 today-fixes·ring-fixes, DB 변경 없음, 운영 기록 (13)).
 > - 2026-12-03 17:36 UTC(2026-12-04 02:36 KST) **`20261203T173424Z`**(0.2.3: 서버·웹·Caddyfile, 약관·방침 시행 2026-12-04, DB 변경 없음, 아래 운영 기록 (14)).
 > - 2026-12-09 04:20 UTC(13:20 KST) **`20261209T041822Z`**(caddy만: Linux 저장소 apt·rpm, 데스크톱 0.1.1, 아래 운영 기록 (15)) → 04:38 UTC(13:38 KST) **`20261209T043745Z`**(caddy·backup: 웹 web-fedcm·Caddyfile CSP, 아래 운영 기록 (16)) → 05:54 UTC(14:54 KST) **`20261209T055326Z`**(caddy·backup: 웹 fedcm-dismiss, 방침 `larmu:fedcmSkip`, 아래 운영 기록 (17)).
+> - 2026-12-21 00:57 UTC(09:57 KST) **`20261221T005608Z`**(0.2.4: 서버 Flyway V13·웹 랜딩 Google 버튼 켬·방침 시행 2026-12-21, 리눅스 0.1.2 01:10 UTC, 아래 운영 기록 (18)) → 01:34 UTC(10:34 KST) **`20261221T013345Z`**(caddy·backup: 랜딩 Google 버튼이 보이게, 아래 운영 기록 (19)).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-21 (19) — release `20261221T013345Z` (caddy·backup: 랜딩 Google 버튼이 보이게, 서버·DB·`.env`·Caddyfile 변경 없음, 사용자 결정 2026-12-21 “고쳐서 웹만 다시 배포”)
+
+대상: master `05b21628`(브랜치 `release-0.2.4-gsi` 병합, 수정 `2a47ae9e`). 배포 시각 UTC 2026-12-21 01:34(KST 10:34). (18)(`21061c86`)과 다른 것:
+- **웹**: 대기 중인 버튼 자리를 `visibility: hidden` 대신 `opacity: 0`·`pointer-events: none`, `aria-hidden="true"`·`inert`로 둔다(마크업 기본값, Google이 그리면 넷 다 푼다). `inert`는 지시한 셋에 더한 것이다(대기 중 0×0 프레임에 키보드 포커스가 가지 않게).
+  번들에서 바뀐 것은 랜딩 CSS·JS, `signIn` 청크, 랜딩 HTML 3개뿐이다(313개 중 나머지 같음).
+- **시험**: Google 대역(`web/e2e/gisStub.ts`)과 개발 목업(`web/src/dev/mockLanding.ts`)이 진짜 Google처럼 보이는 자리에서만 버튼 크기를 정한다(목업은 그때만 “그렸다”고 답한다). e2e는 `toBeVisible` 대신 대기 상태(`data-wait`·`aria-hidden`·`inert`·opacity)를 본다(`expectGoogleButton`).
+  고치기 전 코드로는 새 테스트가 실패한다(목업 GIS 끔 2, Google 대역 GIS 켬 4, (18) 배포 번들의 caddy 1). CI의 e2e(GIS 끔, 목업)도 이제 이 회귀를 잡는다.
+- **서버·`.env`·Caddyfile·compose·`backup/` 변경 없음**: `server/`는 (18) release에서 복사(`diff -rq` 같음), `.env.bak-20261221T013345Z`는 내용 그대로(`cmp` 같음).
+
+배포 전 검증:
+- 진짜 Google로 미리(운영 larmu.app, 헤드리스 페이지에 CSS만 주입, 운영 변경 없음): 투명한 대기 자리에서 버튼이 약 3초 뒤 420×44로 그려지고 1초 이후 이동 0(1440·390·1024), `inert`를 더해도 같다.
+- 로컬: vitest(`signIn`·`site`) 54, `tsc -b`, e2e landing·inapp·responsive GIS 끔 310·GIS 켬 310 통과(각 건너뜀 1), 수정 커밋 `build:release`(가드 0, 로그의 클라이언트 ID 0) 뒤 e2e caddy 12 통과(Caddy 2.10.0). 병합 커밋에서 다시 빌드한 번들이 수정 커밋 빌드와 같다(파일 목록 해시 `5fc7f103…`).
+- CI #23 `2a47ae9e` 모두 초록(https://github.com/jjyn0215/larmu/actions/runs/50706935071).
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | Mem 가용 10Gi, 디스크 47%. DB: Flyway `1~9, 11~13`, 감사 389, 페어링 1 |
+| 2 release | `prepare-web.sh`: tarball sha256 `ea47a105…` 일치, server·backup·Dockerfile·compose·linux-repo/empty 같음, Caddyfile `357bd756…`(= (17)·(18)), 웹 313개 해시 `5fc7f103…`(= 로컬). config ok, 설정 해시 postgres·server·cloudflared 같음, caddy·backup 바뀜, 서비스 지정 dry-run은 caddy·backup만 |
+| 3 올리기 | `up-web.sh` → 17초에 healthy, `current` → `20261221T013345Z`, backup 시작 백업 `alarm-20261221T013426-7.dump` |
+
+스모크(로컬 LXC → `https://larmu.app`, 배포 뒤):
+- 랜딩의 진짜 Google 버튼(헤드리스 Chrome, 버튼은 누르지 않음): ko·en·ja 라이트·다크 1440, ko 라이트·en 다크 1024, ko 라이트·ja 다크 390 모두 2.6~3.9초 뒤 보인다(`data-wait`·`aria-hidden`·`inert` 없음, opacity 1, 프레임 420×44·369×44·370×44). CSP 위반 0, 1초 이후 이동 0.0000, 전체 CLS 1440 0.0008~0.0033, 1024 0.0126~0.0283(첫 0.5초 머리 막대, 전부터), 390 0~0.0025.
+- `/`·`/en/`·`/ja/`·`/app.html`·`/privacy/` 원본(Tailscale `:80`)이 빌드와 바이트가 같다. 주요 경로 200, `/updates/linux.json` 0.1.2.
+- 사후 비교: 다른 컨테이너·포트·네트워크·DB·`.env` 같음. 바뀐 것은 caddy·backup·`current`(sikr-backup-1 재시작 4418→4421, 우리와 무관). 로그 server·backup·postgres·cloudflared ERROR·WARN 0, caddy는 같은 설정 안내 WARN 6줄.
+
+남은 것: **다크 화면에서 Google 버튼 둘레가 흰 사각형으로 보인다.** 페이지는 다크, Google 프레임은 라이트 문서라 Chrome이 색 구성표가 다른 프레임을 불투명하게 칠한다. 버튼 칸에 `color-scheme: light`를 주면 사라진다(운영 페이지에 주입해 확인). 수정은 브랜치 `release-0.2.4-gsi-dark`(`6b4fb6fe`)에 준비했고 배포는 사용자 결정 대기다.
+
+VM 기록은 `~/letsalarm/records/20261221T013345Z-*`(snap·prepare-web·up-web·logs와 출력 `pre`·`prepare`·`up`·`post`·`logs`)다. 비밀값은 출력하지 않았다.
+
+롤백 지점: release `20261221T005608Z`의 compose로 `docker compose -p letsalarm --env-file ~/letsalarm/.env --env-file ~/letsalarm/firebase.env -f ~/letsalarm/releases/20261221T005608Z/deploy/compose.oracle.yaml up -d --no-build --no-deps --wait --wait-timeout 180 caddy backup`, `current`를 `20261221T005608Z`로(버튼이 다시 안 보일 뿐). 0.2.4 이전으로는 위 “현재 상태”의 되돌리기.
+
+## 운영 기록 2026-12-21 (18) — release `20261221T005608Z` (0.2.4: 서버 Flyway V13·웹(랜딩 Google 버튼 켬)·Linux 0.1.2, 방침 시행 2026-12-21, 사용자 승인 2026-12-21)
+
+대상은 master `21061c86`(`release-0.2.4` 병합: 릴리스 준비 `006233c4`, 랜딩 버튼 자리 `cf5dbf15`, CI 한글 글꼴 `37924cf7`)다. 배포 시각은 UTC 2026-12-21 00:57~00:58(KST 09:57~09:58), 리눅스 저장소는 01:10 UTC다. 시행일(KST 날짜)과 배포일이 같다.
+경위: 사용자 승인(“일단 배포”) → 배포 전 확인에서 랜딩 화면 튐 발견 → 사용자 결정 “먼저 고치고 배포”(`cf5dbf15`) → “웹 빼고 전부 중단” → “지금 배포” → CI #17 시계 테스트 실패(러너에 한글 글꼴이 없어 웹 글꼴이 올 때 히어로가 움직임, 0.0118·재실행 0.0104) → 사용자 결정: CI e2e에 고정한 Noto Sans KR(`37924cf7`) → CI #18 초록 → 병합 → 이 배포.
+(17)(`d3c086cf`)과 비교하면:
+- **서버**: Flyway **V13** `web_pairings`(`device_pairings_platform_check`를 `DESKTOP`에서 `DESKTOP, WEB`으로, DROP·ADD CONSTRAINT), 웹 QR 로그인(`POST /api/v1/pairings/web` 등, 허용 출처만), 그룹 삭제, 새 계정 정책 버전 `PRIVACY 2026-12-21`.
+  새 jar의 마이그레이션 12개 중 기존 11개는 이름·해시가 같고 V13만 더해졌다. `lib` 파일 목록 같음(Firebase SDK 변경 없음). 새 env 변수 없음.
+- **웹**: 처리방침 개정 B·D(시행 2026년 12월 21일 / December 21, 2026, 이전 버전 줄 12월 4일·12월 2일), 랜딩 Google 버튼 켬, 계정 삭제 안내, 랜딩 B2·아침 하늘·텍스트 효과, 웹 v4(플래그 꺼짐). 약관은 2026년 12월 4일 그대로.
+- **deploy**: compose·Caddyfile·`server-runtime.Dockerfile`·`backup/`·`linux-repo/empty`가 (17)과 같다.
+
+배포 전 검증:
+- CI #18 `37924cf7` 모두 초록(https://github.com/jjyn0215/larmu/actions/runs/50702365371): build:release 가드 경고 없이 통과(“passes as the tree is”), e2e 6샤드 모두 Noto Sans KR 설치 뒤 시계 테스트 통과. 병합 커밋 CI #21 모두 초록(https://github.com/jjyn0215/larmu/actions/runs/50703881770).
+- 로컬(병합 커밋, 깨끗한 워크트리): `:server:installDist`, 웹 `build:release`(셸 `VITE_GOOGLE_CLIENT_ID`는 `androidApp/src/release/google-services.json`의 client_type 3 값 하나, `VITE_FIREBASE_AUTH_DOMAIN=larmu.app`, `VITE_LANDING_GIS=1`, `web/.env.local`): 가드 0, 로그의 클라이언트 ID 0건, ID는 `gis-*`·`googleSignIn-*` 청크에만.
+  번들 확인(랜딩 3개 `lp-gsi`·`strict-origin`, 나머지 HTML 8개 `no-referrer`, `gis-*`에 `gsi/client`, 방침·약관 시행일, `/support/` ko·en·ja `id="delete"`, 자리표시자 없음), e2e caddy 12 통과(앞뒤 dist 같음). 메인 작업 트리의 옛 빌드(`web/dist`, `server/build/install`)는 쓰지 않았다.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | Mem 가용 10Gi, 디스크 47%, load 0.46. DB: Flyway `1~9, 11, 12`, 사용자 1, 감사 386, 알람 56, 그룹 2, 기기 38(살아 있는 3), 세션 61, 참여 50, 멤버십 2, 페어링 0, 평문 영수증 0 |
+| 2 백업·복원 | `alarm-20261221T005659-134513.dump`(176,072 B, 600), checksum OK. 임시 DB 복원 → Flyway·사용자·감사·알람·그룹·기기·참여·세션 수가 운영과 같음 → 임시 DB 삭제(남은 것 0) |
+| 3 release·이미지 | tarball sha256 `1c3a1119…`이 VM에서 일치. 런타임 이미지 arm64 `sha256:8028fb32…`. `.env.bak-20261221T005608Z`(600) 뒤 **`SERVER_IMAGE` 한 줄만** 바꿨다(키 목록 같음) |
+| 4 dry-run | 설정 해시: postgres·cloudflared 같음, server·caddy·backup 바뀜. 서비스 지정 dry-run은 각각 server / caddy·backup만. **postgres·cloudflared는 없다** |
+| 5 서버 | `--no-deps server` → 14초에 healthy. `Successfully validated 12 migrations`, `Migrating schema "public" to version "13 - web pairings"`, `Successfully applied 1 migration … now at version v13`(0.085초). 제약 `CHECK (platform = ANY (ARRAY['DESKTOP', 'WEB']))`. `auth=FIREBASE, push=FCM`, Firebase 초기화. 로그 ERROR·WARN 0, RestartCount 0 |
+| 6 웹 | `up-web.sh`: `--no-deps caddy backup` → 17초에 healthy, `current` → `20261221T005608Z`. backup 시작 백업 `alarm-20261221T005825-7.dump` |
+
+스모크(로컬 LXC → `https://larmu.app`, 배포 뒤):
+- health: `/api/health`·`/api/health/ready`(`ready`) 200, Tailscale `:80` health 200.
+- 인증 경계: 인증 없는 `GET /api/v1/ring-plan`·`POST /api/v1/sync/acks`·`GET /api/v1/groups`·`GET /api/v1/account/profile`·`POST /api/v1/pairings/approve` 401, 가짜 토큰 `POST /api/v1/sessions/web` 401 `INVALID_ID_TOKEN`, 다른 출처의 `POST /api/v1/pairings/web` 403 `ORIGIN_DENIED`.
+- 200: `/`·`/ja/`·`/en/`·`/privacy/`·`/en/privacy/`·`/terms/`·`/en/terms/`·`/support/`·`/en/support/`·`/ja/support/`·`/schedules`·`/login`·`/invite`·`/settings`·`/pair`·`/.well-known/assetlinks.json`·`/__/auth/handler`·`/third-party-notices.txt`, 저장소 입구 파일. 404: `/apt/`, 없는 `/assets/…`.
+- 본문: VM `web/dist` 313개가 로컬과 같다(정렬 목록 해시 `da6a65ae…`). `/`·`/ja/`·`/en/`·`/privacy/`·`/en/privacy/`·`/support/`·`/app.html` 원본이 빌드와 바이트가 같다. CSP는 (17)과 같다.
+- 헤드리스 Chrome(로그인 버튼은 누르지 않음): 랜딩 ko·en·ja 라이트·다크 1440에서 CSP 위반 0, CLS 0.0008~0.0033, Google `gsi/client`·`gsi/style`·`gsi/button` 200. `/privacy/` 시행일 2026년 12월 21일, `/support/#delete` 보임.
+  `/login`: 웹 QR이 보이고(`POST /api/v1/pairings/web` 201), `html.v4` 없음, v4 청크를 받지 않음(`?ui=v4` 없이 기존 화면). `/login`의 CSP 위반 1건은 엣지가 끼워 넣는 비컨(의도, (14)부터 같음).
+- **예상과 다른 것: 랜딩 Google 버튼이 끝내 보이지 않았다.** 버튼 프레임은 받아졌지만(200) 0×0에 머물러 `.lp-gsi`가 `data-wait`인 채였다. 원인은 `cf5dbf15`가 대기 자리를 `visibility: hidden`으로 둔 것이다. Google은 보이는 자리에서만 버튼 프레임 크기를 정한다(헤드리스에서 숨김을 풀자 420×44로 그려짐).
+  CI·로컬의 Google 대역과 개발 목업은 숨긴 자리에서도 크기가 생겨 잡지 못했다. 사이트는 정상이었고(사용자 화면은 (17)처럼 버튼 없는 랜딩), 방침 개정 B의 서술(첫 페이지에서 Google에 가는 정보)은 사실과 맞았다. 롤백하지 않고 멈춰 보고 → 사용자 결정(고쳐서 웹만 다시 배포) → (19).
+- 확인 중에 생긴 것: 웹 QR 확인으로 `device_pairings`의 WEB 1행(만료되는 행)과 감사 3건(스모크 요청). 사용자 결정으로 그대로 둔다. cloudflared ERR 4줄은 그 QR 페이지를 닫을 때 끊긴 롱폴 요청이다(01:00:37).
+
+리눅스 0.1.2(같은 병합 커밋, `-PenableAndroid=false -PenableDesktop=true`, 01:07~01:08 UTC 빌드):
+- deb `larmu_0.1.2-1_amd64.deb` 82,710,208 B(sha256 `56cc4a60…`, `SHA256SUMS`와 같음): `dpkg-deb -I` larmu 0.1.2-1 amd64, `Recommends: fonts-noto-cjk`, 파일 286줄. 풀어서 `opt/larmu/bin/larmu --self-check` 통과(ledger v15, engine, timer, locale data, x11 activation, alarm sounds, runtime 17.0.19, “Larmu 0.1.2”).
+  rpm `larmu-0.1.2-1.x86_64.rpm`(빌드본 sha256 `36ee22d5…`, 저장소의 서명본 `ac02a9d4…`), 0.1.2-1 x86_64, 파일 259개.
+- LXC `~/larmu-linux-repo`를 백업(`~/larmu-linux-repo-bak-20261221T0109Z.tar`)한 뒤 `publish.sh`: apt·rpm 0.1.1-1·0.1.2-1, `updates/linux.json` `{"version":"0.1.2"}`, 서명 키 `0B68…E594`(고정 지문).
+  공개 키만으로 `gpgv` InRelease·Release.gpg·repomd.xml.asc Good signature, `rpmkeys --checksig` RSA/SHA256 서명·다이제스트 OK, pool의 deb는 빌드본과 같은 바이트, Packages의 SHA256 일치. `test-publish.sh` 전부 통과.
+- VM 반영(01:10 UTC): `tar … | ssh`와 `vm-sync.sh`. 파일 30개, 폴더 inode 그대로(caddy bind), LXC와 VM의 파일 해시 목록이 같다. Caddy 재시작 없음. VM의 이전 목록은 `records/20261221T005608Z-linuxrepo-before.txt`.
+- 운영 스모크: `InRelease`(Date 01:09:22 UTC)·`repomd.xml`이 LXC와 같은 바이트, `/updates/linux.json` `{"version":"0.1.2"}`(Tailscale `:80`도), 0.1.2 deb·rpm 200 1년 immutable, 입구 파일 `no-cache`, `/apt/` 404.
+- 클라이언트: `check-clients.sh`는 시험 장치가 0.1.0→0.1.1 버전에 고정돼 있어 돌지 못했다(`tampering missed a copy`에서 멈춤, 저장소 문제 아님). 대신 깨끗한 debian:12(apt)·fedora:41(dnf5) 컨테이너에서 운영 주소로 확인했다(이미지는 끝나고 지움).
+  apt: `larmu.sources`(Signed-By)로 `apt-get update` 경고 없음, 후보 0.1.2-1(0.1.1-1도 목록에). dnf: `larmu.repo`를 받아 `makecache`(키 가져오기) 성공, repoquery 0.1.1-1·0.1.2-1. 설치·업그레이드는 하지 않았다(사용자 실기 확인).
+- 산출물: `~/larmu-apks/larmu-0.1.2-1-amd64-21061c8.deb`·`larmu-0.1.2-1-x86_64-21061c8.rpm`(서명본)과 각 `.sha256`. `desktopApp/local.properties`가 없어 Google 로그인 없이 빌드했다(PC 로그인은 QR).
+
+Android(같은 병합 커밋, 실기기 설치는 사용자):
+- `~/larmu-apks/larmu-0.2.4-8-21061c8.apk`(50,669,087 B, sha256 `1593acc7…`)와 Play 업로드용 `larmu-0.2.4-8-21061c8.aab`(19,697,816 B, sha256 `48013ded…`), 각 `.sha256`(600). `app.larmu` versionCode 8 / 0.2.4, target 37, ABI 4종.
+- `apksigner verify`: v2 서명, 서명자 1, 인증서 SHA-256 `31:29:69:DD:…:9C:01`이 assetlinks의 `app.larmu` 지문과 같다. AAB 인증서(`keytool -printcert -jarfile`)도 같다.
+- 매니페스트에 `USE_BIOMETRIC`·`USE_FINGERPRINT` 없음(`checkReleasePlayManifest`: no biometric permissions, FCM auto-init off). `checkReleaseApkBoundary`·`checkReleaseBundleLanguages`(values·ko·ja) 통과. 릴리스 `google-services.json`이 있어 Google 로그인·FCM 포함.
+
+사후 비교(VM `records/20261221T005608Z-{before,after}-*.txt`):
+- 그대로: arcane·esphome·sikr-postgres·sikr-server·sikr-migrate·postgres·cloudflared의 ID·StartedAt·RestartCount, TCP 22/111/3552/6052/6055·`100.89.229.73:80`, Docker 네트워크.
+- 바뀐 것: server·caddy·backup 컨테이너, `current`, `.env` 해시(`SERVER_IMAGE`), 지운 veth의 mDNS(5353) 소켓 이름, sikr-backup-1 재시작 수(4380→4386, 배포 전부터 반복, 우리와 무관). backup의 익명 볼륨(이미지의 VOLUME `/var/lib/postgresql/data`)은 2026-10-15에 만든 것이 그대로 붙었다.
+- 로그: server·backup·postgres ERROR·WARN 0, caddy는 전과 같은 설정 안내 WARN 6줄.
+- DB: Flyway `1~9, 11~13`, 감사 386→389, 페어링 0→1(WEB), 나머지 수는 같다.
+- 자원: Mem 가용 10Gi, 디스크 47%.
+
+VM 기록은 `~/letsalarm/records/20261221T005608Z-*`(snap·compare·backup·image·up-server·up-web·logs와 각 출력)다. 비밀값은 출력하지 않았다.
+
+롤백 지점: 위 “현재 상태”의 되돌리기(0.2.4 웹만, 서버까지). 사전 dump `alarm-20261221T005659-134513.dump`는 지우지 않는다.
 
 ## 운영 기록 2026-12-09 (17) — release `20261209T055326Z` (caddy·backup: 웹 fedcm-dismiss, 방침 9절 `larmu:fedcmSkip`, 서버·DB·`.env`·Caddyfile 변경 없음, 사용자 승인 2026-12-09 web-fedcm 배포의 후속)
 
@@ -811,6 +910,7 @@ docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.e
 4. **e2e(위젯을 켠 그 빌드)**: `LARMU_CADDY=<caddy 2.10> pnpm -C web test:e2e caddy`에서 켠 빌드 전용 “Google’s button on the landing runs under its CSP”가 통과하고 끈 빌드 전용은 건너뛴다. `VITE_LANDING_GIS=1 pnpm -C web test:e2e landing`(개발 서버도 켬)에서 켬 전용 “the Google button on”이 통과하고 끔 전용은 건너뛴다. 실제 Google 스크립트로 CSP를 보려면 `LARMU_REAL_GIS=1`(네트워크, 선택).
 5. **배포**: (17)과 같이 `deploy/release/`의 `snap`, `prepare-web`, `up-web`, `logs`로 caddy와 backup만. `.env`와 서버 이미지는 그대로다.
 6. **배포 뒤 확인**: 로그아웃한 브라우저로 `https://larmu.app/`를 열어 히어로에 Google 버튼(로그인한 Google 계정이 있으면 “OO(으)로 계속”)이 보이고 콘솔에 CSP 위반이 없는지, `/privacy/`에 새 시행일과 7절 “첫 페이지의 Google 로그인 버튼” 소절이 있는지 본다. 승인된 JavaScript 원본 `https://larmu.app`은 2026-12-02부터 있다(아래 “사용자 콘솔 작업” (d)).
+   진짜 Google로 버튼이 실제로 보이는지(대기 자리 `data-wait`가 풀리는지)를 꼭 본다. e2e의 Google 대역은 진짜와 다를 수 있다((18)에서 대역은 통과했는데 운영 버튼은 0×0에 머물렀다, (19)에서 대역을 진짜처럼 고침).
 7. **롤백**: 직전 release의 산출물을 그대로 다시 올린다(그 release의 compose로 `--no-deps caddy backup`, `current`를 그 ID로, (17)의 롤백 지점과 같은 방법). 그 번들에는 위젯이 꺼진 빌드와 2026-12-04 판 방침이 함께 들어 있다. **저장소 소스의 날짜는 고치지 않고 다시 빌드하지 않는다.** `effective.json`만 되돌리면 배포 빌드가 거부하고(이전 버전 줄의 2026-12-04보다 늦지 않음), 15절 이전 버전 줄까지 지우면 개정 B 본문이 옛 시행일로 나간다. 개정 B를 다시 내보낼 때는 1번부터 그 배포일로 한다. 그사이 만든 계정의 정책 버전은 배포일 값으로 남는다(서버는 비교하지 않는다).
 
 **알려진 제약 — 서비스를 지정하지 않은 `up` 금지(2026-10-28)**: VM의 Docker Compose가 **v5.6.1**로 바뀐 뒤(컨테이너는 v5.3.1로 만들어졌다. 10-27 VM 재시작 무렵 호스트 갱신으로 보이며 우리 작업이 아니다)부터, 서비스를 지정하지 않은 `up`은 설정 해시가 같아도 **postgres를 재생성**한다. 배포 전 상태의 옛 compose로 dry-run해도 같았다. 그래서 이 런북과 deploy-plan의 `up`은 모두 `--no-deps`와 서비스 이름을 쓴다: 서버는 `… --no-deps … server`, 웹·백업은 `… --no-deps … caddy backup`, 터널은 `… --no-deps … cloudflared`. dry-run도 같은 서비스 지정으로 하고, 출력에 postgres가 없어야 한다. postgres를 다시 만들 일이 생기면(이미지 변경 등) 따로 승인받아 `--no-deps postgres`로만 한다.
@@ -931,7 +1031,7 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 5. PITR(pgBackRest) 이미지는 아직 oracle 구성에 넣지 않았다. VM은 런타임 전용(빌드 금지)이므로 CI buildx의 arm64
    `deploy/postgres-pitr.Dockerfile` 이미지를 digest로 가져오는 경로와 OCI Object Storage 자격증명이 준비된 뒤 별도 승인으로 전환한다.
 
-## Linux 저장소 (apt·rpm) — 2026-12-09, 브랜치 `linux-repo`, **2026-12-09 04:20 UTC 운영 배포(데스크톱 0.1.1) — 운영 기록 (15)**
+## Linux 저장소 (apt·rpm) — 2026-12-09, 브랜치 `linux-repo`, **2026-12-09 04:20 UTC 운영 배포(데스크톱 0.1.1) — 운영 기록 (15)**, 0.1.2 2026-12-21 — 운영 기록 (18)
 
 설계는 [m10-linux-plan 6.1](../docs/m10-linux-plan.md), 로컬 검증은 [m10-linux-verification](../docs/m10-linux-verification.md) 1절.
 
