@@ -49,8 +49,9 @@ interface OsAlarms {
     /**
      * Whether the PendingIntent [occurrenceId] was asked with still exists (`FLAG_NO_CREATE`): the alarm clock's when [api]
      * has one, else the inexact alarm's. False proves the alarm gone (AlarmManager holds the PendingIntent of every alarm it
-     * keeps); Android 15+ cancels them at a force-stop. True proves nothing: before Android 15 the PendingIntent outlives the
-     * alarm a force-stop dropped, and one just delivered lives until collected.
+     * keeps); Android 15+ cancels them at a force-stop. True proves nothing: the system keeps a PendingIntent while anything
+     * holds it and lets it go some time after (a weak reference), so one may outlive the alarm a force-stop dropped before
+     * Android 15, the alarm clock a revoked exact permission took, or its delivery.
      */
     fun isArmed(occurrenceId: String, api: ReservationApi): Boolean
 

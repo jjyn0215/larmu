@@ -462,6 +462,44 @@ class AlarmEngineTest {
     }
 
     @Test
+    fun aRevokedAlarmClockWhosePendingIntentWasCollectedIsAskedAgainThoughAnotherHidesIt() = runTest {
+        os.revocable = true
+        val alarm = create()
+        val tue = id(alarm, 1, tue0700)
+        val wed = id(alarm, 1, wed0700)
+        // Revoked and given back with no pass in between, another app's alarm clock before ours. The revocation ended the
+        // process, so nothing held the alarm clocks' PendingIntents any more and the system let them go (redroid, Android 15:
+        // within seconds). That tells, whatever the next alarm clock is; the inexact alarms still hold theirs.
+        os.otherAlarmClock = tue0700.minusSeconds(3600)
+        os.dropExactAlarms()
+        os.collectAlarmClockIntents()
+        val report = nextProcess().reconcileAll("APP_START")
+        assertEquals(setOf(tue, wed), report.armed.toSet())
+        assertFalse(report.inexact)
+        assertEquals(setOf(tue, wed), os.alarmClocks.keys)
+        assertEquals(setOf(ReservationApi.BOTH), ledger.reservations().map { it.api }.toSet())
+    }
+
+    @Test
+    fun aPairWhoseInexactAlarmWentWithTheAlarmClockIsAskedAgainInexactly() = runTest {
+        os.revocable = true
+        val alarm = create()
+        val tue = id(alarm, 1, tue0700)
+        val wed = id(alarm, 1, wed0700)
+        // An inexact alarm asked less than 10 seconds before its trigger has no window, and a revocation takes it with the
+        // alarm clock. Nothing holds its PendingIntent then: that tells, and only that occurrence is asked again.
+        os.revokeExact()
+        os.dropAlarm(tue)
+        os.collect(tue)
+        val report = nextProcess().reconcileAll("APP_START")
+        assertEquals(listOf(tue), report.armed)
+        assertTrue(report.inexact)
+        assertEquals(mapOf(tue to (TriggerKind.PLANNED to tue0700), wed to (TriggerKind.PLANNED to wed0700)), os.inexacts)
+        assertEquals(emptyList<String>(), os.replaced)
+        assertEquals(setOf(ReservationApi.INEXACT), ledger.reservations().map { it.api }.toSet())
+    }
+
+    @Test
     fun aForceStopWithoutTheExactPermissionIsAskedAgainInexactly() = runTest {
         os.revocable = true
         val alarm = create()
@@ -954,6 +992,9 @@ class FakeOsAlarms : OsAlarms {
         alarmClockIntents.remove(occurrenceId)
         inexactIntents.remove(occurrenceId)
     }
+
+    /** The system lets the alarm clocks' PendingIntents go: nothing holds one once its alarm and the app's process are gone. */
+    fun collectAlarmClockIntents() = alarmClockIntents.clear()
 }
 
 class MutableClock(var now: Instant) : Clock() {
