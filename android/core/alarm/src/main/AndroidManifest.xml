@@ -12,7 +12,8 @@
         <!-- The trigger of every reservation: action app.larmu.action.ALARM_TRIGGER, data larmu://occurrence/<id>. -->
         <receiver android:name="app.larmu.engine.AlarmReceiver" android:exported="false" android:directBootAware="true" />
         <!-- The sentinel job's service (AndroidOsAlarms.armSentinel): the job never runs; its absence tells a force-stop or a
-             reboot. Direct Boot aware so the job can be scheduled before the first unlock too. -->
+             reboot (disabling or uninstalling the app cancels it too). Direct Boot aware so the job can be scheduled before the
+             first unlock too. -->
         <service
             android:name="app.larmu.core.alarm.AlarmSentinelService"
             android:directBootAware="true"

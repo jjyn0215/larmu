@@ -46,10 +46,11 @@ data class ReconcileReport(
  * stands until there is proof that AlarmManager no longer holds it (PRD 6.3.10 재실행 복구), and only what the proof tells of
  * is asked again:
  * - The sentinel job ([OsAlarms.sentinelPresent]) scheduled this boot is gone: everything. A force-stop cancels it with every
- *   alarm, before Android 15 too, when the PendingIntents outlive the alarms (disabling the app cancels it as well). It is
- *   read at the first pass of a process (a force-stop ends the process) and scheduled again only after a pass that asked for
- *   everything. The boot it was scheduled in is written down ([LedgerStore.sentinelBoot]), and a refusal clears that: a
- *   sentinel that never stood this boot, or that JobScheduler does not tell of, proves nothing.
+ *   alarm, before Android 15 too, when the PendingIntents outlive the alarms; disabling or uninstalling the app cancels it as
+ *   well, and a reboot drops it (a reservation of another boot is asked again anyway). It is read at the first pass of a
+ *   process (a force-stop ends the process) and scheduled again only after a pass that asked for everything. The boot it
+ *   was scheduled in is written down ([LedgerStore.sentinelBoot]), and a refusal clears that: a sentinel that never stood
+ *   this boot, or that JobScheduler does not tell of, proves nothing.
  * - Its PendingIntent is gone ([OsAlarms.isArmed]; Android 15+ cancels them at a force-stop).
  * - An alarm clock still to come that is not the next alarm clock, nor anything before it ([OsAlarms.nextAlarmClock]): only
  *   alarm clocks show there, so this tells nothing of an inexact reservation, nor of an alarm clock the next one is not later

@@ -52,7 +52,8 @@ interface OsAlarms {
      * Whether the sentinel job is still scheduled, null when JobScheduler did not answer. It shares the alarms' fate: a
      * force-stop cancels the app's jobs and alarms together (also before Android 15, when the PendingIntents stay), a reboot
      * drops both (the job is not persisted); a process that merely ends (reclaimed, swiped from Recents, the Task Manager's
-     * Stop) leaves both.
+     * Stop) or an update leaves both. Disabling the app cancels it too (whatever becomes of the alarms), and so does
+     * uninstalling it.
      */
     fun sentinelPresent(): Boolean?
 
