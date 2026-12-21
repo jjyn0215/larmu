@@ -1,330 +1,369 @@
 # 네이티브 전환 계획 (native-migration-plan)
 
-2026-12-21. 사용자 결정: Compose Multiplatform으로 화면을 공유하던 방식을 그만둔다.
+2026-12-21 · 개정 2(사용자 결정 반영) · 상태: 계획(코드 변경 없음, 빌드 안 돌림)
 
-- Android: 일반적인 네이티브 Kotlin 앱 + Jetpack Compose
-- iOS·macOS: Swift 네이티브(SwiftUI)
-- 리눅스·윈도우: 따로 재검토 중(`docs/desktop-platform-review.md`, 브랜치 `desktop-review`). 이 문서는 그 결정에 걸리는 인터페이스만 적는다.
-- 웹(React)과 서버(Ktor)는 그대로 둔다.
-- 바라는 것: 점유율이 높고 사례가 많은 표준 스택. 이전 비용은 감수한다.
+표기: **[사실]**은 저장소나 출처로 확인한 것, **[추정]**은 확인하지 않은 판단이다. ADR 초안은 [0031](adr/0031-native-apps-with-per-platform-logic.md)(상태 "제안").
 
-이 문서는 계획이다. 코드는 바꾸지 않았고 빌드도 돌리지 않았다. 표기: **[사실]**은 저장소나 출처로 확인한 것, **[추정]**은 확인하지 않은 판단이다.
-결정이 필요한 것은 7절에 모았고, ADR 초안은 [0031](adr/0031-native-apps-with-shared-kotlin-core.md)(상태 "제안")이다.
+## 0. 결정과 요약
+
+사용자 결정(2026-12-21):
+
+1. Compose Multiplatform 화면 공유를 그만둔다. Android는 일반 네이티브 Kotlin + Jetpack Compose, iOS·macOS는 SwiftUI. 웹(React)은 그대로다.
+2. **Android는 빈 프로젝트에서 완전히 새로 쓴다.** 알람 핵심(예약, Direct Boot, FGS, 부팅 복구, 원장)까지 새로 쓰고 지금 코드는 참고만 한다.
+   구조는 Jetpack Compose, Navigation Compose, ViewModel, Hilt, strings.xml.
+3. **알람 로직은 플랫폼마다 따로 둔다.** 서버, 새 Android 앱, iOS·macOS(Swift)가 각자 구현하고, 일치는 `shared/fixtures`를 각 구현의 판정 러너로 CI에서 돌려 보장한다.
+4. **서버는 스택 미정(결정 대기)이다.** 확정은 "서버가 어떤 스택이든 알람 로직을 서버가 따로 가진다"뿐이다. 지금 운영 중인 서버는 Kotlin Ktor이고 `shared` 도메인을 쓴다.
+5. 리눅스·윈도우는 결정 대기다(`desktop-review` 브랜치 `docs/desktop-platform-review.md`, 권장 웹 v4 + Electron, TS 로직, PoC 기준).
+
+요약:
+
+- 새 Android 앱은 저장소 최상위 `android/`의 **독립 Gradle 빌드**로 만든다. `applicationId app.larmu`와 지금 릴리스 키(ADR 0027)를 그대로 써서 옛 앱 위에 업데이트로 설치된다.
+  옛 앱의 원장·설치 ID·세션을 첫 실행 때 가져온다.
+- DB는 Room, 네트워크는 Retrofit + OkHttp(+ okhttp-sse), 설정은 DataStore, 백그라운드는 WorkManager. 근거는 2.3절.
+- fixture 형식(JSON, ISO-8601, IANA, 문자열 enum, 64비트는 decimal-string)은 언어 중립이다. 다만 **각 연산의 의미가 Kotlin 러너 코드에만 있어** 명세 문서가 먼저 필요하다(3.2절).
+- 출시 차단 조건: 구현마다 해당 fixture 전부 통과, fixture 목록과 러너 목록 일치, 단말 tzdb 판정은 실기기에서(3.4절).
+- `shared/ui`·`engine`·`appcore`·`client`·`storage`·`desktopApp`은 지금부터 동결하고, 새 Android 앱 출시와 데스크톱 결정에 맞춰 지운다(6절).
 
 ---
 
-## 0. 요약
+## 1. 지금 상태 (참고용) [사실]
 
-1. Android는 이미 Jetpack Compose 위에서 돈다. Compose Multiplatform의 Android 판은 Jetpack Compose 산출물로 이어지기 때문이다. 그래서 Android 전환은 "다시 짜기"가 아니라
-   **`shared/ui`를 Android 앱으로 옮기고, 멀티플랫폼 때문에 쓴 대체물(Compose MP 리소스, JetBrains lifecycle, 데스크톱 JVM UI 테스트)을 Android 표준으로 바꾸는 일**이다.
-2. 알람 계산 로직은 **KMP로 한 벌 유지(안 a)**를 권장한다. 서버·Android·데스크톱이 지금 같은 코드를 쓰고, iOS·macOS Swift는 KMP 프레임워크로 받는다.
-   Google이 "비즈니스 로직은 KMP, 화면은 각 플랫폼 네이티브"를 공식 지원하는 방식이라 사용자가 바라는 표준에도 맞는다. Swift 재작성(안 b)은 이전 Flutter 앱이 실패한 "두 벌" 구조로 돌아간다.
-3. 순서: `appcore`에서 Compose 의존 끊기 → Android가 `shared/ui`를 떼어 감 → `shared/ui`는 데스크톱 전용으로 동결 → (병행) KMP의 iOS 컴파일과 fixture 판정을 macOS CI에서 먼저 확인 → iOS 스파이크.
-4. 알람 핵심(예약, Direct Boot, FGS, 부팅 복구, SQLDelight 원장)은 어느 단계에서도 건드리지 않는다.
+줄 수는 2026-12-21 master, 테스트 제외(`storage`는 `.sq`·`.sqm` 포함).
 
----
-
-## 1. 지금 상태 진단
-
-### 1.1 모듈과 규모 [사실]
-
-줄 수는 2026-12-21 master의 `.kt`(storage는 `.sq`·`.sqm` 포함), 테스트 제외.
-
-| 모듈 | 대상 | 본문 | 하는 일 | 누가 씀 |
+| 모듈 | 대상 | 본문 | 하는 일 | 쓰는 곳 |
 |---|---|---|---|---|
-| `shared`(domain·protocol) | jvm, android, (ios 선언만) | 4,138 | 회차·시간대·reducer·epoch·프로토콜·`ApiStatus` | 서버, Android, 데스크톱 |
-| `shared/fixtures` + `conformance` | 테스트 전용 | JSON 19개, 러너 1,059 | 플랫폼 공통 판정 | `:shared` commonTest, `:server` test |
-| `shared/storage` | jvm, android, (ios 선언만) | 3,217 | SQLDelight 원장(마이그레이션 14개) | Android, 데스크톱 |
-| `shared/client` | jvm, android, (ios 선언만) | 1,092 | Ktor 클라이언트 | Android, 데스크톱 |
-| `shared/engine` | jvm, android | 3,537 | `EngineCore`, 계정·동기화·메시지 처리 | Android, 데스크톱 |
-| `shared/appcore` | jvm, android | 1,074 | 엔진·서버 → 화면 포트 구현 | Android, 데스크톱 |
-| `shared/ui` | android, desktop(jvm) | 16,935 (+androidMain 471, desktopMain 219) | 화면 20개·상태·토큰·문구·내비게이션 | Android, 데스크톱 |
-| `shared/ui` desktopTest | desktop JVM | 13,252 | 화면 동작·스크린샷 테스트 | — |
-| `androidApp` main | android | 4,329 | 예약·울림·DE·FGS·수신기·인증·FCM·포트 구현 | — |
-| `desktopApp` main | jvm | 5,117 | 데스크톱 포트·예약·울림 창·D-Bus·트레이·패키징 | — |
+| `shared`(domain·protocol) | jvm, android | 4,138 | 회차·시간대·reducer·epoch·동의·프로토콜·`ApiStatus` | 서버, 옛 Android, 데스크톱 |
+| `shared/fixtures` + `conformance` | 테스트 | JSON 19개(약 239KB), 러너 1,059 | 공통 판정 | `:shared` commonTest, `:server` test |
+| `shared/storage` | jvm, android | 3,217 | SQLDelight 원장(마이그레이션 14개) | 옛 Android, 데스크톱 |
+| `shared/client` | jvm, android | 1,092 | Ktor 클라이언트 | 옛 Android, 데스크톱 |
+| `shared/engine` | jvm, android | 3,537 | `EngineCore`, 계정·동기화 | 옛 Android, 데스크톱 |
+| `shared/appcore` | jvm, android | 1,074 | 화면 포트 구현 | 옛 Android, 데스크톱 |
+| `shared/ui` | android, desktop | 16,935 (+테스트 13,252) | 화면 20개·토큰·문구·내비게이션 | 옛 Android, 데스크톱 |
+| `androidApp` | android | 4,329 (+테스트 6,882) | 예약·울림·DE·FGS·수신기·인증·FCM | — |
+| `desktopApp` | jvm | 5,117 | 데스크톱 포트·울림 창·D-Bus·트레이 | — |
 
-iOS 대상은 `shared`·`storage`·`client`·`conformance`에 `-PenableIos=true`일 때만 붙고, CI는 모두 `-PenableIos=false`로 돈다(`.github/workflows/ci.yaml`).
-**한 번도 iOS로 컴파일된 적이 없다.** `engine`·`appcore`는 iOS 대상이 아예 없고, `engine`의 `RingReporter`는 JVM 전용 `synchronized`를 commonMain에서 쓴다(대상이 JVM 계열뿐이라 지금은 컴파일된다).
+새 앱이 참고할 옛 앱의 계약(새 앱이 같은 동작을 다시 구현해야 하는 것):
 
-### 1.2 `shared/ui`·`shared/appcore`가 Android에서 실제로 도는 방식 [사실]
-
-- `MainActivity`(`androidApp/src/main/kotlin/app/larmu/MainActivity.kt`)가 `setContent { … LarmuApp(ports, …) }`로 공용 셸을 띄운다. 플랫폼 기능은 `AndroidPlatformPorts`가 포트 27개(`AlarmsPort`, `GroupsPort`, `PermissionPort`, `BackPort`, `GlassCapability` …)로 넘긴다.
-- 화면 ViewModel은 JetBrains `lifecycle-viewmodel-compose`(2.9.6)이고, 항목별 `ViewModelStore`·`SavedStateRegistry`·`Lifecycle`은 직접 만든 `NavEntryOwner`가 준다.
-- Compose MP의 Android 판은 Jetpack Compose(androidx) 산출물로 이어진다
-  ([Compose Multiplatform and Jetpack Compose](https://kotlinlang.org/docs/multiplatform/compose-multiplatform-and-jetpack-compose.html)). 즉 **화면 코드는 이미 Jetpack Compose API로 쓰여 있다.** 다른 것은 아래 대체물이다.
-- `appcore`는 `shared/ui`의 포트 인터페이스(`app.larmu.ui.platform.*`)를 엔진·서버로 구현한다. 포트와 모델은 대부분 Compose와 무관하지만(Compose를 import하는 포트 파일은 `GlassCapability` 등 두세 개) 위치가 `shared/ui`라서
-  `appcore → ui` 의존이 생겼다. 이 때문에 **iOS가 appcore를 쓰려면 Compose까지 끌려온다.**
-- 울림 화면 `AlarmActivity`는 별도 Activity지만 화면 본문 `RingScreen`은 `shared/ui`에 있다.
-
-### 1.3 멀티플랫폼 때문에 생긴 제약 [사실, 출처는 저장소 문서]
-
-| 제약 | 지금 하는 일 | 근거 |
-|---|---|---|
-| 포트 27개 | Activity 결과 API(파일 저장, 소리 고르기, 알림 권한)를 `suspendCancellableCoroutine`과 포트로 감싸 commonMain에 넘김 | `MainActivity.kt`, `shared/ui/.../platform/Ports.kt` |
-| 문자열이 Compose MP 리소스 | `ui-contract` 생성기가 Compose MP `values*/strings.xml`과 `LarmuText`·`LarmuStringArgs`를 만들고 화면은 `UiText.Resource(StringResource)`를 씀 | `ui-contract/README.md` 8행, `shared/ui/.../text/UiText.kt` |
-| Compose MP 리소스에 script 한정자 없음 | 중국어를 `values-zh-rCN`·`-rTW` 등 지역으로 흉내, `zh`·`zh-US`는 en으로, 두 중국어를 반드시 함께 공개 | `ui-contract/README.md` 7항, worklog「다국어」 |
-| Compose MP 리소스는 Java 로캘을 따름 | 앱별 언어를 `AppLanguage.wrap`·`ProvideAppLanguage`로 직접 적용, API 29~32 직접 처리 | m4-m5-plan R10, `MainActivity.attachBaseContext` |
-| 리소스가 assets에서 읽힘 | APK의 Java 리소스 사본 제거, Direct Boot에서 읽히는지 별도 테스트(`ComposeResourcesDirectBootTest`) | worklog「Java 리소스 사본 제거」 |
-| 직접 만든 화면 이동 | `Navigator`·`LarmuNavHost`·`NavEntryOwner`·`BackGesture`. 시안의 예측형 뒤로(가장자리 쪽 X±20, 모서리 36, 진행률)를 그리려고 직접 구현 | worklog A1「내비게이션은 직접 구현」, m4-m5-plan O13 |
-| 예측형 뒤로·edge-to-edge·블러 | androidMain 포트(`BackPort`, `AndroidWindow`, `AndroidGlassCapability`) | `shared/ui/src/androidMain` |
-| UI 테스트가 데스크톱 JVM에서 돎 | `:shared:ui:desktopTest`(Skia, Noto Sans JP 고정, CI 3샤드). Android 렌더링과 다를 수 있어 Robolectric 일부와 실기기로 보충 | AGENTS.md, worklog P5·A6 |
-| Material 미사용 | `shared/ui`는 material3를 쓰지 않고 리플만 씀(직접 만든 컴포넌트) | `shared/ui/build.gradle.kts`, desktop-layout-plan 0절 |
-| 경계 검사 | `checkUiBoundary`·`checkAppcoreBoundary`·`checkEngineBoundary`·`checkDesktopBoundary`로 `android.*` 누출을 막음 | 각 build.gradle.kts |
-| 빌드 플래그 | `enableAndroid`·`enableDesktop`·`enableIos` 조합으로 모듈 포함이 바뀜 | `settings.gradle.kts` |
-
-이 중 **멀티플랫폼을 그만두면 없어지는 것**: 문자열 리소스 우회 셋(한정자, 로캘, assets), 포트 중 UI 쪽(Activity 결과·뒤로·창·블러), 데스크톱 JVM UI 테스트, `checkUiBoundary`, `enableDesktop` 분기.
-**그대로 남는 것**: 엔진·계정·동기화의 포트(`engine/Ports.kt`, `SessionStore`, `OutboxStore`). 이것은 멀티플랫폼 때문이 아니라 알람 핵심을 OS 구현과 떼어 시험하려고 둔 것이고 iOS에도 필요하다.
+- 정책: ADR 0016(정확 알람 권한, FGS 타입, 지연 복구 10/60분, 진동 먼저와 오디오 포커스 3초, fail-open, 헤드업, 화면 꺼짐 진동), ADR 0014·0015·0017(울림 화면 D, 울림 방식, 알람음).
+- 매니페스트 진입점 [사실, `androidApp/src/main/AndroidManifest.xml`]: `.MainActivity`(App Links `/invite`·`/pair`), `.engine.AlarmActivity`, `.engine.AlarmReceiver`·`AlarmActionReceiver`·`RecoveryReceiver`
+  (BOOT_COMPLETED, LOCKED_BOOT_COMPLETED, USER_UNLOCKED, MY_PACKAGE_REPLACED, TIME_SET, TIMEZONE_CHANGED, 정확 알람 권한 변경), `.engine.AlarmRingingService`(systemExempted|mediaPlayback), `.net.LarmuMessagingService`.
+- 저장 위치 [사실]: 원장 `ledger.db`(SQLDelight), DE 파일(AtomicFile, device-protected), SharedPreferences 여러 개(세션·설치 ID, `larmu.app_settings`, DE 설정, 푸시, 동기화), 알림 채널 `alarm_ringing_v1`·`alarm_ringing_shown_v1`·`alarm_limited_v1`·`alarm_limited_sound_v1`·`alarm_limited_vibrate_v1`.
+- 멀티플랫폼 때문에 생긴 우회(새 앱에서는 생기지 않는다): Compose MP 리소스(중국어 script 한정자 없음, 앱별 언어 직접 적용, assets 읽기와 DE 검사), UI 포트 27개, 직접 만든 화면 이동, 데스크톱 JVM에서 도는 UI 테스트.
 
 ---
 
-## 2. Android 목표 구조
+## 2. 새 Android 앱
 
-원칙: **알람 핵심(예약, DE, FGS, 부팅 복구, 원장)은 건드리지 않는다.** `androidApp/src/main/kotlin/app/larmu/engine`·`net`의 수신기·서비스·워커와 `shared/storage` 스키마는 파일 이동도 하지 않는다.
+### 2.1 위치
 
-| 항목 | 권장 | 근거 |
+**저장소 최상위 `android/`에 독립 Gradle 빌드**(자체 `settings.gradle.kts`, wrapper, 버전 카탈로그)를 둔다. Android Studio 새 프로젝트 템플릿과 같은 모양이다.
+
+| 안 | 장점 | 단점 |
 |---|---|---|
-| 모듈 | `:androidApp` 하나에 화면을 옮긴다(패키지 `app.larmu.ui.*` 그대로). 기능별 모듈은 나중에 빌드 시간이 문제될 때 | 화면 20개, 1인 개발. 공식 가이드도 모듈화를 규모에 따라 고르라고 한다([Guide to Android app modularization](https://developer.android.com/topic/modularization)). 패키지를 유지하면 diff가 이동만 남는다 |
-| UI | Jetpack Compose(androidx, Compose BOM). Material3는 들이지 않고 지금의 직접 만든 컴포넌트 유지 | 이미 Compose API. 디자인(시안 A, B2 검토 중)이 Material과 다르다 |
-| ViewModel | androidx `lifecycle-viewmodel-compose`로 좌표만 바꾼다 | JetBrains 판이 Android에서 androidx로 이어지므로 동작 같음 [추정, A2에서 확인] |
-| 화면 이동 | A2에서는 지금 `LarmuNavHost`를 그대로 옮기고, Navigation 3 교체는 별도 단계(A5)에서 예측형 뒤로 모양이 같거나 나을 때만 | Navigation 3는 2025-11 1.0 안정판([Jetpack Navigation 3 is stable](https://android-developers.googleblog.com/2025/11/jetpack-navigation-3-is-stable.html)). 직접 구현은 실기기 버그를 여러 번 고친 상태(worklog 2026-11-29 등)라 옮기면서 바꾸지 않는다 |
-| DI | 지금처럼 수동(`AppGraph`, `AndroidNetwork.get`). Hilt는 지금 들이지 않는다(7절 D4) | Hilt는 표준(Now in Android가 씀, [nowinandroid](https://github.com/android/nowinandroid))이지만 이득은 테스트 바인딩 정도이고, 수신기·서비스·DE 쪽에 넣으면 알람 핵심을 건드린다 |
-| 로컬 DB | **SQLDelight 유지**. Room으로 바꾸지 않는다 | 원장·CAS·마이그레이션 14개·DE 경로가 실기기 검증됨(ADR 0016, P11). 안 (a)면 iOS도 같은 스키마를 쓴다. Room도 KMP를 지원하지만([Room KMP](https://developer.android.com/kotlin/multiplatform/room)) 바꿀 이득이 이전 위험보다 작다 |
-| 네트워크 | **Ktor client(`shared/client`, Android 엔진 OkHttp) 유지**. Retrofit으로 바꾸지 않는다 | `ApiStatus` 판정 하나를 서버·웹 골든과 공유(ADR 0003). 안 (a)면 iOS도 같은 클라이언트. Retrofit은 Android 전용이라 두 벌이 된다 |
-| 문자열 | `ui-contract` 생성기가 **Android 표준 `res/values*/strings.xml`**(+`plurals`)을 `androidApp`에 만든다. 화면은 `stringResource(R.string.x)`, 상태는 `UiText.Resource(@StringRes Int)` | script 한정자(`values-b+zh+Hans`)와 앱별 언어(`LocaleManager`·`locales_config`)를 표준대로 쓴다. 원본은 계속 `strings.json` 하나(ADR 0006 원칙 유지). 엔진 문자열 27개는 이미 Android 리소스 |
-| 토큰·테마 | `tokens.json` → `LarmuTokens.kt` 생성은 그대로, 출력 위치만 `androidApp`. `LarmuTheme`·`SkyTokens` 유지. Pretendard는 `res/font` | 생성기 규칙·검사(`check-tokens.mjs`)는 바뀌지 않는다 |
-| UI 테스트 | desktopTest의 동작 테스트를 **Robolectric + androidx compose ui-test**(`:androidApp:testDebugUnitTest`)로 옮긴다. 스크린샷 시트는 Roborazzi 등으로 따로(7절 D5) | Android 렌더링으로 시험. CI의 shared UI 3샤드가 Android 단위 테스트 잡으로 바뀐다 |
-| 경계 검사 | `checkReleaseApkBoundary`(conformance·데스크톱 코드가 APK에 없음)는 유지. `checkUiBoundary`의 Android 부분은 없앤다 | — |
-| appcore | 포트 인터페이스·모델을 `shared/ui`에서 `appcore`로 옮겨 **Compose 없는 앱 계층**으로 만든다. Android ViewModel은 이 포트를 리포지토리처럼 쓴다 | 공식 아키텍처 가이드의 데이터 계층(리포지토리)에 해당([Guide to app architecture](https://developer.android.com/topic/architecture)). iOS도 같은 계층을 쓸 수 있다 |
+| **`android/` 독립 빌드** | 빈 프로젝트에서 시작한다는 결정과 맞다. KMP 플러그인·`enableAndroid` 플래그·`:shared` 의존이 들어올 길이 없다. 옛 `androidApp`과 `shared/*`를 지울 때 새 앱 빌드가 흔들리지 않는다. 버전(AGP·Kotlin·Compose)을 따로 올린다 | Gradle 빌드가 둘(CI 잡 따로, 카탈로그 중복) |
+| 지금 빌드의 새 모듈(`:androidNext`) | CI·카탈로그 공유 | 루트 빌드의 KMP 설정과 플래그를 물려받고, 실수로 `:shared`를 의존해도 빌드가 막지 않는다 |
 
-**바꾸지 않는 것과 이유**: SQLDelight, Ktor client, 수동 DI, 직접 만든 내비게이션(A2까지), 직접 만든 컴포넌트, 토큰 생성기, `engine`·`appcore` 로직. 모두 이미 Android 표준 범위 안이거나 iOS와의 공유에 필요하다.
-**바꾸는 것**: Compose MP 플러그인·리소스 → AndroidX Compose·Android 리소스, JetBrains lifecycle → androidx, 데스크톱 UI 테스트 → Robolectric, `shared/ui` 의존 제거.
+`android/` 안의 모듈 (Now in Android 구성을 1인 규모로 줄임, [nowinandroid](https://github.com/android/nowinandroid), [모듈화 가이드](https://developer.android.com/topic/modularization)):
 
----
-
-## 3. 공유 로직을 어떻게 할지 (핵심 결정)
-
-### 3.1 기준
-
-1. **교훈**: 이전 Flutter 앱은 같은 알람 계산을 Dart와 Kotlin으로 두 벌 짜서 어긋났다(PRD 6.1 표 "클라이언트 이전 안", 12절 "Flutter+네이티브/알림 예약 이중화 폐기", ADR 0002 맥락).
-2. **서버 공유**: 서버는 Kotlin이고 `shared` 도메인을 그대로 쓴다. 이것은 어느 안에서도 바뀌지 않는다.
-3. **conformance**: `shared/fixtures`(19개)는 플랫폼 공통 입력이고 `shared/conformance`는 Kotlin 러너다(commonTest와 서버 테스트).
-4. **사례와 표준성**, **1인 개발의 유지 비용**, **iOS 빌드 환경**(Mac·기기 없음).
-
-### 3.2 세 안
-
-**(a) KMP 유지, Swift가 KMP 프레임워크로 사용**
-
-- 범위: `shared`(domain·protocol) + `storage` + `client` + 계정·동기화(`engine/net`·`sync`)를 iOS·macOS 대상으로 컴파일해 XCFramework 하나(`LarmuCore`)로 낸다.
-  `EngineCore`의 울림 상태기계는 AlarmKit이 시스템 UI로 울리므로 그대로 맞지 않을 수 있다 → iOS 스파이크 뒤에 포함 여부를 정한다.
-- 사례 [사실]: Google은 2024-05 "비즈니스 로직 공유"에 한정해 KMP를 공식 지원한다고 밝혔고 첫 사례로 Google Docs(Android·iOS·웹)를 들었다
-  ([Android Developers Blog 2024-05](https://android-developers.googleblog.com/2024/05/android-support-for-kotlin-multiplatform-to-share-business-logic-across-mobile-web-server-desktop.html)).
-  2025-05 글은 iOS Google Docs에서 KMP가 운영 중이라고 적었다([Android Developers Blog 2025-05](https://android-developers.googleblog.com/2025/05/android-kotlin-multiplatform-google-io-kotlinconf-2025.html)).
-  JetBrains 사례 목록에도 "로직은 KMP, 화면은 네이티브"인 회사가 많다(Chalk, Fastwork, Baidu 등, [KMP case studies](https://kotlinlang.org/docs/multiplatform/case-studies.html)).
-- 위험 [사실]:
-  - Swift와의 경계는 지금 Objective-C 헤더다. Swift export는 Kotlin 2.4 계열에서 Alpha다([Swift export](https://kotlinlang.org/docs/native-swift-export.html)).
-    suspend 함수는 Swift `async`로 부를 수 있지만([Objective-C interop](https://kotlinlang.org/docs/native-objc-interop.html)) `Flow`·sealed 계층은 어색하다.
-  - 이를 메우는 SKIE(Touchlab)는 Kotlin 새 버전 지원이 늦다. 2026-09 기준 2.4.20 지원 PR이 대기 중이었다([SKIE](https://skie.touchlab.co), [kotlinlang Slack](https://slack-chats.kotlinlang.org/t/34424949/any-word-on-when-skie-will-add-support-for-kotlin-2-4-20-off)).
-  - JetBrains는 2026-10 KMP 플러그인의 Swift 편집 지원을 접었다(Kotlin/Native 기능은 유지, [JetBrains 블로그](https://blog.jetbrains.com/kotlin/2026/10/discontinuing-swift-language-ide-support-in-the-kotlin-multiplatform-plugin/)). Swift 코드는 Xcode에서 짜면 되므로 영향은 작다 [추정].
-  - Kotlin/Native 빌드 시간, 프레임워크 크기, 크래시 스택 해석 [추정: 규모상 감당 가능].
-- 대응: SKIE에 기대지 않는다. Kotlin 쪽 `iosMain`에 **Swift가 쓰기 쉬운 얇은 퍼사드**(단순 값 타입, suspend 함수, 콜백 구독 하나)를 두고 Swift 쪽에서 `AsyncStream`으로 감싼다. Swift export가 안정되면 옮긴다.
-- 교훈과의 관계: 계산은 한 벌. **conformance는 같은 Kotlin 러너를 iOS 시뮬레이터에서 돌리면 된다**(`iosSimulatorArm64Test`, macOS CI). 새 판정기를 만들 필요가 없다.
-
-**(b) Swift로 다시 작성, fixtures conformance로 동등성 보장**
-
-- 범위: domain 4.1천 줄 + storage 3.2천 줄 + client 1.1천 줄 + 계정·동기화(engine 일부)를 Swift로. 줄 수로 약 1만 줄 안팎 [사실: 위 표 합산, 엔진 포함 여부에 따라 다름].
-- 장점: Swift 생태계만으로 끝나 iOS 개발자에게 가장 "보통"이다. Kotlin/Native 빌드와 프레임워크 경계가 없다.
-- 위험:
-  - **교훈을 정면으로 거스른다.** 서버·Android는 Kotlin, iOS·macOS는 Swift로 같은 계산이 두 벌이 된다. 도메인을 고칠 때마다 두 번 고치고 두 번 리뷰한다.
-  - fixtures는 19개 범주의 입력이고 모든 경로를 덮지 못한다. 지금은 "같은 코드"가 보장하는 것을 "같은 시험 통과"로 대신하게 된다.
-  - Swift 판정 러너를 새로 만들어야 한다(지금 러너는 Kotlin 1,059줄). 러너 자체가 두 벌이 된다.
-  - 시간대: Swift `Foundation.TimeZone`과 kotlinx-datetime의 해석 차이를 fixture로 다 잡아야 한다(PRD 6.3 tzdb 진단). [추정: 대부분 같지만 경계 사례가 생긴다]
-- 사례: "공통 로직을 각 플랫폼 언어로 따로 짜는" 방식은 가장 흔하지만, 이 저장소에서는 이미 실패한 방식이다.
-
-**(c) 그 밖의 방식**
-
-| 안 | 내용 | 판단 |
+| 모듈 | 내용 | 의존 |
 |---|---|---|
-| c1. 순수 도메인만 KMP | `shared`(domain·protocol)만 프레임워크로, 원장·네트워크·동기화는 Swift(GRDB 또는 SwiftData, URLSession) | 경계가 가장 단순(순수 함수). 다만 원장·outbox·동기화 규칙(멱등, revision, epoch 적용 순서)이 두 벌이 된다. (a)의 1단계로는 좋다 |
-| c2. 서버가 계산하고 앱은 받기만 | 웹처럼 서버 투영만 씀 | 오프라인에서 다음 회차를 계속 계산해야 한다는 NFR-001과 충돌. 기각 |
-| c3. Rust·C++ 공통 코어 | 새 언어로 다시 짜서 모든 플랫폼에 FFI | 서버 Kotlin과 또 두 벌, 1인 개발에 과함. 기각 |
-| c4. Compose Multiplatform iOS | 화면까지 공유 | 사용자 결정(SwiftUI)과 다름. 범위 밖 |
+| `:core:logic` | **순수 Kotlin/JVM**. 회차 계획, 회차 ID(UUIDv5), 지연 복구, 대사(reconcile), 멤버 reducer, 동의·스누즈 게이트, revision·epoch, 프로토콜 코덱. fixture 러너가 여기 있다 | kotlinx-datetime, kotlinx-serialization만. Android SDK 없음 |
+| `:core:data` | Room(원장·outbox), DataStore, Retrofit API, 리포지토리, 옛 앱 데이터 가져오기 | `:core:logic` |
+| `:core:alarm` | 알람 핵심: AlarmManager 예약, 수신기, 울림 FGS, 울림 Activity, DE 사본, 부팅·시간 변경 복구, WorkManager 대사 | `:core:logic`, `:core:data` |
+| `:core:designsystem` | 테마·토큰(`tokens.json` 생성물)·공용 컴포넌트·글꼴 | — |
+| `:feature:*` | 오늘, 편집, 함께(그룹), 기록, 설정, 시작·로그인, QR 승인 | 위 core |
+| `:app` | `Application`, Hilt 루트, 내비게이션 그래프, 매니페스트 | 전부 |
 
-### 3.3 권장안
+`:core:logic`을 Android 모듈이 아닌 JVM 모듈로 두는 이유: fixture 러너와 단위 테스트가 Robolectric 없이 빠르게 돌고, Android SDK가 로직에 섞이지 않게 빌드가 막는다.
 
-**(a)를 단계적으로**: 먼저 c1 범위(domain·protocol)를 iOS로 컴파일하고 fixtures를 iOS 시뮬레이터에서 통과시킨다(5절 I0). 이어서 storage·client·계정 동기화까지 넓히고, `EngineCore`는 AlarmKit 스파이크(I1) 결과로 정한다.
+### 2.2 같은 패키지명·서명으로 업데이트되게
 
-이유:
-1. 교훈(두 벌 금지)과 서버 공유를 그대로 지킨다. PRD 6.1의 "공통 로직 1벌"과 NFR-012를 바꾸지 않아도 된다.
-2. conformance를 새로 만들지 않고 같은 러너를 iOS에서 돌린다.
-3. "비즈니스 로직은 KMP, 화면은 네이티브"는 Google이 공식 지원하는 방식이고 Google Docs 같은 큰 사례가 있다. 사용자가 바라는 "표준"에 맞는다.
-4. 위험(Swift 경계)은 퍼사드로 범위를 좁히고, **I0에서 Mac 없이 CI로 먼저 확인**할 수 있다. I0이 실패하거나 경계가 감당 못 할 만큼 거칠면 c1로 줄이거나 (b)를 다시 본다(되돌림 조건).
-
----
-
-## 4. iOS·macOS 구조
-
-### 4.1 앱 구조 (제안)
-
-| 항목 | 제안 | 비고 |
-|---|---|---|
-| 프로젝트 | 저장소 최상위 `apple/`에 Xcode 프로젝트 하나, iOS·macOS 두 대상(SwiftUI 공유 코드 + 플랫폼별 파일). 의존은 SPM | macOS는 같은 SwiftUI 코드를 대부분 쓴다 |
-| 공통 로직 | Gradle `:shared:apple`(새 모듈, iosArm64·iosSimulatorArm64·macosArm64)이 `LarmuCore.xcframework`를 만들고 Xcode가 로컬 바이너리로 참조 | 퍼사드는 `iosMain`/`appleMain`에만 |
-| 화면 | SwiftUI, `@Observable` 화면 모델, `NavigationStack`, Swift Concurrency | iOS 26+(PRD FR-023) |
-| 알람(iOS) | AlarmKit(iOS·iPadOS 26+). 계획·회차 ID는 `LarmuCore`, 예약·해제·스누즈는 Swift 어댑터, 시스템 행동은 AppIntent → 원장·outbox | AlarmKit 문서상 대상은 iOS 26, iPadOS 26, Mac Catalyst 26([AlarmKit](https://developer.apple.com/documentation/alarmkit), [WWDC25 230](https://developer.apple.com/videos/play/wwdc2025/230/)) |
-| 알람(macOS) | 네이티브 macOS에는 AlarmKit이 없다 [사실, 위 문서 기준]. 데스크톱 원칙(ADR 0025)대로 실행 중·깨어 있을 때 최선 노력: 앱 안 타이머 + UserNotifications + 소리 | Mac Catalyst로 AlarmKit을 쓰는 안은 착수 때 검토(7절 D9) |
-| 인증 | Firebase Auth iOS SDK + Google Sign-In(PRD: Google 로그인만). 세션 토큰은 Keychain | 서버 인증 흐름은 그대로 |
-| 동기화 | 앞에 있을 때 REST 재조회 + SSE, 백그라운드 연결 없음(PRD 6.2). 푸시는 FCM → APNs, silent push 미수신을 동기화 성공으로 세지 않음(PRD 6.4) | 서버 변경 없음 [추정: APNs 키 등록만] |
-| 문구 | `ui-contract` 생성기에 **String Catalog(`.xcstrings`) 출력**을 더한다. 원본은 `strings.json` 하나 | `{이름}` 자리표시자 → `%@` 순서 규칙은 생성기가 정함 |
-| 토큰 | `tokens.json` → Swift 상수 파일 생성 | |
-
-### 4.2 빌드와 기기 제약
-
-- **Mac·iPhone이 없다**(PRD 6.5). [사실] 공개 저장소는 GitHub 표준 호스트 러너가 무료이고 macOS 26·Xcode 26 이미지가 2026-02부터 정식이다
-  ([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [macOS 26 GA](https://github.blog/changelog/2026-02-26-macos-26-is-now-generally-available-for-github-hosted-runners/)).
-  → 컴파일, 시뮬레이터 단위·UI 테스트, fixtures 판정은 CI로 된다.
-- 서명·TestFlight 업로드는 Apple 개발자 계정(US$99/년, PRD 5.4)과 인증서·프로비저닝을 GitHub 비밀로 넣어야 한다. 공개 저장소라 비밀 취급과 push 도구 규칙(ADR 0007)을 함께 본다.
-- **알람 신뢰성은 시뮬레이터로 승인하지 않는다**(PRD 9.1). iOS 26+ iPhone 1대 또는 TestFlight 실사용 참여자가 필요하다. AlarmKit도 iOS 26.2에서 울리지 않는다는 보고가 있었다([Apple 포럼](https://developer.apple.com/forums/thread/809398)) → 스파이크에서 OS 버전별로 본다.
-- macOS 앱의 Developer ID 서명·공증도 같은 계정이다.
-
-### 4.3 착수 시점 (제안)
-
-- **I0(KMP iOS 컴파일·fixture)**: 계정·기기 없이 CI로 된다. 이 계획 채택 직후, Android A 단계와 병행. 안 (a)를 확인하는 단계라 일찍 할수록 좋다.
-- **I1(AlarmKit 스파이크)**: Apple 계정 + iPhone 또는 TestFlight 참여자를 확보한 뒤. Android A2가 끝난 뒤를 권장(동시에 두 화면 체계를 벌이지 않음).
-- macOS는 iOS I3 뒤. 리눅스·윈도우 재검토 결과와 무관하게 Swift다(사용자 결정).
-
----
-
-## 5. 이전 단계
-
-모든 단계는 따로 병합한다. 사용자 화면은 단계마다 같거나 나아야 한다. "규모"는 S(1~2일)·M(3~5일)·L(1~2주)·XL(2주+) [추정].
-검증은 AGENTS.md CI 흐름(커밋 → `tools/push-branch.sh` → `tools/ci-status.sh`), 실기기는 S24+(A17)·A40(A11)·IMUZ K11(A15)·J2 Pro(A11, GMS 없음)와 redroid.
-
-| 단계 | 내용 | 사용자 화면 | 규모 | 검증 | 되돌리기 |
-|---|---|---|---|---|---|
-| **N0** | 이 계획·ADR 0031 채택, PRD 개정 17, AGENTS.md 문구 | 변화 없음 | S | 문서 리뷰 | 문서 revert |
-| **A0** | 포트 인터페이스·모델(`app.larmu.ui.platform.*` 중 Compose 없는 것)을 `appcore`로 옮김. `appcore → ui`를 `ui → appcore`로 뒤집음. Compose를 쓰는 포트(`GlassCapability`, `BackPort` 등)는 `ui`에 남김. 패키지 이름은 유지하거나 별칭 | 변화 없음 | M | CI 전체(Android 단위, shared UI 3샤드, 데스크톱, e2e), `checkAppcoreBoundary`에 Compose 금지 추가 | revert 한 번(이동만) |
-| **A1** | `shared/ui` UI 테스트를 Android 호스트(Robolectric)에서도 돌게 함. 갈라지기 전에 같은 테스트가 Android 렌더링에서 통과하는지 확인 | 변화 없음 | M~L | CI에 새 잡, 실패 테스트 목록을 데스크톱과 대조 | 잡 제거. **[추정] Compose MP `uiTest`의 Android 호스트 실행이 막히면 A2에서 테스트를 직접 옮긴다** |
-| **A2** | **Android 떼어 내기.** `shared/ui` commonMain·androidMain을 `androidApp`으로 복사(패키지 유지), Compose MP 플러그인·리소스 → AndroidX Compose BOM·Android 리소스, JetBrains lifecycle → androidx, 생성기에 Android `res` 출력 추가, 테스트를 `androidApp/src/test`로. `androidApp`이 `:shared:ui` 의존 제거 | 같음(픽셀 차이는 글꼴 렌더링 정도) | XL | CI(Android 단위·assembleDebug·계측 APK·APK 경계·언어 검사), redroid 화면 순회, 실기기 4대: 로그인, 편집·저장, 실제 울림(소리·진동), 잠금 화면 울림, 언어 전환(ko·en·ja), 재부팅 뒤 DE 울림, 예측형 뒤로 | 병합 커밋 revert(이전 경로가 아직 살아 있음: `shared/ui`는 그대로) |
-| **A3** | 정리: `shared/ui`의 android 대상 제거, `checkUiBoundary` Android 부분·`ComposeResourcesDirectBootTest` 제거, AGENTS.md·CI 잡 이름 갱신, `shared/ui`를 데스크톱 전용으로 표시 | 같음 | S | CI | revert |
-| **A4** | Android만의 개선: 중국어 script 한정자(`b+zh+Hans`·`b+zh+Hant`)로 단순화, 앱별 언어를 `LocaleManager`·AppCompat 표준으로 | 나아짐(언어) | M | Robolectric 언어 표, 실기기 API 29·33+ 언어 전환 | revert |
-| **A5**(선택) | Navigation 3 교체 검토. 예측형 뒤로·공유 요소·탭 전환이 같거나 나을 때만 병합 | 같거나 나아짐 | L | `NavHostUiTest`·`ShellUiTest` 대응 시험, 실기기 제스처 | 브랜치 폐기 |
-| **A6**(선택) | Hilt 도입 검토(UI 계층만, 알람 핵심 제외) | 같음 | M | CI | revert |
-| **I0** | `shared`·`storage`·`client`(+`conformance`)의 iosSimulatorArm64·iosArm64·macosArm64 컴파일, `iosSimulatorArm64Test`로 fixtures 판정, macOS CI 잡 추가. JVM 전용 코드(`synchronized` 등)를 공통 코드로 | 없음 | M | macOS 러너 CI 초록, 판정 결과가 JVM과 같음 | 잡 제거, 대상 플래그 끔 |
-| **I1** | Apple 계정, AlarmKit 스파이크 1~2주(PRD 6.5 항목) | 없음 | L | 실기기 또는 TestFlight 측정표 | 기록만 남김 |
-| **I2** | `:shared:apple` 퍼사드 + `apple/` SwiftUI 뼈대, 로그인, 알람 목록 읽기 | iOS 내부 시험판 | L | macOS CI 빌드·시뮬레이터 테스트 | 폴더 삭제 |
-| **I3** | 예약·울림(AlarmKit)·outbox·동기화·그룹 | iOS 베타 | XL | 시뮬레이터 + TestFlight 실기기 매트릭스(PRD 9.1 iOS) | TestFlight 배포 중단 |
-| **M1** | macOS 대상(최선 노력 울림) | macOS 베타 | L | macOS CI, 서명·공증 | 배포 중단 |
-
-### 5.1 데스크톱(Compose Desktop)과 `shared/ui`
-
-리눅스·윈도우 재검토가 끝날 때까지:
-
-1. **A0~A1**: `shared/ui`는 지금처럼 Android·데스크톱 공용. 데스크톱 화면 변화 없음.
-2. **A2부터 동결**: `shared/ui`는 데스크톱 전용 사본이 된다. Android에서 고친 화면을 데스크톱에 옮겨 적지 않는다. 버그·보안 수정과 서버 API 변화 대응만 한다.
-   데스크톱 넓은 배치(W0, desktop-layout-plan)는 재검토 결과까지 멈춘 채로 둔다.
-3. **재검토 결과에 따라**:
-   - 데스크톱을 Compose Desktop으로 유지 → `shared/ui`를 `desktopApp` 쪽으로 옮기거나 이름을 바꿔 데스크톱 전용 모듈로 확정(ADR로). 넓은 배치를 그 위에서 재개.
-   - 웹 기반 데스크톱 등 다른 방식 → `shared/ui`·`desktopApp`과 `appcore`·`engine`의 jvm 데스크톱 쪽 사용처를 지운다. 리눅스 apt·rpm 저장소(ADR 0026)는 새 방식에 맞춰 다시 정한다.
-
-복제(Android와 데스크톱이 각자 화면을 갖는 것)는 A2에서 의도적으로 받아들인다. 같은 화면을 두 플랫폼이 함께 쓰는 것이 이번 결정으로 그만두는 바로 그것이기 때문이다.
-
-### 5.2 리눅스·윈도우 재검토에 걸리는 인터페이스
-
-데스크톱 재검토(`desktop-platform-review`)가 어느 쪽으로 가든 이 계획이 지키는 것:
-
-| 인터페이스 | 이 계획에서의 상태 |
+| 항목 | 방법 |
 |---|---|
-| 서버 API·SSE·QR 로그인(FR-032)·기기 유형 `DESKTOP` | 바뀌지 않음 |
-| `shared` domain·storage·client·`engine`·`appcore`의 JVM 대상 | 유지(서버·데스크톱 JVM용). A0 뒤 `appcore`는 Compose 없음 → Compose가 아닌 JVM UI도 쓸 수 있다 |
-| `shared/ui` | A2부터 데스크톱 전용·동결. 지울지 옮길지는 재검토가 정함 |
-| `ui-contract` 생성기 출력 | Android `res`, 웹, (데스크톱 Compose가 남으면) Compose 리소스, (I2부터) Apple String Catalog |
-| macOS | 데스크톱 재검토 범위에서 빠지고 Swift(이 문서 4절) |
-| 데스크톱 패키지·저장소(ADR 0026) | 재검토가 정함 |
+| 패키지 | `applicationId = "app.larmu"`, debug는 지금과 같은 `.debug` 접미사 |
+| 서명 | 지금 릴리스 키(`-PlarmuKeystore`, 기본 `~/.larmu-secrets/keystore.properties`, ADR 0027). Play 앱 서명 키도 같은 키라 Play·직접 전달 모두 업데이트로 깔린다. `assetlinks.json`·Firebase 지문은 그대로 |
+| 버전 | `versionCode`는 옛 앱이 낸 값보다 크게. 0.2.3 = 7, 0.2.4 준비분 = 8 [사실]. 새 앱은 예를 들어 0.3.0 = 100부터(옛 앱 긴급 수정이 9~99를 쓸 수 있게) |
+| 개발 중 나란히 설치 | 실기기에서 옛 앱과 함께 쓰려고 개발 빌드에 `app.larmu.next`(debug `app.larmu.next.debug`)를 쓴다. Firebase에 그 앱 ID를 따로 등록하거나 FCM 없이 빌드. 업데이트 시험(R5)부터는 `app.larmu`로 |
+| 매니페스트 진입점 | **옛 클래스 이름을 그대로 둔다**: `app.larmu.MainActivity`, `app.larmu.engine.AlarmReceiver`·`AlarmActionReceiver`·`RecoveryReceiver`·`AlarmRingingService`·`AlarmActivity`. AlarmManager 예약은 앱 업데이트 뒤에도 남고 옛 컴포넌트 이름을 가리킨다. 홈 화면 바로가기도 런처 Activity 이름에 묶인다. 이름을 지키면 업데이트 직후 울릴 예약이 빈 곳으로 가지 않는다. 그래도 `MY_PACKAGE_REPLACED`에서 전부 다시 대사한다 |
+| 알림 채널 | 채널 ID를 그대로 쓴다(사용자가 채널별로 바꾼 소리·중요도가 남는다) |
+| 권한 | `USE_EXACT_ALARM`(API 33+)·`SCHEDULE_EXACT_ALARM`(32 이하)은 업데이트 뒤에도 유지된다. 매니페스트 권한 목록은 옛 앱과 같게 시작하고 줄일 때만 바꾼다 |
+| 데이터 가져오기 | 첫 실행(그리고 `MY_PACKAGE_REPLACED`) 때 한 번: `ledger.db`를 **읽기 전용**으로 열어 정의·회차 상태·예약 원장·outbox·멱등 ID를 Room으로 옮기고, SharedPreferences의 **설치 ID·세션 토큰·기기 ID·epoch**, 앱 설정, DE 설정을 DataStore로 옮긴다. 완료 표시를 원자적으로 쓰고 그 전까지 옛 파일을 지우지 않는다(다시 실행해도 같은 결과). 실패하면 옛 파일을 남기고 서버 동기화로 복구하되, 로그인 안 한 로컬 알람이 있으면 실패를 화면에 알린다 |
+| 설치 ID | 반드시 옛 값을 쓴다. 서버의 기기 행 재사용과 무료 기기 한도(PRD 7.1, 설치 멱등)가 여기에 걸린다 |
+| 되돌리기 | Play는 `versionCode`를 내릴 수 없다. 옛 코드로 돌아가려면 옛 코드를 더 큰 `versionCode`로 다시 내야 하고, 새 앱이 쓴 Room DB를 옛 앱이 읽지 못한다. 그래서 가져오기는 옛 `ledger.db`를 지우지 않고 남겨 둔다(옛 코드 재출시 때 그 시점 데이터로 돌아감, 그 뒤 변경은 서버 동기화로) |
+
+### 2.3 스택
+
+| 영역 | 선택 | 근거 |
+|---|---|---|
+| UI | Jetpack Compose(Compose BOM) | 사용자 결정 |
+| 화면 이동 | Navigation Compose(타입 안전 경로) | 사용자 결정. 예측형 뒤로는 시스템 기본 애니메이션을 쓴다 |
+| 상태 | ViewModel + `StateFlow`, `collectAsStateWithLifecycle` | 공식 아키텍처 가이드([Guide to app architecture](https://developer.android.com/topic/architecture)) |
+| DI | Hilt(+ `hilt-work`). 수신기·서비스는 `@AndroidEntryPoint` | 사용자 결정. **규칙**: Direct Boot 중(잠금 해제 전)에도 `Application`과 Hilt 그래프가 만들어지므로, 싱글턴 생성자에서 자격 증명 암호화 저장소(일반 DataStore·Room)를 열지 않는다. DE 경로가 쓰는 의존은 device-protected 저장소만 쓴다 |
+| 로컬 DB | **Room** | Jetpack 표준, 컴파일 시 SQL 검사, `Flow` 쿼리, 마이그레이션 시험 도구(`MigrationTestHelper`), 내보낸 스키마 JSON으로 리뷰. 원장의 CAS는 `@Transaction`과 조건부 `UPDATE … WHERE revision = ?`로 쓴다. Now in Android도 Room을 쓴다 |
+| DE 사본 | device-protected 저장소의 작은 파일(DataStore 또는 AtomicFile) | Room 파일은 자격 증명 저장소에 두고, 잠금 해제 전 울릴 최소 정보만 DE에 둔다(옛 앱과 같은 원칙, PRD 6.3.7) |
+| 설정 | Jetpack DataStore(Preferences) | SharedPreferences 대체로 공식 권장 |
+| 네트워크 | **Retrofit + OkHttp + kotlinx-serialization 변환기** | Android에서 가장 널리 쓰는 HTTP 조합. Now in Android도 같다. 인터셉터로 세션·재인증·`ApiStatus` 판정을 한곳에 둔다 |
+| 실시간 | OkHttp `okhttp-sse` | 서버 SSE를 앞에 있을 때만 연결(PRD 6.2) |
+| 백그라운드 | WorkManager | 대사·outbox 재시도·동기화(PRD NFR-010) |
+| 푸시 | Firebase Cloud Messaging | 지금 서버 계약 그대로 |
+| 로그인 | Credential Manager + Google ID 토큰 → 서버 | 옛 앱과 같은 흐름. GMS 없는 기기(J2 Pro)에서는 로그인 불가를 알리고 로컬 알람은 그대로 |
+| QR | CameraX + zxing-core | GMS 없이 동작(옛 앱과 같음) |
+| 문자열 | `res/values*/strings.xml`(+`plurals`), `ui-contract` 생성기가 `android/`로 출력 | 사용자 결정. 원본은 `ui-contract/i18n/strings.json` 하나(ADR 0006 원칙). 중국어는 `values-b+zh+Hans`·`b+zh+Hant`, 앱별 언어는 `locales_config` + `AppCompatDelegate.setApplicationLocales` |
+| 토큰·글꼴 | `tokens.json` → Kotlin 상수 생성, Pretendard `res/font` | 생성기 검사(`check-tokens.mjs`) 유지 |
+| 테스트 | JUnit, Robolectric + Compose UI test, Room `MigrationTestHelper`, Hilt testing, 계측 테스트(에뮬레이터) | CI는 호스트 테스트, 계측 APK는 빌드만(지금과 같은 방식) |
+
+### 2.4 옛 앱과 기능이 같아질 때까지
+
+기능 기준은 PRD 3.2 FR 목록과 옛 앱 0.2.x 동작이다. 단계마다 `android/`만 바뀌므로 따로 병합한다. 옛 앱은 그동안 계속 배포 대상이다. 규모 S(1~2일)·M(3~5일)·L(1~2주)·XL(2주+) [추정].
+
+| 단계 | 내용 | 통과 조건 | 규모 |
+|---|---|---|---|
+| **R0** | 빈 프로젝트, 모듈 뼈대, Hilt, CI 잡(`android/` 빌드·테스트), 생성기의 Android `res`·토큰 출력 | CI 초록, 빈 앱 설치 | M |
+| **R1** | `:core:logic` + fixture 러너. 3.3절 매니페스트의 Android 대상 스위트 전부 | **해당 fixture 전부 통과(차단)** | XL |
+| **R2** | 로컬 알람(로그인 없이): 편집·저장, 예약, 울림 FGS·울림 화면, 스누즈·해제, DE, 부팅·시간 변경 복구, 지연 복구, 권한 안내·제한 알림 | 2.5절 실기기 매트릭스 A(로컬) | XL |
+| **R3** | 계정: 로그인, 기기 등록·한도, 동기화(스냅샷·cursor·SSE), outbox·멱등, FCM, 세션 철회, 기기 목록 | 지금 서버에 대해 계약 시험 + 실기기 B | L |
+| **R4** | 그룹·초대·동의·원격 행동·현황·기록, 권리(내보내기·삭제), QR 승인, 언어·설정·알람음, 시작 화면·법률 문서 링크 | 기능 대조표 전부, 실기기 C | XL |
+| **R5** | 옛 앱 데이터 가져오기(2.2절), 옛 앱 위 업데이트 시험 | 실기기 D(업데이트) | M |
+| **R6** | 기능 대조 리뷰, Play 비공개 테스트 트랙과 직접 전달 APK로 베타, 단계적 출시 | 베타 기간 동안 울림 실패·크래시 0건 보고, 출시 차단 조건(3.4) 충족 | L |
+| **R7** | 옛 `androidApp` 삭제(6절 일정) | 새 앱 전면 출시 뒤 되돌림 기간 경과 | S |
+
+### 2.5 실기기 검증 계획
+
+기기: S24+(Android 17), A40(Android 11), IMUZ K11(Android 15 AOSP), J2 Pro(LineageOS Android 11, GMS 없음, USB). 보조: redroid 15·공식 에뮬레이터.
+결과는 `docs/android-next-verification.md`(새 문서)에 기기·OS·빌드·시각·증거(울림 로그, 화면 녹화)를 적고, CI·에뮬레이터 결과와 나눠 적는다(AGENTS.md).
+새 앱은 디버그 빌드에 **울림 기록 화면**(예약 시각, 실제 오디오·진동 시작 시각, 지연, 경로)을 두어 측정한다.
+
+| 묶음 | 시나리오 | 확인 | 기기 |
+|---|---|---|---|
+| A 로컬 | 정시 울림(소리·진동·소리만), 잠금 화면, 화면 꺼짐, 무음·DND·음량 0, 정확 알람 권한 회수(API 32 이하 경로), 알림 권한 거부 | 5초 안 시작(PRD 1절 SLI), 제한 표시 | 4대 |
+| A Doze | `adb shell dumpsys deviceidle force-idle` 뒤 울림, 밤새 충전기 없이 둔 뒤 아침 울림, 삼성 배터리 최적화 기본값 | 정시, 대사 기록 | 4대(Doze는 S24+·A40 우선) |
+| A 부팅 | 재부팅 뒤 **잠금 해제 전** 울림(DE), 해제 뒤 원장 대사, 재부팅 중 지난 회차(10분 안 지연 울림, 그 뒤 놓침) | ADR 0016 지연 복구 | 4대 |
+| A 시간대·시계 | 시간대 수동 변경(서울↔LA·카트만두), 시계 앞뒤로 옮기기, DST 경계 회차(시간대 바꿔 재현) | 회차가 IANA 계획대로, 중복·누락 없음 | 4대 |
+| B 계정 | 로그인, 다른 기기에서 해제 → 이 기기 정지(FCM), 오프라인 해제 → 재연결 뒤 전송, 세션 철회 | 원격 정지·ACK | S24+·A40·K11(GMS), J2 Pro는 로그인 불가 안내와 로컬 동작만 |
+| C 기능 | 기능 대조표 순회, 언어 전환(ko·en·ja), 글꼴 200%, TalkBack | 화면·문구 | S24+·A40 |
+| D 설치 | (1) 옛 앱 0.2.x에 알람·로그인 상태로 새 앱 **업데이트**: 설치 ID·세션·알람 유지, 업데이트 직후 다가오는 회차 울림. (2) 삭제 후 **재설치**: 로컬 알람 없음, 로그인하면 서버에서 복구, 같은 기기로 인식되는지. (3) 업데이트 중 울리는 중이던 회차 | 데이터 이전·기기 한도 | 4대 |
 
 ---
 
-## 6. 문서 개정
+## 3. 알람 로직: 플랫폼별 구현과 fixtures
 
-### 6.1 ADR
+### 3.1 구성
+
+| 구현 | 언어 | 위치 | 비고 |
+|---|---|---|---|
+| 서버 | 스택 미정(결정 대기). 지금은 Kotlin | 지금은 `shared`(domain·protocol) | 서버가 따로 가진다는 것만 확정 |
+| 새 Android | Kotlin | `android/core/logic` | `:shared`를 의존하지 않는다 |
+| iOS·macOS | Swift | `apple/LarmuKit`(Swift 패키지) | 4절 |
+| 리눅스·윈도우 | (결정 대기, 권장안이면 TypeScript) | Electron 메인 프로세스 | 5절 |
+| 옛 Android·데스크톱 0.1.x | Kotlin | `shared/*` | 퇴역까지 유지(6절) |
+
+위험(한 번만 적는다): 같은 계산이 여러 언어로 나뉘면 구현끼리 어긋날 수 있고, 이 저장소의 이전 앱(Flutter, Dart와 Kotlin 두 벌)이 그렇게 실패했다(PRD 6.1·12절). fixture가 덮지 못한 경로의 차이는 CI가 잡지 못하며, 도메인 규칙을 바꿀 때마다 모든 구현과 fixture를 함께 고쳐야 한다.
+
+### 3.2 fixture 형식은 언어 중립인가 (확인 결과)
+
+**형식은 언어 중립이다** [사실, 19개 파일 확인]:
+
+- UTF-8 JSON. 시각은 ISO-8601 UTC(`2026-10-13T07:00:00Z`), 시간대는 IANA 이름, 벽시계는 `"07:00"`·`LocalDateTime` 문자열, enum은 대문자 문자열로 wire 프로토콜과 같다(`DISMISS`, `SNOOZE`, `REGISTER`, `LATE_RING` …).
+- 64비트 정수(epoch 등)는 decimal-string(`"sessionEpoch": "4"`)이라 JS·Swift에서도 정밀도 손실이 없다.
+- 일부 기대값은 Kotlin과 따로 쓴 Python `tools/reference.py`(zoneinfo, uuid, hashlib)가 만든다(`wallTimeToUtc`, `plan`, `occurrenceId`, `sha1`, `consentMatrix`, `protocol`). 나머지는 손계산.
+- Gradle `generateFixtures`의 hex 임베드는 Kotlin/Native용 전달 방식일 뿐 형식이 아니다.
+
+**고쳐야 할 점** [사실]:
+
+| 문제 | 내용 | 조치 |
+|---|---|---|
+| 의미가 코드에만 있음 | `ops`·`steps`·`event`·`check` 이름(`applyServer`, `revokeSettled`, `grantLocally`, `ringStarted`, `localAction` …)과 각 `check` 필드의 뜻이 Kotlin 러너(`shared/conformance`, 1,059줄)에만 정의돼 있다 | **`shared/fixtures/SPEC.md`**: 스위트마다 입력 필드, 연산, 판정 규칙, 허용 오차. R1·I2 전에 쓴다 |
+| 숫자 표기가 섞임 | 같은 종류 값이 숫자(`"version": 1`)와 문자열(`"sessionEpoch": "4"`)로 섞이고 Kotlin 러너는 둘 다 받는다(`jsonPrimitive.content`) | SPEC에 필드별 타입을 적고, 엄격한 디코더(Swift `Codable`)를 쓰는 러너는 느슨하게 읽거나 fixture를 정리 |
+| 데이터가 Kotlin 안에 있음 | `sunTimes`는 위치 없는 경우 `zone.tab` 대표 좌표를 쓰는데 그 표가 `shared/.../ZoneCoordinates.kt`(생성물)에 있다 | 표를 언어 중립 데이터(예: `shared/fixtures/data/zone-coordinates.json` 또는 `ui-contract`)로 빼고 각 구현이 같은 표를 쓴다 |
+| Kotlin 사정용 스위트 | `stringEscaping`(Kotlin 코드 생성 이스케이프), `sha1`(공통 코드의 자체 SHA-1) | 구현이 자체 SHA-1·UUIDv5를 쓰면 적용, 아니면 "해당 없음(이유)" |
+| 플랫폼 전용 항목 | `sound.json`의 `resourcePath`(데스크톱 자원 경로), `resolve`(시스템 알람음 유무) | 플랫폼별 항목은 SPEC에서 적용 대상을 표시 |
+| 단말 tzdb | 호스트 JVM 테스트는 호스트 tzdb를 쓴다(fixtures README) | 단말 판정은 실기기·시뮬레이터에서 따로(3.4) |
+
+### 3.3 러너 위치와 매니페스트
+
+| 러너 | 위치 | 실행 | fixture 읽는 법 |
+|---|---|---|---|
+| 서버 | 지금: `shared/conformance` + `server/src/test/.../SharedConformanceTest.kt`. 스택이 바뀌면 그 언어의 테스트로 | CI JVM 잡 | 디렉터리 직접 읽기(지금과 같음) |
+| 새 Android | `android/core/logic/src/test/.../FixtureConformanceTest.kt` | CI `android/` 잡(호스트 JVM) | Gradle이 저장소의 `shared/fixtures` 경로를 시스템 속성으로 넘기고 테스트 입력으로 선언 |
+| 새 Android(단말) | `android/core/logic` 계측 테스트 또는 디버그 빌드의 자체 판정 화면 | 실기기 4대(출시 전) | fixture를 assets로 복사 |
+| Swift | `apple/LarmuKit/Tests/LarmuKitTests/FixtureConformanceTests.swift` | CI macOS 잡(`swift test`, 시뮬레이터) | `#filePath` 기준 상대 경로로 `shared/fixtures` |
+| TS(데스크톱, 채택 시) | 데스크톱 패키지의 vitest | CI 웹·데스크톱 잡 | 디렉터리 직접 읽기 |
+
+각 러너는 **매니페스트**(스위트 → `적용`/`해당 없음: 이유`)를 갖는다. fixture 디렉터리에 매니페스트에 없는 파일이 있거나, 매니페스트의 스위트 파일이 없거나, `적용` 스위트의 케이스가 하나라도 실행되지 않으면 실패한다(지금 서버 테스트의 "fixture set and runners differ" 검사를 모든 러너로).
+
+적용 표(제안, SPEC 작성 때 확정):
+
+| 스위트 | 서버 | Android·Swift | TS 데스크톱 |
+|---|---|---|---|
+| wallTimeToUtc, plan, occurrenceId, recovery, reconcile, memberReducer, revision, protocol, snoozeGate, consentMatrix | 적용 | 적용 | 적용 |
+| consent, reconsent, draft, merge, succession, sound | 서버 쪽 규칙만(fan-out, 승계, 정책) | 단말 쪽 규칙(임시 동의, 초안, 3-way 병합, 소리 해석) | 단말 쪽 |
+| sunTimes | 해당 없음 | 적용(편집 다이얼) | 화면이 쓰면 적용 |
+| sha1, stringEscaping | 구현에 따라 | 구현에 따라 | 구현에 따라 |
+
+### 3.4 출시 차단 조건
+
+어느 구현이든 아래를 모두 만족해야 그 플랫폼을 출시한다.
+
+1. 출시 커밋의 CI에서 그 구현의 러너가 매니페스트의 `적용` 스위트를 전부 통과한다.
+2. 매니페스트와 fixture 목록이 일치한다(3.3).
+3. `shared/fixtures`나 `SPEC.md`를 바꾸는 커밋은 **모든** 러너가 통과해야 병합한다. CI는 브랜치 push마다 전부 돌므로(AGENTS.md CI 흐름) 경로 필터를 걸지 않는다.
+4. 기대값은 fixture에 손으로 쓰거나 `reference.py`처럼 별도 구현으로 만든다. 어느 한 구현의 출력을 기대값으로 복사하지 않는다(버그가 기대값이 된다).
+5. 단말 tzdb: Android는 실기기 4대에서 단말 판정, iOS는 시뮬레이터(CI)와 TestFlight 실기기의 디버그 자체 판정으로 `wallTimeToUtc`·`plan`을 확인한다.
+6. 계획 알고리즘 버전(`planAlgorithmVersion`)을 올리려면 모든 구현과 fixture가 같은 변경에 들어 있어야 한다. 서버가 모르는 버전을 보내는 클라이언트는 기존 계약의 복구 경로를 따른다(ADR 0005).
+7. 통과는 계산 일치일 뿐이다. 실제 울림은 실기기 매트릭스로 따로 승인한다(AGENTS.md "예약 성공을 실제 울림으로 보고 금지").
+
+### 3.5 서버와 `shared/domain`
+
+**서버를 Kotlin으로 두는 경우의 정리 제안**(서버 스택 결정과 별개, 제안만): 옛 Android와 데스크톱 0.1.x가 퇴역하면 `shared` 중 단말만 쓰는 부분(`Recovery`, `Draft`, 단말 쪽 `Reconsent`·임시 동의, `SunTimes`·`ZoneCoordinates`, 단말 reducer 경로)을 지우고 `shared`를 서버 전용 모듈(예: `server/domain`)로 옮긴다. KMP 플러그인과 Android 대상도 함께 없앤다. 서버 러너는 서버 대상 스위트만 돌린다.
+
+**서버 스택을 바꾸는 경우의 범위**(권장 없음, 결정은 따로 받는다):
+
+| 범위 | 지금 [사실] |
+|---|---|
+| DB | PostgreSQL, Flyway 마이그레이션 `V1`~`V13` 12개(`V10` 없음, `server/src/main/resources/db/migration`), Exposed·HikariCP |
+| 서버 도메인 | `shared`(domain·protocol) 사용, 서버 쪽 fixture 판정 |
+| API 계약 | `/api/v1/...`, `/api/health`, SSE, 상태 판정 `ApiStatus` |
+| 계약 테스트 | `WebContractTest`가 쓴 골든을 웹 `pnpm -C web test:contract`가 대조, 앱 쪽은 클라이언트 계약 테스트 |
+| 푸시 | Firebase Admin Java SDK → FCM(HIGH/NORMAL, payload 3,500B 경계) |
+| 워커 | 같은 프로세스의 전달 워커(NOTIFY + `SKIP LOCKED`) |
+| 운영 | oracle-test3 Compose 프로젝트 `letsalarm`, Caddy, 서버 이미지 amd64·arm64, 백업·복구(ADR 0009·0010) |
+
+---
+
+## 4. iOS·macOS (Swift)
+
+| 항목 | 내용 |
+|---|---|
+| 위치 | 저장소 최상위 `apple/`: Xcode 프로젝트(iOS·macOS 대상, SwiftUI 공유 코드 + 플랫폼 파일), 로직은 Swift 패키지 `apple/LarmuKit` |
+| 로직 | `LarmuKit`이 계획·회차 ID·복구·대사·reducer·동의·프로토콜을 Swift로 구현, 3.3절 러너 통과 |
+| 화면 | SwiftUI, `@Observable`, `NavigationStack`, Swift Concurrency. iOS 26+(PRD FR-023) |
+| 원장 | 로컬 SQLite 원장. 라이브러리는 착수 때 정함(7절 D6) |
+| 네트워크 | URLSession(+ SSE 직접 파싱), 앞에 있을 때만 SSE(PRD 6.2) |
+| 알람(iOS) | AlarmKit(iOS·iPadOS 26+, [AlarmKit](https://developer.apple.com/documentation/alarmkit), [WWDC25 230](https://developer.apple.com/videos/play/wwdc2025/230/)). 시스템 행동은 AppIntent → 원장·outbox |
+| 알람(macOS) | AlarmKit 문서상 대상은 iOS·iPadOS·Mac Catalyst이고 네이티브 macOS는 없다 [사실, 위 문서]. 실행 중·깨어 있을 때 최선 노력(앱 안 타이머 + UserNotifications + 소리, ADR 0025 원칙) |
+| 인증 | Google Sign-In → 서버(옛 Android와 같은 흐름), 토큰은 Keychain |
+| 푸시 | FCM → APNs, silent push 미수신을 동기화 성공으로 세지 않음(PRD 6.4) |
+| 문구·토큰 | `ui-contract` 생성기에 String Catalog(`.xcstrings`)와 Swift 토큰 출력 추가 |
+| 빌드 | Mac·iPhone 없음(PRD 6.5). 공개 저장소는 GitHub 표준 호스트 러너가 무료이고 macOS 26·Xcode 26 이미지가 정식이다([GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [macOS 26 GA](https://github.blog/changelog/2026-02-26-macos-26-is-now-generally-available-for-github-hosted-runners/)). 컴파일·시뮬레이터 테스트·fixture 판정은 CI로 된다 |
+| 서명·실기기 | Apple 개발자 계정(US$99/년), 인증서는 GitHub 비밀. 알람 신뢰성은 시뮬레이터로 승인하지 않는다(PRD 9.1): iOS 26+ iPhone 또는 TestFlight 참여자 필요. AlarmKit이 iOS 26.2에서 울리지 않았다는 보고가 있어([Apple 포럼](https://developer.apple.com/forums/thread/809398)) OS 버전별로 본다 |
+
+단계(제안): **I0** `apple/LarmuKit` + Swift 러너(CI macOS 잡, 계정·기기 불필요) → **I1** Apple 계정, AlarmKit 스파이크 1~2주(PRD 6.5) → **I2** SwiftUI 뼈대·로그인·목록 → **I3** 예약·울림·outbox·동기화·그룹, TestFlight 베타 → **M1** macOS.
+착수 시점은 7절 D7.
+
+---
+
+## 5. 리눅스·윈도우 재검토와 맞물리는 부분
+
+`desktop-review` 브랜치 `docs/desktop-platform-review.md`(결정 대기)의 권장안: 웹 v4 React 화면 + Electron, 울림 엔진은 메인 프로세스의 TypeScript, OS 오디오, 0.1.x와 같은 패키지 이름·저장소로 업그레이드. 이 계획과 맞물리는 것만 적는다.
+
+| 맞물림 | 내용 |
+|---|---|
+| 로직 구현 수 | 권장안이 채택되면 TS가 네 번째 클라이언트 구현이 된다(서버, Android, Swift, TS). 그 문서도 `shared/fixtures`를 TS와 기존 JVM 양쪽에서 판정하고 불일치를 CI 실패로 둔다고 적었다(4절 4항) → **3.2절 SPEC과 3.3절 매니페스트 방식을 함께 쓴다** |
+| 문서의 전제 | 그 문서는 "서버 Kotlin과 `shared`를 규칙 기준으로 유지"를 전제로 했다. 서버 스택이 미정이 되었으므로 기준은 Kotlin 코드가 아니라 **fixture와 SPEC**이 된다 |
+| PRD 예외 | 그 문서는 TS 포팅을 "공통 로직 1벌"의 예외로 적었다. 이 계획(ADR 0031)이 그 원칙 자체를 바꾸므로 예외가 아니라 일반 규칙이 된다 |
+| 데이터 이전 | 데스크톱 0.1.x의 `larmu.db`(SQLDelight)·설치 ID·세션 이전은 Android의 2.2절과 같은 원칙(읽기 전용 가져오기, 설치 ID 유지, 완료 표시, 옛 파일 보존) |
+| 서버 계약 | 데스크톱 QR(`POST /pairings`), PKCE loopback, SSE, 기기 유형 `DESKTOP`은 서버 스택 결정에서도 지켜야 할 계약 목록에 들어간다 |
+| 문구·토큰 | `ui-contract` 생성물: Android `res`, Apple String Catalog, 웹(데스크톱 화면도 웹 v4면 웹 생성물). Compose 리소스 출력은 Compose 데스크톱이 남을 때만 |
+| `shared/ui`·`desktopApp` | Electron이면 데스크톱 0.1.x 사용자 이전이 끝난 뒤 지운다. Compose 유지면 데스크톱 전용으로 남긴다(6절) |
+| macOS | 데스크톱 재검토 범위 밖, Swift(4절) |
+
+---
+
+## 6. 옛 모듈 정리 일정
+
+지금부터 아래 모듈은 **동결**한다: 새 기능을 넣지 않고 옛 Android 0.2.x·데스크톱 0.1.x의 울림·보안·서버 계약 대응 수정만 한다.
+
+| 모듈 | 지금 쓰는 곳 | 지우는 조건 | 방법 |
+|---|---|---|---|
+| `androidApp` | 옛 Android | 새 앱(R6) 전면 출시 + 되돌림 기간(7절 D9) 경과 | 마지막 커밋에 태그(`android-legacy-final`)를 달고 폴더·CI 잡·APK 검사 삭제 |
+| `shared/ui` | 옛 Android, 데스크톱 | `androidApp` 삭제 **그리고** 데스크톱 결정이 Compose가 아님(이전 완료) | 삭제. 데스크톱이 Compose로 남으면 `desktopApp` 아래로 옮겨 데스크톱 전용 |
+| `shared/appcore` | 옛 Android, 데스크톱 | `shared/ui`와 같음 | 같음 |
+| `shared/engine` | 옛 Android, 데스크톱 | `shared/ui`와 같음 | 같음 |
+| `shared/client` | 옛 Android, 데스크톱 | `shared/ui`와 같음(서버는 안 씀) | 같음 |
+| `shared/storage` | 옛 Android, 데스크톱 | `shared/ui`와 같음 | 같음. 새 앱 R5의 가져오기는 옛 스키마를 SQL로 직접 읽으므로 이 모듈에 의존하지 않는다 |
+| `desktopApp` | 데스크톱 0.1.x | 데스크톱 결정 + 새 데스크톱으로 0.1.x 이전 완료 | 삭제(apt·rpm 저장소는 ADR 0026에 따라 새 패키지로) |
+| `shared`(domain·protocol) + `conformance` | 서버, 위 모듈들 | 서버 스택 결정에 따름 | Kotlin 서버 유지면 3.5절 제안, 바뀌면 새 서버 이전 뒤 삭제 |
+| `shared/fixtures` | 모든 러너 | 지우지 않는다 | 이름을 `fixtures/`(최상위)로 옮길지는 선택 |
+
+CI·문서는 지우는 커밋에서 함께 고친다(AGENTS.md 검증 목록, `ci.yaml` 잡, 경계 검사 `checkUiBoundary`·`checkEngineBoundary`·`checkAppcoreBoundary`·`checkDesktopBoundary`·`checkReleaseApkBoundary`).
+
+---
+
+## 7. 문서 개정
+
+### 7.1 ADR
 
 | ADR | 처리 | 시점 |
 |---|---|---|
-| 0002 기술 스택 | **0031로 대체**("앱 화면은 Compose Multiplatform" 줄과 iOS 계획) | N0 |
-| 0003 모듈 경계 | 새 ADR로 대체: `appcore`는 Compose 없음, `shared/ui`는 데스크톱 전용, `androidApp`이 화면을 가짐, `:shared:apple` 추가 | A0(부분), A2·I2에서 최종 |
-| 0006 UI 계약 | 새 ADR로 대체: 원본은 그대로, 생성물이 Android `res`·웹·Apple String Catalog(·데스크톱 Compose), "공통 Compose 화면" 줄 삭제 | A2 |
-| 0025 데스크톱 | 리눅스·윈도우 재검토 결과 ADR이 대체. "macOS 화면 방식은 범위 밖" → macOS는 0031의 Swift | 재검토 결정 때 |
-| 0018 다국어 | 중국어 지역 흉내 규칙을 바꾸면 대체 | A4 |
-| 0016 Android 정책 | 바뀌지 않음 | — |
+| 0002 기술 스택 | **0031로 대체**(공통 로직 한 벌 → 플랫폼별 구현 + fixture, 화면은 네이티브, 서버 스택은 결정 대기) | 0031 채택 때 |
+| 0003 모듈 경계 | **해당 부분을 0031이 대체**: "`shared` 도메인을 플랫폼에 복제하지 않는다", "Android와 데스크톱은 엔진·계정·동기화·화면 모델을 같은 코드로", `shared/ui`·`appcore`·`engine`·`client`·`storage`가 앱의 기반이라는 줄. 서버 경계·`ApiStatus` 하나·"예약 성공을 울림으로 보고 금지"는 남는다. `android/`·`apple/` 모듈 경계는 R0·I0 때 새 ADR | 0031 채택 때(부분), R0·I0(새 경계) |
+| 0006 UI 계약 | 새 ADR로 대체: 원본 그대로, 생성물을 Android `res`·Apple String Catalog·웹으로, "공통 Compose 화면" 삭제 | R0 |
+| 0016 Android 정책 | 유지. 새 앱이 같은 정책을 다시 구현한다 | — |
+| 0018 다국어 | 중국어 지역 흉내 규칙을 새 앱에서 바꾸면 대체 | R4 |
+| 0025 데스크톱 | 데스크톱 결정 ADR이 대체 | 데스크톱 결정 때 |
+| 0027 릴리스 APK | 유지(같은 키). versionCode 줄만 새 앱 값으로 이어 적음 | R6 |
+| 0005 프로토콜 호환 | 유지. 서버 스택 결정 때 다시 본다 | 서버 결정 때 |
 
-새 ADR 초안: [0031 네이티브 앱과 공유 Kotlin 코어](adr/0031-native-apps-with-shared-kotlin-core.md)(상태 "제안"). 0030은 `precommit` 브랜치(미병합)가 쓰고 있어 0031을 쓴다.
-채택 전이라 [ADR 색인](adr/README.md)에는 넣지 않았다. 채택하면 색인에 넣고 0002 상태를 `대체됨(→ 0031)`으로 바꾼다(ADR 0001).
+0031 초안: [0031 네이티브 앱과 플랫폼별 알람 로직](adr/0031-native-apps-with-per-platform-logic.md). 0030은 `precommit` 브랜치(미병합)가 쓰고 있다. 채택 전이라 [ADR 색인](adr/README.md)에는 넣지 않았다.
 
-### 6.2 AGENTS.md에서 바뀔 줄 (채택·단계 병합 때 고침, 지금은 고치지 않음)
+### 7.2 AGENTS.md에서 바뀔 줄 (채택·단계 병합 때 고침)
 
 | 지금 | 바뀐 뒤 | 시점 |
 |---|---|---|
-| `androidApp: 네이티브 예약/DE/FGS 어댑터와 Android 전용 연동(…). 공통 Compose 화면·상태·토큰은 shared/ui(commonMain, Android·Desktop 공용)에 둔다.` | `androidApp: Android 앱 전체. 예약/DE/FGS 어댑터(알람 핵심, ADR 0016)와 Jetpack Compose 화면·ViewModel·테마·문자열(res, ui-contract 생성물). Boot Receiver는 예약만.` | A2 |
-| `shared/ui: 공통 Compose 화면·상태·토큰·문자열(commonMain), … :shared·:shared:storage·:shared:client만 의존 …` | `shared/ui: 데스크톱 전용 Compose 화면(동결, 리눅스·윈도우 재검토까지 버그 수정만). Android는 쓰지 않는다.` | A2~A3 |
-| `shared/appcore(M10): … :shared:engine·:shared:ui만 의존(checkAppcoreBoundary).` | `shared/appcore: 화면 포트 인터페이스·모델과 그 구현(엔진·서버 기반). :shared:engine만 의존, Compose·Android SDK 금지(checkAppcoreBoundary).` | A0 |
-| `desktopApp(M10): Compose Desktop 앱. …` | 재검토 결과에 따라 | 재검토 |
-| (없음) | `shared/apple: iOS·macOS용 XCFramework(LarmuCore)와 Swift 퍼사드(iosMain/appleMain). Swift 앱은 apple/(Xcode, SPM).` | I2 |
-| 검증의 `./gradlew :shared:ui:desktopTest` 및 공유 UI·UI 계약 줄(P4·P10) | Android 화면 테스트는 `:androidApp:testDebugUnitTest`. `:shared:ui:desktopTest`는 데스크톱 쪽 검증으로 이동 | A2 |
-| CI 흐름의 "shared UI 3샤드" | Android UI 테스트 잡(샤드 수는 그때 정함), macOS 잡(I0) 추가 | A2, I0 |
-| `서버만: -PenableAndroid=false -PenableIos=false. iOS는 Mac에서 -PenableIos=true.` | `iOS·macOS 대상은 CI macOS 러너에서 -PenableIos=true` | I0 |
+| `shared/domain: UI/OS 비의존 공통 시간·회차·reducer·epoch·프로토콜. 플랫폼에 복제 금지.` | `shared/domain: 지금 서버(스택 결정 대기)와 옛 앱이 쓰는 Kotlin 도메인. 새 앱은 의존하지 않고 각자 구현하며, 일치는 shared/fixtures 러너로 판정(ADR 0031).` | 0031 채택 |
+| `fixtures: shared/fixtures가 모든 플랫폼 공통 입력 원본. …` | `fixtures: 모든 구현(서버, android/, apple/, 데스크톱)의 공통 입력 원본. 의미는 shared/fixtures/SPEC.md, 각 러너는 매니페스트로 적용 스위트를 선언하고 목록이 다르면 실패.` | SPEC 작성 |
+| (없음) | `android/: 새 Android 앱(독립 Gradle 빌드). Compose, Navigation Compose, ViewModel, Hilt, Room, Retrofit, strings.xml. applicationId app.larmu, 릴리스 키 ADR 0027. :shared 의존 금지. 알람 정책은 ADR 0016.` | R0 |
+| `androidApp: …`, `shared/ui: …`, `shared/engine(M10): …`, `shared/appcore(M10): …`, `shared/client: …`, `desktopApp(M10): …` | 각 줄 앞에 `동결(ADR 0031): 옛 앱용, 수정만.` 삭제 때 줄도 삭제 | 0031 채택 / 6절 |
+| (없음) | `apple/: iOS·macOS SwiftUI 앱과 Swift 로직 패키지 LarmuKit. 검증은 CI macOS 잡.` | I0 |
+| 검증 목록 | `android/` 빌드·테스트(`./gradlew -p android test assembleDebug`), Swift `swift test`(CI macOS) 추가. 옛 모듈 명령은 삭제 때 뺌 | R0, I0 |
+| `server: shared 도메인 의존, …` | 서버 스택 결정 뒤 | 서버 결정 |
 
-### 6.3 PRD (개정 17로)
+### 7.3 PRD (개정 17)
 
-| 위치 | 지금 | 고칠 내용 |
-|---|---|---|
-| 머리말 37행 | "KMP 기반 iOS·PC" | "공통 로직은 KMP, 화면은 플랫폼 네이티브(Android Jetpack Compose, iOS·macOS SwiftUI)" |
-| 1절 플랫폼 행(46행) | "화면은 Android·Desktop이 Compose Multiplatform 공유 UI·iOS는 SwiftUI, macOS 화면 방식은 M10 착수 시 결정" | Android Jetpack Compose, iOS·macOS SwiftUI, 리눅스·윈도우는 재검토 중 |
-| 4절 139행 | "Compose Multiplatform 공유 UI 모듈로 공유" | 각 플랫폼 네이티브 화면, 공통은 로직·토큰·문구 원본 |
-| 4절 158행 | "앱 문구는 Compose 리소스" | "앱 문구는 ui-contract에서 생성한 플랫폼 리소스(Android res, Apple String Catalog)" |
-| 6.1 표(244행)·최종 스택(256행) | "KMP+Compose Multiplatform(선정)" | "KMP 공통 로직 + 플랫폼 네이티브 UI(선정)". Compose Multiplatform 화면 공유는 대안 행으로(철회 이유: 표준성, 플랫폼 우회 비용) |
-| 6.2 표(264·266행) | "Compose UI/Android Receiver/Swift 브리지" | Swift 브리지는 `LarmuCore` 프레임워크와 퍼사드 |
-| 6.5 iOS 행(332행)·Desktop 행(333행) | macOS 화면 방식 미정, Compose Desktop+shared 공유 UI | macOS는 SwiftUI, 리눅스·윈도우는 재검토 결과 |
-| 6.5 341행 데스크톱 패키징 | macOS DMG(Compose) | macOS는 Xcode 서명·공증 |
-| FR-023·FR-024 | "Compose Desktop 클라이언트" | FR-024를 리눅스·윈도우로 좁히고 macOS를 FR-023 쪽(Apple 앱)으로 |
-| NFR-012·9.1 KMP 동일성(531행) | iOS Native 포함 | 그대로(안 a). iOS 시뮬레이터 실행을 macOS CI로 명시 |
-| 10절 M4·M9·M10 | "Android·Desktop 공용 Compose 모듈" | Android 전환 단계(A0~A4), iOS I0~I3, macOS M1, 리눅스·윈도우 재검토 |
-| 12절 부록 | "KMP shared 도메인+Compose UI" | "KMP shared 도메인+플랫폼 네이티브 UI" |
+| 위치 | 고칠 내용 |
+|---|---|
+| 머리말·1절 플랫폼 행 | 앱 로직은 KMP 공통 → 플랫폼별 구현 + 공통 fixture. 화면: Android Jetpack Compose, iOS·macOS SwiftUI, 리눅스·윈도우 결정 대기 |
+| 4절(139·158행) | Compose Multiplatform 공유 UI 문장 삭제, 문구는 ui-contract에서 생성한 플랫폼 리소스 |
+| 6.1 대안 표·"공통 로직 1벌" 문단·최종 스택 | 선정안을 "플랫폼별 네이티브 앱 + 플랫폼별 로직 + 언어 중립 fixture"로. "Android/Swift에서 계획 로직을 복제하지 않는다"를 "각 구현이 fixture 판정을 통과한다"로. 서버 스택은 결정 대기로 표시 |
+| 6.2 컴포넌트 표 | shared 도메인 행을 서버 전용(스택 미정)으로, SQLDelight 원장 행을 플랫폼별 원장(Android Room, Apple 미정)으로 |
+| 6.3 | 회차 ID는 "서버·Android·iOS·Desktop이 같은 UUIDv5 규칙(fixture `occurrenceId`)으로" |
+| 6.5 iOS·Desktop 행 | Swift 로직, macOS SwiftUI, 리눅스·윈도우 결정 대기 |
+| NFR-012 | "KMP 공통 fixture가 서버 JVM/Android/iOS·Desktop에서 동일 결과" → "각 구현의 러너가 같은 fixture에서 동일 결과, 3.4절 출시 차단 조건". SQLDelight migration 검증 → 플랫폼별 DB 마이그레이션 검증 |
+| 9.1 "KMP 동일성" 행 | "fixture 동일성(구현별 러너)", 단말 tzdb 판정 포함 |
+| 10절 | M4 문구, 새 Android R0~R7, iOS I0~I3, macOS M1, 서버·데스크톱 결정 대기 |
+| 12절 부록 | "KMP shared 도메인+Compose UI" → "플랫폼별 구현 + 공통 fixture 판정" |
 
 ---
 
-## 7. 사용자 결정이 필요한 항목
+## 8. 사용자 결정이 필요한 항목
+
+서버 스택과 리눅스·윈도우 스택은 따로 결정을 받으므로 이 표에 넣지 않았다.
 
 | # | 결정 | 선택지 | 권장 | 이유 |
 |---|---|---|---|---|
-| D1 | 공유 로직 | (a) KMP 유지 / (b) Swift 재작성 / (c1) 순수 도메인만 KMP | **(a), c1 범위부터 단계적으로** | 두 벌 금지 교훈, 서버 공유, 같은 conformance 러너, Google 공식 방식(3절) |
-| D2 | 첫 단계 순서 | Android 먼저 / iOS I0 먼저 / 병행 | **A0과 I0 병행**, I1 이후는 A2 뒤 | I0은 CI만으로 되고 D1을 확인한다. 화면 작업 둘을 동시에 벌이지 않는다 |
-| D3 | Android 모듈 | 단일 `androidApp` / 기능별 모듈 | **단일**, 빌드 시간이 문제되면 나눔 | 화면 20개, 1인 개발, 이동만 하는 diff |
-| D4 | Hilt | 지금 도입 / 나중에 검토 / 안 함 | **나중에 검토(A6, UI 계층만)** | 표준이지만 지금 이득이 작고, 알람 핵심에 넣으면 위험 |
-| D5 | Android 화면 테스트 | Robolectric로 옮김 + 스크린샷은 Roborazzi / 스크린샷 없이 동작만 | **Robolectric + Roborazzi(스크린샷은 A2 뒤)** | Android 렌더링으로 시험, 지금의 언어 시트·하늘 캡처 용도를 잇는다 |
-| D6 | Navigation | 직접 구현 유지 / Navigation 3 교체 | **A2까지 유지, A5에서 비교 뒤 결정** | 옮기면서 바꾸면 회귀 원인을 못 가린다 |
-| D7 | Room·Retrofit | 바꿈 / 유지 | **유지(SQLDelight, Ktor client)** | 검증된 원장, iOS 공유, `ApiStatus` 하나 |
-| D8 | `shared/ui` 처리 | A2부터 동결 / 계속 함께 고침 | **A2부터 동결, 재검토 뒤 이동 또는 삭제** | 두 플랫폼 공유를 그만두는 결정과 맞음 |
-| D9 | macOS 울림 | 네이티브 macOS + 최선 노력(타이머·알림) / Mac Catalyst + AlarmKit | **네이티브 macOS + 최선 노력, Catalyst는 M1 착수 때 재검토** | AlarmKit은 네이티브 macOS에 없음. 데스크톱 원칙(ADR 0025)과 같음 |
-| D10 | Apple 준비 | 지금 계정·테스터 모집 / I0 결과 뒤 | **I0 초록 뒤 계정 가입, 테스터 모집은 그때 시작** | 계정 연회비는 실제로 쓸 때부터 |
-| D11 | 데스크톱 넓은 배치(W0) | 재검토까지 멈춤 / 지금 재개 | **멈춤** | 재검토 결과에 따라 버려질 수 있다 |
+| D1 | 새 Android 앱 위치 | `android/` 독립 Gradle 빌드 / 지금 빌드의 새 모듈 | **`android/` 독립 빌드** | 빈 프로젝트, `:shared` 차단, 옛 모듈 삭제와 무관(2.1) |
+| D2 | 옛 앱 유지 범위(재작성 동안) | 0.2.4 출시 후 울림·보안·서버 대응만 / 기능 계속 추가 | **0.2.4는 재개 때 그대로 내고, 그 뒤는 울림·보안·서버 계약 대응만** | 같은 기능을 두 앱에 넣지 않음 |
+| D3 | 옛 앱 데이터 가져오기 범위 | 원장 전체 + 설치 ID·세션·설정 / 설치 ID·세션만(알람은 서버에서) | **원장 전체 + 설치 ID·세션·설정** | 로그인 안 한 로컬 알람이 서버에 없음 |
+| D4 | 새 앱 디자인 기준 | 지금 화면(시안 A) 그대로 / 웹 v4 B2 적용 | **기능이 같아질 때까지 지금 화면, B2는 R6 뒤 비교** | 기능 대조와 디자인 변경을 섞지 않음(TASKS의 B2 결정 대기와 같은 순서) |
+| D5 | fixture SPEC 작성 시점 | R1 전 / R1과 함께 | **R1 전(R0과 병행)** | Android·Swift·TS 러너가 같은 문서를 기준으로 |
+| D6 | Apple 원장 라이브러리 | GRDB / SwiftData / Core Data | **I1 스파이크에서 결정(후보 GRDB: SQL 원장·마이그레이션·조건부 갱신을 직접 다룸, SwiftData는 Apple 기본이지만 그 제어가 약함)** [추정] | 원장 CAS·마이그레이션 요구 |
+| D7 | iOS 착수 시점 | 지금 I0 / Android R4 뒤 / R6 뒤 | **I0(Swift 러너, CI만)은 SPEC 뒤 바로, I1 이후는 Android R6 뒤** | I0은 계정·기기 없이 되고 fixture 방식을 일찍 확인. 화면 작업 둘을 동시에 벌이지 않음 |
+| D8 | Apple 계정 가입 | 지금 / I1 직전 | **I1 직전** | 연회비는 쓸 때부터 |
+| D9 | 옛 `androidApp` 삭제 시점 | 새 앱 100% 출시 직후 / 4주 뒤 | **100% 출시 4주 뒤** | 옛 코드 재출시로 되돌릴 기간 |
+| D10 | 새 앱 첫 버전 번호 | 0.3.0·versionCode 100 / 이어서 9 | **0.3.0, versionCode 100** | 옛 앱 긴급 수정용 번호를 남김 |
+| D11 | macOS 울림 | 네이티브 macOS 최선 노력 / Mac Catalyst + AlarmKit | **네이티브 macOS 최선 노력, Catalyst는 M1 착수 때 재검토** | AlarmKit은 네이티브 macOS에 없음 |
+| D12 | 단말 tzdb 판정을 출시 차단으로 | 차단 / 참고 | **차단(Android 실기기 4대, iOS TestFlight 1대 이상)** | 호스트 tzdb 통과가 단말을 보장하지 않음 |
 
 ---
 
 ## 출처
 
-저장소: `AGENTS.md`, `docs/adr/0002·0003·0006·0016·0025`, `docs/PRD-SRS.md`(개정 16: 1·4·6·9·10·12절), `docs/m4-m5-plan.md`(A1, P5, O13), `docs/worklog.md`(A1 내비게이션, 다국어, Java 리소스 사본),
-`docs/desktop-layout-plan.md` 0절, `ui-contract/README.md`, 각 모듈 `build.gradle.kts`, `settings.gradle.kts`, `.github/workflows/ci.yaml`, `androidApp/.../MainActivity.kt`.
+저장소: `AGENTS.md`, `docs/adr/0002·0003·0005·0006·0016·0025·0026·0027`, `docs/PRD-SRS.md`(개정 16), `shared/fixtures/README.md`와 JSON 19개, `shared/conformance`, `server/src/test/.../SharedConformanceTest.kt`,
+`androidApp/build.gradle.kts`·`AndroidManifest.xml`·`engine/EngineHost.kt`·`net/AndroidSessionStore.kt`, `server/src/main/resources/db/migration`, `.github/workflows/ci.yaml`, `desktop-review` 브랜치 `docs/desktop-platform-review.md`.
 
 외부(2026-12-21 검색):
-- [Compose Multiplatform and Jetpack Compose](https://kotlinlang.org/docs/multiplatform/compose-multiplatform-and-jetpack-compose.html)
-- [Android support for KMP (2024-05)](https://android-developers.googleblog.com/2024/05/android-support-for-kotlin-multiplatform-to-share-business-logic-across-mobile-web-server-desktop.html)
-- [Android KMP at Google I/O·KotlinConf 2025](https://android-developers.googleblog.com/2025/05/android-kotlin-multiplatform-google-io-kotlinconf-2025.html)
-- [KMP case studies](https://kotlinlang.org/docs/multiplatform/case-studies.html)
-- [Swift export](https://kotlinlang.org/docs/native-swift-export.html), [Objective-C interop](https://kotlinlang.org/docs/native-objc-interop.html)
-- [SKIE](https://skie.touchlab.co), [SKIE 2.4.20 지원 문의(kotlinlang Slack)](https://slack-chats.kotlinlang.org/t/34424949/any-word-on-when-skie-will-add-support-for-kotlin-2-4-20-off)
-- [JetBrains: KMP 플러그인 Swift 편집 지원 종료(2026-10)](https://blog.jetbrains.com/kotlin/2026/10/discontinuing-swift-language-ide-support-in-the-kotlin-multiplatform-plugin/)
-- [Jetpack Navigation 3 is stable](https://android-developers.googleblog.com/2025/11/jetpack-navigation-3-is-stable.html)
-- [Now in Android](https://github.com/android/nowinandroid), [Guide to app architecture](https://developer.android.com/topic/architecture), [Modularization](https://developer.android.com/topic/modularization), [Room KMP](https://developer.android.com/kotlin/multiplatform/room)
+- [Now in Android](https://github.com/android/nowinandroid), [Guide to app architecture](https://developer.android.com/topic/architecture), [Modularization](https://developer.android.com/topic/modularization)
 - [AlarmKit](https://developer.apple.com/documentation/alarmkit), [WWDC25 230](https://developer.apple.com/videos/play/wwdc2025/230/), [AlarmKit iOS 26.2 보고](https://developer.apple.com/forums/thread/809398)
 - [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [macOS 26 GA](https://github.blog/changelog/2026-02-26-macos-26-is-now-generally-available-for-github-hosted-runners/)
 
-확인하지 못한 것: Swift export와 SKIE의 2026-12 현재 정확한 상태(검색 결과가 엇갈림, I0 착수 때 다시 확인), Compose MP `uiTest`를 Android 호스트에서 돌릴 수 있는지(A1), JetBrains lifecycle과 androidx의 동작이 완전히 같은지(A2).
+확인하지 못한 것: AlarmManager 예약이 업데이트 뒤 사라진 컴포넌트를 가리킬 때의 동작(2.2에서 이름을 지키는 이유, R5 실기기로 확인), Room으로의 가져오기 시간(원장 크기별), GRDB·SwiftData 비교(D6).
