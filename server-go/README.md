@@ -134,11 +134,13 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
 - **정규화**: 무작위 값만 처음 나온 순서로 이름을 붙인다(UUID → `id#n`, `las_` 토큰 → `token#n`, 웹 설치 ID → `web#n`, 암호문 → `<bytes:길이>`). 해시·HMAC·감사 참조는 시험이 같은 키로 다시 계산해 맞을 때만 이름으로 바꾼다(`<sha256(token#1)>`, `<hmac:csrf(id#4)>`, `<ref:audit-ref(ip:127.0.0.1)>`). 맞지 않으면 그대로 남아 차이로 드러난다. 시각은 시험이 정하므로 그대로 비교한다. 응답 헤더는 `Date`·`Content-Length`·`Connection`·`Transfer-Encoding`만 뺀다.
 - **판정**: 정규화한 기록(요청·상태·헤더·본문, 모든 테이블의 행, 암호문 평문)이 글자까지 같아야 한다. 시나리오마다 기대 상태 코드도 적어 두어, 두 서버가 똑같이 실패해서 통과하는 일을 막는다.
 - **Kotlin 없이**: classpath 파일이 없으면 Go끼리 두 번 돌려 비교한다. 정규화 뒤 무작위 값이 남지 않는지 보는 자체 시험이다. CI는 `PARITY_KOTLIN=required`라 classpath가 없으면 실패한다.
-- **CI**: `parity` 잡(JDK 17·Gradle·Go). `:server:parityClasspath` 뒤 `go test -tags parity`. 다른 잡과 병렬이라 전체 시간은 늘지 않는다. 기록과 두 서버 로그는 아티팩트 `parity`(시험이 만든 값만 있음).
+- **알려진 차이 시나리오**: README에 사용자 확인 대기로 적은 차이는 시나리오에 `known`을 달아 둔다. 그러면 K와 G는 달라야 하고(같아지면 실패: README를 고칠 때), KG는 K와, GK는 G와 같아야 한다(한 서버가 저장한 값을 다른 서버가 읽고 고치는 경로). 지금은 `zone-names`(시간대 이름, 계획서 3.2 6의 `displayZoneId` 부분. 알람 쪽은 G4).
+- **CI**: `parity` 잡(JDK 17·Gradle·Go). `:server:parityClasspath` 뒤 `go test -tags parity`. 첫 실행(2026-12-22, Gradle 캐시 없음) 잡 전체 3분 15초: Gradle 2분, `go test` 51초(빌드·컨테이너 포함, 시나리오 32초). 가장 긴 잡(shared UI·Android)과 병렬이라 전체 시간은 늘지 않는다. 시나리오가 늘면 시나리오당 실행 수(2 또는 4) × 1초 남짓씩 는다. 기록과 두 서버 로그는 아티팩트 `parity`(시험이 만든 값만 있음).
+- **아직 없는 것**: 워커 한 번 비우기·정기 작업·보낸 푸시 기록 갈고리(계획서 3.2 3)는 워커가 생기는 G5에서 더한다. 지금 푸시는 `delivery_outbox` 행으로만 비교한다.
 
 ## 알려진 차이 (G7 차이 목록 후보, 사용자 확인 필요)
 
-1~6은 Go가 더 엄격하거나 프록시 없는 직접 연결에서만 보이는 것이고, 지금 클라이언트(웹 `JSON.stringify`, 앱 kotlinx)는 이런 입력을 보내지 않는다. 7~9는 리뷰(2026-12-21)에서 나온 것이고, 10~12는 G2 2단계에서 생겼다. JDBC_URL TLS 차이는 위 표에 있다.
+1~6은 Go가 더 엄격하거나 프록시 없는 직접 연결에서만 보이는 것이고, 지금 클라이언트(웹 `JSON.stringify`, 앱 kotlinx)는 이런 입력을 보내지 않는다. 7~9는 리뷰(2026-12-21)에서 나온 것이고, 10~12는 G2 2단계, 13~16은 G3 1단계에서 생겼다. JDBC_URL TLS 차이는 위 표에 있다.
 
 1. Kotlin(kotlinx)은 받지만 Go는 400: 따옴표 안의 숫자·불리언(`"1"`, `"true"`), 지수 표기 정수(`1e0`), 앞자리 0(`01`), 문자열 안의 날 제어 문자(탭 등).
 2. `X-Forwarded-For`가 없을 때 Kotlin은 연결 상대의 호스트 이름(역방향 조회 가능)을, Go는 IP를 쓴다. Caddy 뒤에서는 헤더가 항상 있다.
@@ -209,13 +211,20 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
 - 벽시계 → instant(SPEC.md 2.4)는 `time.Date`가 틈·겹침에서 고르는 쪽을 보장하지 않으므로 `ZoneBounds`로 시간대 구간을 직접 훑는다.
 - `domain.ParseDecimal`은 `httpx.ParseDecimalLong`과 같은 규칙이다. 도메인이 HTTP 패키지에 기대지 않게 따로 두었고, 라우트가 생기는 G3에서 한쪽으로 합친다.
 
+13. 기기 이름의 Unicode 판정(`Cc`·`Cf`·`Zl`·`Zp` 거부)은 Go `unicode`(17.0.0)를 쓰고, Kotlin 이미지의 JDK 17은 Unicode 13.0이다. 13.0 뒤에 `Cf`로 생긴 글자(예: U+0890·U+0891, Unicode 14)가 든 이름을 Go는 거부(400 `INVALID_DEVICE_NAME`)하고 Kotlin은 받는다(아직 배정 전 글자로 봄). 표시 이름의 ISO 제어 문자 검사는 범위가 고정이라 같다.
+14. JSON 문자열의 짝 없는 서로게이트 이스케이프(`"\ud800"`)를 Go 엄격 디코더는 U+FFFD로 바꾸고, kotlinx는 그대로 둔다. 그래서 기기 이름에서 Kotlin은 `Cs`로 거부(또는 이름 없음)하고 Go는 U+FFFD가 든 이름으로 받는다. 계정 표시 이름은 Kotlin이 서로게이트를 검사하지 않아 DB에 `?`로 저장되고 Go는 U+FFFD로 저장된다. 지금 클라이언트는 이런 문자열을 보내지 않는다.
+15. 쿠키 값의 퍼센트 디코딩은 Go가 `url.QueryUnescape`(`+`는 공백, 잘못된 `%`면 원래 값)로 한다. Ktor의 `URI_ENCODING` 디코딩과 `+`·잘못된 `%` 처리가 같은지는 확인하지 않았다. 세션 토큰은 base64url이라 `+`·`%`가 없어 영향이 없다.
+16. `AUTH_VERIFIER=firebase`는 G3 2단계까지 Go가 기동을 거부한다(운영 전환 전 단계라 영향 없음).
+
+비교 시험이 잡아 맞춘 것(1단계 CI 첫 실행): 로그아웃 때 지우는 쿠키에 Kotlin은 `Max-Age=0`을 붙인다(`__Host-la_session=; Max-Age=0; Path=/; Secure; HttpOnly; $x-enc=URI_ENCODING`, SameSite 없음). 로그인 쿠키(`…; Max-Age=604800; Path=/; Secure; HttpOnly; SameSite=Strict; $x-enc=RAW`)와 빈 204의 `Content-Type: text/plain; charset=UTF-8`은 처음부터 같았다.
+
 ## G2~G7에서 다룰 항목
 
 G1에는 해당 DTO·마이그레이션이 없어 지금은 동작에 영향이 없다. 그 단계에서 확인한다.
 
-- 중복 키의 값이 객체·맵이면 encoding/json은 앞 값에 합치고(맵은 키를 더하고 구조체는 빠진 필드를 남김) kotlinx는 마지막 값으로 바꾼다. 중첩 DTO가 생길 때(G3·G4) 맞춘다.
+- 중복 키의 값이 객체·맵이면 encoding/json은 앞 값에 합치고(맵은 키를 더하고 구조체는 빠진 필드를 남김) kotlinx는 마지막 값으로 바꾼다. G3 1단계 요청 DTO에는 중첩 객체가 없다(배열 `capabilities`는 둘 다 마지막 값). 중첩 DTO가 생길 때(G4) 맞춘다.
 - `any`(interface) 필드의 수는 float64로 읽혀 2^53을 넘는 정수가 바뀐다. 요청 DTO에는 `any` 대신 구체 타입이나 `json.RawMessage`를 쓴다.
-- 세션 시작 매개변수: pgJDBC는 시작 메시지에 `client_encoding=UTF8`, `DateStyle=ISO`, `TimeZone`(JVM 기본 시간대) 등을 넣는다. `application_name`은 시작 메시지에 넣지 않고, 인증과 연결 설정이 끝난 뒤 초기 쿼리에서 `SET application_name`으로 정한다(`ApplicationName`이 없으면 `PostgreSQL JDBC Driver`; pgjdbc REL42.7.5 `ConnectionFactoryImpl.java` L383 시작 메시지, L925 초기 쿼리). Go는 `user`·`database`·`default_transaction_isolation`과 `JDBC_URL`이 정한 것만 보낸다(서버 기본값을 따름). 시간대·날짜 형식에 기대는 SQL이 생기는 G3에서 맞춘다.
+- 세션 시작 매개변수: pgJDBC는 시작 메시지에 `client_encoding=UTF8`, `DateStyle=ISO`, `TimeZone`(JVM 기본 시간대) 등을 넣는다. `application_name`은 시작 메시지에 넣지 않고, 인증과 연결 설정이 끝난 뒤 초기 쿼리에서 `SET application_name`으로 정한다(`ApplicationName`이 없으면 `PostgreSQL JDBC Driver`; pgjdbc REL42.7.5 `ConnectionFactoryImpl.java` L383 시작 메시지, L925 초기 쿼리). Go는 `user`·`database`·`default_transaction_isolation`과 `JDBC_URL`이 정한 것만 보낸다(서버 기본값을 따름). G3 1단계의 SQL은 시각을 모두 `timestamptz` 값으로 주고받고 문자열로 바꾸지 않아 세션 시간대·날짜 형식의 영향을 받지 않는다(비교 시험의 DB 덤프는 자기 연결에서 `TimeZone=UTC`). 그런 SQL이 생기면 그때 맞춘다.
 - `CheckSchema`는 `version IS NOT NULL`인 행만 본다. 반복 마이그레이션(`R__`, version NULL)의 실패 기록은 놓친다. 지금 `R__` 파일은 없고, 생기면 확인 범위를 넓힌다.
 - 행동 요청: `DecodeActionRequest`는 Kotlin `OccurrenceActionRequest`(`Messages.kt`)와 같은 필드를 받는다. `snoozeUntil`만 선택이고, `actionId`는 소문자 정규 UUID여야 한다(`Actions.kt:201`). G4의 `POST /occurrences/{id}/actions` 라우트가 이 함수를 쓴다. 웹 세션의 SELF 한정과 같은 `actionId` 반복 처리는 라우트 몫이다.
 - protocol `golden`의 "DTO↔도메인 왕복"(SPEC.md 6.3, Kotlin 권장)은 Go에 따로 DTO 층이 없어 해당하지 않는다. 도메인 타입이 바로 wire를 읽고 쓴다.

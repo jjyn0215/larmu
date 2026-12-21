@@ -167,9 +167,10 @@ func (rs *routes) sessionCookie(token string) string {
 	return strings.Join(append(parts, "HttpOnly", "SameSite=Strict", "$x-enc=RAW"), "; ")
 }
 
-// clearedCookie is the logout's cookie (POST /sessions/revoke of a browser): empty, no Max-Age, path /, HttpOnly.
+// clearedCookie is the logout's cookie (POST /sessions/revoke of a browser): empty, Max-Age=0, path /, HttpOnly, no SameSite
+// (the Kotlin server's answer as the parity harness recorded it).
 func (rs *routes) clearedCookie() string {
-	parts := []string{rs.cookieName() + "=", "Path=/"}
+	parts := []string{rs.cookieName() + "=", "Max-Age=0", "Path=/"}
 	if rs.app.Cfg.WebCookieSecure {
 		parts = append(parts, "Secure")
 	}

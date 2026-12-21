@@ -1324,3 +1324,18 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   - README 알려진 차이 11을 바로잡았다. Kotlin도 participation의 `snoozeMinutes`와 GROUP scope 동의를 검사한다(`Consent.kt:40,42-43`). Kotlin이 보지 않는 것은 후보 중복과 `OwnState`·게이트의 음수·SNOOZED인데 `snoozeUntil` 없음이다.
   - README 차이 12를 더했다. Go participation은 GROUP scope 동의 위반을 받아들이지만, 판정 결과는 같다.
   - server-go-plan §3.2 8에 행동 요청 경로 전체 비교(G4)를, §4.2 5에 SNOOZED·`own_snooze_until IS NULL` 행 수 대조를 더했다.
+
+## Go G3 1단계: 가입·세션과 비교 시험 틀(2026-12-22, 브랜치 `server-go-g3`)
+
+- 라우트: `POST /account/enroll`, `GET /account/profile`, `POST /devices`, `POST /sessions/web`, `GET /sessions/csrf`, `POST /sessions/reauth`·`refresh`·`revoke`.
+  - principal(Bearer·쿠키·CSRF·Origin·`X-Expected-User`), 403·429 감사 기록, 멱등 영수증, 요청마다 READ COMMITTED 트랜잭션 하나(40001·40P01은 3회까지)를 Kotlin(`Routes.kt`, `Accounts.kt`, `Core.kt`, `Db.kt`)대로 옮겼다.
+  - 쿼리는 sqlc v1.31.1(`internal/store`, 스키마는 Flyway SQL 그대로), CI `server-go` 잡에 `sqlc diff`와 태그 붙은 코드의 `go vet`를 더했다.
+  - 인증 검증기는 `disabled`·`dev-insecure`만. `firebase`는 2단계까지 기동 거부.
+- 비교 시험 틀(계획서 3.2, `server-go/parity`, `-tags parity`):
+  - Go는 `-tags testhooks` 빌드, Kotlin은 시험 소스 `ParityServer.kt`(+ Gradle `:server:parityClasspath`). 둘 다 실제 배선 위에 127.0.0.1 제어 포트만 더했다. 운영 바이너리에는 없고 production이면 기동 거부.
+  - 실행마다 Flyway 템플릿 DB의 사본, 두 서버에 같은 무작위 마스터 키, K·G와 중간에 서버를 바꾸는 KG·GK.
+  - 정규화는 무작위 값에 등장 순서로 이름을 붙이고, 해시·HMAC·감사 참조는 같은 키로 다시 계산해 맞을 때만 바꾼다. 끝난 DB의 암호문은 두 서버가 모두 열어 봐서 같아야 한다.
+  - 시나리오 8개: enroll, devices, web, reauth, refresh, revoke, rate-limit, zone-names(알려진 차이).
+- CI 첫 실행(run 50835294629): 7개 중 6개가 Kotlin과 글자까지 같았다. `web`에서 지우는 쿠키의 `Max-Age=0` 차이가 나와 Go를 맞췄다.
+- 단위 시험: dev-insecure 토큰, 이름·로캘·trim·take 규칙, 쿠키 형식·파싱, 속도 제한, 암호화 형식, 운영 빌드에 갈고리 없음.
+- README: 구성·버전(sqlc, google/uuid)·비교 시험 절, 알려진 차이 13~16(Unicode 판, 짝 없는 서로게이트, 쿠키 디코딩, firebase 기동 거부).

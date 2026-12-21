@@ -13,7 +13,7 @@ func TestSessionCookies(t *testing.T) {
 	if got, want := secure.sessionCookie("las_abc"), "__Host-la_session=las_abc; Max-Age=604800; Path=/; Secure; HttpOnly; SameSite=Strict; $x-enc=RAW"; got != want {
 		t.Errorf("secure cookie\n got %s\nwant %s", got, want)
 	}
-	if got, want := secure.clearedCookie(), "__Host-la_session=; Path=/; Secure; HttpOnly; $x-enc=URI_ENCODING"; got != want {
+	if got, want := secure.clearedCookie(), "__Host-la_session=; Max-Age=0; Path=/; Secure; HttpOnly; $x-enc=URI_ENCODING"; got != want {
 		t.Errorf("cleared cookie\n got %s\nwant %s", got, want)
 	}
 	plain := &routes{app: &service.App{Cfg: &config.Config{WebCookieSecure: false}}}

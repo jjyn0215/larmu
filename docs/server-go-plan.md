@@ -153,7 +153,7 @@
 
 ### 3.2 블랙박스 비교 시험(두 서버에 같은 시나리오)
 
-새 시험 묶음 `server-go/parity/`(Go `testing`, 별도 빌드 태그):
+새 시험 묶음 `server-go/parity/`(Go `testing`, 별도 빌드 태그). 틀은 G3 1단계에서 만들었다(2026-12-22, 설계·CI 비용·정규화는 `server-go/README.md` '비교 시험'). 워커·푸시 갈고리(3)는 G5에서 더한다.
 
 1. 시나리오 = HTTP 요청 순서 + 시계 조작 + 워커·정기 작업 실행 + 기대(상태 코드, 본문, DB 상태). 기존 Kotlin 테스트 285개의 HTTP 흐름을 옮겨 적는다(`TestSupport.kt`의 `call`·`enroll`·`login`·`web` 도우미와 같은 모양).
 2. 같은 시나리오를 **Kotlin 서버와 Go 서버에 각각** 새 DB(같은 Flyway 마이그레이션)로 돌리고, 결과를 정규화해 비교한다.

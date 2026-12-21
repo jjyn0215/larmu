@@ -205,6 +205,9 @@ func instant(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.00
 type scenario struct {
 	name  string
 	cross bool
+	// known names a difference the README lists for the user's decision (docs/server-go-plan.md 3.2 5): K and G must then
+	// differ, and only the cross runs must match their first server (KG = K, GK = G: what one server stored, the other reads).
+	known string
 	run   func(*S)
 }
 
@@ -232,19 +235,33 @@ func (h *harness) check(t *testing.T, sc scenario) {
 			modes = append(modes, mode{"GG", []*impl{h.golang, h.golang}})
 		}
 	}
-	var first, firstName string
+	texts := map[string]string{}
+	var firstName string
 	for _, m := range modes {
 		text := NewNormalizer(h.master).Render(h.runOnce(t, sc, m.name, m.order))
 		path := filepath.Join(h.out, sc.name+"."+m.name+".txt")
 		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if first == "" {
-			first, firstName = text, m.name
+		texts[m.name] = text
+		against := firstName
+		if sc.known != "" && h.kotlin != nil && len(m.name) == 2 {
+			against = m.name[:1] // KG against K, GK against G
+		}
+		if firstName == "" {
+			firstName = m.name
 			continue
 		}
-		if d := FirstDifference(first, text); d != "" {
-			t.Errorf("%s and %s differ (%s):\n%s", firstName, m.name, path, d)
+		if sc.known != "" && h.kotlin != nil && m.name == "G" {
+			if d := FirstDifference(texts["K"], text); d == "" {
+				t.Errorf("K and G no longer differ: the known difference (%s) is gone, update the README", sc.known)
+			} else {
+				t.Logf("known difference (%s), K and G:\n%s", sc.known, d)
+			}
+			continue
+		}
+		if d := FirstDifference(texts[against], text); d != "" {
+			t.Errorf("%s and %s differ (%s):\n%s", against, m.name, path, d)
 		}
 	}
 }

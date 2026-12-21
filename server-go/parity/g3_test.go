@@ -19,6 +19,7 @@ var scenarios = []scenario{
 	{name: "refresh", cross: true, run: refreshScenario},
 	{name: "revoke", cross: true, run: revokeScenario},
 	{name: "rate-limit", cross: true, run: rateLimitScenario},
+	{name: "zone-names", cross: true, known: "README 시간대 이름: SystemV/* Kotlin만, EST·HST·MST·ROC Go만", run: zoneNamesScenario},
 }
 
 const (
@@ -203,5 +204,22 @@ func rateLimitScenario(s *S) {
 	s.Switch() // the buckets are in memory: a restarted server starts empty
 	for i := 1; i <= 30; i++ {
 		s.Do(fmt.Sprintf("after restart %d", i), 401, post("/account/enroll", enrollBody("bad", "A", "")))
+	}
+}
+
+// zoneNamesScenario is docs/server-go-plan.md 3.2 6 for the account's displayZoneId: each server's own answer to the names
+// only one of them takes (the known difference), and what one server stored read and updated by the other (must match).
+func zoneNamesScenario(s *S) {
+	users := []struct{ subject, zone string }{{"sysv", "SystemV/EST5"}, {"sysvdst", "SystemV/PST8PDT"}, {"est", "EST"}, {"roc", "ROC"}}
+	tokens := make([]string, len(users))
+	for i, u := range users {
+		body := fmt.Sprintf(`{"idToken":"dev:%s","termsVersion":"t","privacyVersion":"p","displayName":"Z","uiLanguage":"ko","formatLocale":"ko-KR","displayZoneId":%q}`, u.subject, u.zone)
+		s.Do("enroll in "+u.zone, 0, post("/account/enroll", body))
+		tokens[i] = s.Do("sign in "+u.subject, 0, post("/devices", deviceBody("dev:"+u.subject, "inst-"+u.subject+"-01", "ANDROID", ""))).Field("session.sessionToken")
+	}
+	s.Switch()
+	for i, u := range users {
+		s.Do("profile stored in "+u.zone+" by the other server", 0, get("/account/profile", bearer(tokens[i])))
+		s.Do("enroll again elsewhere", 0, post("/account/enroll", enrollBody("dev:"+u.subject, "Z", "")))
 	}
 }
