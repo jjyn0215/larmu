@@ -3,10 +3,12 @@ package app.larmu.feature.today
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.larmu.core.alarm.LocalAlarms
+import app.larmu.core.alarm.di.AlarmScope
 import app.larmu.core.alarm.SaveNotice
 import app.larmu.core.data.AlarmRepository
 import app.larmu.core.data.LocalAlarm
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +29,8 @@ class TodayViewModel @Inject constructor(
     repository: AlarmRepository,
     private val localAlarms: LocalAlarms,
     private val clock: Clock,
+    // The switch's write and reconcile finish even when the screen goes away meanwhile.
+    @AlarmScope private val writes: CoroutineScope,
 ) : ViewModel() {
     private val minutes = flow {
         while (true) {
@@ -43,7 +47,7 @@ class TodayViewModel @Inject constructor(
     val notice: StateFlow<SaveNotice?> = localAlarms.notice
 
     fun setEnabled(alarmId: String, enabled: Boolean) {
-        viewModelScope.launch { localAlarms.setEnabled(alarmId, enabled) }
+        writes.launch { localAlarms.setEnabled(alarmId, enabled) }
     }
 
     fun consume(notice: SaveNotice) = localAlarms.consume(notice)

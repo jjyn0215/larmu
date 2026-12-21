@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import app.larmu.core.alarm.LocalAlarms
+import app.larmu.core.alarm.di.AlarmScope
 import app.larmu.core.data.AlarmDraft
 import app.larmu.core.data.AlarmRepository
 import app.larmu.core.data.AlarmSettings
@@ -19,6 +20,7 @@ import app.larmu.core.logic.plan.ScheduleVersion
 import app.larmu.core.logic.sound.AlarmSounds
 import app.larmu.core.logic.time.WallClock
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -81,6 +83,8 @@ class EditViewModel @Inject constructor(
     private val repository: AlarmRepository,
     private val localAlarms: LocalAlarms,
     private val clock: Clock,
+    // Writes run here, not in viewModelScope: leaving the screen must not cancel a save between the database and the reconcile.
+    @AlarmScope private val writes: CoroutineScope,
 ) : ViewModel() {
     private val alarmId: String? = savedStateHandle.toRoute<EditRoute>().alarmId
     private val state = MutableStateFlow<EditUiState>(EditUiState.Loading)
@@ -104,8 +108,13 @@ class EditViewModel @Inject constructor(
         }
     }
 
+    /** A change of the form; one that changes nothing (the time picker reporting its first value) keeps the failure shown. */
     fun edit(change: (EditForm) -> EditForm) {
-        state.update { if (it is EditUiState.Editing) it.copy(form = change(it.form), failed = false) else it }
+        state.update {
+            if (it !is EditUiState.Editing) return@update it
+            val form = change(it.form)
+            if (form == it.form) it else it.copy(form = form, failed = false)
+        }
     }
 
     /** The next ring the form would make, seen now; null when the alarm is off. */
@@ -124,7 +133,7 @@ class EditViewModel @Inject constructor(
             weekdays = form.days,
             settings = AlarmSettings(form.snoozeMinutes, form.soundId, form.ringMode),
         )
-        viewModelScope.launch {
+        writes.launch {
             val id = editing.alarmId
             if (id == null) {
                 localAlarms.create(draft, editing.zone)
@@ -144,7 +153,7 @@ class EditViewModel @Inject constructor(
         val id = editing.alarmId ?: return
         if (editing.busy) return
         state.value = editing.copy(busy = true)
-        viewModelScope.launch {
+        writes.launch {
             when (localAlarms.delete(id, editing.revision)) {
                 is EditOutcome.Conflict -> load(failed = true)
                 else -> state.value = EditUiState.Done
