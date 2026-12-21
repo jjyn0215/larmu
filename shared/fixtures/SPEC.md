@@ -510,6 +510,7 @@ fixture를 런타임에 JSON으로 읽기만 하는 러너는 해당 없음으�
 | 판정 키 엄격성 | Kotlin 러너는 `check`·`expected`의 모르는 키를 무시한다(모르는 `event`·`op`·`kind`·`polar`와 섹션 수 불일치는 실패) | Kotlin 러너도 실패하게 할지(동결 모듈 수정) |
 | `plan` `display` 비교 | Kotlin 러너는 기대 `display` 객체를 문자열로 이어 비교해 키 순서에 기댄다(2.1과 어긋남). 지금 fixture는 질의 `display` 순서로 적혀 통과한다 | 시간대별 비교로 바꿀지 |
 | lint 정수 범위 | lint는 64비트 decimal string의 2^63−1 상한과 32비트 값의 범위를 검사하지 않는다(러너가 읽을 때 걸린다) | lint에 범위 검사를 더할지 |
+| 예외로 끝난 항목의 집계 | Kotlin 러너는 판정 전에 예외로 끝난 항목도 판정한 수에 넣는다(그 예외가 이미 실패로 보고되므로 판정은 실패한다) | 집계에서 빼서 수 불일치로도 드러낼지 |
 | 서버 투영의 Kotlin 판정 | `serverView`는 Kotlin 러너가 서버와 같은 방식(확정 상태 + 적용 순서의 effect)으로 상태를 만들어 판정한다. 동결된 Kotlin 서버의 투영 함수 자체는 부르지 않는다(DB 필요) | Go 러너는 실제 투영 함수를 부르게 할 것(권장) |
 | 키 이름 | `consent` `localConsent` check는 `pending`, `reconsent` `local` check는 `pendingRevoke`로 같은 값을 부른다. `draft`의 `status`는 HTTP 상태(정수)와 초안 상태(문자열) 두 뜻이다 | 다음 fixture 정리 때 이름을 맞출지 |
 
