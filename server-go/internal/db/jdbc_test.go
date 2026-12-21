@@ -24,8 +24,9 @@ func TestParseJDBCURL(t *testing.T) {
 		{"jdbc:postgresql://host/my%20db+x", "host", []int{5432}, "my db x", nil},
 		{"jdbc:postgresql://host/db?sslmode=require&ApplicationName=larmu+go&connectTimeout=3&currentSchema=s1",
 			"host", []int{5432}, "db", map[string]string{"sslmode": "require", "application_name": "larmu go", "connect_timeout": "3", "search_path": "s1"}},
-		{"jdbc:postgresql://host/db?ssl=true", "host", []int{5432}, "db", map[string]string{"sslmode": "verify-full"}},
-		{"jdbc:postgresql://host/db?ssl", "host", []int{5432}, "db", map[string]string{"sslmode": "verify-full"}},
+		{"jdbc:postgresql://host/db?ssl=true&sslrootcert=/ca.pem", "host", []int{5432}, "db", map[string]string{"sslmode": "verify-full", "sslrootcert": "/ca.pem"}},
+		{"jdbc:postgresql://host/db?ssl&sslrootcert=/ca.pem", "host", []int{5432}, "db", map[string]string{"sslmode": "verify-full", "sslrootcert": "/ca.pem"}},
+		{"jdbc:postgresql://host/db?sslmode=REQUIRE&sslrootcert=/ca.pem", "host", []int{5432}, "db", map[string]string{"sslmode": "require"}},
 		{"jdbc:postgresql://host/db?ssl=false", "host", []int{5432}, "db", map[string]string{"sslmode": "prefer"}},
 		{"jdbc:postgresql://host/db?ssl=true&sslmode=disable", "host", []int{5432}, "db", map[string]string{"sslmode": "disable"}},
 	}
@@ -44,7 +45,7 @@ func TestParseJDBCURL(t *testing.T) {
 				t.Errorf("%s: ports %v", c.url, spec.ports)
 			}
 		}
-		want := map[string]string{"sslmode": "prefer", "connect_timeout": "10"}
+		want := map[string]string{"sslmode": "prefer", "connect_timeout": "10", "sslrootcert": "", "sslcert": "", "sslkey": "", "sslnegotiation": "postgres"}
 		for k, v := range c.params {
 			want[k] = v
 		}

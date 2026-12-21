@@ -19,6 +19,11 @@ func PoolConfig(jdbcURL, user, password string, poolSize int32) (*pgxpool.Config
 	if err != nil {
 		return nil, err
 	}
+	if root := spec.params["sslrootcert"]; root != "" {
+		if err := checkRootCert(root); err != nil {
+			return nil, err
+		}
+	}
 	cfg, err := pgxpool.ParseConfig(spec.keywordString(user, password))
 	if err != nil {
 		// pgx's message may quote the settings: say only that the conversion failed.

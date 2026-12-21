@@ -1,10 +1,12 @@
 package db
 
 import (
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"maps"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -103,6 +105,7 @@ func splitHostPort(hp string) (string, int, error) {
 // applyQuery maps pgjdbc parameters onto pgx settings.
 func (s *connSpec) applyQuery(query string) error {
 	sslSet, ssl := false, false
+	rootCert, hasRootCert := "", false
 	for _, token := range strings.Split(query, "&") {
 		if token == "" {
 			continue
@@ -121,18 +124,19 @@ func (s *connSpec) applyQuery(query string) error {
 		case "password":
 			s.password = &value
 		case "sslmode":
-			switch value {
+			// pgjdbc SslMode.of compares with equalsIgnoreCase (REQUIRE is require); an empty value is refused there too.
+			switch mode := strings.ToLower(value); mode {
 			case "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
-				s.params["sslmode"] = value
+				s.params["sslmode"] = mode
 				sslSet = true
 			default:
-				return errors.New("JDBC_URL: sslmode must be disable, allow, prefer, require, verify-ca or verify-full")
+				return errors.New("JDBC_URL: sslmode must be disable, allow, prefer, require, verify-ca or verify-full (any case)")
 			}
 		case "ssl":
 			// pgjdbc SslMode.of: without sslmode, ssl=true or a bare ssl means verify-full; anything else keeps prefer.
 			ssl = !hasValue || value == "" || strings.EqualFold(value, "true")
 		case "sslrootcert":
-			s.params["sslrootcert"] = value
+			rootCert, hasRootCert = value, true
 		case "ApplicationName":
 			s.params["application_name"] = value
 		case "connectTimeout":
@@ -153,6 +157,48 @@ func (s *connSpec) applyQuery(query string) error {
 	}
 	if ssl && !sslSet {
 		s.params["sslmode"] = "verify-full"
+	}
+	return s.applyTLS(rootCert, hasRootCert)
+}
+
+// applyTLS makes pgx check certificates exactly when pgjdbc 42.7.5 does (LibPQFactory, measured 2026-12-21):
+//
+//   - disable, allow, prefer, require: pgjdbc never reads or checks a certificate (NonValidatingTM), sslrootcert or not.
+//     libpq and pgx turn require+sslrootcert into verify-ca, so the root file is not passed on in these modes.
+//   - verify-ca (chain only), verify-full (chain and host name): the chain is checked against sslrootcert. Without it pgjdbc
+//     reads ~/.postgresql/root.crt (and fails when it is missing) while pgx would take the system pool, so that is refused;
+//     so is sslrootcert=system, a file name to pgjdbc but the system pool to pgx.
+//
+// Client certificates are not supported (sslcert, sslkey are refused as parameters), and every TLS setting is written
+// explicitly so pgx's home-directory files (~/.postgresql/*) and PGSSL* environment variables cannot change any of this.
+func (s *connSpec) applyTLS(rootCert string, hasRootCert bool) error {
+	switch mode := s.params["sslmode"]; mode {
+	case "verify-ca", "verify-full":
+		switch {
+		case !hasRootCert || rootCert == "":
+			return fmt.Errorf("JDBC_URL: sslmode=%s needs sslrootcert (the Go server does not fall back to ~/.postgresql/root.crt as pgjdbc does)", mode)
+		case rootCert == "system":
+			return errors.New("JDBC_URL: sslrootcert=system is a file name to pgjdbc but the system CA pool to pgx: give the file's path")
+		}
+		s.params["sslrootcert"] = rootCert
+	default:
+		s.params["sslrootcert"] = ""
+	}
+	s.params["sslcert"] = ""
+	s.params["sslkey"] = ""
+	s.params["sslnegotiation"] = "postgres"
+	return nil
+}
+
+// checkRootCert reads the sslrootcert file before pgx does, to stop startup with a plain reason. pgx takes PEM only;
+// pgjdbc's CertificateFactory also takes DER, which is refused here rather than left to fail at the first connection.
+func checkRootCert(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return errors.New("JDBC_URL: the sslrootcert file cannot be read")
+	}
+	if !x509.NewCertPool().AppendCertsFromPEM(raw) {
+		return errors.New("JDBC_URL: the sslrootcert file holds no PEM certificate (the Go server reads PEM only, not DER)")
 	}
 	return nil
 }

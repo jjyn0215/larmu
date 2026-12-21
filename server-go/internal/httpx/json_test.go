@@ -178,7 +178,7 @@ type Embedded struct {
 type outer struct {
 	Embedded
 	Items    []inner          `json:"items"`
-	Rev      *int64           `json:"rev,omitempty,string"`
+	Rev      *DecimalLong     `json:"rev,omitempty"`
 	Tags     map[string]int32 `json:"tags" strict:"optional"`
 	Nullable *string          `json:"nullable" strict:"required"`
 	Raw      json.RawMessage  `json:"raw" strict:"optional"`
@@ -223,14 +223,14 @@ func TestDecodeErrorNamesNoInput(t *testing.T) {
 
 func TestEncode(t *testing.T) {
 	type dto struct {
-		Title   string  `json:"title"`
-		Count   int32   `json:"count"`
-		Flag    bool    `json:"flag"`
-		Note    *string `json:"note,omitempty"`
-		Items   []int   `json:"items"`
-		Revised *int64  `json:"revised,omitempty,string"`
+		Title   string       `json:"title"`
+		Count   int32        `json:"count"`
+		Flag    bool         `json:"flag"`
+		Note    *string      `json:"note,omitempty"`
+		Items   []int        `json:"items"`
+		Revised *DecimalLong `json:"revised,omitempty"`
 	}
-	rev := int64(9007199254740993)
+	rev := DecimalLong(9007199254740993)
 	got, err := Encode(dto{Title: "A&B <x> \u2028\u2029 \\u2028 \b\f\n\r\t\x01 \"q\"", Items: []int{}, Revised: &rev})
 	if err != nil {
 		t.Fatal(err)

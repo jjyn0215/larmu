@@ -59,22 +59,22 @@ func orDefault(code, def string) string {
 
 // errorBody is ApiError with explicitNulls=false: absent members are left out, in the declared order.
 type errorBody struct {
-	Code            string  `json:"code"`
-	MessageKey      string  `json:"messageKey"`
-	RequestID       string  `json:"requestId"`
-	CurrentRevision *int64  `json:"currentRevision,omitempty,string"`
-	MemberState     any     `json:"memberState,omitempty"`
-	LatestAlarm     any     `json:"latestAlarm,omitempty"`
-	Participation   any     `json:"participation,omitempty"`
-	Reason          *string `json:"reason,omitempty"`
-	ActiveRingers   any     `json:"activeRingers,omitempty"`
+	Code            string       `json:"code"`
+	MessageKey      string       `json:"messageKey"`
+	RequestID       string       `json:"requestId"`
+	CurrentRevision *DecimalLong `json:"currentRevision,omitempty"`
+	MemberState     any          `json:"memberState,omitempty"`
+	LatestAlarm     any          `json:"latestAlarm,omitempty"`
+	Participation   any          `json:"participation,omitempty"`
+	Reason          *string      `json:"reason,omitempty"`
+	ActiveRingers   any          `json:"activeRingers,omitempty"`
 }
 
 // ErrorBody is the JSON error body (Http.kt errorBody): messageKey is "error." + the code in lower case.
 func ErrorBody(requestID string, e *Error) ([]byte, error) {
 	return Encode(errorBody{
 		Code: e.Code, MessageKey: "error." + strings.ToLower(e.Code), RequestID: requestID,
-		CurrentRevision: e.CurrentRevision, MemberState: e.MemberState, LatestAlarm: e.LatestAlarm,
+		CurrentRevision: (*DecimalLong)(e.CurrentRevision), MemberState: e.MemberState, LatestAlarm: e.LatestAlarm,
 		Participation: e.Participation, Reason: e.Reason, ActiveRingers: e.ActiveRingers,
 	})
 }

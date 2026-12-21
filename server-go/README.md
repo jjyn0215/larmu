@@ -58,9 +58,38 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 - 본문: `Content-Length` > 131072면 읽기 전에 413 `BODY_TOO_LARGE`, 길이 없는 본문은 글자 수(UTF-16 단위)로 131072까지.
 - 클라이언트 주소: `X-Forwarded-For`의 마지막 값(비면 연결 주소), 참조는 HMAC(`audit-ref-v1`) 24자, 네트워크 참조(IPv4 그대로, IPv6 /64를 Kotlin 표기로).
 
+코드와 fixture로 맞춘 것(서버 실측 아님):
+
+- 64비트 값(`baseRevision`·`epoch`·`cursor` 등, `shared/fixtures/SPEC.md` 값 표)은 `httpx.DecimalLong`(nullable은 `*DecimalLong`): JSON 문자열만, 내용은 `0|[1-9][0-9]{0,18}`(ASCII 숫자, 부호·앞자리 0·지수·소수·공백 없음)이고 2^63−1 이하, 음수는 쓰지 않는다(`DecimalLongSerializer`, `shared/.../protocol/Serializers.kt:19-33`). 시험은 `shared/fixtures/protocol.json`의 `decimal` 절을 그대로 읽는다. encoding/json의 `,string`은 `"01"`·`"-1"`을 받고 `"null"`이면 값을 안 바꾸고 넘어가서 엄격 디코더가 거부한다(구조체에 쓰면 패닉).
+
+## JDBC_URL TLS (pgJDBC 42.7.5와 같게)
+
+pgJDBC 42.7.5 jar로 `SslMode.of`·`LibPQFactory`를 직접 돌려 확인한 동작에 맞췄다(2026-12-21, `internal/db/tls_test.go`). pgJDBC는 verify-ca·verify-full에서만 인증서를 검사하고, 다른 모드에서는 sslrootcert를 읽지도 않는다(NonValidatingTM). libpq와 pgx는 require에 sslrootcert가 있으면 verify-ca처럼 검사하므로, Go 서버는 그런 모드에서 sslrootcert를 pgx에 넘기지 않는다.
+
+| `JDBC_URL` 매개변수 | pgJDBC 42.7.5 | Go 서버 |
+|---|---|---|
+| sslmode 없음, `ssl` 없음 | prefer | prefer |
+| `sslmode=disable`·`allow`·`prefer`·`require`(대소문자 무관, `REQUIRE`도) | 검사 안 함, sslrootcert는 있어도 안 읽음 | 같음(sslrootcert를 넘기지 않음, 없는 파일이어도 기동) |
+| `sslmode=verify-ca` + `sslrootcert=<PEM 파일>` | 체인 검사, 호스트 이름 안 봄 | 같음 |
+| `sslmode=verify-full` + `sslrootcert=<PEM 파일>` | 체인과 호스트 이름 | 같음. 다만 SAN 없이 CN만 있는 인증서는 pgJDBC가 CN으로 받고 Go(crypto/x509)는 거부한다 |
+| `ssl`, `ssl=`, `ssl=true`(대소문자 무관), sslmode 없음 | verify-full | 같음(아래 sslrootcert 규칙도 같이) |
+| `ssl=` 그 밖의 값(`false`, `1`, `yes`…), sslmode 없음 | prefer | prefer |
+| sslmode와 ssl을 함께 | sslmode가 이김(순서 무관) | 같음 |
+| verify-ca·verify-full인데 sslrootcert 없음·빈 값 | `~/.postgresql/root.crt`를 읽고 없으면 연결 실패 | **기동 거부**(pgx는 시스템 CA로 넘어가므로) |
+| verify-ca·verify-full에 `sslrootcert=system` | `system`이라는 파일을 찾다 실패 | **기동 거부**(pgx에는 시스템 CA라는 뜻) |
+| sslrootcert 파일이 없음·못 읽음 | 연결 실패 | **기동 거부** |
+| sslrootcert가 DER | 받음 | **기동 거부**(PEM만) |
+| sslmode 빈 값·모르는 값(`on`, `verify_full`) | 연결 실패 | **기동 거부** |
+| `sslMode` 등 이름 대소문자가 다른 매개변수 | 모르는 속성이라 무시(→ prefer) | **기동 거부**(모르는 매개변수) |
+| `sslcert`·`sslkey`·`sslpassword`·`sslfactory`·`sslhostnameverifier`·`sslNegotiation` 등 | 지원 | **기동 거부**(모르는 매개변수) |
+| 홈 디렉터리의 `~/.postgresql/postgresql.crt` 등 기본 클라이언트 인증서 | 있으면 보냄 | 보내지 않음(배포 이미지에는 없음) |
+| `PGSSLMODE`·`PGSSLROOTCERT`·`PGSSLCERT`·`PGSSLNEGOTIATION` 등 환경 변수 | 안 읽음 | 안 읽음(TLS 설정을 모두 명시해 pgx 기본값을 덮음) |
+
+상대 경로 sslrootcert는 두 서버 모두 프로세스 작업 디렉터리 기준이다. 지금 배포의 `JDBC_URL`은 Compose 내부망의 `jdbc:postgresql://postgres:5432/alarm`이라 prefer이고, PostgreSQL에 TLS가 없어 평문으로 붙는다.
+
 ## 알려진 차이 (G7 차이 목록 후보, 사용자 확인 필요)
 
-모두 Go가 더 엄격하거나, 프록시 없는 직접 연결에서만 보이는 것이다. 지금 클라이언트(웹 `JSON.stringify`, 앱 kotlinx)는 이런 입력을 보내지 않는다.
+1~6은 Go가 더 엄격하거나 프록시 없는 직접 연결에서만 보이는 것이고, 지금 클라이언트(웹 `JSON.stringify`, 앱 kotlinx)는 이런 입력을 보내지 않는다. 7~9는 리뷰(2026-12-21)에서 나온 것이다. JDBC_URL TLS 차이는 위 표에 있다.
 
 1. Kotlin(kotlinx)은 받지만 Go는 400: 따옴표 안의 숫자·불리언(`"1"`, `"true"`), 지수 표기 정수(`1e0`), 앞자리 0(`01`), 문자열 안의 날 제어 문자(탭 등).
 2. `X-Forwarded-For`가 없을 때 Kotlin은 연결 상대의 호스트 이름(역방향 조회 가능)을, Go는 IP를 쓴다. Caddy 뒤에서는 헤더가 항상 있다.
@@ -68,3 +97,14 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 4. `Content-Type`의 charset이 UTF-8이 아닌 본문: Ktor는 그 charset으로 읽고 Go는 UTF-8로 읽는다.
 5. 잘못된 퍼센트 인코딩 경로(`/%zz`)는 Go 표준 서버가 핸들러 전에 평문 400으로 답한다(Kotlin 응답은 확인 안 함).
 6. 준비 상태: Kotlin은 워커가 켜져 있으면 LISTEN 연결까지 보는데, G1에는 워커가 없어 DB만 본다(기동 때 경고 로그). G5에서 맞춘다.
+7. Ktor가 해석하지 못하는 `Content-Type`(`/`가 없는 `bogus`, `;;`, `/`, `a/b/c`)에 Kotlin은 400 `INVALID_REQUEST`를 내고, Go는 `Content-Type`을 보지 않고 본문을 처리한다(2026-12-21 Kotlin 이미지 실측, `POST /api/v1/account/enroll`). 머리글이 없거나 `text/plain`이거나 모르는 charset(`charset=bogus`)이면 둘 다 본문을 처리한다.
+8. 준비 상태의 DB 확인은 Go가 4초에서 끊는다(Compose healthcheck 제한 5초 아래, `internal/server`). Kotlin에는 따로 제한이 없어 Hikari `connectionTimeout`(기본 30초)까지 기다릴 수 있고, 그동안 healthcheck는 5초에 시간 초과로 실패한다.
+9. `SUCCESSION_INACTIVE_DAYS`가 106751(약 292년)을 넘으면 Go의 `time.Duration`이 넘쳐 음수(기동 거부)나 엉뚱한 양수가 된다. Kotlin(`Int.days`)은 Int 범위 전체를 정확히 받는다. 운영 값은 기본 30.
+
+## G2~G7에서 다룰 항목
+
+G1에는 해당 DTO·마이그레이션이 없어 지금은 동작에 영향이 없다. 그 단계에서 확인한다.
+
+- 중복 키의 값이 객체·맵이면 encoding/json은 앞 값에 합치고(맵은 키를 더하고 구조체는 빠진 필드를 남김) kotlinx는 마지막 값으로 바꾼다. 중첩 DTO가 생길 때(G3·G4) 맞춘다.
+- `any`(interface) 필드의 수는 float64로 읽혀 2^53을 넘는 정수가 바뀐다. 요청 DTO에는 `any` 대신 구체 타입이나 `json.RawMessage`를 쓴다.
+- `CheckSchema`는 `version IS NOT NULL`인 행만 본다. 반복 마이그레이션(`R__`, version NULL)의 실패 기록은 놓친다. 지금 `R__` 파일은 없고, 생기면 확인 범위를 넓힌다.

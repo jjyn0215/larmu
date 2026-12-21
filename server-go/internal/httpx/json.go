@@ -42,7 +42,9 @@ func invalidAt(path, reason string) error { return &decodeError{path, reason} }
 //
 // A member with a default keeps the value already in v when it is absent, so a type with defaults implements
 // json.Unmarshaler by filling them into an alias value and calling DecodeStrict on it; DecodeStrict leaves the inside of
-// any json.Unmarshaler to that method. Kotlin Int is int32 here (its range is part of the rule), Long is int64.
+// any json.Unmarshaler to that method. Kotlin Int is int32 here (its range is part of the rule), Long is int64, and a
+// Long with DecimalLongSerializer is DecimalLong (checked here with its path); `json:",string"` is refused (a panic: a
+// programming error), since encoding/json reads it loosely.
 //
 // Known differences, all where Go refuses input the Kotlin server took (no client sends it): numbers or booleans in quotes
 // ("1", "true"), integers written with an exponent (1e0) or leading zeros (01), and raw control characters inside strings.
@@ -78,6 +80,7 @@ func DecodeStrict(data []byte, v any) error {
 var (
 	jsonUnmarshaler = reflect.TypeFor[json.Unmarshaler]()
 	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
+	decimalLongType = reflect.TypeFor[DecimalLong]()
 )
 
 func implements(t, iface reflect.Type) bool {
@@ -96,11 +99,22 @@ func checkValue(dec *json.Decoder, tok json.Token, t reflect.Type, path string) 
 		}
 		return invalidAt(path, "null for a non-null value")
 	}
+	if t.Kind() == reflect.Pointer {
+		// *T: null was handled above; the value itself is checked as a T (a pointer-receiver Unmarshaler is found there too).
+		return checkValue(dec, tok, t.Elem(), path)
+	}
+	if t == decimalLongType {
+		s, ok := tok.(string)
+		if !ok {
+			return invalidAt(path, "expected a decimal string")
+		}
+		if _, err := ParseDecimalLong(s); err != nil {
+			return invalidAt(path, err.Error())
+		}
+		return nil
+	}
 	if implements(t, jsonUnmarshaler) || t.Kind() == reflect.Interface {
 		return skipValue(dec, tok)
-	}
-	if t.Kind() == reflect.Pointer {
-		return checkValue(dec, tok, t.Elem(), path)
 	}
 	if implements(t, textUnmarshaler) {
 		if _, ok := tok.(string); !ok {
@@ -188,11 +202,6 @@ func checkObject(dec *json.Decoder, tok json.Token, t reflect.Type, path string)
 		case vt == nil && !f.nullable:
 			return invalidAt(member, "null for a non-null member")
 		case vt == nil:
-		case f.quoted:
-			// `json:",string"`: the number or boolean is written inside a string.
-			if _, ok := vt.(string); !ok {
-				return invalidAt(member, "expected a quoted value")
-			}
 		default:
 			if err := checkValue(dec, vt, f.typ, member); err != nil {
 				return err
@@ -242,7 +251,6 @@ func skipValue(dec *json.Decoder, tok json.Token) error {
 type fieldInfo struct {
 	typ                reflect.Type
 	required, nullable bool
-	quoted             bool
 }
 
 var fieldCache sync.Map // reflect.Type → map[string]fieldInfo
@@ -286,7 +294,7 @@ func collectFields(t reflect.Type, into map[string]fieldInfo) {
 		info := fieldInfo{typ: sf.Type, required: !nullable, nullable: nullable}
 		for _, o := range strings.Split(opts, ",") {
 			if o == "string" {
-				info.quoted = true
+				panic("httpx.DecodeStrict: " + t.String() + "." + sf.Name + " uses `json:\",string\"`; use httpx.DecimalLong")
 			}
 		}
 		switch sf.Tag.Get("strict") {
