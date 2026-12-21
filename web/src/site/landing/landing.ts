@@ -133,7 +133,11 @@ function googleButton(): void {
       probe: () => probeSession(fetch.bind(window)),
       go: (path) => location.replace(path),
     });
-  })().catch(() => { root.setAttribute('data-wait', ''); }); // unseen in its place, as before Google drew it
+  })().catch(() => { // waiting in its place again, as before Google drew it (signIn.ts setGsiWaiting, not imported here: its own chunk)
+    root.setAttribute('data-wait', '');
+    root.setAttribute('aria-hidden', 'true');
+    root.setAttribute('inert', '');
+  });
 }
 if (moon) {
   moon.hidden = false;

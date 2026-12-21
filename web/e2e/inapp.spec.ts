@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { expectGoogleButton } from './gisStub';
 
 /*
  * In-app browsers (user decision 2026-12-02), by their user agents: no Google button (Google refuses to sign in there), a way
@@ -39,7 +40,7 @@ test('the landing in an app’s web view: no Google button (Google refuses its s
     await page.goto('/?mock=out');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await page.waitForTimeout(800); // the button would have been drawn by now
-    await expect(page.locator('.lp-gsi')).toBeHidden();
+    await expectGoogleButton(page.locator('.lp-gsi'), false);
     await expect(page.locator('.lp-login')).toBeVisible();
     await context.close();
   }
