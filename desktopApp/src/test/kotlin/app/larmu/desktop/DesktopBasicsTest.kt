@@ -70,7 +70,16 @@ class DesktopBasicsTest {
         val onEdt = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
         val seen = CountDownLatch(2)
         first.listen { raise.request() }
-        val watcher = Thread { var last = 0; while (seen.count > 0) { val v = raise.requests.value; if (v != last) { last = v; onEdt += raise.lastOnEdt; seen.countDown() }; Thread.sleep(10) } }
+        // Every increment counts, not every change seen: when the EDT starts late (a cold JVM on CI) both requests can be
+        // counted between two looks, 0 → 2 at once, and counting changes saw only one of them.
+        val watcher = Thread {
+            var last = 0
+            while (seen.count > 0) {
+                val v = raise.requests.value
+                while (last < v) { last++; onEdt += raise.lastOnEdt; seen.countDown() }
+                Thread.sleep(10)
+            }
+        }
         watcher.isDaemon = true
         watcher.start()
         assertNull(SingleInstance.acquire(dir))
