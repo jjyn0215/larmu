@@ -1228,5 +1228,13 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   - 병합 유효성: 분 단위 시각·정규 IANA 이름을 더하고 SPEC 5.7 목록을 닫음. SPEC 6.3(명령만 TTL 120초, `NOT_JSON_OBJECT`), 8절(입력 한도는 옛 구현에만 있음, Go G2 전에 결정).
   - 러너 구멍: 적용 섹션이 fixture에서 빠짐, `plan` 기대의 필수 키 없음, `check` 옆 `op`, ERROR 기대의 입력 해석 실패를 각각 실패로. `RunnerSelfTest`가 일부러 깨뜨린 fixture로 확인.
   - 옛 Kotlin 러너(`shared/conformance`, 테스트 전용): 결함이 드러나는 두 섹션(memberReducer `revokedRedelivery`, protocol `leftGroup`)을 매니페스트 skip으로 빼고(`Conformance.skippedSections`, `ConformanceTest`가 이 둘만 허용), ERROR 기대(`applyServer`·`revokeSettled`·`accept`·`reject`)와 만들 수 없는 병합 내용(유효성 판정만)을 읽게 함. 동결 도메인은 고치지 않음.
-  - 검증(로컬, LXC): `:core:logic:test`(러너 자체 시험 5, 로캘 3, fixture), 구현을 옛 동작으로 되돌린 변이 실행에서 새 fixture 전부와 로캘 시험이 실패, `:shared:jvmTest --tests ConformanceTest` 6/6, `:server:test --tests SharedConformanceTest`, `lint.py`·`reference.py`.
+  - 검증(로컬, LXC): `:core:logic:test`(러너 자체 시험 5, 로캘 3, fixture), `:shared:jvmTest --tests ConformanceTest` 6/6, `:server:test --tests SharedConformanceTest`, `lint.py`·`reference.py`.
+    변이 실행(구현 6곳을 한 번에 수정 전 동작으로 되돌림)에서 실패를 확인한 것: 멤버십 검사 → `leftGroup` 2건, 스누즈 동점 순위 → `confirmed-snooze-*` 2건, REVOKED 집계 → `revoked-snooze-still-counts`,
+    병합 유효성(분 단위·IANA) → merge 3건, 같은 participation 검사 → consent·reconsent `answers-for-another-row-are-errors`, `%d` 시각 표기 → `LocaleIndependenceTest` 2건. 되돌린 뒤 다시 통과.
+    수정 전 구현에서도 통과하는 것(지금 동작을 확정하는 fixture, 변이로 확인하지 않음): validator `in-group-epoch-omitted`·`state-ttl-is-not-a-command-ttl`, forwardCompat `notAnObject`·`notJson`, `revoke-outside-the-grant-is-remembered`, `revokedRedelivery`(덮어쓰기 변이는 만들지 않음).
   - 남은 것: `DesktopBasicsTest`는 첫 요청이 EDT에서 돌았는지를 따로 확인하지 못한다(셈만 본다). `BackGestureUiTest[desktop]` 흔들림은 미조사.
+- 2차 리뷰 반려 수정(2026-12-21):
+  - 옛 러너가 forwardCompat `notAnObject`·`notJson`을 fixture에서 읽어 각각 `FAILED NOT_JSON_OBJECT`인지 본다(전에는 하드코딩한 `[1]`만, 키가 빠지면 실패).
+  - 기대한 오류·거부 안에서 입력을 읽던 곳을 밖으로 뺐다. 옛 러너: 병합(내용을 먼저 읽고, `ScheduleRule`·`WeekdaySet`이 유효성으로 거부하는 `IllegalArgumentException`만 "유효한 병합 없음"으로 인정), `grantLocally`·`base` 응답, occurrenceId `invalid`, forwardCompat 엄격 디코드, actionRequests `invalid`. Android 러너: occurrenceId `invalid`, decimal.
+  - 시험: 옛 러너 `brokenInputsFailInsteadOfPassingAsRefusals`(forwardCompat 두 키 삭제, 병합 `mine` 삭제, `grantLocally` 모르는 종류, occurrenceId 입력 삭제), Android `RunnerSelfTest`에 occurrenceId 입력 삭제.
+    수정 전 러너로 돌리면 다섯(옛)·하나(Android) 모두 실패 없이 지나가 시험이 실패했고, 수정 뒤 각각 실패로 잡힌다(로컬, `ConformanceTest` 7/7, `:core:logic:test`).

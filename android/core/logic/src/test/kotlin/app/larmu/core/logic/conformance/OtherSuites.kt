@@ -155,8 +155,9 @@ val protocol = SuiteRunner(mapOf(
         value.obj.forEachKey(setOf("valid", "invalid")) { key, list ->
             list.arr.forEachIndexed { i, v ->
                 section.item("decimal/$key[$i]") {
-                    if (key == "valid") eq("\"${v.str}\" written again", v.str, Decimal64.format(Decimal64.parse(v.str)))
-                    else refuses("\"${v.str}\"") { Decimal64.parse(v.str) }
+                    val text = v.str
+                    if (key == "valid") eq("\"$text\" written again", text, Decimal64.format(Decimal64.parse(text)))
+                    else refuses("\"$text\"") { Decimal64.parse(text) }
                 }
             }
         }

@@ -86,9 +86,9 @@ val occurrenceId = SuiteRunner(
         },
         "invalid" to { _, value, section ->
             section.each(value) { c ->
-                refuses("occurrence ID") {
-                    OccurrenceIds.occurrenceId(c.str("alarmId"), c.long("scheduleVersion"), c.instant("plannedAt"))
-                }
+                // The inputs are read first: a value this runner cannot read is the fixture's error, not the refusal.
+                val alarmId = c.str("alarmId"); val version = c.long("scheduleVersion"); val at = c.instant("plannedAt")
+                refuses("occurrence ID") { OccurrenceIds.occurrenceId(alarmId, version, at) }
             }
         },
         "effects" to { _, value, section ->

@@ -79,6 +79,41 @@ class ConformanceTest {
         assertTrue(intact.failures.isEmpty(), intact.failures.toString())
     }
 
+    /**
+     * A fixture this runner cannot read fails its case; it never passes as the domain's expected refusal (R1 review): the
+     * inputs are read before an expected failure or a merge side the domain refuses.
+     */
+    @Test fun brokenInputsFailInsteadOfPassingAsRefusals() {
+        fun run(suite: String, change: (MutableMap<String, JsonElement>) -> Unit): List<String> {
+            val root = Json.parseToJsonElement(allFixtures.getValue(suite)).jsonObject.toMutableMap()
+            change(root)
+            return Conformance.run(suite, JsonObject(root).toString(), allFixtureData, skipped.getValue(suite)).failures
+        }
+        val missed = mutableListOf<String>()
+        fun List<String>.expect(vararg parts: String) { if (none { f -> parts.all { it in f } }) missed += "no failure with ${parts.toList()} in $this" }
+        fun JsonElement.withItem(name: String, f: (JsonObject) -> JsonObject) =
+            JsonArray(jsonArray.map { if (it.jsonObject["name"] == JsonPrimitive(name)) f(it.jsonObject) else it })
+
+        for (key in listOf("notAnObject", "notJson")) {
+            run("protocol") { it["forwardCompat"] = JsonObject(it.getValue("forwardCompat").jsonObject - key) }.expect("forward-compat", "threw")
+        }
+        run("merge") { it["cases"] = it.getValue("cases").withItem("offset-zone-is-not-a-rule") { c -> JsonObject(c - "mine") } }
+            .expect("offset-zone-is-not-a-rule", "threw")
+        run("reconsent") { root ->
+            root["local"] = root.getValue("local").withItem("empty-grant-is-an-error") { c ->
+                JsonObject(c + ("steps" to JsonArray(c.getValue("steps").jsonArray.map { s ->
+                    val o = s.jsonObject
+                    if (o["op"] == JsonPrimitive("grantLocally")) JsonObject(o + ("types" to JsonArray(listOf(JsonPrimitive("NAP"))))) else o
+                })))
+            }
+        }.expect("local empty-grant-is-an-error", "threw")
+        run("occurrenceId") { root ->
+            val invalid = root.getValue("invalid").jsonArray
+            root["invalid"] = JsonArray(listOf(JsonObject(invalid[0].jsonObject - "scheduleVersion")) + invalid.drop(1))
+        }.expect("invalid not a UUID", "threw")
+        assertTrue(missed.isEmpty(), missed.joinToString("\n"))
+    }
+
     @Test fun aWholeSuiteSkipIsAnError() {
         assertFailsWith<IllegalArgumentException> { Conformance.skippedSections("""{"suites": {"plan": {"skip": "no"}}}""") }
     }

@@ -38,7 +38,7 @@ class RunnerSelfTest {
         assertTrue("no failure with ${parts.toList()} in $this", any { f -> parts.all { it in f } })
 
     @Test fun theCopiesPassUnchanged() {
-        for (suite in listOf("plan", "memberReducer", "draft", "consent", "reconsent")) assertEquals(suite, emptyList<String>(), failures(suite))
+        for (suite in listOf("plan", "memberReducer", "draft", "consent", "reconsent", "occurrenceId")) assertEquals(suite, emptyList<String>(), failures(suite))
     }
 
     @Test fun anAppliedSectionGoneFromTheFixtureFails() {
@@ -82,6 +82,13 @@ class RunnerSelfTest {
                 }
             })
         }.expect("reconsent/empty-grant-is-an-error", "stopped")
+    }
+
+    /** The same for an occurrence ID input that must be refused: a missing input is not a refusal. */
+    @Test fun anInvalidOccurrenceCaseMissingAnInputFails() {
+        failures("occurrenceId") { root ->
+            root["invalid"] = root.getValue("invalid").editAt(0) { JsonObject(it.jsonObject - "scheduleVersion") }
+        }.expect("occurrenceId/", "stopped", "scheduleVersion")
     }
 
     private fun JsonElement.editAt(i: Int, f: (JsonElement) -> JsonElement): JsonArray =
