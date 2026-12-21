@@ -383,6 +383,19 @@ def protocol_fixture():
         {"name": "old-membership", "set": {"membershipEpoch": "6"}, "now": "2026-10-12T22:01:00Z", "expect": "STALE", "reason": "MEMBERSHIP_EPOCH"},
         {"name": "left-group", "ctx": {"membershipEpochs": {}}, "now": "2026-10-12T22:01:00Z", "expect": "STALE", "reason": "MEMBERSHIP_EPOCH"},
         {"name": "ttl-passed", "now": "2026-10-12T22:02:00Z", "expect": "STALE", "reason": "EXPIRED"},
+        {"name": "in-group-epoch-omitted", "remove": ["membershipEpoch"], "now": "2026-10-12T22:01:00Z", "expect": "STALE", "reason": "MEMBERSHIP_EPOCH"},
+        # The 120-second limit is a command's (PRD 7.3 제어 TTL); a STATE message with a longer expiresAt is taken until it expires.
+        {"name": "state-ttl-is-not-a-command-ttl", "set": {"channel": "STATE", "type": "SYNC_FETCH_HINT", "expiresAt": "2026-10-12T22:10:00Z",
+                                                            "payload": dumps({"type": "SYNC_FETCH_HINT", "aggregateId": OCC1, "revision": "3", "cursor": "19", "reason": "PAYLOAD_TOO_LARGE"})},
+         "remove": ["effectId", "originActionId", "source", "targetConsentEpoch"], "now": "2026-10-12T22:05:00Z", "expect": None},
+    ]
+    # SPEC 6.3: a group message for a group this device is not in is refused even when the envelope leaves its epoch out
+    # (validator's base and ctx; the frozen Kotlin validator compares null with null here and takes it).
+    left_group = [
+        {"name": "left-group-epoch-omitted", "remove": ["membershipEpoch"], "ctx": {"membershipEpochs": {}}, "now": "2026-10-12T22:01:00Z",
+         "expect": "STALE", "reason": "MEMBERSHIP_EPOCH"},
+        {"name": "only-another-group-epoch-omitted", "remove": ["membershipEpoch"], "ctx": {"membershipEpochs": {"88888888-8888-4888-8888-888888888888": "7"}},
+         "now": "2026-10-12T22:01:00Z", "expect": "STALE", "reason": "MEMBERSHIP_EPOCH"},
     ]
     priority = [{"type": "STOP_OCCURRENCE", "ringing": True, "expect": "HIGH"}, {"type": "STOP_OCCURRENCE", "ringing": False, "expect": "NORMAL"},
                 {"type": "SNOOZE_OCCURRENCE", "ringing": True, "expect": "HIGH"}, {"type": "ALARM_UPSERT", "ringing": True, "expect": "NORMAL"},
@@ -405,6 +418,8 @@ def protocol_fixture():
         "fcmWithUnknownKey": dict(fcm_data(stop_env), futureKey="v"),
         "newerSchema": dumps(dict(future_type, schemaVersion=2)),
         "unknownTypeSameSchema": dumps(future_type),
+        "notAnObject": "[1]",
+        "notJson": '{"schemaVersion":',
     }
     write("protocol.json", {
         "description": "PRD 7.3 wire format. Golden bytes produced by tools/reference.py with explicit field order; Kotlin must encode identically.",
@@ -415,6 +430,7 @@ def protocol_fixture():
                     "invalid": ["", "01", "+1", "-1", "1e3", "1.0", " 1", "9223372036854775808", "0x10"]},
         "forwardCompat": forward,
         "validator": {"base": stop, "ctx": ctx, "cases": validator},
+        "leftGroup": left_group,
         "priority": priority,
         "actionRequests": requests,
         "instants": [{"in": "2026-10-13T07:00:00+09:00", "out": "2026-10-12T22:00:00Z"}, {"in": "2026-10-12T22:00:00.5Z", "out": "2026-10-12T22:00:00.500Z"},

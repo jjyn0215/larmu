@@ -28,6 +28,18 @@
    "mine": {"title": "Mine", "time": "06:00", "weekdays": 31, "zone": "Europe/London", "startDate": "2026-10-21", "enabled": false},
    "latest": {"title": "Latest", "time": "06:30", "weekdays": 96, "zone": "America/Los_Angeles", "startDate": "2026-10-22", "endDate": "2027-01-01"},
    "expected": {"merged": "Latest|06:30|96|America/Los_Angeles|2026-10-22|2027-01-01|false", "conflicts": ["TITLE", "TIME", "REPEAT", "ZONE", "START_DATE"],
-    "needsChoice": ["TITLE", "TIME", "REPEAT", "ZONE", "START_DATE"], "mineOnly": ["ENABLED"], "latestOnly": []}}
+    "needsChoice": ["TITLE", "TIME", "REPEAT", "ZONE", "START_DATE"], "mineOnly": ["ENABLED"], "latestOnly": []}},
+  {"name": "offset-zone-is-not-a-rule", "note": "a fixed offset is not an IANA zone: the default combination is invalid and every differing field needs a choice",
+   "base": {}, "mine": {"title": "Gym"}, "latest": {"zone": "UTC+09:00"},
+   "expected": {"merged": null, "valid": false, "conflicts": [], "needsChoice": ["TITLE", "ZONE"], "mineOnly": ["TITLE"], "latestOnly": ["ZONE"]},
+   "resolve": [{"choices": {"ZONE": "BASE"}, "expected": "Gym|07:00|127|Asia/Seoul|2026-10-20|null|true"}, {"choices": {}, "expected": null}]},
+  {"name": "unknown-zone-is-not-a-rule", "note": "a zone name the zone database does not know is invalid",
+   "base": {}, "mine": {"zone": "Mars/Olympus_Mons"}, "latest": {"time": "06:30"},
+   "expected": {"merged": null, "valid": false, "conflicts": [], "needsChoice": ["TIME", "ZONE"], "mineOnly": ["ZONE"], "latestOnly": ["TIME"]},
+   "resolve": [{"choices": {"ZONE": "LATEST"}, "expected": "Wake|06:30|127|Asia/Seoul|2026-10-20|null|true"}]},
+  {"name": "time-with-seconds-is-not-a-rule", "note": "an alarm time is whole minutes: HH:MM:SS with seconds is invalid",
+   "base": {}, "mine": {"time": "07:30:15"}, "latest": {},
+   "expected": {"merged": null, "valid": false, "conflicts": [], "needsChoice": ["TIME"], "mineOnly": ["TIME"], "latestOnly": []},
+   "resolve": [{"choices": {"TIME": "LATEST"}, "expected": "Wake|07:00|127|Asia/Seoul|2026-10-20|null|true"}]}
  ]
 }

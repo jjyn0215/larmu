@@ -1,0 +1,49 @@
+{
+ "runner": "android-core-logic",
+ "description": "The new Android app's runner (android/core/logic FixtureConformanceTest, JVM host test in CI's android (new app) job). Judges :core:logic, the app's own alarm logic (ADR 0031); applies what a device does (SPEC.md 7.4) and skips what only the server does. Format: shared/fixtures/SPEC.md 7.2.",
+ "suites": {
+  "consent": {
+   "apply": ["policy", "localConsent"],
+   "skip": {
+    "fanOut": "server: choosing a GROUP action's targets (the device only receives effects)",
+    "visibility": "server projection: what a viewer may see of a member",
+    "groupView": "server projection: the group status rows"
+   }
+  },
+  "consentMatrix": {"skip": "server: the GROUP fan-out matrix (the same function as consent fanOut)"},
+  "draft": "apply",
+  "memberReducer": {
+   "apply": ["scenarios", "revokedRedelivery"],
+   "skip": {"serverView": "server projection: status from the confirmed state and applied effects only"}
+  },
+  "merge": "apply",
+  "occurrenceId": "apply",
+  "plan": "apply",
+  "protocol": {
+   "apply": ["golden", "decimal", "forwardCompat", "validator", "leftGroup", "instants"],
+   "skip": {
+    "oversize": "sending side (server): demoting an oversized envelope to a hint",
+    "sizeBoundary": "sending side (server): the FCM size limit",
+    "priority": "sending side (server): FCM priority",
+    "actionRequests": "server: decoding action requests"
+   }
+  },
+  "reconcile": "apply",
+  "reconsent": "apply",
+  "recovery": "apply",
+  "revision": {
+   "apply": ["guard", "epochs", "alarmSequences", "prune", "edits"],
+   "skip": {"receipts": "server: idempotency-key receipts"}
+  },
+  "sha1": "apply",
+  "snoozeGate": {"skip": "server: accepting own actions and gating remote snoozes (the device's limits are memberReducer's)"},
+  "sound": {
+   "apply": ["constants", "ids", "resolve"],
+   "skip": {"resourcePath": "the desktop 0.1.x JVM resource path; this app plays its bundled sounds from res/raw"}
+  },
+  "stringEscaping": "apply",
+  "succession": {"skip": "server: ownership succession"},
+  "sunTimes": "apply",
+  "wallTimeToUtc": "apply"
+ }
+}

@@ -261,16 +261,21 @@ describe('v4 ring screen', () => {
   });
 
   it('[V6 review P1-2] a ring over an open dialog: the dialog stays (inert under it); when the ring ends focus goes back into it', async () => {
-    const ringIn = Date.now() + 1_500;
-    setup({ path: '/devices', item: () => due({ plannedAt: iso(ringIn), expiresAt: iso(ringIn + 59 * 60_000), lateRingUntil: iso(ringIn + 9 * 60_000) }) });
+    // The ring comes once the dialog is open (the server says it is due), not at a time on the clock: on a slow runner a
+    // ring 1.5 s ahead came before the dialog opened, and a dialog opened over the ring is not under it.
+    const later = Date.now() + 3_600_000;
+    const t = setup({ path: '/devices', item: () => due({ occurrenceId: 'occ-later', plannedAt: iso(later), expiresAt: iso(later + 59 * 60_000), lateRingUntil: iso(later + 9 * 60_000) }) });
     fireEvent.click(await screen.findByRole('button', { name: '웹 브라우저 이름 바꾸기' }));
     const named = await screen.findByRole('dialog', { name: '기기 이름 바꾸기' });
     const input = within(named).getByRole('textbox', { name: '기기 이름' });
     fireEvent.change(input, { target: { value: '회사 노트북' } });
     await waitFor(() => expect(document.activeElement).toBe(input));
-    const dlg = await screen.findByRole('alertdialog', { name: '출근' }, { timeout: 5000 });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    t.setItem(() => due());
+    await serverChanged(t);
+    const dlg = await ringScreen();
     expect(named.isConnected).toBe(true); // not closed
-    expect(named.closest('[inert]')).toBeTruthy();
+    await waitFor(() => expect(named.closest('[inert]')).toBeTruthy());
     await waitFor(() => expect(document.activeElement).toBe(within(dlg).getByRole('heading', { level: 1, name: '출근' })));
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); // neither the ring nor the dialog under it closes
     expect(screen.getByRole('alertdialog', { name: '출근' })).toBeTruthy();

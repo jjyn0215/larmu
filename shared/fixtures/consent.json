@@ -105,6 +105,14 @@
    {"check": {"allows": {"DISMISS": false, "SNOOZE": false}, "pending": [], "revision": "13"}},
    {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": "14", "allowRemoteDismiss": true, "dismissScope": "CONSENTED_GROUP", "dismissConsentEpoch": "7", "snoozeConsentEpoch": "4"}, "expect": "APPLIED"},
    {"check": {"allows": {"DISMISS": true, "SNOOZE": false}, "pending": []}}
+  ]},
+  {"name": "answers-for-another-row-are-errors", "note": "a server value or a revoke answer for another user or another alarm is an error and changes nothing (SPEC 5.3)", "confirmed": {"userId": "22222222-2222-4222-8222-222222222222", "revision": "5", "allowRemoteSnooze": true, "snoozeScope": "CONSENTED_GROUP", "snoozeConsentEpoch": "2", "allowRemoteDismiss": true, "dismissConsentEpoch": "1"}, "steps": [
+   {"op": "applyServer", "server": {"userId": "33333333-3333-4333-8333-333333333333", "revision": "9", "allowRemoteSnooze": false, "snoozeConsentEpoch": "3", "allowRemoteDismiss": true, "dismissConsentEpoch": "1"}, "expect": "ERROR"},
+   {"op": "applyServer", "server": {"alarmId": "0f8fad5b-d9cb-469f-a165-70867728950e", "userId": "22222222-2222-4222-8222-222222222222", "revision": "9", "allowRemoteSnooze": false, "snoozeConsentEpoch": "3", "allowRemoteDismiss": true, "dismissConsentEpoch": "1"}, "expect": "ERROR"},
+   {"check": {"allows": {"DISMISS": true, "SNOOZE": true}, "pending": [], "revision": "5"}},
+   {"op": "revokeLocally", "types": ["SNOOZE"]},
+   {"op": "revokeSettled", "types": ["SNOOZE"], "answer": {"userId": "33333333-3333-4333-8333-333333333333", "revision": "6", "allowRemoteSnooze": false, "snoozeConsentEpoch": "3", "allowRemoteDismiss": true, "dismissConsentEpoch": "1"}, "expect": "ERROR"},
+   {"check": {"allows": {"DISMISS": true, "SNOOZE": false}, "pending": ["SNOOZE"], "revision": "5", "receiver": {"type": "SNOOZE", "allow": true, "epoch": "2", "pendingRevoke": true}}}
   ]}
  ],
  "fanOut": [

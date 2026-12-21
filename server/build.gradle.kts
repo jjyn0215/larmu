@@ -34,6 +34,9 @@ tasks.test {
     val fixtures = rootProject.layout.projectDirectory.dir("shared/fixtures")
     inputs.dir(fixtures).withPropertyName("sharedFixtures")
     systemProperty("larmu.fixtures", fixtures.asFile.absolutePath)
+    val conformanceManifest = rootProject.layout.projectDirectory.file("shared/conformance/fixture-manifest.json")
+    inputs.file(conformanceManifest).withPropertyName("conformanceManifest")
+    systemProperty("larmu.conformanceManifest", conformanceManifest.asFile.absolutePath)
     // BoundaryTest inspects the production runtime classpath (not the test one, which has the conformance runner).
     val runtimeJars = configurations.runtimeClasspath
     inputs.files(runtimeJars).withPropertyName("serverRuntimeClasspath")

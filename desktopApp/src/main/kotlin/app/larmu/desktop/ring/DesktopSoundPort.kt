@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -22,9 +23,12 @@ class DesktopSoundPort(private val player: AlarmSound, private val seconds: Long
         job?.cancel()
         player.stop()
         job = scope.launch {
-            player.start(sound)
+            // Under this port's lock and only while this preview is still the current one: a replaced preview whose start ran
+            // late would otherwise start after the newer one (the player keeps whatever plays first, so the old sound won), and
+            // one ended by stopPreview would play on.
+            synchronized(this@DesktopSoundPort) { if (!isActive) return@launch; player.start(sound) }
             delay(seconds * 1000)
-            player.stop()
+            synchronized(this@DesktopSoundPort) { if (isActive) player.stop() }
         }
     }
 

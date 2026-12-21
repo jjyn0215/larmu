@@ -94,7 +94,8 @@ import kotlin.time.Duration.Companion.days
  * Executes the shared JSON fixtures (shared/fixtures) against the Kotlin domain: the Kotlin runner of shared/fixtures/SPEC.md
  * (PRD 9.1 fixture 동일성). Lives in commonMain so the server JVM and the Android host run the same judging code on their own
  * classpath; tests only feed fixture text and assert an empty failure list. Unknown suite names fail, so a new fixture file
- * cannot be skipped silently; which suites this runner applies is declared in shared/conformance/fixture-manifest.json.
+ * cannot be skipped silently; which suites this runner applies is declared in shared/conformance/fixture-manifest.json
+ * ([skippedSections]: every suite, less the few sections whose verdicts are defects of this frozen domain).
  * Every section of a suite (a top-level array or object, SPEC.md 1) is counted on its own (SPEC.md 7.1): a section this runner
  * does not read, an empty one, or an array section whose items did not each run exactly once with at least one check is a
  * failure; an object section needs at least one case that checked something.
@@ -110,10 +111,28 @@ object Conformance {
         val passed: Boolean get() = failures.isEmpty()
     }
 
-    /** [data]: the fixture data files a suite names (SPEC.md 1), by path relative to shared/fixtures, e.g. `data/zone-coordinates.json`. */
-    fun run(suite: String, fixtureJson: String, data: Map<String, String> = emptyMap()): Report {
-        val root = Json.parseToJsonElement(fixtureJson).jsonObject
+    /**
+     * The sections this runner's manifest skips, by suite (SPEC.md 7.2). This runner applies every suite: an entry is `"apply"`
+     * or `{apply, skip}` with sections it does not read; a whole-suite skip is an error.
+     */
+    fun skippedSections(manifestJson: String): Map<String, Set<String>> =
+        Json.parseToJsonElement(manifestJson).jsonObject.getValue("suites").jsonObject.mapValues { (suite, entry) ->
+            when {
+                entry == JsonPrimitive("apply") -> emptySet()
+                entry is JsonObject && entry.keys == setOf("apply", "skip") -> entry.getValue("skip").jsonObject.keys
+                else -> throw IllegalArgumentException("$suite: this runner applies every suite, at most skipping sections: $entry")
+            }
+        }
+
+    /**
+     * [data]: the fixture data files a suite names (SPEC.md 1), by path relative to shared/fixtures, e.g. `data/zone-coordinates.json`.
+     * [skip]: sections left out ([skippedSections]); each must be in the fixture, and the runner must not read it.
+     */
+    fun run(suite: String, fixtureJson: String, data: Map<String, String> = emptyMap(), skip: Set<String> = emptySet()): Report {
+        val full = Json.parseToJsonElement(fixtureJson).jsonObject
+        val root = JsonObject(full.filterKeys { it !in skip })
         val ctx = Ctx()
+        (skip - full.keys).forEach { ctx.failures += "$suite/$it: skipped section missing from the fixture" }
         when (suite) {
             "wallTimeToUtc" -> wallTime(ctx, root)
             "recovery" -> recovery(ctx, root)
@@ -348,7 +367,9 @@ private fun occurrenceId(ctx: Ctx, root: JsonObject) {
     }
     ctx.items(root, "invalid") { c ->
         ctx.case("invalid ${c.str("note")}") {
-            ctx.fails("of") { OccurrenceId.of(c.str("alarmId"), c.long("scheduleVersion"), c.instant("plannedAt")) }
+            // The inputs are read first: a fixture value this runner cannot read is a failure of the case, not the refusal.
+            val alarmId = c.str("alarmId"); val version = c.long("scheduleVersion"); val at = c.instant("plannedAt")
+            ctx.fails("of") { OccurrenceId.of(alarmId, version, at) }
         }
     }
     ctx.items(root, "effects") { c ->
@@ -595,14 +616,22 @@ private fun consent(ctx: Ctx, root: JsonObject) {
                     check.optLong("revision")?.let { ctx.eq("step$i revision", it, local.confirmed.revision) }
                     return@forEachIndexed
                 }
+                // `expect: "ERROR"`: the operation refuses (an answer for another row) and the copy stays as it was.
+                val error = step.optStr("expect") == "ERROR"
                 when (step.str("op")) {
                     "revokeLocally" -> local = local.revokeLocally(step.arr("types").map { ActionType.valueOf(it.jsonPrimitive.content) }.toSet())
                     "applyServer" -> {
-                        val (next, outcome) = local.applyServer(participation(step.obj("server"), alarm))
-                        local = next
-                        ctx.eq("step$i outcome", step.str("expect"), outcome.name)
+                        val server = participation(step.obj("server"), alarm)
+                        if (error) ctx.fails("step$i applyServer") { local.applyServer(server) } else {
+                            val (next, outcome) = local.applyServer(server)
+                            local = next
+                            ctx.eq("step$i outcome", step.str("expect"), outcome.name)
+                        }
                     }
-                    "revokeSettled" -> local = local.revokeSettled(actionTypes(step.arr("types")), participation(step.obj("answer"), alarm))
+                    "revokeSettled" -> {
+                        val types = actionTypes(step.arr("types")); val answer = participation(step.obj("answer"), alarm)
+                        if (error) ctx.fails("step$i revokeSettled") { local.revokeSettled(types, answer) } else local = local.revokeSettled(types, answer)
+                    }
                     "revokeDropped" -> local = local.revokeDropped(actionTypes(step.arr("types")))
                     else -> error("unknown op ${step.str("op")}")
                 }
@@ -738,20 +767,27 @@ private fun reconsent(ctx: Ctx, root: JsonObject) {
                     "revokeLocally" -> local = local.revokeLocally(actionTypes(step.arr("types")))
                     "revokeSettled" -> local = local.revokeSettled(actionTypes(step.arr("types")), part(step.obj("answer")))
                     "revokeDropped" -> local = local.revokeDropped(actionTypes(step.arr("types")))
-                    "grantLocally" -> if (step.optStr("expect") == "ERROR") ctx.fails("step$i grantLocally") { local.grantLocally(actionTypes(step.arr("types"))) }
-                        else local = local.grantLocally(actionTypes(step.arr("types")))
+                    "grantLocally" -> actionTypes(step.arr("types")).let { types ->
+                        // The types are read before the call: an unknown name is the fixture's error, not the refusal.
+                        if (step.optStr("expect") == "ERROR") ctx.fails("step$i grantLocally") { local.grantLocally(types) } else local = local.grantLocally(types)
+                    }
                     "applyServer" -> {
                         val (next, outcome) = local.applyServer(part(step.obj("server")))
                         local = next
                         ctx.eq("step$i outcome", step.str("expect"), outcome.name)
                     }
                     "base" -> {
-                        val actual = runCatching { render(local.reconsentBase(step.optObj("response")?.let(::part))) }
+                        val response = step.optObj("response")?.let(::part)
+                        val actual = runCatching { render(local.reconsentBase(response)) }
                             .fold({ (kind, p) -> "$kind ${p.revision}" }, { "ERROR" })
                         ctx.eq("step$i base", step.str("expect"), actual)
                     }
-                    "accept" -> local = local.acceptGrant(part(step.obj("response")))
-                    "reject" -> local = local.rejectGrant(part(step.obj("server")))
+                    "accept" -> part(step.obj("response")).let { r ->
+                        if (step.optStr("expect") == "ERROR") ctx.fails("step$i accept") { local.acceptGrant(r) } else local = local.acceptGrant(r)
+                    }
+                    "reject" -> part(step.obj("server")).let { r ->
+                        if (step.optStr("expect") == "ERROR") ctx.fails("step$i reject") { local.rejectGrant(r) } else local = local.rejectGrant(r)
+                    }
                     "clearUnmet" -> local = local.clearUnmet()
                     else -> error("unknown op ${step.str("op")}")
                 }
@@ -990,12 +1026,16 @@ private fun protocol(ctx: Ctx, root: JsonObject) {
         val extended = ProtocolCodec.decodeForClient(forward.str("withUnknownFields"))
         ctx.eq("unknown fields ignored by client", base.payload, (extended as? ProtocolCodec.ClientDecode.Ok)?.payload)
         ctx.eq("envelope ignoring payload text", base.envelope, (extended as? ProtocolCodec.ClientDecode.Ok)?.envelope?.copy(payload = base.envelope.payload))
-        ctx.fails("strict envelope decode rejects unknown fields") { ProtocolJson.strict.decodeFromString(Envelope.serializer(), forward.str("withUnknownFields")) }
+        val withUnknownFields = forward.str("withUnknownFields")
+        ctx.fails("strict envelope decode rejects unknown fields") { ProtocolJson.strict.decodeFromString(Envelope.serializer(), withUnknownFields) }
         val fcm = ProtocolCodec.decodeFcmForClient(forward.obj("fcmWithUnknownKey").mapValues { it.value.jsonPrimitive.content })
         ctx.eq("fcm unknown key ignored", base.envelope, (fcm as? ProtocolCodec.ClientDecode.Ok)?.envelope)
         ctx.eq("newer schema", ProtocolCodec.ClientDecode.Unsupported("aaaaaaaa-0000-4000-8000-000000000009", "SCHEMA_VERSION"), ProtocolCodec.decodeForClient(forward.str("newerSchema")))
         ctx.eq("unknown type in same schema", ProtocolCodec.ClientDecode.Failed("aaaaaaaa-0000-4000-8000-000000000009", "MALFORMED"), ProtocolCodec.decodeForClient(forward.str("unknownTypeSameSchema")))
-        ctx.eq("not json", ProtocolCodec.ClientDecode.Failed(null, "NOT_JSON_OBJECT"), ProtocolCodec.decodeForClient("[1]"))
+        // SPEC.md 6.3: an array and text that is not JSON (a missing key fails the case).
+        for (key in listOf("notAnObject", "notJson")) {
+            ctx.eq(key, ProtocolCodec.ClientDecode.Failed(null, "NOT_JSON_OBJECT"), ProtocolCodec.decodeForClient(forward.str(key)))
+        }
     }
     ctx.items(root, "golden") { g ->
         ctx.case(g.str("name")) {
@@ -1078,7 +1118,10 @@ private fun protocol(ctx: Ctx, root: JsonObject) {
             ctx.case("request ok") { json.decodeFromString(OccurrenceActionRequest.serializer(), r.jsonPrimitive.content).also { ctx.eq("type", ActionType.SNOOZE, it.type) } }
         }
         requests.arr("invalid").forEachIndexed { i, r ->
-            ctx.case("request rejected $i") { ctx.fails("strict decode") { json.decodeFromString(OccurrenceActionRequest.serializer(), r.jsonPrimitive.content) } }
+            ctx.case("request rejected $i") {
+                val text = r.jsonPrimitive.content
+                ctx.fails("strict decode") { json.decodeFromString(OccurrenceActionRequest.serializer(), text) }
+            }
         }
         ctx.case("smuggled target list only passes a tolerant decoder") {
             // Server request decoding must use strict: the tolerant decoder would silently drop targetUserIds.
@@ -1094,13 +1137,20 @@ private fun protocol(ctx: Ctx, root: JsonObject) {
 
 private fun JsonObject?.orEmpty(): JsonObject = this ?: JsonObject(emptyMap())
 
-private fun content(o: JsonObject, defaults: JsonObject = JsonObject(emptyMap())): DraftContent {
+/** Content fields read from a fixture (5.6 defaults); [build] is the domain's content, which refuses a rule that is not valid. */
+private class ContentInput(val title: String, val time: LocalTime, val weekdays: Int, val zone: String, val start: LocalDate, val end: LocalDate?, val enabled: Boolean) {
+    fun build() = DraftContent(title, ScheduleRule(time, WeekdaySet(weekdays), zone, start, end, enabled))
+}
+
+private fun contentInput(o: JsonObject, defaults: JsonObject = JsonObject(emptyMap())): ContentInput {
     fun pick(k: String) = if (o.containsKey(k)) o[k] else defaults[k]
     fun str(k: String, d: String) = pick(k)?.takeUnless { it is JsonNull }?.jsonPrimitive?.content ?: d
     val end = pick("endDate")?.takeUnless { it is JsonNull }?.jsonPrimitive?.content
-    return DraftContent(str("title", "Wake"), ScheduleRule(minute(str("time", "07:00")), WeekdaySet(str("weekdays", "127").toInt()), str("zone", "Asia/Seoul"),
-        LocalDate.parse(str("startDate", "2026-10-20")), end?.let(LocalDate::parse), str("enabled", "true").toBoolean()))
+    return ContentInput(str("title", "Wake"), LocalTime.parse(str("time", "07:00")), str("weekdays", "127").toInt(), str("zone", "Asia/Seoul"),
+        LocalDate.parse(str("startDate", "2026-10-20")), end?.let(LocalDate::parse), str("enabled", "true").toBooleanStrict())
 }
+
+private fun content(o: JsonObject, defaults: JsonObject = JsonObject(emptyMap())): DraftContent = contentInput(o, defaults).build()
 
 private fun renderContent(c: DraftContent?) = c?.let { "${it.title}|${it.rule.localTime.toString().take(5)}|${it.rule.weekdays.bits}|${it.rule.zoneId}|" +
     "${it.rule.startDate}|${it.rule.endDate}|${it.rule.enabled}" }
@@ -1108,9 +1158,20 @@ private fun renderContent(c: DraftContent?) = c?.let { "${it.title}|${it.rule.lo
 private fun merge(ctx: Ctx, root: JsonObject) = ctx.items(root, "cases") { c ->
     ctx.case(c.str("name")) {
         // mine/latest describe changes on top of the base (a key present with null clears it).
+        // The fixture is read first (a missing side or a value this runner cannot parse fails the case).
         val baseObj = c.obj("base")
-        val m = DefinitionMerge.threeWay(content(baseObj), content(c.obj("mine"), baseObj), content(c.obj("latest"), baseObj))
+        val inputs = listOf(contentInput(baseObj), contentInput(c.obj("mine"), baseObj), contentInput(c.obj("latest"), baseObj))
         val x = c.obj("expected")
+        // This domain cannot even hold a side that is not a rule (ScheduleRule and WeekdaySet refuse it with
+        // IllegalArgumentException: SPEC.md 5.7's list). The verdict it can give is the fixture's "no valid merge"; the field
+        // lists are not its to judge. Only that refusal is taken.
+        val sides = try { inputs.map { it.build() } } catch (_: IllegalArgumentException) { null }
+        if (sides == null) {
+            ctx.eq("merged", x.optStr("merged"), null)
+            ctx.eq("valid", x.optBool("valid") ?: true, false)
+            return@case
+        }
+        val m = DefinitionMerge.threeWay(sides[0], sides[1], sides[2])
         ctx.eq("merged", x.optStr("merged"), renderContent(m.merged))
         ctx.eq("valid", x.optBool("valid") ?: true, m.defaultValid)
         ctx.eq("conflicts", x.arr("conflicts").map { it.jsonPrimitive.content }, m.conflicts.map { it.name })

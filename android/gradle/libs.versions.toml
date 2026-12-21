@@ -1,6 +1,7 @@
 # The new Android app's versions (R0, 2026-12-21): each is the newest stable release on Google Maven / Maven Central that day,
 # checked together (android/README.md 「버전」 has the reasons and the compatibility checks). Only what the build uses now:
-# Room, Retrofit + OkHttp, DataStore, WorkManager, kotlinx-datetime come with the step that uses them (R1~R3).
+# Room, Retrofit + OkHttp, DataStore, WorkManager come with the step that uses them (R2~R3). R1 adds kotlinx-serialization-json
+# (the same version as -core) to :core:logic; it uses java.time, not kotlinx-datetime.
 [versions]
 agp = "9.5.3"
 # Not the newest (2.5.0): Hilt 2.61 cannot read Kotlin 2.5 class metadata (kotlin-metadata-jvm 2.3.21 reads up to 2.4), so
@@ -40,6 +41,7 @@ hilt-android-testing = { module = "com.google.dagger:hilt-android-testing", vers
 hilt-compiler = { module = "com.google.dagger:hilt-android-compiler", version.ref = "hilt" }
 junit = { module = "junit:junit", version.ref = "junit" }
 kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "serialization" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 
 [plugins]

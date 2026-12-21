@@ -14,7 +14,7 @@
 ## 진행 중
 - **멈춤:** 커밋 전 훅 리뷰(`precommit` 브랜치, CI 초록, 미병합). 데스크톱 넓은 배치 W0은 ADR 0032로 취소.
 - **스택 변경: 확정(2026-12-21 사용자 결정, ADR 0031·0032, PRD 개정 17).** Android 새로 작성(`android/`), iOS·macOS SwiftUI, 서버 Go(`server-go/`, 스키마·`/api/v1` 유지), 알람 로직은 구현마다 따로 두고 `shared/fixtures` 러너로 판정, 리눅스·윈도우는 Electron + 웹 v4(PoC 먼저, Android·Go 뒤).
-  계획 결정(native D1~D12, server S1~S10)은 모두 권장안. 문서: `docs/native-migration-plan.md`, `docs/server-go-plan.md`, `docs/desktop-platform-review.md`(브랜치 `native-plan`). fixture SPEC 병합(`4af96739`, 미정 목록은 SPEC.md 8절). Android R0 병합(`bc428bef`). **진행 중: Go G1(`server-go-g1`). 다음: Android R1(`core:logic`+러너), Go G2.**
+  계획 결정(native D1~D12, server S1~S10)은 모두 권장안. 문서: `docs/native-migration-plan.md`, `docs/server-go-plan.md`, `docs/desktop-platform-review.md`(브랜치 `native-plan`). fixture SPEC 병합(`4af96739`, 미정 목록은 SPEC.md 8절). Android R0·R1 병합(R1: `core:logic` 새 구현 + fixture 러너, SPEC 모호 항목 확정). **진행 중: Go G1(`server-go-g1`, 2차 반려 수정). 다음: Android R2, Go G2(그 전에 SPEC 8절 입력 한도 결정).**
 - **CI desktop 테스트 흔들림:** `DesktopBasicsTest.everyLaterStartRaisesTheWindowOnTheEdt`·`TonePlayerTest.thePreviewPlaysTheChosenSound`가 캐시 없이 돌면 실패(android-r0 CI 재시도에서 확인, 평소 초록은 FROM-CACHE). 캐시 끈 master 실행(run 50737738114)에서는 desktop이 통과해 흔들림으로 판단. 같은 실행에서 옛 android 단위 30건이 Maven Central 429(Robolectric android-all 내려받기 속도 제한)로 실패, 웹 vitest `v4/ringScreen.test.tsx` [V6 review P1-2] 한 건 실패(타이밍). 셋 다 코드 회귀 아님. 할 일: CI에 Robolectric 의존성 캐시(새 `android/` 잡도 같은 위험), 흔들리는 테스트 3개(desktop 2, ringScreen 1) 안정화. web e2e `landing.spec.ts:536`도 한 번 흔들림.
 - **배포 뒤 랜딩 휴대폰 그림:** 언어별(ko·en·ja)·테마별 스크린샷으로 교체, 다크=밤·라이트=아침 하늘(2026-12-21 사용자). 시계는 제목과 함께 바로 나오게 앞당김(결정). 단 사용자가 하늘 그라데이션 자체가 어색하다고 해서 4단계 실제 캡처(`~/device-runs/sky-stages`)를 보고 하늘을 먼저 판단한 뒤 착수.
 - **다음 순서:** 커밋 전 가벼운 검사(문구·토큰·lint-b2·gitleaks), 미리보기 서버 고정(systemd user).
@@ -32,6 +32,8 @@
 - 데스크톱 Google OAuth 클라이언트 생성 → `desktopApp/local.properties`.
 
 ## 알려진 문제와 나중에 할 일
+- 옛 Android 0.2.x(동결) 결함 2건, 고치지 않음(옛 Kotlin 러너 매니페스트에서 제외): 철회 뒤 다시 온 effect를 적용 안 됨으로 덮음(`memberReducer/revokedRedelivery`), 멤버십 없고 epoch 생략된 그룹 메시지를 받아들임(`protocol/leftGroup`, 서버가 멤버에게만 보내 위험 낮음).
+- 흔들리는 테스트: `BackGestureUiTest[desktop]`, e2e `responsive.spec.ts` 640px 계정 화면, `frame.spec.ts` 1024px, 랜딩 Google 버튼(`landing.spec.ts`). `DesktopBasicsTest`는 첫 요청의 EDT 여부를 따로 확인하지 못함.
 - 법률 미결: EU 대리인 없음(위험 수용), Cloudflare 분석 EEA 제외(결정 9), 수탁자 약관 확인(결정 10).
 - 운영 로그는 크기 기준(10MB×3)으로 둔다(결정됨). 14일로 바꾸려면 수집 방식 변경 필요.
 - `web/e2e/v3.spec.ts` 173행 대비 계산이 글자색 알파를 무시함(기존 문제).

@@ -1206,3 +1206,39 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 ## postgres `init: true`(2026-12-21, 브랜치 `pg-init`, 사용자 승인, 배포 안 함)
 
 - `deploy/compose.yaml` postgres에 `init: true`: PID 1 postmaster가 pgBackRest 비동기 archive-push 고아 프로세스의 103 종료를 백엔드 충돌로 보고 연결을 모두 끊던 문제(server-go G1 CI 스모크 arm64에서 발견). 지금 운영(oracle, `compose.oracle.yaml`)은 archive·pgBackRest가 없어 해당하지 않고 바꾸지 않았다. PITR을 켤 때 함께 넣는다. 운영 적용 절차(백업 → `--no-deps postgres` → server·health → archive 확인 → 롤백)는 deploy/README에 준비 항목으로 적었다.
+
+## 새 Android 앱 R1(2026-12-21, 브랜치 `android-r1`, native-migration-plan 2.4 R1·3.3·3.4)
+
+- `:core:logic`(`app.larmu.core.logic`): `shared/fixtures/SPEC.md`와 fixture만 보고 새로 쓴 알람 로직(동결 `shared/domain`은 읽기만, 복사·의존 없음).
+  `time`, `plan`(회차 창, UUIDv5), `ring`(지연 복구, 멤버 reducer, 대사), `sync`(revision·epoch, 기기 사본, 편집 CAS), `consent`(행동별 동의, 임시 동의, 재동의 CAS), `draft`(대기 초안, 3-way 병합), `protocol`(wire 코덱, FCM data, 수신 검사), `sound`, `sun`(NOAA 근사, 대표 장소 표는 빌드 때 `shared/fixtures/data`에서 복사).
+  시간은 JDK `java.time`(kotlinx-datetime 안 씀, ADR 0034의 허용 목록 안), 라이브러리는 kotlinx-serialization-json 하나.
+- 러너 `FixtureConformanceTest`와 매니페스트 `android/core/logic/fixture-manifest.json`(SPEC 7.4 단말 열, `sunTimes`·`sha1`·`stringEscaping` 적용, `sound` `resourcePath` 제외). SPEC 7.1대로 목록·섹션 판정 수·모르는 섹션/연산/키를 검사하고 실패를 모아 보고한다.
+  SPEC 7.3 러너 표, 계획 3.3(R1 반영 줄), AGENTS.md(`android/` 줄, fixture를 고칠 때 돌릴 러너), `android/README.md`에 반영.
+- 검증(로컬, LXC, larmu-heavy): `:core:logic:test` 적용 스위트 전부 통과(경고 없음), `lint.py`(두 매니페스트)·`reference.py` 통과.
+  변이 검사: 스위트마다 한 줄씩 16곳을 깨뜨려 각각 실패로 잡힘(1곳은 동작이 바뀌지 않는 변이: 기본값 null 필드는 원래 쓰지 않음). 되돌린 뒤 다시 통과.
+- CI 손질(따로 커밋):
+  - Robolectric android-all을 두 Android 잡에서 캐시(`.github/actions/gradle` 입력 `robolectric`). 키는 Robolectric 버전과 테스트가 쓰는 SDK 목록이고, 캐시가 없을 때만 단위 테스트를 `--rerun`해서 그 run이 jar를 받아 저장한다.
+  - 흔들리던 테스트 3개 안정화:
+    - `DesktopBasicsTest`: EDT가 늦으면 폴링 사이에 0→2가 돼 하나를 놓쳤다.
+    - `DesktopSoundPort` 미리듣기: 교체된 미리듣기의 start가 새 것보다 늦게 도는 실제 경합. 동결 모듈의 운영 코드 수정.
+    - 웹 `ringScreen` P1-2: 울림이 대화상자보다 먼저 도착할 수 있었다.
+  - 캐시 끈 run 50742167308에서 셋 다 통과. 다른 흔들림 `BackGestureUiTest[desktop]`(shared UI 나머지 샤드) 1건이 새로 보였다(이번 변경과 무관, 미조사).
+- 리뷰(Codex) 반려 수정(2026-12-21):
+  - 로캘: `Instants.format`·`WallClock.minuteLabel`·`MinuteText`·UUID hex가 `%d`·`%02x`를 버리고 ASCII로 조립(ar-EG에서 아랍 숫자가 나와 회차 ID·wire가 기기마다 달라졌다). 러너의 `%02d`도 정리.
+    `LocaleIndependenceTest`가 ar-EG·fa-IR·th-TH-u-nu-thai·hi-IN-u-nu-deva·tr-TR에서 모든 적용 fixture를 다시 돌린다.
+  - 같은 participation: `applyServer`·`revokeSettled`·`base`·`accept`·`reject`가 응답의 알람·사용자가 confirmed와 정확히 같은지 먼저 본다(SPEC 5.3, fixture `answers-for-another-row-are-errors` 둘).
+  - memberReducer: 철회로 거부된 effect도 횟수를 기록에 남기고, 적용 뒤 철회·재전달된 effect는 적용된 채로 둔다. 확정 SNOOZED와 그것이 확인한 일지 SNOOZE의 동점은 확정 값(끝·도착 시각)이 이긴다(옛 동작).
+  - 수신 검사: 멤버십이 없는 그룹의 메시지는 봉투가 epoch를 생략해도 STALE `MEMBERSHIP_EPOCH`(새 섹션 `leftGroup`).
+  - 병합 유효성: 분 단위 시각·정규 IANA 이름을 더하고 SPEC 5.7 목록을 닫음. SPEC 6.3(명령만 TTL 120초, `NOT_JSON_OBJECT`), 8절(입력 한도는 옛 구현에만 있음, Go G2 전에 결정).
+  - 러너 구멍: 적용 섹션이 fixture에서 빠짐, `plan` 기대의 필수 키 없음, `check` 옆 `op`, ERROR 기대의 입력 해석 실패를 각각 실패로. `RunnerSelfTest`가 일부러 깨뜨린 fixture로 확인.
+  - 옛 Kotlin 러너(`shared/conformance`, 테스트 전용): 결함이 드러나는 두 섹션(memberReducer `revokedRedelivery`, protocol `leftGroup`)을 매니페스트 skip으로 빼고(`Conformance.skippedSections`, `ConformanceTest`가 이 둘만 허용), ERROR 기대(`applyServer`·`revokeSettled`·`accept`·`reject`)와 만들 수 없는 병합 내용(유효성 판정만)을 읽게 함. 동결 도메인은 고치지 않음.
+  - 검증(로컬, LXC): `:core:logic:test`(러너 자체 시험 5, 로캘 3, fixture), `:shared:jvmTest --tests ConformanceTest` 6/6, `:server:test --tests SharedConformanceTest`, `lint.py`·`reference.py`.
+    변이 실행(구현 6곳을 한 번에 수정 전 동작으로 되돌림)에서 실패를 확인한 것: 멤버십 검사 → `leftGroup` 2건, 스누즈 동점 순위 → `confirmed-snooze-*` 2건, REVOKED 집계 → `revoked-snooze-still-counts`,
+    병합 유효성(분 단위·IANA) → merge 3건, 같은 participation 검사 → consent·reconsent `answers-for-another-row-are-errors`, `%d` 시각 표기 → `LocaleIndependenceTest` 2건. 되돌린 뒤 다시 통과.
+    수정 전 구현에서도 통과하는 것(지금 동작을 확정하는 fixture, 변이로 확인하지 않음): validator `in-group-epoch-omitted`·`state-ttl-is-not-a-command-ttl`, forwardCompat `notAnObject`·`notJson`, `revoke-outside-the-grant-is-remembered`, `revokedRedelivery`(덮어쓰기 변이는 만들지 않음).
+  - 남은 것: `DesktopBasicsTest`는 첫 요청이 EDT에서 돌았는지를 따로 확인하지 못한다(셈만 본다). `BackGestureUiTest[desktop]` 흔들림은 미조사.
+- 2차 리뷰 반려 수정(2026-12-21):
+  - 옛 러너가 forwardCompat `notAnObject`·`notJson`을 fixture에서 읽어 각각 `FAILED NOT_JSON_OBJECT`인지 본다(전에는 하드코딩한 `[1]`만, 키가 빠지면 실패).
+  - 기대한 오류·거부 안에서 입력을 읽던 곳을 밖으로 뺐다. 옛 러너: 병합(내용을 먼저 읽고, `ScheduleRule`·`WeekdaySet`이 유효성으로 거부하는 `IllegalArgumentException`만 "유효한 병합 없음"으로 인정), `grantLocally`·`base` 응답, occurrenceId `invalid`, forwardCompat 엄격 디코드, actionRequests `invalid`. Android 러너: occurrenceId `invalid`, decimal.
+  - 시험: 옛 러너 `brokenInputsFailInsteadOfPassingAsRefusals`(forwardCompat 두 키 삭제, 병합 `mine` 삭제, `grantLocally` 모르는 종류, occurrenceId 입력 삭제), Android `RunnerSelfTest`에 occurrenceId 입력 삭제.
+    수정 전 러너로 돌리면 다섯(옛)·하나(Android) 모두 실패 없이 지나가 시험이 실패했고, 수정 뒤 각각 실패로 잡힌다(로컬, `ConformanceTest` 7/7, `:core:logic:test`).

@@ -80,13 +80,16 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/gradle
+      - id: gradle
+        uses: ./.github/actions/gradle
         with:
           android: 'true'
+          robolectric: .
       # No google-services.json in CI: the debug build without Firebase (-PlarmuFirebase=false). The instrumented test APKs are
-      # built, not run (no device here).
+      # built, not run (no device here). Robolectric's jars not cached yet: the host tests run (--rerun) to fetch them.
       - run: >-
-          ./gradlew -PenableIos=false -PlarmuFirebase=false :androidApp:testDebugUnitTest :androidApp:assembleDebug
+          ./gradlew -PenableIos=false -PlarmuFirebase=false :androidApp:testDebugUnitTest
+          ${{ steps.gradle.outputs.robolectric-hit != 'true' && '--rerun' || '' }} :androidApp:assembleDebug
           :androidApp:assembleDebugAndroidTest :shared:assembleAndroidDeviceTest
       - if: failure()
         uses: actions/upload-artifact@v7
@@ -105,11 +108,16 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/gradle
+      - id: gradle
+        uses: ./.github/actions/gradle
         with:
           android: 'true'
+          robolectric: android
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" > /dev/null'
-      - run: android/gradlew -p android test assembleDebug
+      # Robolectric's jars not cached yet: the Android modules' host tests run (--rerun; `test` itself is only their anchor).
+      - run: >-
+          android/gradlew -p android test assembleDebug
+          ${{ steps.gradle.outputs.robolectric-hit != 'true' && 'testDebugUnitTest --rerun' || '' }}
       # The debug APK (runner's debug key: it never installs over a debug build made elsewhere) for emulator and redroid checks.
       - uses: actions/upload-artifact@v7
         with:

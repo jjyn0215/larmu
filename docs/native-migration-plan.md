@@ -200,6 +200,8 @@
 | sunTimes | 해당 없음 | 적용(편집 다이얼) | 화면이 쓰면 적용 |
 | sha1, stringEscaping | 구현에 따라 | 구현에 따라 | 구현에 따라 |
 
+R1 반영(2026-12-21, 브랜치 `android-r1`): 새 Android 러너와 매니페스트 `android/core/logic/fixture-manifest.json`. 적용은 SPEC 7.4 단말 열 그대로이고, `sunTimes`·`sha1`·`stringEscaping`도 적용, `sound` `resourcePath`(데스크톱 자원 경로)는 제외. "새 Android(단말)" 행(실기기 판정)은 출시 전(R6 전)에 한다.
+
 ### 3.4 출시 차단 조건
 
 어느 구현이든 아래를 모두 만족해야 그 플랫폼을 출시한다.
