@@ -79,6 +79,7 @@ dependencies {
     implementation(project(":core:alarm"))
     implementation(project(":core:designsystem"))
     implementation(project(":feature:today"))
+    implementation(project(":feature:edit"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)

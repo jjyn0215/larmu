@@ -1,0 +1,38 @@
+package app.larmu.core.alarm.di
+
+import app.larmu.core.alarm.AndroidOsAlarms
+import app.larmu.core.alarm.EngineLog
+import app.larmu.core.alarm.LogcatEngineLog
+import app.larmu.core.alarm.OsAlarms
+import dagger.Binds
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import javax.inject.Qualifier
+import javax.inject.Singleton
+
+/** The process-wide scope of work that outlives a screen (a receiver's `goAsync`, a save the user left the screen during). */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class AlarmScope
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class AlarmModule {
+    @Binds
+    abstract fun osAlarms(impl: AndroidOsAlarms): OsAlarms
+
+    @Binds
+    abstract fun engineLog(impl: LogcatEngineLog): EngineLog
+
+    companion object {
+        @Provides
+        @Singleton
+        @AlarmScope
+        fun scope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    }
+}

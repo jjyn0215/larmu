@@ -2,9 +2,12 @@ package app.larmu.navigation
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.rememberNavController
+import app.larmu.feature.edit.EditRoute
+import app.larmu.feature.edit.editScreen
 import app.larmu.feature.today.TodayRoute
 import app.larmu.feature.today.todayScreen
 
@@ -15,6 +18,10 @@ fun LarmuNavHost(
     navController: NavHostController = rememberNavController(),
 ) {
     NavHost(navController = navController, startDestination = TodayRoute, modifier = modifier) {
-        todayScreen()
+        todayScreen(onEdit = { alarmId -> navController.navigate(EditRoute(alarmId)) })
+        editScreen(onDone = {
+            // Once: a save and a back press may both finish the editor.
+            if (navController.currentDestination?.hasRoute<EditRoute>() == true) navController.popBackStack()
+        })
     }
 }

@@ -1,5 +1,4 @@
-// The 오늘 screen (R2·R4). R0: an empty destination that proves the wiring (Navigation Compose route, Hilt ViewModel,
-// contract strings from :core:designsystem).
+// The 오늘 screen (R2·R4): the local alarms with their next ring and on/off switch (R2); snoozes, readiness and groups later.
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.compose)
@@ -23,6 +22,7 @@ android {
 
 dependencies {
     implementation(project(":core:designsystem"))
+    implementation(project(":core:alarm"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)

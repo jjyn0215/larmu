@@ -1,7 +1,7 @@
 # The new Android app's versions (R0, 2026-12-21): each is the newest stable release on Google Maven / Maven Central that day,
 # checked together (android/README.md 「버전」 has the reasons and the compatibility checks). Only what the build uses now:
-# Room, Retrofit + OkHttp, DataStore, WorkManager come with the step that uses them (R2~R3). R1 adds kotlinx-serialization-json
-# (the same version as -core) to :core:logic; it uses java.time, not kotlinx-datetime.
+# Retrofit + OkHttp come with R3. R1 adds kotlinx-serialization-json (the same version as -core) to :core:logic; it uses
+# java.time, not kotlinx-datetime. R2 adds Room (the ledger), coroutines-test and AndroidX Test core (2026-12-21, the same check).
 [versions]
 agp = "9.5.3"
 # Not the newest (2.5.0): Hilt 2.61 cannot read Kotlin 2.5 class metadata (kotlin-metadata-jvm 2.3.21 reads up to 2.4), so
@@ -17,6 +17,9 @@ lifecycle = "2.11.1"
 serialization = "1.13.0"
 junit = "4.13.2"
 robolectric = "4.18.1"
+room = "2.8.5"
+coroutines = "1.11.0"
+androidx-test-core = "1.7.0"
 # SDK levels: minSdk as the old app (29) so every device that has it gets the update; target as the old app (37). Compiled
 # against 37.2 (the newest stable platform): Compose 1.13 (this BOM) requires 37.1+. Behaviour follows targetSdk, not this.
 android-minSdk = "29"
@@ -40,6 +43,11 @@ hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt"
 hilt-android-testing = { module = "com.google.dagger:hilt-android-testing", version.ref = "hilt" }
 hilt-compiler = { module = "com.google.dagger:hilt-android-compiler", version.ref = "hilt" }
 junit = { module = "junit:junit", version.ref = "junit" }
+androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
+androidx-room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
+androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+androidx-test-core = { module = "androidx.test:core", version.ref = "androidx-test-core" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "serialization" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
@@ -52,3 +60,4 @@ kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "ko
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+room = { id = "androidx.room", version.ref = "room" }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The alarm core's permissions and components (ADR 0016). Permissions start as the old app's list (native-migration-plan 2.2:
+     only ever narrowed); the components keep the old class names (android/README.md). R2 part 1: scheduling only. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <application>
+        <!-- The trigger of every reservation: action app.larmu.action.ALARM_TRIGGER, data larmu://occurrence/<id>. -->
+        <receiver android:name="app.larmu.engine.AlarmReceiver" android:exported="false" android:directBootAware="true" />
+    </application>
+</manifest>

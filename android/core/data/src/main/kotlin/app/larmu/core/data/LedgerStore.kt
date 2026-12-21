@@ -1,0 +1,214 @@
+package app.larmu.core.data
+
+import androidx.room.withTransaction
+import app.larmu.core.data.db.LarmuDatabase
+import app.larmu.core.data.db.OccurrenceEntity
+import app.larmu.core.data.db.OccurrenceEventEntity
+import app.larmu.core.data.db.OccurrenceWithEvents
+import app.larmu.core.data.db.ReservationEntity
+import app.larmu.core.logic.ActionType
+import app.larmu.core.logic.Outcome
+import app.larmu.core.logic.ring.LedgerOccurrence
+import app.larmu.core.logic.ring.MemberReducer
+import dagger.Lazy
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import java.time.Instant
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** What kind of ring a reservation starts (the trigger re-checks the ledger either way). */
+enum class TriggerKind { PLANNED, SNOOZE, LATE, RESUME }
+
+/** How AlarmManager was asked: the exact alarm clock, or the inexact fallback without the exact permission (ADR 0016: limited). */
+enum class ReservationApi { ALARM_CLOCK, INEXACT }
+
+data class Reservation(
+    val occurrenceId: String,
+    val alarmId: String,
+    val kind: TriggerKind,
+    val triggerAt: Instant,
+    val until: Instant?,
+    val api: ReservationApi,
+    val bootCount: Int?,
+    val registeredAt: Instant,
+)
+
+/** An event of an occurrence as stored; [MemberEvent.replay] gives it back to a reducer. */
+sealed interface MemberEvent {
+    val at: Instant
+
+    data class RingStarted(val cycleId: String, override val at: Instant) : MemberEvent
+    data class RingTimedOut(val cycleId: String, override val at: Instant) : MemberEvent
+    data class RecoveryMissed(override val at: Instant) : MemberEvent
+    data class LocalAction(val actionId: String, val type: ActionType, val snoozeMinutes: Int?, override val at: Instant) : MemberEvent
+    data class DismissedHere(override val at: Instant) : MemberEvent
+
+    fun applyTo(member: MemberReducer): Outcome = when (this) {
+        is RingStarted -> member.ringStarted(cycleId, at)
+        is RingTimedOut -> member.ringTimedOut(cycleId, at)
+        is RecoveryMissed -> member.recoveryMissed(at)
+        is LocalAction -> member.localAction(actionId, type, at, snoozeMinutes)
+        is DismissedHere -> member.dismissedHere(at)
+    }
+}
+
+/** An occurrence in this device's ledger with its events. */
+data class LedgerEntry(
+    val occurrenceId: String,
+    val alarmId: String,
+    val scheduleVersion: Long,
+    val plannedAt: Instant,
+    val cancelled: Boolean,
+    val cancelReason: String?,
+    val finalized: Boolean,
+    val events: List<MemberEvent>,
+) {
+    /** The member state the events make (no account: no membership, a fixed local person). */
+    fun member(): MemberReducer? = if (events.isEmpty()) null else memberOrNew()
+
+    /** The member state, a fresh one when nothing happened yet (to judge the next event). */
+    fun memberOrNew(): MemberReducer {
+        val member = MemberReducer(occurrenceId, LOCAL_PERSON, plannedAt, membershipEpoch = null)
+        events.forEach { it.applyTo(member) }
+        return member
+    }
+
+    fun toLedgerOccurrence(): LedgerOccurrence = LedgerOccurrence(scheduleVersion, plannedAt, cancelled, finalized, member())
+
+    companion object {
+        /** The person of a local alarm before any account (R3 replaces it with the account's user ID). */
+        const val LOCAL_PERSON = "00000000-0000-0000-0000-000000000000"
+    }
+}
+
+/**
+ * The occurrence ledger and the OS reservations (credential-encrypted storage). The alarm core writes; the screens read.
+ */
+interface LedgerStore {
+    suspend fun entries(alarmId: String): List<LedgerEntry>
+
+    suspend fun entry(occurrenceId: String): LedgerEntry?
+
+    /** Writes the occurrence row if it is not there yet (registered or cancelled for the first time). */
+    suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant)
+
+    /** A tombstone: this occurrence is never registered again. */
+    suspend fun cancel(occurrenceId: String, reason: String, at: Instant)
+
+    suspend fun finalize(occurrenceId: String, at: Instant)
+
+    /** Appends an event the reducer applied (the caller checks that first). */
+    suspend fun append(occurrenceId: String, event: MemberEvent)
+
+    suspend fun reservations(): List<Reservation>
+
+    fun observeReservations(): Flow<List<Reservation>>
+
+    suspend fun putReservation(reservation: Reservation)
+
+    suspend fun dropReservation(occurrenceId: String)
+
+    /** Runs [block] in one database transaction. */
+    suspend fun <T> transaction(block: suspend () -> T): T
+}
+
+@Singleton
+class RoomLedgerStore @Inject constructor(private val database: Lazy<LarmuDatabase>) : LedgerStore {
+    private val db get() = database.get()
+    private val dao get() = db.ledger()
+
+    override suspend fun entries(alarmId: String): List<LedgerEntry> = dao.occurrences(alarmId).map { it.toModel() }
+
+    override suspend fun entry(occurrenceId: String): LedgerEntry? = dao.occurrence(occurrenceId)?.toModel()
+
+    override suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant) {
+        dao.insertOccurrence(OccurrenceEntity(occurrenceId, alarmId, scheduleVersion, plannedAt.toEpochMilli(), updatedAt = at.toEpochMilli()))
+    }
+
+    override suspend fun cancel(occurrenceId: String, reason: String, at: Instant) {
+        dao.cancel(occurrenceId, reason, at.toEpochMilli())
+    }
+
+    override suspend fun finalize(occurrenceId: String, at: Instant) {
+        dao.finalize(occurrenceId, at.toEpochMilli())
+    }
+
+    override suspend fun append(occurrenceId: String, event: MemberEvent) {
+        dao.insertEvent(event.toEntity(occurrenceId))
+    }
+
+    override suspend fun reservations(): List<Reservation> = dao.reservations().map { it.toModel() }
+
+    override fun observeReservations(): Flow<List<Reservation>> = flow { emitAll(dao.observeReservations()) }.map { rows -> rows.map { it.toModel() } }
+
+    override suspend fun putReservation(reservation: Reservation) {
+        dao.upsertReservation(reservation.toEntity())
+    }
+
+    override suspend fun dropReservation(occurrenceId: String) {
+        dao.deleteReservation(occurrenceId)
+    }
+
+    override suspend fun <T> transaction(block: suspend () -> T): T = db.withTransaction { block() }
+}
+
+private fun OccurrenceWithEvents.toModel() = LedgerEntry(
+    occurrenceId = occurrence.occurrenceId,
+    alarmId = occurrence.alarmId,
+    scheduleVersion = occurrence.scheduleVersion,
+    plannedAt = Instant.ofEpochMilli(occurrence.plannedAt),
+    cancelled = occurrence.cancelled,
+    cancelReason = occurrence.cancelReason,
+    finalized = occurrence.finalized,
+    events = events.sortedBy { it.seq }.map { it.toModel() },
+)
+
+private fun OccurrenceEventEntity.toModel(): MemberEvent {
+    val at = Instant.ofEpochMilli(at)
+    return when (type) {
+        "RING_STARTED" -> MemberEvent.RingStarted(checkNotNull(cycleId), at)
+        "RING_TIMED_OUT" -> MemberEvent.RingTimedOut(checkNotNull(cycleId), at)
+        "RECOVERY_MISSED" -> MemberEvent.RecoveryMissed(at)
+        "LOCAL_ACTION" -> MemberEvent.LocalAction(checkNotNull(actionId), ActionType.valueOf(checkNotNull(actionType)), snoozeMinutes, at)
+        "DISMISSED_HERE" -> MemberEvent.DismissedHere(at)
+        else -> error("unknown occurrence event $type")
+    }
+}
+
+private fun MemberEvent.toEntity(occurrenceId: String): OccurrenceEventEntity {
+    val ms = at.toEpochMilli()
+    return when (this) {
+        is MemberEvent.RingStarted -> OccurrenceEventEntity(occurrenceId = occurrenceId, type = "RING_STARTED", at = ms, cycleId = cycleId)
+        is MemberEvent.RingTimedOut -> OccurrenceEventEntity(occurrenceId = occurrenceId, type = "RING_TIMED_OUT", at = ms, cycleId = cycleId)
+        is MemberEvent.RecoveryMissed -> OccurrenceEventEntity(occurrenceId = occurrenceId, type = "RECOVERY_MISSED", at = ms)
+        is MemberEvent.LocalAction -> OccurrenceEventEntity(
+            occurrenceId = occurrenceId, type = "LOCAL_ACTION", at = ms, actionId = actionId, actionType = type.name, snoozeMinutes = snoozeMinutes,
+        )
+        is MemberEvent.DismissedHere -> OccurrenceEventEntity(occurrenceId = occurrenceId, type = "DISMISSED_HERE", at = ms)
+    }
+}
+
+private fun ReservationEntity.toModel() = Reservation(
+    occurrenceId = occurrenceId,
+    alarmId = alarmId,
+    kind = TriggerKind.valueOf(kind),
+    triggerAt = Instant.ofEpochMilli(triggerAt),
+    until = until?.let(Instant::ofEpochMilli),
+    api = ReservationApi.valueOf(api),
+    bootCount = bootCount,
+    registeredAt = Instant.ofEpochMilli(registeredAt),
+)
+
+private fun Reservation.toEntity() = ReservationEntity(
+    occurrenceId = occurrenceId,
+    alarmId = alarmId,
+    kind = kind.name,
+    triggerAt = triggerAt.toEpochMilli(),
+    until = until?.toEpochMilli(),
+    api = api.name,
+    bootCount = bootCount,
+    registeredAt = registeredAt.toEpochMilli(),
+)

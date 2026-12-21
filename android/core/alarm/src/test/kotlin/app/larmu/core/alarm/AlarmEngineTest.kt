@@ -1,0 +1,219 @@
+package app.larmu.core.alarm
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import app.larmu.core.data.AlarmDraft
+import app.larmu.core.data.AlarmSettings
+import app.larmu.core.data.MemberEvent
+import app.larmu.core.data.Reservation
+import app.larmu.core.data.ReservationApi
+import app.larmu.core.data.RoomAlarmRepository
+import app.larmu.core.data.RoomLedgerStore
+import app.larmu.core.data.TriggerKind
+import app.larmu.core.data.db.LarmuDatabase
+import app.larmu.core.logic.plan.OccurrenceIds
+import dagger.Lazy
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.time.Clock
+import java.time.DayOfWeek
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+
+/** PRD 6.3.2·6.3.6·6.3.9 and ADR 0016 on the device side: what the reconcile asks of AlarmManager and writes to the ledger. */
+@RunWith(RobolectricTestRunner::class)
+class AlarmEngineTest {
+    private val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), LarmuDatabase::class.java).build()
+    private val repository = RoomAlarmRepository(Lazy { db })
+    private val ledger = RoomLedgerStore(Lazy { db })
+    private val os = FakeOsAlarms()
+    private val clock = MutableClock(Instant.parse("2026-12-21T09:00:00Z")) // Mon 18:00 in Seoul
+    private val engine = AlarmEngine(repository, ledger, os, clock, NoLog)
+    private val local = LocalAlarms(repository, engine, clock)
+    private val seoul = ZoneId.of("Asia/Seoul")
+    private val every = DayOfWeek.entries.toSet()
+    private val tue0700 = Instant.parse("2026-12-21T22:00:00Z")
+    private val wed0700 = Instant.parse("2026-12-22T22:00:00Z")
+    private val thu0700 = Instant.parse("2026-12-23T22:00:00Z")
+
+    private fun draft(time: LocalTime = LocalTime.of(7, 0), days: Set<DayOfWeek> = every) = AlarmDraft("Wake", time, days, AlarmSettings())
+
+    private suspend fun create(time: LocalTime = LocalTime.of(7, 0), days: Set<DayOfWeek> = every): String = local.create(draft(time, days), seoul).alarmId
+
+    private fun id(alarmId: String, version: Long, at: Instant) = OccurrenceIds.occurrenceId(alarmId, version, at)
+
+    @After
+    fun close() = db.close()
+
+    @Test
+    fun theNextTwoOccurrencesAreRegisteredAsAlarmClocks() = runTest {
+        val alarm = create()
+        assertEquals(
+            mapOf(id(alarm, 1, tue0700) to (TriggerKind.PLANNED to tue0700), id(alarm, 1, wed0700) to (TriggerKind.PLANNED to wed0700)),
+            os.armed,
+        )
+        assertEquals(listOf(ReservationApi.ALARM_CLOCK, ReservationApi.ALARM_CLOCK), ledger.reservations().map { it.api })
+        assertEquals("written to the ledger before the OS was asked", 2, ledger.entries(alarm).size)
+    }
+
+    @Test
+    fun runningAgainAsksNothingAndARebootAsksAgain() = runTest {
+        create()
+        val calls = os.calls.size
+        assertEquals(ReconcileReport(), engine.reconcileAll("TEST"))
+        assertEquals(calls, os.calls.size)
+
+        os.boot = 8
+        assertEquals(2, engine.reconcileAll("BOOT").armed.size)
+        assertEquals(listOf(8, 8), ledger.reservations().map { it.bootCount })
+    }
+
+    @Test
+    fun withoutTheExactPermissionItIsAskedInexactlyAndToldAsLimited() = runTest {
+        create()
+        os.exact = false
+        val report = engine.reconcileAll("PERMISSION")
+        assertEquals(2, report.armed.size)
+        assertTrue(report.inexact)
+        assertEquals(listOf(ReservationApi.INEXACT, ReservationApi.INEXACT), ledger.reservations().map { it.api })
+    }
+
+    @Test
+    fun aNewTimeCancelsTheOldOccurrencesForGood() = runTest {
+        val alarm = create()
+        clock.now = clock.now.plusSeconds(60)
+        local.update(alarm, 1, draft(LocalTime.of(8, 0)))
+        val tue0800 = tue0700.plus(Duration.ofHours(1))
+        val wed0800 = wed0700.plus(Duration.ofHours(1))
+        assertEquals(setOf(id(alarm, 2, tue0800), id(alarm, 2, wed0800)), os.armed.keys)
+        val old = ledger.entries(alarm).filter { it.scheduleVersion == 1L }
+        assertEquals(listOf(true, true), old.map { it.cancelled })
+        assertEquals(listOf("SUPERSEDED", "SUPERSEDED"), old.map { it.cancelReason })
+
+        // Back to 07:00: a third version, with new IDs; the cancelled ones never come back.
+        clock.now = clock.now.plusSeconds(60)
+        local.update(alarm, 2, draft(LocalTime.of(7, 0)))
+        assertEquals(setOf(id(alarm, 3, tue0700), id(alarm, 3, wed0700)), os.armed.keys)
+    }
+
+    @Test
+    fun offAndDeletedCancelEverything() = runTest {
+        val alarm = create()
+        local.setEnabled(alarm, false)
+        assertEquals(emptyMap<String, Any>(), os.armed)
+        assertEquals(emptyList<Reservation>(), ledger.reservations())
+
+        local.setEnabled(alarm, true)
+        assertEquals(2, os.armed.size)
+        local.delete(alarm, 3)
+        assertEquals(emptyMap<String, Any>(), os.armed)
+        assertTrue(ledger.entries(alarm).filter { it.scheduleVersion == 3L }.all { it.cancelled && it.cancelReason == "DELETED" })
+    }
+
+    @Test
+    fun aDueOccurrenceRingsLateWithinTenMinutesThenIsMissed() = runTest {
+        val alarm = create()
+        // The trigger never came (the phone was off): 5 minutes late, it is asked to ring now, until 10 minutes from now.
+        clock.now = tue0700.plusSeconds(300)
+        engine.reconcileAll("BOOT")
+        assertEquals(TriggerKind.LATE to clock.now, os.armed[id(alarm, 1, tue0700)])
+        assertEquals(clock.now.plusSeconds(600), ledger.reservations().single { it.kind == TriggerKind.LATE }.until)
+        assertEquals(setOf(id(alarm, 1, tue0700), id(alarm, 1, wed0700), id(alarm, 1, thu0700)), os.armed.keys)
+        val calls = os.calls.size
+        clock.now = clock.now.plusSeconds(60)
+        engine.reconcileAll("TEST")
+        assertEquals("a late ring is asked once, not pushed back", calls, os.calls.size)
+
+        // Twenty minutes late it is missed: recorded, finished, and no longer asked for.
+        clock.now = tue0700.plusSeconds(1200)
+        engine.reconcileAll("TEST")
+        val missed = ledger.entry(id(alarm, 1, tue0700))!!
+        assertEquals(listOf(MemberEvent.RecoveryMissed(clock.now)), missed.events)
+        assertTrue(missed.finalized)
+        assertFalse(id(alarm, 1, tue0700) in os.armed)
+    }
+
+    @Test
+    fun anOccurrenceLongPastIsNotRungOrMissed() = runTest {
+        val alarm = create()
+        clock.now = tue0700.plus(Duration.ofHours(2))
+        engine.reconcileAll("BOOT")
+        val old = ledger.entry(id(alarm, 1, tue0700))!!
+        assertEquals(emptyList<MemberEvent>(), old.events)
+        assertTrue(old.finalized)
+        assertEquals(setOf(id(alarm, 1, wed0700), id(alarm, 1, thu0700)), os.armed.keys)
+    }
+
+    @Test
+    fun aRefusedReservationIsReportedAndTriedAgain() = runTest {
+        os.refuse = true
+        val alarm = create()
+        assertTrue(local.notice.value is SaveNotice.Failed)
+        assertEquals(emptyList<Reservation>(), ledger.reservations())
+        os.refuse = false
+        assertEquals(2, engine.reconcileAll("TEST").armed.size)
+        assertEquals(setOf(id(alarm, 1, tue0700), id(alarm, 1, wed0700)), os.armed.keys)
+    }
+
+    @Test
+    fun aReservationNothingWantsIsDropped() = runTest {
+        val stray = "11111111-2222-5333-8444-555555555555"
+        ledger.putReservation(Reservation(stray, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", TriggerKind.PLANNED, tue0700, null, ReservationApi.ALARM_CLOCK, 7, clock.now))
+        val report = engine.reconcileAll("TEST")
+        assertEquals(listOf(stray), report.disarmed)
+        assertEquals(listOf("disarm $stray"), os.calls)
+    }
+
+    @Test
+    fun theNoticeTellsWhenItRingsOrThatItIsOff() = runTest {
+        val alarm = create()
+        assertEquals(SaveNotice.Saved(alarm, tue0700, limited = false), local.notice.value)
+        local.setEnabled(alarm, false)
+        assertEquals(SaveNotice.Saved(alarm, null, limited = false, switched = true), local.notice.value)
+        val once = create(LocalTime.of(19, 0), emptySet())
+        assertEquals(SaveNotice.Saved(once, Instant.parse("2026-12-21T10:00:00Z"), limited = false), local.notice.value)
+    }
+}
+
+class FakeOsAlarms : OsAlarms {
+    var exact = true
+    var boot: Int? = 7
+    var refuse = false
+    val armed = linkedMapOf<String, Pair<TriggerKind, Instant>>()
+    val calls = mutableListOf<String>()
+
+    override fun exactAllowed() = exact
+
+    override fun bootCount() = boot
+
+    override fun arm(occurrenceId: String, alarmId: String, kind: TriggerKind, at: Instant): ReservationApi? {
+        if (refuse) return null
+        calls += "arm $occurrenceId"
+        armed[occurrenceId] = kind to at
+        return if (exact) ReservationApi.ALARM_CLOCK else ReservationApi.INEXACT
+    }
+
+    override fun disarm(occurrenceId: String) {
+        calls += "disarm $occurrenceId"
+        armed.remove(occurrenceId)
+    }
+}
+
+class MutableClock(var now: Instant) : Clock() {
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+    override fun withZone(zone: ZoneId?): Clock = this
+    override fun instant(): Instant = now
+}
+
+object NoLog : EngineLog {
+    override fun event(name: String, vararg fields: Pair<String, Any?>) = Unit
+}
