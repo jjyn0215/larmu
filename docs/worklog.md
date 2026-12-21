@@ -1181,3 +1181,24 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   섹션 단위 판정: lint는 `SECTIONS` 목록으로 모르는·빠진·빈 섹션을 거부하고, Kotlin 러너는 섹션마다 실행 수를 fixture와 대조한다. 모르는 op·kind·polar를 다른 연산으로 대신 실행하던 곳(`revision` alarmSequences·edits, consent policy, plan query, sunTimes polar)은 실패로 바꿨다. 음성 시험은 ConformanceTest `sectionsAndOpsAreChecked`.
 - 2차 리뷰 반려 2건 반영: SPEC 4.2에 eventId 기록 순서(serverState·effect·effectRevoked는 처음 보는 eventId를 결과와 상관없이 먼저 기록, TERMINAL 거부 뒤 같은 이벤트는 DUPLICATE)를 적고 시나리오 `server-state-terminal-records-event`를 더했다(손계산, reference.py가 serverState만으로 된 시나리오를 독립 모델로 재검사).
   Kotlin 러너는 항목을 판정이 하나 이상 있을 때만 센다(빈 `edits.steps`는 실패). lint는 섹션 안의 항목 목록(`steps`, `cases`, `runs`, `views`, `ops`, `valid`, `invalid`)이 비면 거부한다.
+
+## 새 Android 앱 R0(2026-12-21, 브랜치 `android-r0`, native-migration-plan 2.4 R0, ADR 0033·0034)
+
+- `android/`: 루트와 따로 도는 Gradle 빌드(자체 settings·wrapper 9.9.4·카탈로그). 모듈 `:app`, `:core:logic`(순수 JVM), `:core:data`, `:core:alarm`, `:core:designsystem`, `:feature:today`(빈 자리).
+  Hilt(KSP) 루트 `LarmuApp`, `@AndroidEntryPoint MainActivity`, Navigation Compose 타입 안전 경로 하나(`TodayRoute`)와 `@HiltViewModel`, 계약 문구 `R.string.today_title`을 보이는 빈 화면.
+  `applicationId app.larmu`, 0.3.0 / versionCode 100(D10), debug `.debug`·기본 debug 키, release는 ADR 0027과 같은 `-PlarmuKeystore`(기본 `~/.larmu-secrets/keystore.properties`, 없으면 경고 후 서명 없이). `-PlarmuNext=true`면 `app.larmu.next`(옛 앱과 나란히).
+  옛 앱 위 업데이트에 지킬 이름(컴포넌트, 예약 PendingIntent 식별, WorkManager 작업, 알림 채널, 권한, 가져올 저장소)은 `android/README.md`에 목록만 적었다(구현은 R5). `MainActivity`·`LarmuApp`은 처음부터 옛 이름이다.
+- 문구·토큰 생성기 `ui-contract/scripts/android-res.mjs`(새로, 기존 생성물은 그대로): `android/core/designsystem/src/generated/`에 공개 언어 `strings.xml`(values·values-ko·values-ja, `languages.json` `android` 한정자, 키 단위 en 폴백, `{name}` → en 순서 `%N$s`, `.one` → `<plurals>`, aapt2 이스케이프: 따옴표·`\n`·앞뒤·연속 공백 ` `)과 `LarmuTokens.kt`.
+  생성물은 커밋하고 `--check`가 원본과 대조(폴더에 생성기가 모르는 파일, `android/` 안 손글씨 문자열과 이름 겹침도 실패). `LarmuTokens.kt`는 옛 Gradle 생성기 출력과 머리말·패키지 말고 바이트가 같다(로컬 diff). 시험 `android-res.test.mjs` 10개.
+- CI: 새 잡 `android (new app)`(`android/gradlew -p android test assembleDebug`, 플랫폼 37.2 설치, 디버그 APK 아티팩트 `android-next-debug-apk`), 웹·계약 검사 잡에 `android-res.mjs --check`와 생성기 시험.
+- 문서: ADR 0033(0006 대체: 원본 그대로, 생성물은 플랫폼 표준 형식), 0034(`android/` 빌드·모듈 경계), AGENTS.md(`android/` 줄, 검증 목록, CI 흐름), ui-contract/README, 계획서 7절 반영 표시.
+- 결정/한계:
+  - Kotlin은 최신 2.5.0(2026-12-02)이 아니라 2.4.21: Hilt 2.61(최신)이 kotlin-metadata-jvm 2.3.21(읽기 상한 2.4)이라 `:app:hiltJavaCompileDebug`가 "Metadata version 2.5.0, maximum supported 2.4.0"으로 실패했다(로컬 확인). Dagger가 올리면 2.5로.
+  - compileSdk는 37.2(최신 안정 플랫폼): Compose BOM 2026.12.00(Compose 1.13.1)이 37.1 이상을 요구한다(`checkDebugAarMetadata`). targetSdk·minSdk는 옛 앱과 같은 37·29.
+  - Robolectric 4.18은 SDK 36·37을 Java 21에서만 돌린다. LXC·CI가 JDK 17이라 호스트 테스트는 SDK 35(`robolectric.properties`, 옛 앱과 같음).
+  - 루트 `./gradlew -p android`는 루트 wrapper(Gradle 9.3.1)라 AGP 9.5(최소 Gradle 9.6)를 못 돈다. 명령은 `android/gradlew -p android …`.
+  - AGP 9는 기본으로 debug 단위 테스트만 돈다(`test`에 release 단위 테스트 없음).
+- 검증(로컬, LXC, larmu-heavy): `android/gradlew -p android test assembleDebug` 성공, `MainActivityTest` 3/3(en "Today", ko "오늘", ja "今日": Hilt Activity·ViewModel 주입, 내비게이션 시작 경로, 생성 리소스), 경고 없음.
+  Kotlin 2.4.21에서 모듈 간 `@Inject` 주입(임시 실험, 커밋 안 함)도 Hilt 처리 통과. `android-res.mjs --check`, 생성기 시험 10/10, `strings.mjs --check`, `check-tokens.mjs`, `lint.py` 통과.
+- 검증(redroid 15, API 35, 2026-12-21): 옛 디버그 앱 `app.larmu.debug`가 깔려 있어 로컬 debug(같은 debug 키라 덮어씀) 대신 `-PlarmuNext=true` 빌드(`app.larmu.next.debug`, versionCode 100, target 37)를 설치. 콜드 시작 0.95초, `MainActivity` resumed, crash 버퍼 0건,
+  앱별 언어 en·ko·ja에서 "Today"·"오늘"·"今日" 화면 확인. 설치한 패키지만 지우고 컨테이너 중지(기존 패키지는 그대로).
