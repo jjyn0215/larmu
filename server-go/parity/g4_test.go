@@ -29,9 +29,14 @@ var g4Part1 = []scenario{
 	// README 알려진 차이 17 for alarms: each side pinned on its own (first), the zones it takes and those it refuses.
 	{name: "alarm-zones/kotlin", first: "K", run: alarmZones(onlyKotlinZones, onlyGoZones)},
 	{name: "alarm-zones/go", first: "G", run: alarmZones(onlyGoZones, onlyKotlinZones)},
-	// What one side stored is read, moved to a zone both take and deleted by the other, strictly.
+	// What Kotlin stored Go reads, moves to a zone both take and deletes, strictly.
 	{name: "alarm-zone-stored-by-kotlin", cross: true, first: "K", run: alarmZoneStored("SystemV/EST5")},
-	{name: "alarm-zone-stored-by-go", cross: true, first: "G", run: alarmZoneStored("EST")},
+	// Not the other way (CI #96): Kotlin reads an alarm's zone into a ScheduleRule at load, so one alarm in a zone only Go
+	// takes makes its reads, its edits, its deletion, the user's whole list and their device list 400 there. Go's side alone,
+	// and Kotlin's pinned on a planted zone.
+	{name: "alarm-zone-stored-by-go", first: "G", run: alarmZoneStored("EST")},
+	{name: "alarm-zone-unreadable/kotlin", first: "K", run: alarmZoneUnreadable(400)},
+	{name: "alarm-zone-unreadable/go", first: "G", run: alarmZoneUnreadable(200)},
 	// A title-only edit sends the schedule again: an alarm whose stored zone this side refuses cannot be renamed here.
 	{name: "alarm-zone-rename/kotlin", first: "K", run: alarmZoneRename(200)},
 	{name: "alarm-zone-rename/go", first: "G", run: alarmZoneRename(400)},
@@ -160,6 +165,11 @@ var g4Refusals = map[string]string{
 	"bind a deleted alarm":                         "ALARM_DELETED",
 	"bind on the removed device":                   "NOT_FOUND",
 	"rename the planted alarm":                     "INVALID_REQUEST",
+	"get the alarm in EST":                         "INVALID_REQUEST",
+	"list with an alarm in EST":                    "INVALID_REQUEST",
+	"devices with an alarm in EST":                 "INVALID_REQUEST",
+	"move the alarm in EST":                        "INVALID_REQUEST",
+	"delete the alarm in EST":                      "INVALID_REQUEST",
 }
 
 func init() {
@@ -789,6 +799,31 @@ func alarmZoneStored(zone string) func(*S) {
 		s.Do("move it to Asia/Seoul", 200, patch("/alarms/"+id, alarmEdit("Zone", daily, "1"), a.auth, key("zone-key-0002")))
 		stored(zone + ",Asia/Seoul")
 		s.Do("delete it", 200, del("/alarms/"+id+"?baseRevision=2", a.auth, key("zone-key-0003")))
+	}
+}
+
+// alarmZoneUnreadable: an alarm whose version holds EST (written directly; only Go takes it) next to one in Asia/Seoul; want
+// is this side's status for what loads the planted alarm. The other alarm alone still reads.
+func alarmZoneUnreadable(want int) func(*S) {
+	return func(s *S) {
+		a := signUp(s, "alice", "Alice")
+		// Fixed IDs, so the list's order does not depend on the run.
+		id, other := lowID(1), lowID(2)
+		s.Do("import two", 200, post("/imports", importBody(importID, importItem(id, "Zone", "1", "2026-12-21T00:00:00Z", daily, ""),
+			importItem(other, "Other", "1", "2026-12-21T00:00:00Z", daily, "")), a.auth, key("zone-key-0001")))
+		s.Exec(`UPDATE alarm_versions SET zone_id = 'EST' WHERE alarm_id = $1::uuid`, id)
+		s.Do("get the other alarm", 200, get("/alarms/"+other, a.auth))
+		s.Do("devices of the other alarm", 200, get("/alarms/"+other+"/devices", a.auth))
+		s.expect("get the alarm in EST", want, get("/alarms/"+id, a.auth))
+		s.expect("list with an alarm in EST", want, get("/alarms", a.auth))
+		s.expect("devices with an alarm in EST", want, get("/devices", a.auth))
+		s.Advance(time.Second)
+		s.expect("move the alarm in EST", want, patch("/alarms/"+id, alarmEdit("Zone", daily, "1"), a.auth, key("zone-key-0003")))
+		if want == 200 {
+			s.Do("delete the moved alarm", 200, del("/alarms/"+id+"?baseRevision=2", a.auth, key("zone-key-0004")))
+		} else {
+			s.expect("delete the alarm in EST", want, del("/alarms/"+id+"?baseRevision=1", a.auth, key("zone-key-0004")))
+		}
 	}
 }
 
