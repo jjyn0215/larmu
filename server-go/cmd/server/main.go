@@ -20,10 +20,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"larmu.app/server/internal/auth"
+	"larmu.app/server/internal/clock"
 	"larmu.app/server/internal/config"
 	"larmu.app/server/internal/db"
 	"larmu.app/server/internal/redact"
 	"larmu.app/server/internal/server"
+	"larmu.app/server/internal/service"
 )
 
 // shutdownTimeout is Application.kt's server.stop(1_000, 10_000) upper bound; Compose's stop_grace_period is 20 s.
@@ -65,8 +70,16 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		log.Warn(w)
 	}
 	log.Info("starting", "config", cfg)
+	if hooks := testHooks(getenv); hooks != nil {
+		return hooks(ctx, log, cfg) // the parity build (-tags testhooks): per-scenario servers behind a control port
+	}
 	if cfg.WorkerEnabled {
 		log.Warn("WORKER_ENABLED: the delivery worker, LISTEN and housekeeping are not in this build yet (server-go G5/G6)")
+	}
+
+	verifier, err := newVerifier(cfg, clock.System{}, log, getenv)
+	if err != nil {
+		return err
 	}
 
 	pool, err := db.Open(ctx, cfg.JDBCURL, cfg.DBUser, cfg.DBPassword(), config.DBPoolSize)
@@ -83,9 +96,11 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	}
 	log.Info("database schema", "version", db.ExpectedSchemaVersion)
 
+	app := buildApp(cfg, pool, clock.System{}, verifier, log)
 	handler := server.Handler(server.Deps{
 		Log:    log,
 		PingDB: func(ctx context.Context) error { return db.Ping(ctx, pool) },
+		App:    app,
 	})
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
@@ -114,6 +129,54 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	return nil
+}
+
+// buildApp wires the service over the pool, clock source and ID-token verifier.
+func buildApp(cfg *config.Config, pool *pgxpool.Pool, src clock.Source, verifier auth.Verifier, log *slog.Logger) *service.App {
+	return service.NewApp(cfg, pool, src, verifier, log)
+}
+
+// newVerifier picks the ID-token verifier (Application.kt buildApp, FirebaseSupport.app). Firebase mode reads the
+// service-account key file here, so a bad one stops the start instead of failing every sign-in.
+func newVerifier(cfg *config.Config, src clock.Source, log *slog.Logger, getenv func(string) string) (auth.Verifier, error) {
+	switch cfg.AuthVerifier {
+	case config.AuthDevInsecure:
+		log.Warn("AUTH_VERIFIER=dev-insecure: local development only, never production")
+		return auth.DevInsecure{Now: src.Now}, nil // the raw clock, as there
+	case config.AuthDisabled:
+		return auth.Disabled{}, nil
+	}
+	// The SDK's emulator mode skips the kid, algorithm and signature checks; the Go server has none (README).
+	if getenv("FIREBASE_AUTH_EMULATOR_HOST") != "" {
+		return nil, errors.New("AUTH_VERIFIER=firebase: FIREBASE_AUTH_EMULATOR_HOST is set, and the Go server has no emulator mode")
+	}
+	data := cfg.FirebaseCredentialsJSON()
+	if data == nil {
+		file, err := os.ReadFile(cfg.FirebaseCredentialsFile)
+		if err != nil {
+			return nil, errors.New("FIREBASE_CREDENTIALS_FILE is not readable")
+		}
+		data = file
+	}
+	account, err := auth.ParseServiceAccount(data)
+	if err != nil {
+		return nil, err // names the field, never the file
+	}
+	project := auth.ResolveProjectID(cfg.FirebaseProjectID, account, getenv)
+	if project == "" {
+		// The SDK starts and then fails every verifyIdToken (503); the Go server refuses to start instead.
+		return nil, errors.New("AUTH_VERIFIER=firebase: no project ID (FIREBASE_PROJECT_ID, the key file's project_id, GOOGLE_CLOUD_PROJECT or GCLOUD_PROJECT)")
+	}
+	verifier, err := auth.NewFirebase(auth.FirebaseOptions{ProjectID: project, Credentials: account, Log: log})
+	if err != nil {
+		return nil, err
+	}
+	from := "FIREBASE_PROJECT_ID"
+	if cfg.FirebaseProjectID == "" {
+		from = "credentials or environment"
+	}
+	log.Info("firebase id token verifier ready", "project", project, "from", from)
+	return verifier, nil
 }
 
 // healthcheck is the Compose healthcheck: the Kotlin image ran curl --fail on the same URL.

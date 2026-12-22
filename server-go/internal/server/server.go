@@ -1,5 +1,5 @@
-// Package server wires the routes. G1 has the process health routes only; the /api/v1 product routes come in G3–G6
-// (docs/server-go-plan.md 5).
+// Package server wires the routes (Routes.kt apiRoutes): process health, and the /api/v1 product routes as they arrive
+// (G3: accounts, devices and sessions; the rest in G3–G6, docs/server-go-plan.md 5).
 package server
 
 import (
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"larmu.app/server/internal/httpx"
+	"larmu.app/server/internal/service"
 )
 
 // Deps is what the routes need from the process.
@@ -19,6 +20,8 @@ type Deps struct {
 	// Ready is the background part of readiness: Routes.kt answers ready only when the worker is off or its LISTEN connection
 	// is up. Nil counts as ready; the LISTEN connection arrives with the worker (G5).
 	Ready func() bool
+	// App serves the /api/v1 routes; nil leaves only the health routes.
+	App *service.App
 }
 
 // readyTimeout bounds the database check below the Compose healthcheck's 5 s timeout.
@@ -43,5 +46,11 @@ func Handler(d Deps) http.Handler {
 		}
 		return nil
 	})
+	if d.App != nil {
+		api := &routes{app: d.App, log: d.Log}
+		rt.OnDenied = api.denied
+		api.accountRoutes(rt)
+		api.deviceRoutes(rt)
+	}
 	return rt
 }

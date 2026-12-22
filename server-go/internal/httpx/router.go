@@ -57,6 +57,26 @@ func RequestID(ctx context.Context) string {
 	return "-"
 }
 
+type principalKey struct{}
+
+type principalSlot struct{ v any }
+
+// SetPrincipal remembers the request's authenticated caller once every check passed (Routes.kt principal caches it in
+// the call's attributes), so OnDenied can name the actor of a later refusal.
+func SetPrincipal(ctx context.Context, p any) {
+	if s, ok := ctx.Value(principalKey{}).(*principalSlot); ok {
+		s.v = p
+	}
+}
+
+// CachedPrincipal is what SetPrincipal remembered for the request, or nil (Routes.kt cachedPrincipal).
+func CachedPrincipal(ctx context.Context) any {
+	if s, ok := ctx.Value(principalKey{}).(*principalSlot); ok {
+		return s.v
+	}
+	return nil
+}
+
 // newRequestID is a random (version 4) UUID in the canonical lower-case form, as java.util.UUID.randomUUID().
 func newRequestID() string {
 	b := crypto.RandomBytes(16)
@@ -72,7 +92,8 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Request-Id", id)
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
-	r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id))
+	ctx := context.WithValue(r.Context(), requestIDKey{}, id)
+	r = r.WithContext(context.WithValue(ctx, principalKey{}, &principalSlot{}))
 	rw := &responseWriter{ResponseWriter: w}
 	defer func() {
 		if v := recover(); v != nil {
@@ -203,6 +224,16 @@ func WriteJSON(w http.ResponseWriter, status int, v any) error {
 	}
 	writeBytes(w, status, "application/json", body)
 	return nil
+}
+
+// WriteRaw answers JSON text already encoded (Http.kt respondRaw: respondText(body, ContentType.Application.Json)).
+func WriteRaw(w http.ResponseWriter, status int, body string) {
+	writeBytes(w, status, "application/json", []byte(body))
+}
+
+// WriteEmpty answers an empty body as respondText("", status) does (a 204 of the idempotent writes).
+func WriteEmpty(w http.ResponseWriter, status int) {
+	writeBytes(w, status, "text/plain; charset=UTF-8", nil)
 }
 
 // WriteText answers plain text as Ktor's respondText(text) does: "text/plain; charset=UTF-8".

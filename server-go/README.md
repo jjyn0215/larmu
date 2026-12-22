@@ -1,7 +1,7 @@
 # server-go
 
 Larmu API 서버의 Go 재작성(ADR [0031](../docs/adr/0031-native-apps-with-per-platform-logic.md), [server-go-plan](../docs/server-go-plan.md)).
-병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작)와 **G2 도메인**(1·2단계, 아래 '도메인과 fixture 러너')이다. `/api/v1` 라우트·인증·워커는 G3~G6.
+병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3 1단계**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·로그인 속도 제한과 Kotlin 비교 시험 틀, 아래 '비교 시험')다. 기기 관리·Firebase 검증은 G3 2단계, 나머지 라우트·워커는 G4~G6.
 
 ## 명령
 
@@ -12,6 +12,11 @@ go test ./...            # DB 시험은 testcontainers-go(Docker 필요). -short
 go test -run TestFixtureConformance -v ./internal/domain   # shared/fixtures 러너(섹션별 판정 수를 찍음)
 LARMU_FLYWAY_TEST=1 go test ./internal/db   # Flyway CLI 이미지로 실제 마이그레이션까지(CI는 항상)
 go build -trimpath -o /tmp/larmu-server ./cmd/server
+go vet -tags parity,testhooks ./...   # 비교 시험 틀과 testhooks 빌드도 검사
+sqlc diff                # internal/store가 sqlc.yaml·queries에서 나온 그대로인지(sqlc v1.31.1)
+# Kotlin과 비교(저장소 루트에서 ./gradlew -PenableAndroid=false -PenableIos=false :server:parityClasspath 먼저, CI는 항상).
+# classpath가 없으면 Go끼리 비교한다. PARITY_MIGRATE=sql은 Flyway 이미지 없이 같은 SQL을 직접 적용(로컬 전용).
+PARITY_OUT=/tmp/parity go test -tags parity -count=1 -v -run '^TestParity$' ./parity
 docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local ..   # 저장소 루트가 컨텍스트
 ```
 
@@ -27,7 +32,13 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 | `internal/crypto` | HMAC-SHA256, 24자 참조, 용도별 하위 키 9개 | `Crypto.kt`, `Config.kt` Keys |
 | `internal/db` | `JDBC_URL` → pgx 변환, 풀 16(최소 1, READ COMMITTED), Flyway 기록 읽기 전용 확인(기대 V13) | `db/Db.kt` |
 | `internal/httpx` | 요청 ID, 오류 본문, 엄격 JSON, 본문 128Ki자 제한, 클라이언트 주소, Ktor식 404/405 라우터 | `http/Http.kt`, `Routes.kt` 앞부분 |
-| `internal/server` | `GET /api/health`, `GET /api/health/ready` | `Routes.kt` apiRoutes |
+| `internal/server` | `GET /api/health`, `GET /api/health/ready`, G3 라우트(가입·프로필과 그 수정·기기 로그인·기기 목록·수정·삭제·resync·브라우저 울림·세션), principal(Bearer·쿠키·CSRF·Origin·`X-Expected-User`), 경로 ID(`Http.kt` parseUuid: 36자 정규 꼴, 대소문자 무관, 그 밖은 404), 403·429 감사 기록 | `Routes.kt` apiRoutes·accountRoutes·deviceRoutes, `Http.kt` parseUuid, `Application.kt` module |
+| `internal/service` | 라우트 뒤의 동작: 요청마다 READ COMMITTED 트랜잭션 하나(40001·40P01은 3회까지), 계정·세션·기기, 감사·폐기 기록, 멱등 영수증, 동기화 이벤트 | `service/Accounts.kt`, `Core.kt`, `Events.kt`, `Entitlements.kt`, `Rights.kt` journal |
+| `internal/store` | sqlc가 만든 쿼리 코드(`queries/*.sql`이 원본, 스키마는 Flyway SQL 그대로) | Exposed 문장 |
+| `internal/api` | wire DTO(요청은 엄격 디코더, 64비트는 10진 문자열) | shared `protocol/Api.kt` |
+| `internal/auth` | ID 토큰 검증기: `disabled`, `dev-insecure`(운영 거부), `firebase`(표준 라이브러리로 직접 씀, ADR 0036: 형식·내용·서명, Google 공개키 캐시, 서비스 계정 액세스 토큰, Identity Toolkit `accounts:lookup`) | `auth/Identity.kt`, Firebase Admin Java SDK 9.11.0 |
+| `internal/clock`, `internal/ratelimit` | 밀리초로 자른 서버 시계, 메모리 안의 슬라이딩 창 속도 제한 | `Core.kt` ServerClock·RateLimiter |
+| `parity` | Kotlin 서버와 같은 시나리오를 돌려 비교하는 틀(`-tags parity`) | 계획서 3.2 |
 | `internal/redact` | 로그용 오류 표기(형식·SQLSTATE·코드 위치만, 메시지 없음) | `Http.kt` redacted |
 | `internal/testdb` | 시험용 PostgreSQL 17.5(testcontainers)와 Flyway CLI 실행 | `TestSupport.kt` |
 | `internal/domain` | 알람 로직(회차 계획·ID·revision·편집·승계, 멤버 투영·스누즈 게이트·본인 행동 수락, 동의·GROUP 전파·응답 공개, wire 형식), 표준 라이브러리만, 시계 없음. `conformance_test.go`가 shared/fixtures 러너 | SPEC.md로 새로 씀(동결 `shared` 비의존) |
@@ -43,6 +54,8 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 | testcontainers-go(+postgres 모듈) | v0.45.0 | proxy.golang.org `@latest`(2026-11-05), 시험 전용 |
 | 실행 이미지 | `gcr.io/distroless/static-debian13:nonroot`(digest 고정), 사용자 10001:10001 | plan 2절. uid는 Kotlin 이미지와 같게 해서 기존 `revocations` 볼륨을 그대로 씀 |
 | Flyway CLI | `flyway/flyway:11.8.1-alpine`(digest 고정, amd64·arm64) | 최신(13.x)이 아니라 Kotlin `flyway-core` 11.8.2와 같은 마이너: 체크섬·기록 행이 같아 Kotlin 롤백과 맞는다. Docker Hub `flyway/flyway`에 11.8.2 태그는 없고 `redgate/flyway:11.8.2`는 amd64 전용 |
+| sqlc | v1.31.1(생성 때만, CI는 릴리스 tar의 sha256을 확인) | GitHub 최신 릴리스(2026-12-22). 생성 코드는 pgx/v5만 쓴다 |
+| github.com/google/uuid | v1.6.0 | proxy.golang.org `@latest`. 이미 pgx·testcontainers를 통해 들어와 있던 판 |
 | PostgreSQL(시험) | `postgres:17.5-bookworm`(digest는 `deploy/postgres-pitr.Dockerfile`과 같음) | Kotlin 시험과 같은 이미지 |
 
 `encoding/json/v2`는 Go 1.27에서 실험 플래그가 기본으로 켜진 상태(`GOEXPERIMENT` 기본값)라 아직 쓰지 않고 `encoding/json`(v1) 위에 엄격 규칙을 얹었다. sqlc는 첫 제품 쿼리(G3)와 함께 들인다(G1의 쿼리는 Flyway 소유 표 하나라 pgx로 직접 읽는다).
@@ -107,9 +120,50 @@ pgx v5.13.0은 연결 문자열 아래 기본값으로 환경 변수 25개(`pgco
 | `PGAPPNAME` `PGOPTIONS` `PGTZ` | 시작 매개변수를 `JDBC_URL`이 정한 것(`ApplicationName`·`currentSchema`·`options`)으로 바꿔 끼워 버린다 |
 | `PGSERVICE`(·`PGSERVICEFILE`, `~/.pg_service.conf`) | `PGSERVICE`가 있으면 **기동 거부**(service 파일은 연결 문자열로 덮을 수 없음). 없으면 파일을 읽지 않는다 |
 
+## 비교 시험 (계획서 3.2, G3부터)
+
+Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남긴 것이 같은지 본다. `parity/`(빌드 태그 `parity`)와 두 서버의 시험용 진입점으로 이뤄진다.
+
+- **두 서버**: Go는 `-tags testhooks`로 빌드한 바이너리(`cmd/server/hooks.go`), Kotlin은 동결 서버의 시험 소스 `server/src/test/.../ParityServer.kt`. 둘 다 실제 배선(`buildApp`·`module`, `buildApp`·`server.Handler`)을 그대로 쓰고, 127.0.0.1의 제어 포트만 더한다.
+  - `POST /_test/reset {jdbcUrl, now}`: 그 DB 위에 새 API 서버(포트 0)를 띄우고 시계를 맞춘다. 메모리 상태(속도 제한)는 새로 시작한다.
+  - `POST /_test/clock`, `POST /_test/stop`, `POST /_test/plaintexts {jdbcUrl}`(그 DB의 암호문을 자기 키·형식으로 열어 돌려줌).
+  - `POST /_test/seal-receipt {userId, idemKey, body}`: 그 영수증 본문을 자기 키·형식으로 봉인한 값과, 자기라면 봉인할 본문인지(`needsSeal`).
+  - 운영 바이너리에는 없다(`hooks_off.go`, 시험 `TestNoTestHooksInProductionBuild`). `DEPLOY_ENV=production`이면 둘 다 기동을 거부한다. Kotlin 쪽은 이미지에 들어가지 않는 시험 소스다.
+- **DB**: PostgreSQL 17.5 컨테이너 하나, Flyway CLI 이미지로 만든 템플릿 DB, 실행마다 `CREATE DATABASE … TEMPLATE`으로 새 사본.
+- **마스터 키**: 시험이 실행마다 무작위로 만들어 두 서버에 같이 준다(원문은 어디에도 찍지 않는다). 그래서 파생 키·HMAC·암호문을 서로 비교할 수 있다.
+- **실행 방식**: 시나리오마다 K와 G. 중간에 `Switch()`하는 시나리오는 KG·GK도 돈다. 한 서버가 쓴 DB를 다른 서버가 이어받는 것이라 롤백 관문이고, 키 파생과 암호문 호환을 양방향으로 본다. 끝난 DB의 암호문은 두 서버가 모두 열어 봐서 같은 평문이어야 한다.
+- **정규화**: 무작위 값만 처음 나온 순서로 이름을 붙인다(무작위 UUID(버전 4, RFC 변형) → `uuid4#n`, `las_` 토큰 → `token#n`, 웹 설치 ID → `web#n`, 암호문 → `<bytes:길이>`). 다른 버전·변형의 UUID는 그대로 둔다. 버전 5 UUID는 시험이 이번 실행의 값으로 다시 계산해 맞을 때만 `<uuid5:occurrence(uuid4#1)>`처럼 namespace와 이름을 붙인다. 해시·HMAC·감사 참조도 다시 계산해 맞을 때만 이름으로 바꾼다(`<sha256(token#1)>`, `<hmac:csrf(uuid4#4)>`, `<ref:audit-ref(ip:127.0.0.1)>`). 이름에는 입력을 이름 붙인 값은 그 이름으로, 이름 없는 값은 원래 글자 그대로 쓴다. 그래서 서로 다른 입력의 해시가 같은 이름이 되지 않는다. 맞지 않으면 그대로 남아 차이로 드러난다. 클라이언트가 경로에 대문자로 보낸 이름 붙은 ID는 `upper(uuid4#n)`이 된다(경로 ID는 대소문자를 가리지 않는다). 이름 없는 대문자 ID와 대소문자가 섞인 것은 그대로 둔다. 시각은 시험이 정하므로 그대로 비교한다. 응답 헤더는 `Date`·`Content-Length`·`Connection`·`Transfer-Encoding`만 뺀다.
+- **판정**: 정규화한 기록(요청·상태·헤더·본문, 모든 테이블의 행, 암호문 평문)이 글자까지 같아야 한다. 시나리오마다 기대 상태 코드도 적어 두어, 두 서버가 똑같이 실패해서 통과하는 일을 막는다. 2단계 시나리오는 거부마다 Kotlin 기준 오류 코드도 손으로 적어 둔다(`parity/g3p2_test.go` `refusals`). 그래서 Go끼리 돌릴 때도 코드가 틀리면 실패한다.
+- **Kotlin 없이**: classpath 파일이 없으면 Go끼리 두 번 돌려 비교한다. 정규화 뒤 무작위 값이 남지 않는지 보는 자체 시험이다. CI는 `PARITY_KOTLIN=required`라 classpath가 없으면 실패한다.
+- **암호문 목록**(`parity/ciphers.go`): 암호문이 들어가는 열을 목록으로 둔다(`devices.push_token_cipher`·`sessions.rotated_grant`는 bytea, `action_receipts.response_body`는 `sealed:`로 시작하는 값). 실행마다 그 열의 암호문을 갈고리와 같은 키(`표.열/행 키`)로 모아, 갈고리가 연 것과 집합이 같아야 한다. 다른 열의 글자(표시 이름 `sealed:v1:Alice` 등)는 세지 않는다. 시작할 때 스키마의 bytea 열이 목록의 bytea 열과 정확히 같은지, 목록의 sealed 열이 text인지 본다. 그래서 bytea 열이 새로 생기면 목록과 갈고리에 더할 때까지 실패한다. text 열에 새로 봉인 값을 넣는 경우는 스키마로 알 수 없어서 목록과 갈고리에 함께 더해야 한다.
+- **알려진 차이 시나리오**(`parity/known.go`): README에 사용자 확인 대기로 적은 차이는 교환 하나로 좁혀 `known`으로 적는다. 빈 DB에서 그 교환만 하는 시나리오를 서버마다 값으로 한 번, 두 서버가 다 받는 대조 값(`Asia/Seoul`)으로 한 번 돌린다. 판정은 다음이 모두 맞아야 통과한다.
+  - 받는 서버: 먼저 값을 그대로 지켰는지 본다. 응답의 선언한 필드(`displayZoneId`)와 선언한 열(`users.display_zone_id`)이 보낸 값과 같아야 한다. 대조 실행도 같은 자리에 대조 값을 지켜야 한다(두 서버 모두). 그다음 값을 대조 값으로 바꾼 기록이 대조 실행과 글자까지 같고, 선언한 테이블에 정확히 선언한 행 수를 쓴다(계정 가입이면 `users` 1, `audit_events` 1). 값을 먼저 보는 것은, 받는 서버가 보낸 값 대신 대조 값을 저장해도 바꾸고 나면 같아 보이기 때문이다(2차 리뷰).
+  - 거부하는 서버: 선언한 상태와 오류 코드(400 `INVALID_REQUEST`)로 답하고, 선언한 테이블에 행을 쓰지 않는다. 대조 값은 받는다.
+  - 두 서버의 대조 실행이 같다. 그 교환의 응답(상태·헤더·본문)과 선언한 테이블만 빼고 나머지 기록(요청, 다른 교환, 다른 테이블)이 같다.
+  - 판정 자체는 합성 입력으로 시험한다(`known_test.go`: 거부 코드·상태, 선언한 행·다른 테이블, 대조와 다른 응답, 다른 요청·교환, 보낸 값 대신 대조 값이나 다른 값을 응답·저장, 대조 값을 지키지 않는 대조 실행).
+  - 지금은 알려진 차이 17의 시간대 이름 17개(`zone-known/*`). 한 서버만 받는 이름을 그 서버가 저장한 뒤 다른 서버가 읽고, 로그인하고, 다른 시간대로 다시 가입하는 경로는 엄격한 교차 시나리오로 따로 본다(`zone-stored-by-kotlin`은 K·KG만, `zone-stored-by-go`는 G·GK만 돌고 기록이 같아야 한다). 두 실행이 같은 서버로 시작하므로 비교만으로는 그 서버가 잘못 저장한 것을 잡지 못한다. 그래서 단계마다 응답의 `displayZoneId`와 DB의 `users.display_zone_id`가 보낸 이름과 같은지 직접 단언한다(`S.Stored`). 다시 가입해도 기존 계정의 시간대는 그대로다(`Accounts.kt:191-198`). 알람 쪽 시간대 이름은 G4.
+- **CI**: `parity` 잡(JDK 17·Gradle·Go). `:server:parityClasspath` 뒤 `go test -tags parity`. 첫 실행(2026-12-22, Gradle 캐시 없음) 잡 전체 3분 15초: Gradle 2분, `go test` 51초(빌드·컨테이너 포함, 시나리오 32초). Gradle 캐시가 있으면 잡 전체 1분 22초~1분 51초(같은 날 이후 실행들). 가장 긴 잡(shared UI·Android)과 병렬이라 전체 시간은 늘지 않는다. 시나리오가 늘면 시나리오당 실행 수(2 또는 4, 알려진 차이는 4) × 1초 남짓씩 는다. 기록과 두 서버 로그는 아티팩트 `parity`(시험이 만든 값만 있음).
+- **아직 없는 것**: 워커 한 번 비우기·정기 작업·보낸 푸시 기록 갈고리(계획서 3.2 3)는 워커가 생기는 G5에서 더한다. 지금 푸시는 `delivery_outbox` 행으로만 비교한다.
+
+G3 2단계 시나리오(`parity/g3p2_test.go`, 모두 교차):
+
+- `profile-edits`: `PATCH /account/preferences`·`/account/profile`의 검사 순서(키, 엄격 JSON, `baseRevision` 10진 문자열, 로캘·시간대·시각 형식, 이름), revision 충돌(409와 `currentRevision`), 영수증 재생과 다른 본문(409), null 멤버(빠진 것과 같음), 브라우저의 CSRF, 같은 계정의 다른 기기에서 같은 키로 재생.
+- `device-edits`: `GET /devices`(목록 순서는 Kotlin처럼 DB가 정함, `ORDER BY` 없음)와 `PATCH /devices/{id}`. 경로 ID(대문자 받음, 중괄호·대시 없음·부호는 404), 켜기의 한도와 브라우저(422), 계획 알고리즘(422), 이름(400), 기능 목록(400), 밀어넣기 토큰(400·422, `clearPushToken`이 먼저), `take(64)`·`take(32)`가 이모지를 자른 자리의 `?`, 다른 기기의 토큰 가져오기, 다른 기기를 끌 때만 가는 `SYNC_FETCH_HINT`(`DEVICE_DISABLED`, Android면 그 기기 하나의 `delivery_outbox` 행).
+- `device-removal`: `DELETE /devices/{id}`. 본문은 읽지 않고 영수증은 빈 본문에 묶인다. 다른 계정 기기는 404, 지운 기기를 다시 지우기(204), 브라우저·데스크톱·자기 자신 지우기와 그 세션의 401 `SESSION_REVOKED`, 지운 설치에 다시 로그인.
+- `resync`: 브라우저·수신 꺼진 기기(422), 기기마다 10분에 3번(4번째 429와 감사 행, 창 경계는 1ms 단위), 한도에 걸려도 같은 키는 재생, 다시 띄운 서버는 빈 버킷.
+- `ringer`: `PUT /devices/{id}/ringer`. 앱 기기(422 `RINGER_WEB_ONLY`), 켜기는 그 브라우저 자신만(403), 끄기는 어느 기기든, 같은 상태는 그대로. 플랜 한도는 G3 라우트로 바꿀 수 없어 시험이 DB에서 `PAID`(브라우저 3)로 올렸다가 `FREE`(1)로 내린다. 그래서 422 `RINGER_LIMIT_EXCEEDED`와 `activeRingers`(울리는 다른 브라우저들)가 나온다. 로그아웃한 브라우저와 세션이 만료된 브라우저는 목록에 없고 404다.
+- `sealed-receipts`: 이번에 서비스하지 않는 구현이 봉인한 영수증(`/_test/seal-receipt`)을 DB에 넣고, 서비스하는 구현이 재생한다(K가 봉인하면 G가, G가 봉인하면 K가). 다른 키로 봉인한 것은 410 `IDEMPOTENCY_RECEIPT_UNREADABLE`이고, 서버를 바꾼 뒤에도 같다. G3 라우트의 응답에는 비밀 멤버가 없어 라우트만으로는 봉인 영수증이 생기지 않는다.
+- `cookie-encoding`: 세션 쿠키 값의 퍼센트 인코딩·큰따옴표·`+`(두 서버가 같음). 잘못된 이스케이프는 알려진 차이 15라 구현마다 따로 단언한다(`cookie-malformed-escape/*`). 인코딩한 토큰은 정규화가 이름을 붙일 수 없어, 기록에는 헤더를 말로 적는다(`Req.Logged`).
+- `refresh-limit`: 데스크톱 세션 refresh는 기기마다 시간당 10번(11번째 429, 창 경계 1ms 단위). 잃어버린 응답의 재생은 세지 않고, 다시 띄운 서버는 빈 버킷이다. 계정 라우트의 속도 제한은 이것과 가입·로그인(`rate-limit`), resync가 전부다(`Accounts.kt:168,519,681`).
+- `receipt-seal-rule`: 봉인 규칙(`"…token":"` 또는 `"…Token":"`)을 손으로 쓴 표 19개로 두 구현에 묻고, 각 구현이 봉인한 값을 Go 코드로 열어 본다(다른 키로는 열리지 않아야 함).
+
+비교 시험이 잡아 맞춘 것(1단계 CI 첫 실행): 로그아웃 때 지우는 쿠키에 Kotlin은 `Max-Age=0`을 붙인다(`__Host-la_session=; Max-Age=0; Path=/; Secure; HttpOnly; $x-enc=URI_ENCODING`, SameSite 없음). 로그인 쿠키(`…; Max-Age=604800; Path=/; Secure; HttpOnly; SameSite=Strict; $x-enc=RAW`)와 빈 204의 `Content-Type: text/plain; charset=UTF-8`은 처음부터 같았다.
+
+리뷰가 잡아 맞춘 것(1단계 반려, 2026-12-22): 가입 로캘(`uiLanguage`·`formatLocale`)의 언어 판정은 JDK 17 `Locale.forLanguageTag`를 따른다(`internal/service/validate.go` `javaLanguage`, OpenJDK 17.0.19 실측 표가 시험). `und`는 소문자일 때만 언어 없음이라 거부하고(`UND`·`Und-KR`은 받음), 둘째 하위 태그가 세 글자 영문이면 그것이 언어다(`und-cmn-Hans` → `cmn`). 옛 태그(`zh-min-nan`, `art-lojban` 등)는 태그 전체로 바꾼다. 비교 시험 `locales`가 이런 로캘을 두 서버에 보낸다.
+
 ## 알려진 차이 (G7 차이 목록 후보, 사용자 확인 필요)
 
-1~6은 Go가 더 엄격하거나 프록시 없는 직접 연결에서만 보이는 것이고, 지금 클라이언트(웹 `JSON.stringify`, 앱 kotlinx)는 이런 입력을 보내지 않는다. 7~9는 리뷰(2026-12-21)에서 나온 것이고, 10~12는 G2 2단계에서 생겼다. JDBC_URL TLS 차이는 위 표에 있다.
+1~6은 Go가 더 엄격하거나 프록시 없는 직접 연결에서만 보이는 것이고, 지금 클라이언트(웹 `JSON.stringify`, 앱 kotlinx)는 이런 입력을 보내지 않는다. 7~9는 리뷰(2026-12-21)에서 나온 것이고, 10~12는 G2 2단계, 13~17은 G3 1단계에서 생겼다. JDBC_URL TLS 차이는 위 표에 있다.
 
 1. Kotlin(kotlinx)은 받지만 Go는 400: 따옴표 안의 숫자·불리언(`"1"`, `"true"`), 지수 표기 정수(`1e0`), 앞자리 0(`01`), 문자열 안의 날 제어 문자(탭 등).
 2. `X-Forwarded-For`가 없을 때 Kotlin은 연결 상대의 호스트 이름(역방향 조회 가능)을, Go는 IP를 쓴다. Caddy 뒤에서는 헤더가 항상 있다.
@@ -135,6 +189,25 @@ pgx v5.13.0은 연결 문자열 아래 기본값으로 환경 변수 25개(`pgco
     후보 중복 검사는 SPEC에 없고, Go가 덧붙인 일관성 검사다. 모두 서버 자신의 DB 값이라 정상 경로에서는 나오지 않는다. DB는 횟수를 `CHECK`로 막지만 SNOOZED와 `own_snooze_until`은 묶지 않는다(`V2__core.sql:196-213`). 그래서 운영 데이터를 server-go-plan 4.2에서 대조한다.
 12. 반대로 Go `Participation`은 "GROUP scope면 그 종류의 본인 동의 필요"를 어긴 값도 받는다. `check`는 `snoozeMinutes`, scope 값, 음수만 본다. alarmId·userId의 UUID 꼴도 participation에서는 보지 않는다.
     이런 값은 DB(`V2__core.sql:167-168`)와 Kotlin(`Consent.kt:42-43`)이 막는다. 들어와도 판정 결과는 같다. 전파는 행위자의 동의를 scope보다 먼저 봐서 `ACTOR_CONSENT_OFF`가 되고, `SetScope`도 동의를 먼저 봐서 `CONSENT_REQUIRED`가 된다.
+13. 기기 이름의 Unicode 판정(`Cc`·`Cf`·`Zl`·`Zp` 거부)은 Go `unicode`(17.0.0)를 쓰고, Kotlin 이미지의 JDK 17은 Unicode 13.0이다. 13.0 뒤에 `Cf`로 생긴 글자(예: U+0890·U+0891, Unicode 14)가 든 이름을 Go는 거부(400 `INVALID_DEVICE_NAME`)하고 Kotlin은 받는다(아직 배정 전 글자로 봄). 표시 이름의 ISO 제어 문자 검사는 범위가 고정이라 같다. 사용자 결정(2026-12-23): Go 동작(Unicode 17.0)을 그대로 쓴다.
+14. JSON 문자열의 짝 없는 서로게이트 이스케이프(`"\ud800"`)를 Go 엄격 디코더는 U+FFFD로 바꾸고, kotlinx는 그대로 둔다. 그래서 기기 이름에서 Kotlin은 `Cs`로 거부(또는 이름 없음)하고 Go는 U+FFFD가 든 이름으로 받는다. 계정 표시 이름은 Kotlin이 서로게이트를 검사하지 않아 DB에 `?`로 저장되고 Go는 U+FFFD로 저장된다. 지금 클라이언트는 이런 문자열을 보내지 않는다.
+15. 세션 쿠키 값의 디코딩(2026-12-22 비교 시험 `cookie-encoding`, CI #89 실측). 퍼센트 인코딩(`%5F`·`%5f`)은 두 서버 모두 풀어서 인증하고, 큰따옴표로 감싼 값도 둘 다 벗겨서 받는다. 토큰 뒤에 `+`가 붙으면 둘 다 401이다. 다른 것은 잘못된 이스케이프(`%zz`, 끝의 `%`)뿐이다:
+    - Kotlin: Ktor `decodeURLQueryComponent`의 `URLDecodeException`을 처리하지 못해 500 `INTERNAL`을 내고 ERROR 로그를 남긴다.
+    - Go: 원래 값으로 보고 401 `UNAUTHENTICATED`를 낸다(`url.QueryUnescape` 실패).
+
+    `cookie-malformed-escape/kotlin`·`/go`가 양쪽 응답을 따로 고정한다. 세션 토큰은 base64url이라 정상 클라이언트는 이런 값을 보내지 않는다.
+16. Firebase ID 토큰 검증(ADR 0036, `internal/auth/firebase.go`). 검사 순서와 401·503 경계는 Java SDK 9.11.0 소스와 Kotlin `tokenErrorCode`를 따랐고 Go 시험(가짜 키 서버·토큰 엔드포인트·Identity Toolkit)이 고정한다. Java SDK는 키 URL을 바꿀 수 없어 Kotlin과의 비교 시험은 없다. 다음은 같게 하지 않았다.
+    - 기동: `FIREBASE_AUTH_EMULATOR_HOST`가 있으면 Go는 기동을 거부한다(SDK는 에뮬레이터 모드에서 kid·alg·서명 검사를 건너뛴다). 프로젝트 ID(`FIREBASE_PROJECT_ID` → 키 파일 `project_id` → `GOOGLE_CLOUD_PROJECT` → `GCLOUD_PROJECT`)가 없을 때도 기동을 거부한다(Kotlin은 기동하고 모든 로그인에 503).
+    - 자격 증명: 두 서버 모두 기동할 때 키 파일을 읽는다(Kotlin은 `Application.kt:79` → `Identity.kt:85` `GoogleCredentials.fromStream`). 필수 필드(`type`, 그리고 `client_id`·`client_email`·`private_key`·`private_key_id`)가 없거나, 개인 키가 PKCS#8 RSA가 아니거나, `token_uri`를 `java.net.URI`로 읽을 수 없으면 둘 다 기동하지 않는다(`ServiceAccountCredentials.fromJson`, `OAuth2Utils.privateKeyFromPkcs8`). 다른 점은 셋이다.
+      - Go는 Google 기본 universe(`googleapis.com`)의 `service_account` 키 파일만 받는다. 라이브러리는 사용자·외부·가장 자격 증명과 다른 universe도 받는다. 사용자 결정(2026-12-23): 운영 키 파일이 `service_account`인지는 G8 전환 리허설 때 VM에서 `type` 필드만 확인한다.
+      - `token_uri`가 URI로는 읽히지만 http(s) 절대 URL이 아니면(상대 경로, 다른 scheme, 호스트 없음) Go는 기동을 거부한다. Kotlin은 기동하고 첫 토큰 요청에서 실패한다(그때의 응답 상태는 재지 않았다).
+      - 개인 키 PEM: 라이브러리(google-http-client 2.2.0 `PemReader`)는 첫 `PRIVATE KEY` 구역을 찾아 읽고 그 앞의 다른 구역은 건너뛴다. Go는 첫 PEM 구역이 `PRIVATE KEY`가 아니면 기동을 거부한다. Google이 만든 키 파일에는 구역이 하나뿐이다.
+    - 시간 제한: Go는 키 문서·토큰 엔드포인트·조회 요청마다 연결부터 본문 끝까지 합쳐 20초에서 끊고 503으로 답한다. Kotlin은 키 문서와 OAuth 토큰 교환에 google-http-client `HttpRequest` 기본값(연결 20초, 읽기는 한 번 읽을 때마다 20초)을 쓴다. 토큰 교환은 인증 라이브러리 1.52.0이 요청을 직접 만들어 `FirebaseOptions` 설정이 닿지 않는다. 조회(Identity Toolkit)에는 `FirebaseOptions` 기본값 0(제한 없음, `FirebaseRequestInitializer`)을 쓴다. 그래서 실제로 다른 것은 둘이다. 키 문서와 토큰 교환에서 응답이 조금씩 계속 오면 Kotlin은 20초를 넘겨도 기다리고 Go는 끊는다. 조회는 Kotlin에 제한이 없다.
+    - 키 문서를 받은 뒤 읽다가 실패하면(잘못된 인증서 등) SDK는 만료 시각을 먼저 정해 둔 탓에 그때까지 읽은 키만 다음 만료까지 쓴다(그동안 다른 키로 서명된 토큰은 401). Go는 아무것도 남기지 않고 다음 검증 때 다시 받는다(고쳐질 때까지 503). Go는 키 문서를 1 MiB(1,048,576바이트)까지 읽고, 그보다 길면 객체 뒤의 공백 때문이라도 실패로 본다. 객체 뒤에 공백 말고 다른 내용(두 번째 값, 쉼표, 글자)이 있어도 실패로 본다. SDK는 길이 제한이 없고 닫는 중괄호 뒤를 읽지 않는다. 키 값은 PEM `CERTIFICATE`만 읽고, `x509.ParseCertificate`가 Java보다 엄격하다(음수 일련번호 등). Google 문서는 PEM이다.
+    - 조회 응답: Go는 `users`의 꼴과 첫 사용자의 `localId`·`disabled`·`validSince`만 읽는다. SDK는 다른 필드(`createdAt`·`providerUserInfo`·`lastRefreshAt`·`customAttributes` 등)의 형이 틀려도 실패(503)하는데, Go는 받는다.
+    - 액세스 토큰: 재시도 대기(1·2·4초)에 라이브러리의 10% 흔들림이 없다. 라이브러리는 남은 시간이 3분 45초 이하이면 백그라운드에서 갱신하고, Go는 그 요청 안에서 갱신한다(실패하면 3분 넘게 남은 이전 토큰을 쓴다). 토큰 엔드포인트와 조회의 3xx는 따라가지 않고 503으로 답한다(bearer 토큰이 다른 곳으로 가지 않게).
+    - 토큰 JSON은 Go가 `encoding/json`으로 한 번 읽는다. 표준 JSON이 아닌 토큰은 두 서버 모두 키를 받기 전에 401이다(Kotlin은 kotlinx 검사나 SDK 읽기에서). 짝 없는 서로게이트 이스케이프는 14와 같이 U+FFFD가 된다. Google이 서명한 토큰에는 없다. 1024비트 미만 RSA 키는 Go `crypto/rsa`가 검증을 거부한다(Google 키는 2048비트).
+17. 시간대 이름: Kotlin(java.time)만 받는 `SystemV/*` 13개와 Go만 받는 `EST`·`HST`·`MST`·`ROC`(아래 "도메인과 fixture 러너"의 시간대 이름 항목). 계정 `displayZoneId`에서는 받는 서버가 200으로 가입시키고, 다른 서버는 400 `INVALID_REQUEST`로 답하고 아무것도 쓰지 않는다(비교 시험 `zone-known/*`가 이름마다 고정). 한 서버가 저장한 값은 다른 서버도 그대로 읽고, 그 계정의 로그인과 다른 시간대로의 다시 가입을 받는다(기존 계정이라 저장된 이름은 그대로 남는다, `zone-stored-by-*`). 같은 이름을 다른 서버에 다시 보내면 거부된다(이 차이 그대로). 알람의 시간대는 G4에서 같은 방식으로 본다. 처리 방침은 server-go-plan 4.2의 리허설 대조 뒤 정한다.
 
 ## 도메인과 fixture 러너 (G2)
 
@@ -184,9 +257,11 @@ pgx v5.13.0은 연결 문자열 아래 기본값으로 환경 변수 25개(`pgco
 
 G1에는 해당 DTO·마이그레이션이 없어 지금은 동작에 영향이 없다. 그 단계에서 확인한다.
 
-- 중복 키의 값이 객체·맵이면 encoding/json은 앞 값에 합치고(맵은 키를 더하고 구조체는 빠진 필드를 남김) kotlinx는 마지막 값으로 바꾼다. 중첩 DTO가 생길 때(G3·G4) 맞춘다.
+- 중복 키의 값이 객체·맵이면 encoding/json은 앞 값에 합치고(맵은 키를 더하고 구조체는 빠진 필드를 남김) kotlinx는 마지막 값으로 바꾼다. G3 1단계 요청 DTO에는 중첩 객체가 없다(배열 `capabilities`는 둘 다 마지막 값). 중첩 DTO가 생길 때(G4) 맞춘다.
 - `any`(interface) 필드의 수는 float64로 읽혀 2^53을 넘는 정수가 바뀐다. 요청 DTO에는 `any` 대신 구체 타입이나 `json.RawMessage`를 쓴다.
-- 세션 시작 매개변수: pgJDBC는 시작 메시지에 `client_encoding=UTF8`, `DateStyle=ISO`, `TimeZone`(JVM 기본 시간대) 등을 넣는다. `application_name`은 시작 메시지에 넣지 않고, 인증과 연결 설정이 끝난 뒤 초기 쿼리에서 `SET application_name`으로 정한다(`ApplicationName`이 없으면 `PostgreSQL JDBC Driver`; pgjdbc REL42.7.5 `ConnectionFactoryImpl.java` L383 시작 메시지, L925 초기 쿼리). Go는 `user`·`database`·`default_transaction_isolation`과 `JDBC_URL`이 정한 것만 보낸다(서버 기본값을 따름). 시간대·날짜 형식에 기대는 SQL이 생기는 G3에서 맞춘다.
+- 세션 시작 매개변수: pgJDBC는 시작 메시지에 `client_encoding=UTF8`, `DateStyle=ISO`, `TimeZone`(JVM 기본 시간대) 등을 넣는다. `application_name`은 시작 메시지에 넣지 않고, 인증과 연결 설정이 끝난 뒤 초기 쿼리에서 `SET application_name`으로 정한다(`ApplicationName`이 없으면 `PostgreSQL JDBC Driver`; pgjdbc REL42.7.5 `ConnectionFactoryImpl.java` L383 시작 메시지, L925 초기 쿼리). Go는 `user`·`database`·`default_transaction_isolation`과 `JDBC_URL`이 정한 것만 보낸다(서버 기본값을 따름). G3 1단계의 SQL은 시각을 모두 `timestamptz` 값으로 주고받고 문자열로 바꾸지 않아 세션 시간대·날짜 형식의 영향을 받지 않는다(비교 시험의 DB 덤프는 자기 연결에서 `TimeZone=UTC`). 그런 SQL이 생기면 그때 맞춘다.
 - `CheckSchema`는 `version IS NOT NULL`인 행만 본다. 반복 마이그레이션(`R__`, version NULL)의 실패 기록은 놓친다. 지금 `R__` 파일은 없고, 생기면 확인 범위를 넓힌다.
 - 행동 요청: `DecodeActionRequest`는 Kotlin `OccurrenceActionRequest`(`Messages.kt`)와 같은 필드를 받는다. `snoozeUntil`만 선택이고, `actionId`는 소문자 정규 UUID여야 한다(`Actions.kt:201`). G4의 `POST /occurrences/{id}/actions` 라우트가 이 함수를 쓴다. 웹 세션의 SELF 한정과 같은 `actionId` 반복 처리는 라우트 몫이다.
+- 비교 시험 정규화의 UUIDv5 재계산(G4): 지금 후보 이름은 실행에 나온 문자열과 별칭 값, `uuid:문자열` 조합뿐이다. 실제 회차 ID의 이름 `<alarmId>|<scheduleVersion>|<plannedAt>`(SPEC.md 3.3)과 effect ID의 이름 `<originActionId>|<targetUserId>|<type>`은 후보에 없어서, 두 서버가 같은 회차 ID를 만들어도 원래 값 그대로 남는다. 그 값은 실행마다 다른 알람 ID에서 나오므로 K와 G가 다르게 보인다(맞는 ID도 차이로 판정). 회차가 생기는 G4에서 이 꼴의 이름을 후보에 더하고, 합성 입력 시험을 함께 넣는다.
+- `GET /devices`의 `pendingAlarms`·`failedAlarms`(앱 기기의 미적용·실패 알람 수): Kotlin은 참여 알람과 기기별 적용 상태(`applyStates`)로 센다. G3에는 알람 라우트가 없어 Go는 0으로 둔다. 알람이 생기는 G4에서 같은 계산을 넣고 비교 시험으로 본다.
 - protocol `golden`의 "DTO↔도메인 왕복"(SPEC.md 6.3, Kotlin 권장)은 Go에 따로 DTO 층이 없어 해당하지 않는다. 도메인 타입이 바로 wire를 읽고 쓴다.

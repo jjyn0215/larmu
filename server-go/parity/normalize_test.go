@@ -1,0 +1,186 @@
+package parity
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+func hmacHex(key []byte, s string) string {
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte(s))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+func sha(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+
+func subKey(master []byte, label string) []byte {
+	for _, k := range DeriveSubKeys(master) {
+		if k.Label == label {
+			return k.Key
+		}
+	}
+	panic(label)
+}
+
+// run is what a server could leave behind for one scenario, with its own random ids and token.
+func run(master []byte, csrfKey []byte) Observation {
+	user, dev, sess, req := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	tok := "las_" + strings.Repeat("A", 20) + uuid.NewString()[:23]
+	audit := subKey(master, "audit-ref")
+	install := subKey(master, "install-key")
+	return Observation{
+		Exchanges: []Exchange{{
+			Label: "login", Method: "POST", Path: "/api/v1/devices",
+			ReqBody: `{"idToken":"dev:alice","installKey":"key-a"}`, Status: 201,
+			RespHeader: [][2]string{{"x-request-id", req}},
+			RespBody:   `{"device":{"deviceId":"` + dev + `"},"session":{"userId":"` + user + `","sessionToken":"` + tok + `","csrf":"` + hmacHex(csrfKey, sess) + `"}}`,
+		}},
+		Tables: map[string][]string{
+			// Two rows whose order is the database's: by random id.
+			"sessions": {`{"id":"` + sess + `","token_hash":"` + sha(tok) + `"}`, `{"id":"` + uuid.NewString() + `","token_hash":null}`},
+			"devices":  {`{"id":"` + dev + `","install_key_hash":"` + hmacHex(install, user+":key-a") + `","cipher":"\\x0011223344"}`},
+			"audit_events": {`{"request_id":"` + req + `","actor_ref":"` + hmacHex(audit, user)[:24] + `","client_ref":"` +
+				hmacHex(audit, "ip:127.0.0.1")[:24] + `"}`},
+		},
+		Plaintexts: map[string]*string{"devices.push_token_cipher/" + dev: ptr("push-a")},
+	}
+}
+
+func ptr(s string) *string { return &s }
+
+func TestRenderNamesRandomValuesAndRecomputesHashes(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	csrf := subKey(master, "csrf")
+	a := NewNormalizer(master).Render(run(master, csrf))
+	b := NewNormalizer(master).Render(run(master, csrf))
+	if d := FirstDifference(a, b); d != "" {
+		t.Fatalf("two runs of the same behaviour differ:\n%s\n%s", d, a)
+	}
+	for _, want := range []string{
+		`"sessionToken":"token#1"`, `<hmac:csrf(uuid4#4)>`, `<sha256(token#1)>`, `<hmac:install-key(uuid4#3:key-a)>`,
+		`<ref:audit-ref(uuid4#3)>`, `<ref:audit-ref(ip:127.0.0.1)>`, `"cipher":"<bytes:5>"`, `devices.push_token_cipher/uuid4#2 = push-a`,
+	} {
+		if !strings.Contains(a, want) {
+			t.Errorf("render lacks %s:\n%s", want, a)
+		}
+	}
+}
+
+// A hash made with another key (a key-derivation difference) is not recognised, so it stays raw and the runs differ.
+func TestRenderKeepsUnrecognisedHashes(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	a := NewNormalizer(master).Render(run(master, subKey(master, "csrf")))
+	b := NewNormalizer(master).Render(run(master, subKey(master, "audit-ref")))
+	if FirstDifference(a, b) == "" {
+		t.Fatal("a CSRF token made with the wrong subkey was normalised away")
+	}
+	if strings.Count(b, "<hmac:csrf(") != 0 {
+		t.Fatalf("wrong-key CSRF token recognised:\n%s", b)
+	}
+}
+
+// hashOf is a run whose row holds the SHA-256 of one of two values the client sent: which one must stay visible, even
+// when the values themselves have no name (here: hex strings, which are never renamed).
+func hashOf(which string) Observation {
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	return Observation{
+		Exchanges: []Exchange{{Label: "send", Method: "POST", Path: "/x", ReqHeaders: [][2]string{{"X-A", a}, {"X-B", b}}, Status: 204}},
+		Tables:    map[string][]string{"t": {`{"h":"` + sha(map[string]string{"a": a, "b": b}[which]) + `"}`}},
+	}
+}
+
+func TestRenderTellsHashesOfUnnamedInputsApart(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	a, b := NewNormalizer(master).Render(hashOf("a")), NewNormalizer(master).Render(hashOf("b"))
+	if FirstDifference(a, b) == "" {
+		t.Fatalf("the SHA-256 of two different inputs rendered alike:\n%s", a)
+	}
+	if !strings.Contains(a, "<sha256("+strings.Repeat("a", 64)+")>") || !strings.Contains(b, "<sha256("+strings.Repeat("b", 64)+")>") {
+		t.Fatalf("hash inputs not named as they are:\n%s\n%s", a, b)
+	}
+}
+
+// idField is a run whose row's id field is a random v4 id, or a v5 id recomputable from the run's values, or a v5 id that
+// is not: the three must render differently, and the recomputable one by its namespace and name.
+func idField(kind string) Observation {
+	alarm := uuid.NewString()
+	var id string
+	switch kind {
+	case "v4":
+		id = uuid.NewString()
+	case "v5":
+		id = uuid.NewSHA1(uuid.MustParse(uuid5Namespaces[0].ns), []byte(alarm)).String()
+	case "v5-other":
+		id = uuid.NewSHA1(uuid.MustParse(uuid5Namespaces[0].ns), []byte("something else")).String()
+	}
+	return Observation{
+		Exchanges: []Exchange{{Label: "create", Method: "POST", Path: "/x", Status: 201, RespBody: `{"alarmId":"` + alarm + `"}`}},
+		Tables:    map[string][]string{"t": {`{"id":"` + id + `"}`}},
+	}
+}
+
+func TestRenderKeepsUUIDVersions(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	v4, v5, other := NewNormalizer(master).Render(idField("v4")), NewNormalizer(master).Render(idField("v5")),
+		NewNormalizer(master).Render(idField("v5-other"))
+	if FirstDifference(v4, v5) == "" || FirstDifference(v5, other) == "" || FirstDifference(v4, other) == "" {
+		t.Fatalf("v4, recomputable v5 and other v5 ids rendered alike:\n%s\n%s\n%s", v4, v5, other)
+	}
+	if !strings.Contains(v4, `{"id":"uuid4#2"}`) || !strings.Contains(v5, `{"id":"<uuid5:occurrence(uuid4#1)>"}`) {
+		t.Fatalf("names:\n%s\n%s", v4, v5)
+	}
+	// Two runs with different random v4 ids, and two runs of the same recomputable v5 id, still compare equal.
+	if FirstDifference(v4, NewNormalizer(master).Render(idField("v4"))) != "" || FirstDifference(v5, NewNormalizer(master).Render(idField("v5"))) != "" {
+		t.Fatal("random values left after normalization")
+	}
+	// A v4-shaped id with another variant, and other versions, are not random ids: kept as they are.
+	for _, raw := range []string{"00000000-0000-4000-0000-000000000000", "00000000-0000-1000-8000-000000000000", "00000000-0000-7000-8000-000000000000"} {
+		out := NewNormalizer(master).Render(Observation{Tables: map[string][]string{"t": {`{"id":"` + raw + `"}`}}})
+		if !strings.Contains(out, raw) {
+			t.Errorf("%s renamed:\n%s", raw, out)
+		}
+	}
+}
+
+// An upper-case copy of a named id in a path (Http.kt parseUuid takes either case) is named after it, and so is the hash
+// of the request that carries it; one whose lower-case form has no name, or of mixed case, is kept as it is.
+func TestRenderNamesUpperCaseCopies(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	obs := func(device string) Observation {
+		path := "/api/v1/devices/" + strings.ToUpper(device)
+		return Observation{
+			Exchanges: []Exchange{
+				{Label: "login", Method: "POST", Path: "/api/v1/devices", Status: 201, RespBody: `{"deviceId":"` + device + `"}`},
+				{Label: "edit", Method: "PATCH", Path: path, ReqBody: `{}`, Status: 200},
+			},
+			Tables: map[string][]string{"action_receipts": {`{"request_hash":"` + sha("PATCH "+path+"\n{}") + `"}`}},
+		}
+	}
+	a, b := NewNormalizer(master).Render(obs(uuid.NewString())), NewNormalizer(master).Render(obs(uuid.NewString()))
+	if d := FirstDifference(a, b); d != "" {
+		t.Fatalf("random values left after normalization:\n%s", d)
+	}
+	if !strings.Contains(a, "/api/v1/devices/upper(uuid4#1)") || !strings.Contains(a, `<sha256(PATCH /api/v1/devices/upper(uuid4#1)`) {
+		t.Fatalf("upper-case copy not named:\n%s", a)
+	}
+	// The same id sent in lower case is another request: told apart.
+	lower := func(device string) Observation {
+		o := obs(device)
+		o.Exchanges[1].Path = "/api/v1/devices/" + device
+		return o
+	}
+	if FirstDifference(a, NewNormalizer(master).Render(lower(uuid.NewString()))) == "" {
+		t.Fatal("upper- and lower-case paths rendered alike")
+	}
+	for _, raw := range []string{"6F1D2C3B-4A59-4E68-9D7C-0B1A2F3E4D5C", "6f1d2c3b-4A59-4e68-9d7c-0b1a2f3e4d5c"} {
+		out := NewNormalizer(master).Render(Observation{Exchanges: []Exchange{{Label: "x", Method: "GET", Path: "/api/v1/devices/" + raw, Status: 404}}})
+		if !strings.Contains(out, raw) {
+			t.Errorf("%s renamed:\n%s", raw, out)
+		}
+	}
+}

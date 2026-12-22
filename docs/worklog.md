@@ -1397,6 +1397,28 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   - 부정확 알람은 창의 끝(최대 1시간)에 올 수 있어 늦은 울림 10분을 넘기면 놓침으로 기록된다(redroid에서는 두 번 다 창의 끝에 왔다). 제한 알림의 문구와 시점을 여기에 맞춘다.
   - R5: 옛 앱의 부정확 예약은 요청 코드 0이다. 새 앱이 그 회차를 요청하거나 취소하면 함께 지워진다(권한 없이 요청할 때는 시각이 같은 기록이 없으므로 취소).
   - 회차당 OS 예약이 둘이라 앱당 한도 500(PRD 6.3.2 "예약 상한 부하 시험")에 절반의 알람 수에서 닿는다. 부정확 알람이 거부되면 알람 시계만 남기도록 해 두었다.
+## Go G3 1단계: 가입·세션과 비교 시험 틀(2026-12-22, 브랜치 `server-go-g3`)
+
+- 라우트: `POST /account/enroll`, `GET /account/profile`, `POST /devices`, `POST /sessions/web`, `GET /sessions/csrf`, `POST /sessions/reauth`·`refresh`·`revoke`.
+  - principal(Bearer·쿠키·CSRF·Origin·`X-Expected-User`), 403·429 감사 기록, 멱등 영수증, 요청마다 READ COMMITTED 트랜잭션 하나(40001·40P01은 3회까지)를 Kotlin(`Routes.kt`, `Accounts.kt`, `Core.kt`, `Db.kt`)대로 옮겼다.
+  - 쿼리는 sqlc v1.31.1(`internal/store`, 스키마는 Flyway SQL 그대로), CI `server-go` 잡에 `sqlc diff`와 태그 붙은 코드의 `go vet`를 더했다.
+  - 인증 검증기는 `disabled`·`dev-insecure`만. `firebase`는 2단계까지 기동 거부.
+- 비교 시험 틀(계획서 3.2, `server-go/parity`, `-tags parity`):
+  - Go는 `-tags testhooks` 빌드, Kotlin은 시험 소스 `ParityServer.kt`(+ Gradle `:server:parityClasspath`). 둘 다 실제 배선 위에 127.0.0.1 제어 포트만 더했다. 운영 바이너리에는 없고 production이면 기동 거부.
+  - 실행마다 Flyway 템플릿 DB의 사본, 두 서버에 같은 무작위 마스터 키, K·G와 중간에 서버를 바꾸는 KG·GK.
+  - 정규화는 무작위 값에 등장 순서로 이름을 붙이고, 해시·HMAC·감사 참조는 같은 키로 다시 계산해 맞을 때만 바꾼다. 끝난 DB의 암호문은 두 서버가 모두 열어 봐서 같아야 한다.
+  - 시나리오 8개: enroll, devices, web, reauth, refresh, revoke, rate-limit, zone-names(알려진 차이).
+- CI 첫 실행(run 50835294629): 7개 중 6개가 Kotlin과 글자까지 같았다. `web`에서 지우는 쿠키의 `Max-Age=0` 차이가 나와 Go를 맞췄다.
+- 단위 시험: dev-insecure 토큰, 이름·로캘·trim·take 규칙, 쿠키 형식·파싱, 속도 제한, 암호화 형식, 운영 빌드에 갈고리 없음.
+- README: 구성·버전(sqlc, google/uuid)·비교 시험 절, 알려진 차이 13~16(Unicode 판, 짝 없는 서로게이트, 쿠키 디코딩, firebase 기동 거부).
+- 1단계 반려 수정(리뷰 3건):
+  - 정규화: 해시·HMAC·감사 참조의 이름에 입력의 원래 글자를 쓴다(이름 없는 입력을 `?`로 가리지 않음). 무작위 UUID는 버전 4·RFC 변형만 `uuid4#n`으로 바꾸고, 버전 5는 다시 계산해 맞을 때만 `<uuid5:occurrence(…)>`, 그 밖의 UUID는 그대로 둔다. 합성 입력 자체 시험 2개를 넣고, 고치기 전 동작으로 되돌리면 둘 다 실패하는 것을 확인했다.
+  - 알려진 차이: 교환 하나로 좁혔다(`parity/known.go`). 시간대 이름 17개를 이름마다 받는 서버·거부 상태와 코드(400 `INVALID_REQUEST`)·받는 쪽이 쓰는 행 수(`users` 1, `audit_events` 1)로 고정하고, 대조 값(`Asia/Seoul`) 실행과 비교해 나머지 차이는 모두 실패로 본다. 판정의 합성 입력 시험 13가지, 판정을 하나씩 빼면 해당 시험이 실패하는 것을 확인했다. 저장된 값을 다른 서버가 읽는 경로는 엄격한 교차 시나리오 `zone-stored-by-kotlin`(K·KG)·`zone-stored-by-go`(G·GK)로 나눴다. 덤프의 암호문 수와 갈고리가 연 수가 같은지도 본다.
+  - 가입 로캘: JDK 17 `Locale.forLanguageTag` 규칙(`und`는 소문자만, extlang, 옛 태그, 대소문자)으로 맞췄다. OpenJDK 17.0.19 실측 60개 표를 시험으로 두고, 비교 시나리오 `locales`를 더했다.
+- 1단계 2차 반려 수정(리뷰 2건):
+  - 알려진 차이 판정: 받는 서버가 보낸 값을 응답의 선언한 필드(`displayZoneId`)와 선언한 열(`users.display_zone_id`)에 그대로 지켰는지 치환 전에 먼저 본다. 대조 실행도 대조 값을 지켜야 한다. 전에는 보낸 값 대신 대조 값을 저장해도 치환하면 같아져 통과했다. 교차 시나리오 `zone-stored-by-*`는 단계마다 응답과 DB 값을 직접 단언한다(`S.Stored`). 기존 계정에 다시 가입해도 시간대는 그대로라는 것도 단언한다(`Accounts.kt:191-198`). 합성 입력 6가지와 설정 검사 2가지를 더했고, 판정을 빼면 해당 시험이 실패한다. Go가 `EST`를 `Asia/Seoul`로 저장하게 일부러 깨뜨리면 `zone-known/EST`와 `zone-stored-by-go`가 실패하는 것도 확인했다.
+  - 암호문 세기: 덤프 전체를 문자열로 찾지 않고 목록의 열(`parity/ciphers.go`)만 읽어 갈고리와 같은 키로 모은 뒤, 갈고리가 연 것과 집합으로 비교한다. 스키마의 bytea 열과 목록이 어긋나면 시작할 때 실패한다(목록에서 열 하나를 빼 확인).
+  - G4 몫으로 기록: 회차·effect ID의 v5 이름이 정규화의 재계산 후보에 없다(README "G2~G7에서 다룰 항목").
 
 ## pgBackRest 고정 버전 2.59.3 → 2.60.2(2026-12-22, 브랜치 `pgbackrest-bump`)
 - PGDG bookworm 저장소에서 `2.59.3-1.pgdg12+1`이 빠져(남은 것은 2.60.0~2.60.2) CI 이미지 잡 두 개가 모든 브랜치에서 실패했다. `deploy/postgres-pitr.Dockerfile`을 `2.60.2-1.pgdg12+1`로 올렸다. 운영 oracle은 pgBackRest를 쓰지 않으므로(`compose.oracle.yaml`, PITR 꺼짐) 개발·리허설·CI 이미지만 바뀐다.
@@ -1445,3 +1467,24 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 2부가 맞물릴 것(6차 목록에 더함):
   - 트리거가 왔을 때 울릴지는 그 회차의 지금 상태(계획·reducer)로 정한다. 트리거가 실은 종류(`kind`)로 정하면 안 된다. 거절 뒤에 남은 알람은 옛 종류·시각을 싣고 오고, 그것이 늦은 울림의 트리거가 된다.
   - 울림 준비 화면은 정확 권한과 함께 백그라운드 제한(`ActivityManager.isBackgroundRestricted()`)을 알려야 한다. 부정확 경로는 이 상태에서 앱을 열 때까지 오지 않는다.
+## Go G3 2단계: Firebase ID 토큰 검증기(2026-12-22, 브랜치 `server-go-g3`, 사용자 결정 ADR 0036)
+- `internal/auth`에 표준 라이브러리만으로 검증기를 썼다(`firebase.go` 형식·내용·서명, `googlekeys.go` 공개키 캐시, `serviceaccount.go` 서비스 계정 액세스 토큰, `lookup.go` checkRevoked).
+  - 기준은 Firebase Admin Java SDK 9.11.0과 그 의존(google-api-client 2.7.2, google-oauth-client 1.36.0, google-http-client 2.2.0, google-auth-library 1.52.0) 소스, 그리고 Kotlin `Identity.kt`(`validateFormat`·`tokenErrorCode`·`identityOf`).
+  - 순서: 형식(Kotlin) → SDK의 형 바인딩 → kid·alg·aud·iss·sub·exp·iat → 서명(키 전부, kid 무관) → `accounts:lookup`(없음 401 `INVALID_ID_TOKEN`, 비활성·validSince 401 `ID_TOKEN_REVOKED`, 그 밖 503).
+  - 키 캐시는 `max-age − Age`, 만료 5분 전 갱신. 조회 재시도는 503에 4회(0.5·1·2·4초, Retry-After 60초 이하), 401이면 토큰을 새로 받는다.
+- `AUTH_VERIFIER=firebase` 기동: 키 파일을 읽어 검사하고, 에뮬레이터 환경 변수가 있거나 프로젝트 ID가 없으면 기동을 거부한다(`cmd/server` `newVerifier`).
+- 시험: 시험 안에서 만든 RSA·EC 키와 가짜 서버(키 문서·토큰 엔드포인트·Identity Toolkit). 변이 28개를 넣어 모두 시험이 잡았다.
+- 문서: ADR 0036(0031의 인증 검증 부분만 대체), server-go-plan 0·2절·출처의 Firebase 줄, README 구성 표와 알려진 차이 16.
+- 리뷰 반려 수정(2026-12-23): 키 문서를 한도+1바이트까지 읽어 1 MiB를 넘으면 실패, 객체 뒤에 공백 말고 다른 내용이 있어도 실패로 바꿨다(전에는 첫 객체만 읽고 나머지를 버려 1,048,578바이트 응답이 통과했다). 시험 9건 추가, 변이 5개가 모두 잡혔다. README 16의 사실 오류를 고쳤다: Kotlin도 기동 때 키 파일을 읽어 잘못된 PKCS#8 RSA 키에 기동하지 않고, OAuth 토큰 교환은 `FirebaseOptions`가 아니라 google-http-client 기본값(연결 20초, 읽기 20초)을 쓴다.
+- 사용자 결정(2026-12-23): 알려진 차이 13(기기 이름 Unicode 판)은 Go 동작(17.0)을 수용한다. 16의 운영 자격 증명 형식은 G8 전환 리허설 때 VM에서 키 파일의 `type` 필드만 확인한다(오케스트레이터가 TASKS에 기록).
+
+## Go G3 2단계: 기기·프로필 라우트와 봉인 영수증 비교(2026-12-22, 브랜치 `server-go-g3`)
+- 라우트(Kotlin `Routes.kt` accountRoutes·deviceRoutes와 같은 순서·검사): `PATCH /account/preferences`, `PATCH /account/profile`, `GET /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}`(본문 읽지 않음, 영수증은 빈 본문), `POST /devices/{id}/resync`(기기마다 10분에 3번), `PUT /devices/{id}/ringer`.
+  - 동작은 `Accounts.kt` updatePreferences·updateProfile·listDevices·updateDevice·resync·setRinger·liveDevices, `Events.kt` emitFetchHint를 따랐다(`internal/service/devices.go`, `events.go` `EmitFetchHint`). 경로 ID는 `Http.kt` parseUuid(36자, 대소문자 무관, 그 밖 404).
+  - `GET /devices`의 `pendingAlarms`·`failedAlarms`는 알람 라우트가 없어 0이다(G4에서 `applyStates`, README).
+- 비교 시험: 시나리오 7개(profile-edits, device-edits, device-removal, resync, ringer, sealed-receipts, refresh-limit)와 봉인 규칙 표(`receipt-seal-rule`). refresh-limit은 1단계에서 구현한 refresh 시간당 10회 한도를 처음 비교한다. 거부마다 Kotlin 기준 오류 코드를 손으로 적어 Go끼리도 코드를 확인한다.
+  - 봉인 영수증 양방향: 두 서버에 `/_test/seal-receipt` 갈고리를 더해, 서비스하지 않는 구현이 봉인한 영수증을 서비스하는 구현이 재생한다. 다른 키로 봉인한 것은 410.
+  - 정규화: 경로에 대문자로 보낸 이름 붙은 ID를 `upper(uuid4#n)`으로 바꾼다(자체 시험 추가).
+  - 플랜 한도(422 `RINGER_LIMIT_EXCEEDED`)는 G3 라우트로 만들 수 없어 시험이 DB에서 플랜을 `PAID`→`FREE`로 바꾼다.
+- 쿠키 디코딩(README 알려진 차이 15): `cookie-encoding`으로 Kotlin을 실측했다(CI #89). 퍼센트 인코딩·큰따옴표·`+`는 같고, 잘못된 이스케이프(`%zz`, 끝의 `%`)만 Kotlin 500(Ktor `URLDecodeException`을 처리하지 못함)·Go 401로 다르다. 이 둘은 Kotlin의 500을 따라 하지 않고 `cookie-malformed-escape/kotlin`·`/go`로 구현마다 따로 고정했다.
+- 변이 확인(로컬, Go끼리 비교와 단위 시험): 15개가 모두 잡혔다(봉인 규칙·AAD·refresh 한도 포함). 처음에 살아남은 셋 가운데 둘(토큰 지우기, 세션이 만료된 브라우저의 목록)은 시나리오에 단언과 단계를 더해 잡았다. 나머지 하나는 경로 ID의 글자별 검사였는데 `uuid.Parse`와 겹치는 중복이라 지웠고, 대신 길이 검사의 변이를 단위 시험으로 잡았다. 응답 본문·DB 내용의 변이는 Kotlin과의 비교(CI)만 잡는다.

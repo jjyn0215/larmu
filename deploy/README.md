@@ -1030,7 +1030,7 @@ OCI Object Storage 자격증명 확보 후 암호화 pgBackRest/S3·지속 WAL·
 6. 사후 비교와 기록: 1에서 적은 다른 컨테이너·포트·네트워크가 그대로인지 보고, `current`를 `<R>`로 바꾼 뒤 운영 기록 (N)을 남긴다.
 
 롤백: `<P>`의 compose로 3번과 같은 명령(`--no-deps … postgres`)을 실행해 init 없는 postgres로 다시 만들고, `current`를 `<P>`로 돌린다. 데이터 볼륨과 스키마는 그대로라 dump 복원은 필요 없다. 2번 dump는 확인이 끝날 때까지 지우지 않는다.
-server-go 브랜치의 CI 스모크 덧붙임(`.github/ci/compose.smoke.yaml`)은 이 변경이 master에 들어가면 필요 없어진다(그 브랜치에 TODO로 적어 둠).
+server-go 브랜치의 CI 스모크 덧붙임(`.github/ci/compose.smoke.yaml`)은 이 변경이 master에 들어가 필요 없어져 지웠다(2026-12-22, `server-go-g3`). 충돌 재시작 검사는 스모크에 남아 있다.
 
 ## 업데이트·롤백
 

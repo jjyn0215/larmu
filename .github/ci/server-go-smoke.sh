@@ -4,7 +4,8 @@
 #   1. the image runs as uid/gid 10001 and ships /var/lib/letsalarm/revocations as 10001:10001 0750 (the Kotlin image's volume);
 #   2. postgres → migrate applies V1–V13 → the Go server passes its own healthcheck (/api/health/ready);
 #   3. migrate again: "up to date", nothing applied (server-go-plan 4.3 step 2);
-#   4. PostgreSQL never crash-restarted meanwhile (see .github/ci/compose.smoke.yaml for why it could).
+#   4. PostgreSQL never crash-restarted meanwhile (without init: true in deploy/compose.yaml it could: the orphaned async
+#      archive-push processes, exit 103 without a stanza, were reaped by the postmaster as PID 1, CI 2026-12-21).
 # Placeholders come from deploy/.env.example; the master key is a fresh random one (the example's is not base64).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -22,8 +23,7 @@ echo "$listing" | grep -Eq '^drwxr-x--- 10001/10001 .* var/lib/letsalarm/revocat
 export APP_MASTER_KEY
 APP_MASTER_KEY=$(openssl rand -base64 32)
 export SERVER_GO_IMAGE=$image POSTGRES_IMAGE=lets-alarm-postgres:local
-compose=(docker compose -p larmu-go-smoke --env-file deploy/.env.example -f deploy/compose.yaml -f deploy/compose.server-go.yaml
-  -f .github/ci/compose.smoke.yaml)
+compose=(docker compose -p larmu-go-smoke --env-file deploy/.env.example -f deploy/compose.yaml -f deploy/compose.server-go.yaml)
 cleanup() {
   local code=$?
   if [ "$code" -ne 0 ]; then

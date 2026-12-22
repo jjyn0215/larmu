@@ -16,7 +16,7 @@
 ## 0. 요약
 
 - 지금 Ktor 서버는 본문 약 7.7천 줄(+ 서버가 쓰는 `shared` 도메인·프로토콜 약 4.1천 줄), 라우트 66개, 테스트 285개(8.7천 줄)다 [사실].
-- Go 구성(권장): 표준 `net/http` 라우터, `pgx` v5 + `sqlc`, 마이그레이션은 **지금 SQL 파일과 Flyway 기록을 그대로 쓰도록 Flyway CLI를 한 번 실행하는 컨테이너**, `log/slog`, 지금과 같은 환경 변수, Firebase Admin Go SDK.
+- Go 구성(권장): 표준 `net/http` 라우터, `pgx` v5 + `sqlc`, 마이그레이션은 **지금 SQL 파일과 Flyway 기록을 그대로 쓰도록 Flyway CLI를 한 번 실행하는 컨테이너**, `log/slog`, 지금과 같은 환경 변수, Firebase ID 토큰 검증은 표준 라이브러리로 직접 작성([ADR 0036](adr/0036-firebase-id-token-verifier-stdlib.md)), 계정 삭제·FCM은 Firebase Admin Go SDK(G5·G6에서 다시 정함).
 - 동등성: (1) Go fixture 러너, (2) 두 서버에 같은 HTTP 시나리오를 돌려 응답·DB 상태를 비교하는 **블랙박스 비교 시험**, (3) 웹 계약 골든을 Go 서버가 쓰고 기존 `test:contract`로 대조, (4) 실서버 대상 웹 스모크 e2e.
 - 전환: 같은 DB에서 `server` 서비스만 이미지를 바꿔 올린다(`--no-deps`). 스키마가 같으므로 롤백은 직전 release의 Kotlin 이미지로 `server`만 다시 올리는 것이다. 단 **Go가 DB에 쓴 JSON·암호문을 Kotlin이 읽을 수 있어야** 롤백이 성립한다(4.3절 게이트).
 - 메모리: 지금 `server` `mem_limit 2g`(`-Xmx1280m`). Go는 512MB 상한으로 시작하고 실측으로 정한다 [추정].
@@ -133,7 +133,7 @@
 | 마이그레이션 | **Flyway CLI 한 번 실행 컨테이너**(공식 이미지, digest 고정)가 지금 SQL 파일을 그대로 적용하고 서버보다 먼저 끝남(`depends_on: service_completed_successfully`). Go 서버는 기동 때 `flyway_schema_history`의 최신 버전이 기대값(13)인지만 확인하고 다르면 기동 거부 | 파일·체크섬·기록 테이블을 그대로 쓰므로 운영 DB와 바로 호환되고 Kotlin으로 롤백해도 기록이 같다. 7절 S3에 대안 |
 | 로깅 | 표준 `log/slog` JSON 핸들러, 요청 ID·사용자 참조(HMAC) 필드, 비밀은 출력하지 않음 | Docker 로그 크기 회전(ADR 0022)은 그대로 |
 | 설정 | 지금과 **같은 환경 변수 이름**, 표준 `os.Getenv` + 작은 파서. `JDBC_URL`(`jdbc:postgresql://host:port/db`)을 pgx DSN으로 변환 | `.env`를 바꾸지 않아 롤백 때 같은 파일을 쓴다 |
-| Firebase | **Firebase Admin Go SDK**(`firebase.google.com/go/v4`: `auth.VerifyIDToken`, `DeleteUser`, `messaging`) | Google 공식 SDK |
+| Firebase | ID 토큰 검증: **표준 라이브러리로 직접 작성**(`internal/auth`: Java SDK 9.11.0과 같은 형식·내용·서명 검사, Google 공개키 캐시, checkRevoked는 Identity Toolkit REST `accounts:lookup`). 계정 삭제(`DeleteUser`)·FCM(`messaging`): Firebase Admin Go SDK(`firebase.google.com/go/v4`) | 검증: 2026-12-22 사용자 결정([ADR 0036](adr/0036-firebase-id-token-verifier-stdlib.md)). Go SDK로는 Java SDK와 같은 검사 순서·401/503 경계를 보장할 수 없고, 에뮬레이터로는 서명을 시험하지 못한다. 삭제·FCM은 G6·G5에서 다시 정한다(같은 서비스 계정 토큰 코드를 쓸 수 있음) |
 | 동시성 | goroutine + `context`. SSE는 `http.Flusher`, 깨우기는 shard별 채널 | |
 | 속도 제한 | 프로세스 메모리(지금과 같음), `golang.org/x/time/rate` 또는 고정 창 직접 구현 | 지금 키·한도·창을 그대로 |
 | 이미지 | distroless static nonroot(또는 같은 수준의 최소 이미지), healthcheck는 바이너리의 `healthcheck` 하위 명령 | 지금 healthcheck가 `curl`을 쓰므로 최소 이미지에는 대체가 필요 |
@@ -153,7 +153,7 @@
 
 ### 3.2 블랙박스 비교 시험(두 서버에 같은 시나리오)
 
-새 시험 묶음 `server-go/parity/`(Go `testing`, 별도 빌드 태그):
+새 시험 묶음 `server-go/parity/`(Go `testing`, 별도 빌드 태그). 틀은 G3 1단계에서 만들었다(2026-12-22, 설계·CI 비용·정규화는 `server-go/README.md` '비교 시험'). 워커·푸시 갈고리(3)는 G5에서 더한다.
 
 1. 시나리오 = HTTP 요청 순서 + 시계 조작 + 워커·정기 작업 실행 + 기대(상태 코드, 본문, DB 상태). 기존 Kotlin 테스트 285개의 HTTP 흐름을 옮겨 적는다(`TestSupport.kt`의 `call`·`enroll`·`login`·`web` 도우미와 같은 모양).
 2. 같은 시나리오를 **Kotlin 서버와 Go 서버에 각각** 새 DB(같은 Flyway 마이그레이션)로 돌리고, 결과를 정규화해 비교한다.
@@ -315,6 +315,6 @@ native-migration-plan 3.5절의 "Kotlin 서버를 서버 전용으로 좁히기"
 `server/src/main/resources/db/migration/`, `server/src/test/kotlin/app/larmu/server/`(`TestSupport.kt`, `WebContractTest.kt`, `SharedConformanceTest.kt`), `shared/src/commonMain/.../protocol/Serializers.kt`, `deploy/compose.yaml`, `deploy/README.md`,
 `deploy/server.Dockerfile`, `web/playwright.config.ts`, `desktopApp/.../auth/LoopbackOAuth.kt`, 커밋 `d8bef4f5`(V10 비움), worklog「같은 앱 재설치는 같은 기기(V11)」「멱등 영수증 비밀 봉인」「웹 QR 로그인」.
 
-외부 라이브러리(이름만, 버전은 착수 때 고정): Go 표준 `net/http`·`log/slog`·`encoding/json`·`crypto/*`·`time/tzdata`, pgx v5, sqlc, testcontainers-go, Firebase Admin Go SDK(`firebase.google.com/go/v4`), Flyway CLI 공식 이미지.
+외부 라이브러리(이름만, 버전은 착수 때 고정): Go 표준 `net/http`·`log/slog`·`encoding/json`·`crypto/*`·`time/tzdata`, pgx v5, sqlc, testcontainers-go, Firebase Admin Go SDK(`firebase.google.com/go/v4`, 계정 삭제·FCM 후보, ID 토큰 검증에는 쓰지 않음: ADR 0036), Flyway CLI 공식 이미지.
 
 확인하지 못한 것: Go `encoding/json`과 kotlinx strict의 경계 동작 차이 전부(중복 키, 큰 수, 빈 객체·null 처리, 비교 시험으로 확인), Flyway CLI 이미지의 arm64 지원과 크기(착수 때 확인), Go 서버 실제 메모리(4.4는 추정).

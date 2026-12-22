@@ -1,0 +1,290 @@
+//go:build testhooks
+
+// The parity harness's build (server-go/parity, docs/server-go-plan.md 3.2): with TEST_HOOKS=1 the process serves only a
+// control port on 127.0.0.1, and every POST /_test/reset starts a fresh API server, on its own port, over the database it
+// names, with a clock the harness sets. The Kotlin side is server/src/test/kotlin/app/larmu/server/ParityServer.kt, with
+// the same routes and answers. Never in the production binary (hooks_off.go), and refused with DEPLOY_ENV=production.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"larmu.app/server/internal/clock"
+	"larmu.app/server/internal/config"
+	"larmu.app/server/internal/crypto"
+	"larmu.app/server/internal/db"
+	"larmu.app/server/internal/domain"
+	"larmu.app/server/internal/server"
+	"larmu.app/server/internal/service"
+)
+
+func testHooks(getenv func(string) string) func(context.Context, *slog.Logger, *config.Config) error {
+	if getenv("TEST_HOOKS") != "1" {
+		return nil
+	}
+	addrFile := getenv("TEST_HOOKS_ADDR_FILE")
+	return func(ctx context.Context, log *slog.Logger, cfg *config.Config) error {
+		if cfg.IsProduction() {
+			return errors.New("TEST_HOOKS: refused with DEPLOY_ENV=production")
+		}
+		if addrFile == "" {
+			return errors.New("TEST_HOOKS_ADDR_FILE is required with TEST_HOOKS=1")
+		}
+		h := &hooks{cfg: cfg, log: log, clock: clock.NewFixed(time.Unix(0, 0))}
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /_test/reset", h.reset)
+		mux.HandleFunc("POST /_test/clock", h.setClock)
+		mux.HandleFunc("POST /_test/stop", h.stopHandler)
+		mux.HandleFunc("POST /_test/plaintexts", h.plaintexts)
+		mux.HandleFunc("POST /_test/seal-receipt", h.sealReceipt)
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return err
+		}
+		tmp := addrFile + ".tmp"
+		if err := os.WriteFile(tmp, []byte(ln.Addr().String()), 0o600); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, addrFile); err != nil {
+			return err
+		}
+		log.Warn("TEST_HOOKS: parity control port", "address", ln.Addr().String())
+		srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+		go func() { <-ctx.Done(); h.stop(); _ = srv.Close() }()
+		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	}
+}
+
+type hooks struct {
+	cfg   *config.Config
+	log   *slog.Logger
+	clock *clock.Fixed
+
+	mu   sync.Mutex
+	srv  *http.Server
+	pool *pgxpool.Pool
+}
+
+type resetRequest struct {
+	JDBCURL string `json:"jdbcUrl"`
+	Now     string `json:"now"`
+}
+
+func (h *hooks) reset(w http.ResponseWriter, r *http.Request) {
+	var req resetRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	now, err := domain.ParseInstant(req.Now)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	h.stop()
+	h.clock.Set(now)
+	cfg := *h.cfg
+	cfg.JDBCURL = req.JDBCURL
+	ctx := context.Background()
+	pool, err := db.Open(ctx, cfg.JDBCURL, cfg.DBUser, cfg.DBPassword(), 4)
+	if err != nil {
+		http.Error(w, "open: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := db.CheckSchema(ctx, pool, db.ExpectedSchemaVersion); err != nil {
+		pool.Close()
+		http.Error(w, "schema: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	verifier, err := newVerifier(&cfg, h.clock, h.log, os.Getenv)
+	if err != nil {
+		pool.Close()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	app := buildApp(&cfg, pool, h.clock, verifier, h.log)
+	handler := server.Handler(server.Deps{Log: h.log, PingDB: func(ctx context.Context) error { return db.Ping(ctx, pool) }, App: app})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		pool.Close()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	h.mu.Lock()
+	h.srv, h.pool = srv, pool
+	h.mu.Unlock()
+	writeHookJSON(w, map[string]string{"baseUrl": "http://" + ln.Addr().String()})
+}
+
+func (h *hooks) setClock(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Now string `json:"now"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	now, err := domain.ParseInstant(req.Now)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	h.clock.Set(now)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *hooks) stopHandler(w http.ResponseWriter, _ *http.Request) {
+	h.stop()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// stop ends the scenario's API server and closes its pool, so the database can be handed to the other implementation.
+func (h *hooks) stop() {
+	h.mu.Lock()
+	srv, pool := h.srv, h.pool
+	h.srv, h.pool = nil, nil
+	h.mu.Unlock()
+	if srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = srv.Shutdown(ctx)
+		cancel()
+	}
+	if pool != nil {
+		pool.Close()
+	}
+}
+
+// plaintexts opens every ciphertext of the named database with this implementation's keys and formats: a push token,
+// a refreshed session's kept answer (AAD of the row and key hash), a sealed receipt. A value that does not open is null.
+// The harness compares both implementations' answers on the same rows: ciphertexts either one wrote must open in both.
+func (h *hooks) plaintexts(w http.ResponseWriter, r *http.Request) {
+	var req resetRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	ctx := r.Context()
+	pool, err := db.Open(ctx, req.JDBCURL, h.cfg.DBUser, h.cfg.DBPassword(), 1)
+	if err != nil {
+		http.Error(w, "open: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer pool.Close()
+	out := map[string]*string{}
+	keys := h.cfg.Keys
+	opened := func(s string, err error) *string {
+		if err != nil {
+			return nil
+		}
+		return &s
+	}
+	if err := eachRow(ctx, pool, `SELECT id, push_token_cipher FROM devices WHERE push_token_cipher IS NOT NULL`, func(id uuid.UUID, b []byte, _ *string) {
+		out["devices.push_token_cipher/"+id.String()] = opened(crypto.Decrypt(keys.PushToken, b, nil))
+	}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := eachRow(ctx, pool, `SELECT id, rotated_grant, rotated_key_hash FROM sessions WHERE rotated_grant IS NOT NULL`, func(id uuid.UUID, b []byte, kh *string) {
+		key := ""
+		if kh != nil {
+			key = *kh
+		}
+		out["sessions.rotated_grant/"+id.String()] = opened(crypto.Decrypt(keys.SessionReplay, b, service.RefreshAAD(id, key)))
+	}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	rows, err := pool.Query(ctx, `SELECT user_id, idem_key, response_body FROM action_receipts WHERE response_body LIKE 'sealed:%'`)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var user uuid.UUID
+		var key, body string
+		if err := rows.Scan(&user, &key, &body); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		plain, ok := service.OpenReceipt(keys.Receipt, user, key, body)
+		var p *string
+		if ok {
+			p = &plain
+		}
+		out["action_receipts.response_body/"+user.String()+"/"+key] = p
+	}
+	if err := rows.Err(); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeHookJSON(w, out)
+}
+
+func eachRow(ctx context.Context, pool *pgxpool.Pool, sql string, fn func(uuid.UUID, []byte, *string)) error {
+	rows, err := pool.Query(ctx, sql)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var b []byte
+		var extra *string
+		dest := []any{&id, &b}
+		if len(rows.FieldDescriptions()) > 2 {
+			dest = append(dest, &extra)
+		}
+		if err := rows.Scan(dest...); err != nil {
+			return err
+		}
+		fn(id, b, extra)
+	}
+	return rows.Err()
+}
+
+// sealReceipt seals a receipt body with this implementation's key and format for (userId, idemKey), and says whether this
+// implementation would seal that body itself (a secret member): the harness stores one implementation's sealed receipt
+// for the other to replay, and holds both to the same sealing rule.
+func (h *hooks) sealReceipt(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		UserID  string `json:"userId"`
+		IdemKey string `json:"idemKey"`
+		Body    string `json:"body"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	user, err := uuid.Parse(req.UserID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeHookJSON(w, map[string]any{"needsSeal": service.NeedsSeal(req.Body),
+		"sealed": service.SealReceipt(h.cfg.Keys.Receipt, user, req.IdemKey, req.Body)})
+}
+
+func writeHookJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		fmt.Fprintln(os.Stderr, "hooks:", err)
+	}
+}

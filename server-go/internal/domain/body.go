@@ -93,6 +93,15 @@ type FetchHint struct {
 	Reason      string
 }
 
+// SessionRevoked is the SESSION_REVOKED body: the epoch being revoked, so the device accepts it, and the reason when the
+// revocation has one (Messages.kt SessionRevoked).
+type SessionRevoked struct {
+	RevokedSessionEpoch int64
+	Reason              *string
+}
+
+func (SessionRevoked) bodyType() MessageType { return MsgSessionRevoked }
+
 func (AlarmUpsert) bodyType() MessageType    { return MsgAlarmUpsert }
 func (StopOccurrence) bodyType() MessageType { return MsgStopOccurrence }
 func (FetchHint) bodyType() MessageType      { return MsgSyncFetchHint }
@@ -172,6 +181,9 @@ func EncodeBody(body Body) []byte {
 		if x.Effect != nil {
 			w.object("effect", func(o *wireObject) { writeEffect(o, *x.Effect) })
 		}
+	case SessionRevoked:
+		w.dec("revokedSessionEpoch", x.RevokedSessionEpoch)
+		w.strOpt("reason", x.Reason)
 	case FetchHint:
 		w.str("aggregateId", x.AggregateID)
 		w.dec("revision", x.Revision)
