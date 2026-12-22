@@ -1347,3 +1347,8 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   - 알려진 차이 판정: 받는 서버가 보낸 값을 응답의 선언한 필드(`displayZoneId`)와 선언한 열(`users.display_zone_id`)에 그대로 지켰는지 치환 전에 먼저 본다. 대조 실행도 대조 값을 지켜야 한다. 전에는 보낸 값 대신 대조 값을 저장해도 치환하면 같아져 통과했다. 교차 시나리오 `zone-stored-by-*`는 단계마다 응답과 DB 값을 직접 단언한다(`S.Stored`). 기존 계정에 다시 가입해도 시간대는 그대로라는 것도 단언한다(`Accounts.kt:191-198`). 합성 입력 6가지와 설정 검사 2가지를 더했고, 판정을 빼면 해당 시험이 실패한다. Go가 `EST`를 `Asia/Seoul`로 저장하게 일부러 깨뜨리면 `zone-known/EST`와 `zone-stored-by-go`가 실패하는 것도 확인했다.
   - 암호문 세기: 덤프 전체를 문자열로 찾지 않고 목록의 열(`parity/ciphers.go`)만 읽어 갈고리와 같은 키로 모은 뒤, 갈고리가 연 것과 집합으로 비교한다. 스키마의 bytea 열과 목록이 어긋나면 시작할 때 실패한다(목록에서 열 하나를 빼 확인).
   - G4 몫으로 기록: 회차·effect ID의 v5 이름이 정규화의 재계산 후보에 없다(README "G2~G7에서 다룰 항목").
+
+## pgBackRest 고정 버전 2.59.3 → 2.60.2(2026-12-22, 브랜치 `pgbackrest-bump`)
+- PGDG bookworm 저장소에서 `2.59.3-1.pgdg12+1`이 빠져(남은 것은 2.60.0~2.60.2) CI 이미지 잡 두 개가 모든 브랜치에서 실패했다. `deploy/postgres-pitr.Dockerfile`을 `2.60.2-1.pgdg12+1`로 올렸다. 운영 oracle은 pgBackRest를 쓰지 않으므로(`compose.oracle.yaml`, PITR 꺼짐) 개발·리허설·CI 이미지만 바뀐다.
+- 릴리스 노트(2.60.0~2.60.2) 확인: 우리가 쓰는 명령(`stanza-create`·`stanza-upgrade`·`check`·`backup --type=full|diff`·`info --output=json`의 `label`·`stop`·비동기 `archive-push`·`restore --type=time --target-action=promote`)과 `pgbackrest.conf` 옵션에 이름·형식 변경이 없다. 2.60.0의 중요 변경(페이지 체크섬이 틀리면 restore·expire가 오류, `checksum-page-error`)은 데이터 체크섬이 켜진 클러스터에만 해당하는데, 우리 postgres 17은 `data_checksums=off`(initdb 기본)라 해당 없다. 2.60.2는 PostgreSQL 17 이상에서 동시 WAL 전환 뒤 `check`가 시간 초과하던 문제(`pitr-loop.sh`의 매시 `check`)와 비동기 archive-push의 다중 저장소 오류를 고쳤다.
+- 로컬 확인(LXC, 시험용 이름·볼륨, 끝나고 지움): 2.59.3 이미지로 stanza·`check`·전체 백업을 만든 저장소와 데이터를 2.60.2 이미지가 이어받아 `pitr-loop.sh`의 stanza 줄·`check`·차등 백업·`pitr-health.sh`(ok)를 통과했고, 2.60.2로 시점 복구한 클러스터에 T 시점의 행만 남았다(10행).
