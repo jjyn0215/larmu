@@ -24,17 +24,20 @@ import javax.inject.Singleton
 enum class TriggerKind { PLANNED, SNOOZE, LATE, RESUME }
 
 /**
- * How AlarmManager was asked: the exact alarm clock, the inexact fallback without the exact permission (ADR 0016: limited), or
- * both, each with a PendingIntent of its own, where the exact permission can be taken back (ADR 0035).
+ * Which alarms of an occurrence the record tells of, each with a PendingIntent of its own (PRD 6.3.3, ADR 0035): the exact
+ * alarm clock, the inexact alarm (alone: ADR 0016 limited), both, or none ([FAILED]: AlarmManager refused, 예약 실패; the next
+ * reconcile asks again).
  */
-enum class ReservationApi {
-    ALARM_CLOCK,
-    INEXACT,
-    BOTH,
+enum class ReservationApi(val alarmClock: Boolean, val inexact: Boolean) {
+    ALARM_CLOCK(true, false),
+    INEXACT(false, true),
+    BOTH(true, true),
+    FAILED(false, false),
     ;
 
-    /** Whether an alarm clock was asked for. */
-    val exact: Boolean get() = this != INEXACT
+    companion object {
+        fun of(alarmClock: Boolean, inexact: Boolean): ReservationApi = entries.first { it.alarmClock == alarmClock && it.inexact == inexact }
+    }
 }
 
 /** [deliveredAt]: when the trigger reached the receiver (null: not yet, or never told). */

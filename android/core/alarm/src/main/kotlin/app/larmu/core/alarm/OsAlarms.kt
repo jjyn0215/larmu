@@ -10,7 +10,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import app.larmu.core.data.ReservationApi
 import app.larmu.core.data.TriggerKind
 import app.larmu.engine.AlarmReceiver
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -18,6 +17,24 @@ import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/** One of the two alarms an occurrence may have in AlarmManager, each with a PendingIntent of its own (PRD 6.3.3, ADR 0035). */
+enum class OsAlarm { ALARM_CLOCK, INEXACT }
+
+/** What AlarmManager did with a request for an alarm. */
+enum class Asked {
+    SET,
+
+    /** The exact permission is not there (it went after the check). */
+    NOT_ALLOWED,
+
+    /**
+     * Refused: the app holds as many alarms as AlarmManager lets one app have (500, `IllegalStateException`), or the call
+     * failed otherwise. AlarmManager checks that limit before it takes out the alarm the PendingIntent had, so a replacement
+     * is refused as well and the earlier alarm stays.
+     */
+    REFUSED,
+}
 
 /**
  * AlarmManager as the alarm core uses it (a fake in tests), with what tells that it forgot the app's alarms: AlarmManager
@@ -27,33 +44,39 @@ interface OsAlarms {
     /** Whether exact alarms may be set (API 31+: `canScheduleExactAlarms`; always below). */
     fun exactAllowed(): Boolean
 
+    /**
+     * Whether the user can take the exact permission back (SCHEDULE_EXACT_ALARM, API 31–32; the manifest asks it no higher,
+     * and from API 33 the app holds USE_EXACT_ALARM). AlarmManager then cancels the app's exact alarms and ends its process,
+     * telling nothing.
+     */
+    fun exactRevocable(): Boolean
+
     /** `Settings.Global.BOOT_COUNT`, readable before the first unlock; null when the device has none. */
     fun bootCount(): Int?
 
     /**
-     * Registers the trigger of [occurrenceId] at [at]; null when AlarmManager refused. With the exact permission it is an alarm
-     * clock ([ReservationApi.ALARM_CLOCK]) and, where that permission can be taken back, the inexact alarm with it
-     * ([ReservationApi.BOTH]); without the permission the inexact alarm alone ([ReservationApi.INEXACT]). The two kinds have
-     * PendingIntents of their own: asking for one replaces the earlier alarm of its kind and never the other kind's.
-     *
-     * An alarm of the kind not asked for now is cancelled afterwards, but for the alarm clock when [beside] says it was asked
-     * for this same trigger and only the inexact alarm can be asked: whether that alarm clock is still held cannot be told
-     * (the permission may have been revoked, which cancels it, or only [exactAllowed] changed, which does not), so the inexact
-     * alarm is added beside it.
+     * Asks for [alarm] of [occurrenceId] at [at]: the alarm clock (`setAlarmClock`) or the inexact alarm
+     * (`setAndAllowWhileIdle`). It replaces the earlier alarm of that kind and never touches the other kind's. When the
+     * request is not taken ([Asked.NOT_ALLOWED], [Asked.REFUSED]) an alarm held before is still held, its PendingIntent now
+     * carrying what was asked (the caller cancels one that was for another moment), and no PendingIntent is left that was
+     * not there.
      */
-    fun arm(occurrenceId: String, alarmId: String, kind: TriggerKind, at: Instant, beside: Boolean = false): ReservationApi?
+    fun arm(alarm: OsAlarm, occurrenceId: String, alarmId: String, kind: TriggerKind, at: Instant): Asked
 
-    /** Cancels both kinds of alarm of [occurrenceId] and their PendingIntents. */
-    fun disarm(occurrenceId: String)
+    /** Cancels [alarm] of [occurrenceId] and its PendingIntent; the other kind's is not touched. */
+    fun cancel(alarm: OsAlarm, occurrenceId: String)
+
+    /** Cancels both alarms of [occurrenceId] and their PendingIntents. */
+    fun disarm(occurrenceId: String) = OsAlarm.entries.forEach { cancel(it, occurrenceId) }
 
     /**
-     * Whether the PendingIntent [occurrenceId] was asked with still exists (`FLAG_NO_CREATE`): the alarm clock's when [api]
-     * has one, else the inexact alarm's. False proves the alarm gone (AlarmManager holds the PendingIntent of every alarm it
-     * keeps); Android 15+ cancels them at a force-stop. True proves nothing: the system keeps a PendingIntent while anything
-     * holds it and lets it go some time after (a weak reference), so one may outlive the alarm a force-stop dropped before
-     * Android 15, the alarm clock a revoked exact permission took, or its delivery.
+     * Whether the PendingIntent of [alarm] of [occurrenceId] still exists (`FLAG_NO_CREATE`). False proves the alarm gone
+     * (AlarmManager holds the PendingIntent of every alarm it keeps); Android 15+ cancels them at a force-stop. True proves
+     * nothing: the system keeps a PendingIntent while anything holds it and lets it go some time after (a weak reference), so
+     * one may outlive the alarm a force-stop dropped before Android 15, the alarm clock a revoked exact permission took, or
+     * its delivery.
      */
-    fun isArmed(occurrenceId: String, api: ReservationApi): Boolean
+    fun isArmed(alarm: OsAlarm, occurrenceId: String): Boolean
 
     /**
      * When the next alarm clock of any app on this user is due (`getNextAlarmClock`), null when there is none. Null or later
@@ -75,66 +98,65 @@ interface OsAlarms {
 }
 
 /**
- * PRD 6.3.3, ADR 0016·0035: `setAlarmClock` for every ring; without the exact permission (or when it goes between the check
- * and the call) the inexact `setAndAllowWhileIdle`, recorded as [ReservationApi.INEXACT] so the ring shows as limited, never
- * as on time.
+ * PRD 6.3.3, ADR 0016·0035: `setAlarmClock` for every ring, and the inexact `setAndAllowWhileIdle` where the alarm core asks
+ * for it (no exact permission, or beside the alarm clock where that permission can be taken back). Which is asked when is
+ * the alarm core's (`AlarmEngine`); here each is one call that touches nothing of the other.
  *
  * Two immutable PendingIntents per occurrence, one for each call: the alarm clock's has the old app's identity (action + data
  * URI, request code 0), the inexact alarm's request code 2. Arming again replaces the alarm of the same call, so a reconcile
- * never doubles one, and a reservation the old app made is replaced or cancelled too; the inexact alarm never replaces the
- * alarm clock. Each carries the moment it was asked for, which the receiver hands to the reconcile.
- *
- * On API 31–32 the exact permission is SCHEDULE_EXACT_ALARM, which the user can take back: AlarmManager then cancels the
- * app's exact alarms and ends its process, telling nothing. There the inexact alarm is asked with every alarm clock
- * ([ReservationApi.BOTH]), so an occurrence is never without a trigger. From API 33 the app holds USE_EXACT_ALARM, and below
- * 31 there is no such permission: the alarm clock is asked alone.
+ * never doubles one, and a reservation the old app made is replaced or cancelled too. Each carries the moment it was asked
+ * for, which the receiver hands to the reconcile.
  */
 @Singleton
-class AndroidOsAlarms @Inject constructor(@ApplicationContext private val context: Context) : OsAlarms {
+class AndroidOsAlarms @Inject constructor(@ApplicationContext private val context: Context, private val log: EngineLog) : OsAlarms {
     private val alarmManager: AlarmManager get() = context.getSystemService(AlarmManager::class.java)
 
     override fun exactAllowed(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
 
+    override fun exactRevocable(): Boolean = Build.VERSION.SDK_INT in Build.VERSION_CODES.S..Build.VERSION_CODES.S_V2
+
     override fun bootCount(): Int? =
         runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1).takeIf { it >= 0 }
 
-    override fun arm(occurrenceId: String, alarmId: String, kind: TriggerKind, at: Instant, beside: Boolean): ReservationApi? {
-        if (exactAllowed()) {
-            try {
-                val operation = operation(context, occurrenceId, ALARM_CLOCK_CODE, PendingIntent.FLAG_UPDATE_CURRENT, kind, alarmId, at) ?: return null
-                alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(at.toEpochMilli(), showIntent()), operation)
-                if (EXACT_REVOCABLE && armInexact(occurrenceId, alarmId, kind, at)) return ReservationApi.BOTH
-                // Not asked with this alarm clock (or refused): one of an earlier moment must not stay.
-                cancel(occurrenceId, INEXACT_CODE)
-                return ReservationApi.ALARM_CLOCK
-            } catch (_: SecurityException) {
-                // The exact permission went after the check.
+    override fun arm(alarm: OsAlarm, occurrenceId: String, alarmId: String, kind: TriggerKind, at: Instant): Asked {
+        val had = isArmed(alarm, occurrenceId)
+        var operation: PendingIntent? = null
+        val asked = try {
+            operation = checkNotNull(operation(context, occurrenceId, alarm.requestCode, PendingIntent.FLAG_UPDATE_CURRENT, kind, alarmId, at))
+            when (alarm) {
+                OsAlarm.ALARM_CLOCK -> alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(at.toEpochMilli(), showIntent()), operation)
+                OsAlarm.INEXACT -> alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.toEpochMilli(), operation)
             }
+            Asked.SET
+        } catch (_: SecurityException) {
+            // The exact permission went after the check.
+            Asked.NOT_ALLOWED
+        } catch (error: RuntimeException) {
+            // IllegalStateException: the app holds 500 alarms already. Anything else AlarmManager throws is a refusal too: a
+            // reconcile goes on to the other occurrences and tries this one again next time.
+            log.event("ALARM_REFUSED", "occurrenceId" to occurrenceId, "alarm" to alarm.name, "error" to error.javaClass.simpleName)
+            Asked.REFUSED
         }
-        if (!armInexact(occurrenceId, alarmId, kind, at)) return null
-        if (!beside) cancel(occurrenceId, ALARM_CLOCK_CODE)
-        return ReservationApi.INEXACT
+        // A PendingIntent made for an alarm AlarmManager did not take would tell of an alarm that is not there.
+        if (asked != Asked.SET && !had) operation?.cancel()
+        return asked
     }
 
-    private fun armInexact(occurrenceId: String, alarmId: String, kind: TriggerKind, at: Instant): Boolean = runCatching {
-        val operation = checkNotNull(operation(context, occurrenceId, INEXACT_CODE, PendingIntent.FLAG_UPDATE_CURRENT, kind, alarmId, at))
-        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.toEpochMilli(), operation)
-    }.isSuccess
-
-    private fun cancel(occurrenceId: String, requestCode: Int) {
-        operation(context, occurrenceId, requestCode, PendingIntent.FLAG_NO_CREATE)?.let {
+    override fun cancel(alarm: OsAlarm, occurrenceId: String) {
+        operation(context, occurrenceId, alarm.requestCode, PendingIntent.FLAG_NO_CREATE)?.let {
             alarmManager.cancel(it)
             it.cancel()
         }
     }
 
-    override fun disarm(occurrenceId: String) {
-        cancel(occurrenceId, ALARM_CLOCK_CODE)
-        cancel(occurrenceId, INEXACT_CODE)
-    }
+    override fun isArmed(alarm: OsAlarm, occurrenceId: String): Boolean =
+        operation(context, occurrenceId, alarm.requestCode, PendingIntent.FLAG_NO_CREATE) != null
 
-    override fun isArmed(occurrenceId: String, api: ReservationApi): Boolean =
-        operation(context, occurrenceId, if (api.exact) ALARM_CLOCK_CODE else INEXACT_CODE, PendingIntent.FLAG_NO_CREATE) != null
+    private val OsAlarm.requestCode: Int
+        get() = when (this) {
+            OsAlarm.ALARM_CLOCK -> ALARM_CLOCK_CODE
+            OsAlarm.INEXACT -> INEXACT_CODE
+        }
 
     override fun nextAlarmClock(): Instant? = alarmManager.nextAlarmClock?.let { Instant.ofEpochMilli(it.triggerTime) }
 
@@ -169,9 +191,6 @@ class AndroidOsAlarms @Inject constructor(@ApplicationContext private val contex
 
         /** The inexact alarm's PendingIntent. */
         const val INEXACT_CODE = 2
-
-        /** Whether the user can take the exact permission back (SCHEDULE_EXACT_ALARM, API 31–32; the manifest asks it no higher). */
-        val EXACT_REVOCABLE: Boolean get() = Build.VERSION.SDK_INT in Build.VERSION_CODES.S..Build.VERSION_CODES.S_V2
 
         /** The sentinel's job ID ("LARM"): far above the IDs WorkManager hands out from 0 (part 2 keeps its range below it). */
         const val SENTINEL_JOB_ID = 0x4C41524D

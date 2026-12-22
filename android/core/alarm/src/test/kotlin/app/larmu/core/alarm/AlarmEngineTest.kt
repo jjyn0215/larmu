@@ -56,6 +56,13 @@ class AlarmEngineTest {
     /** The engine of a new process. The OS keeps what it held: a process that merely ends changes nothing there. */
     private fun nextProcess() = AlarmEngine(repository, ledger, os, clock, NoLog)
 
+    /** What [FakeOsAlarms.calls] shows when the alarm clock or the inexact alarm of an occurrence is asked for. */
+    private fun alarmClock(occurrenceId: String) = "alarm clock $occurrenceId"
+
+    private fun inexact(occurrenceId: String) = "inexact $occurrenceId"
+
+    private suspend fun apis() = ledger.reservations().associate { it.occurrenceId to it.api }
+
     @After
     fun close() = db.close()
 
@@ -71,7 +78,7 @@ class AlarmEngineTest {
         assertEquals(listOf(ReservationApi.ALARM_CLOCK, ReservationApi.ALARM_CLOCK), ledger.reservations().map { it.api })
         assertEquals(mapOf(tue to true, wed to true), inLedgerWhenAsked)
         // The first pass found no sentinel (none was ever scheduled): everything was asked for, then the sentinel.
-        assertEquals(listOf("arm $tue", "arm $wed", "sentinel"), os.calls)
+        assertEquals(listOf(alarmClock(tue), alarmClock(wed), "sentinel"), os.calls)
     }
 
     @Test
@@ -102,7 +109,7 @@ class AlarmEngineTest {
         // The one 30 seconds away too: nothing is there to replace.
         assertEquals(setOf(tue, wed), engine.reconcileAll("APP_START").armed.toSet())
         assertEquals(setOf(tue, wed), os.armed.keys)
-        assertEquals("everything first, then the sentinel", listOf("arm $tue", "arm $wed", "sentinel"), os.calls.drop(calls))
+        assertEquals("everything first, then the sentinel", listOf(alarmClock(tue), alarmClock(wed), "sentinel"), os.calls.drop(calls))
         assertEquals("not the next pass", ReconcileReport(), engine.reconcileAll("TEST"))
         assertEquals("nor the next process", ReconcileReport(), nextProcess().reconcileAll("APP_START"))
     }
@@ -293,38 +300,66 @@ class AlarmEngineTest {
     }
 
     @Test
-    fun aMissingAlarmClockTellsNothingOfAnInexactReservation() = runTest {
-        // The OS took both inexactly (the exact permission went between the check and the call) …
+    fun anAlarmClockThatWasNeverSetIsAddedBesideTheInexactAlarmAboutToCome() = runTest {
+        // The OS took both inexactly (the exact permission went between the check and the call): no alarm clock was set.
         os.answerInexact = true
         val alarm = create()
         val tue = id(alarm, 1, tue0700)
         val wed = id(alarm, 1, wed0700)
-        // … and, with the permission back 40 seconds before 07:00, Wednesday's is asked again as an alarm clock while Tuesday's,
-        // about to come, stands inexact.
+        assertEquals(mapOf(tue to ReservationApi.INEXACT, wed to ReservationApi.INEXACT), apis())
+        // The permission is back 40 seconds before 07:00. No PendingIntent of an alarm clock exists, so AlarmManager holds none:
+        // asking for it replaces nothing, and Tuesday's is added too. The inexact alarms, one about to come, are not touched.
         os.answerInexact = false
         clock.now = tue0700.minusSeconds(40)
-        assertEquals(listOf(wed), engine.reconcileAll("PERMISSION").armed)
-        assertEquals(setOf(wed), os.alarmClocks.keys)
-        // No alarm clock shows for Tuesday's, the next one being Wednesday's: that tells nothing of an inexact reservation, and
-        // asking for it again could only push it back.
-        clock.now = tue0700.minusSeconds(10)
         val calls = os.calls.size
-        assertEquals(ReconcileReport(inexact = true), nextProcess().reconcileAll("APP_START"))
-        assertEquals(calls, os.calls.size)
+        val report = engine.reconcileAll("PERMISSION")
+        assertEquals(listOf(alarmClock(tue), alarmClock(wed)), os.calls.drop(calls))
+        assertEquals(ReconcileReport(armed = listOf(tue, wed)), report)
+        assertEquals(mapOf(tue to (TriggerKind.PLANNED to tue0700), wed to (TriggerKind.PLANNED to wed0700)), os.alarmClocks)
+        assertEquals(mapOf(tue to (TriggerKind.PLANNED to tue0700), wed to (TriggerKind.PLANNED to wed0700)), os.inexacts)
+        assertEquals(emptyList<String>(), os.replaced)
+        assertEquals(mapOf(tue to ReservationApi.BOTH, wed to ReservationApi.BOTH), apis())
+    }
+
+    @Test
+    fun anAlarmClockTheRecordDoesNotTellOfIsJudgedByTheNextAlarmClock() = runTest {
+        os.revocable = true
+        val alarm = create()
+        val tue = id(alarm, 1, tue0700)
+        val wed = id(alarm, 1, wed0700)
+        // The exact permission is revoked, and a pass sees it: the records tell of the inexact alarms only.
+        os.revokeExact()
+        assertEquals(ReconcileReport(armed = listOf(wed), inexact = true), nextProcess().reconcileAll("APP_START"))
+        // It is true again 40 seconds before 07:00, the PendingIntents of the alarm clocks still there. Another app's alarm
+        // clock comes before ours: Tuesday's may be held and about to come, and is not asked; Wednesday's is.
+        os.exact = true
+        os.otherAlarmClock = tue0700.minusSeconds(20)
+        clock.now = tue0700.minusSeconds(40)
+        assertEquals(ReconcileReport(armed = listOf(wed), inexact = true), nextProcess().reconcileAll("APP_START"))
+        assertEquals(setOf(wed), os.alarmClocks.keys)
+        // The other app's has rung: the next alarm clock is Wednesday's, later than Tuesday's, which is still to come. That
+        // tells AlarmManager holds none for Tuesday, and it is asked 30 seconds before its trigger.
+        os.otherAlarmClock = null
+        clock.now = tue0700.minusSeconds(30)
+        val calls = os.calls.size
+        assertEquals(ReconcileReport(armed = listOf(tue)), nextProcess().reconcileAll("APP_START"))
+        assertEquals(listOf(alarmClock(tue)), os.calls.drop(calls))
         assertEquals(TriggerKind.PLANNED to tue0700, os.inexacts[tue])
+        assertEquals(emptyList<String>(), os.replaced)
     }
 
     @Test
     fun theExactCheckTurningFalseReplacesNothing() = runTest {
-        // Android 12, where the exact permission can be taken back: each alarm clock is asked with its inexact alarm.
+        // Android 12, where the exact permission can be taken back: the earliest occurrence has the inexact alarm with its
+        // alarm clock; Wednesday's, a day later, has the alarm clock alone.
         os.revocable = true
         val alarm = create()
         val tue = id(alarm, 1, tue0700)
         val wed = id(alarm, 1, wed0700)
         val planned = mapOf(tue to (TriggerKind.PLANNED to tue0700), wed to (TriggerKind.PLANNED to wed0700))
         assertEquals(planned, os.alarmClocks)
-        assertEquals(planned, os.inexacts)
-        assertEquals(listOf(ReservationApi.BOTH, ReservationApi.BOTH), ledger.reservations().map { it.api })
+        assertEquals(mapOf(tue to (TriggerKind.PLANNED to tue0700)), os.inexacts)
+        assertEquals(mapOf(tue to ReservationApi.BOTH, wed to ReservationApi.ALARM_CLOCK), apis())
         assertEquals(SaveNotice.Saved(alarm, tue0700, limited = false), local.notice.value)
         // The app could set exact alarms only by its battery exemption. Three seconds before 07:00 the exemption is taken
         // away: canScheduleExactAlarms turns false, and AlarmManager cancels nothing. Another app's alarm clock at 06:59:58
@@ -334,21 +369,23 @@ class AlarmEngineTest {
         os.exact = false
         val calls = os.calls.size
         val report = nextProcess().reconcileAll("APP_START")
-        assertEquals("nothing is asked", calls, os.calls.size)
+        // Nothing is asked for 07:00, and only the inexact alarm Wednesday's did not have is added.
+        assertEquals(listOf(inexact(wed)), os.calls.drop(calls))
         assertEquals("07:00 rings on time", planned, os.alarmClocks)
         assertEquals(planned, os.inexacts)
+        assertEquals(emptyList<String>(), os.replaced)
         // The records tell of the inexact alarms, which stand whatever became of the alarm clocks: shown as limited.
-        assertEquals(ReconcileReport(inexact = true), report)
-        assertEquals(listOf(ReservationApi.INEXACT, ReservationApi.INEXACT), ledger.reservations().map { it.api })
-        // The next alarm clock is ours once the other rang, and nothing is asked then either.
+        assertEquals(ReconcileReport(armed = listOf(wed), inexact = true), report)
+        assertEquals(mapOf(tue to ReservationApi.INEXACT, wed to ReservationApi.INEXACT), apis())
+        // The next alarm clock is ours once the other rang, and nothing is asked then.
         os.otherAlarmClock = null
         assertEquals(ReconcileReport(inexact = true), nextProcess().reconcileAll("APP_START"))
-        assertEquals(calls, os.calls.size)
+        assertEquals(calls + 1, os.calls.size)
         assertEquals(emptyList<String>(), os.replaced)
     }
 
     @Test
-    fun aRevokedExactPermissionLeavesTheInexactAlarmOfEachPair() = runTest {
+    fun aRevokedExactPermissionLeavesTheInexactAlarmOfThePair() = runTest {
         os.revocable = true
         val alarm = create()
         val tue = id(alarm, 1, tue0700)
@@ -359,32 +396,34 @@ class AlarmEngineTest {
         os.revokeExact()
         val calls = os.calls.size
         val report = nextProcess().reconcileAll("APP_START")
-        // Nothing has to be asked: each occurrence still has its inexact alarm (limited), also the one 40 seconds away.
-        assertEquals(calls, os.calls.size)
-        assertEquals(ReconcileReport(inexact = true), report)
+        // Nothing has to be asked for the occurrence 40 seconds away: it still has its inexact alarm (limited). Wednesday's
+        // gets the one it did not have.
+        assertEquals(listOf(inexact(wed)), os.calls.drop(calls))
+        assertEquals(ReconcileReport(armed = listOf(wed), inexact = true), report)
         assertEquals(mapOf(tue to (TriggerKind.PLANNED to tue0700), wed to (TriggerKind.PLANNED to wed0700)), os.armed)
-        assertEquals(listOf(ReservationApi.INEXACT, ReservationApi.INEXACT), ledger.reservations().map { it.api })
+        assertEquals(mapOf(tue to ReservationApi.INEXACT, wed to ReservationApi.INEXACT), apis())
         assertEquals(emptyList<String>(), os.replaced)
     }
 
     @Test
-    fun theInexactAlarmOfARevokedPairIsItsTrigger() = runTest {
+    fun theInexactAlarmOfARevokedPairIsItsTriggerAndItsPassGivesTheRestTheirs() = runTest {
         os.revocable = true
         val alarm = create()
         val tue = id(alarm, 1, tue0700)
         val wed = id(alarm, 1, wed0700)
         val thu = id(alarm, 1, thu0700)
-        // Revoked in the evening, and the app is not opened: no pass runs before 07:00. The inexact alarm comes ten seconds
-        // late and starts the process.
+        // Revoked in the evening, and the app is not opened: no pass runs before 07:00, and Wednesday's occurrence, which had
+        // its alarm clock alone, has no alarm at all. The inexact alarm of 07:00 comes ten seconds late and starts the process.
         os.revokeExact()
+        assertEquals(setOf(tue), os.armed.keys)
         clock.now = tue0700.plusSeconds(10)
         os.deliverInexact(tue)
         val calls = os.calls.size
         val report = nextProcess().reconcileAll("TRIGGER", DeliveredTrigger(tue, tue0700))
         assertEquals(clock.now, ledger.reservations().single { it.occurrenceId == tue }.deliveredAt)
-        // The next occurrence is added inexactly; Wednesday's stands by its inexact alarm.
-        assertEquals(listOf("arm $thu"), os.calls.drop(calls))
-        assertEquals(ReconcileReport(armed = listOf(thu), inexact = true), report)
+        // Its pass asks the inexact alarm for every other occurrence: Wednesday's, and the next one the plan adds.
+        assertEquals(listOf(inexact(wed), inexact(thu)), os.calls.drop(calls))
+        assertEquals(ReconcileReport(armed = listOf(wed, thu), inexact = true), report)
         assertEquals(setOf(wed, thu), os.inexacts.keys)
         assertEquals(emptyList<String>(), os.replaced)
     }
@@ -426,17 +465,19 @@ class AlarmEngineTest {
         // Another app's alarm clock at 06:00 comes before ours all along. The permission is revoked, and a pass sees that.
         os.otherAlarmClock = tue0700.minusSeconds(3600)
         os.revokeExact()
-        assertEquals(ReconcileReport(inexact = true), nextProcess().reconcileAll("APP_START"))
-        // Given back 40 seconds before 07:00. The records tell that the alarm clocks may be gone: Wednesday's pair is asked
-        // again, while Tuesday's, about to come, stands by its inexact alarm.
+        assertEquals(ReconcileReport(armed = listOf(wed), inexact = true), nextProcess().reconcileAll("APP_START"))
+        // Given back 40 seconds before 07:00. The records do not tell of the alarm clocks any more: Wednesday's is asked
+        // again, while Tuesday's, which may be held and about to come, is not; that occurrence stands by its inexact alarm.
         os.exact = true
         clock.now = tue0700.minusSeconds(40)
+        val calls = os.calls.size
         val report = nextProcess().reconcileAll("APP_START")
-        assertEquals(listOf(wed), report.armed)
-        assertTrue(report.inexact)
+        assertEquals(listOf(alarmClock(wed)), os.calls.drop(calls))
+        assertEquals(ReconcileReport(armed = listOf(wed), inexact = true), report)
         assertEquals(mapOf(wed to (TriggerKind.PLANNED to wed0700)), os.alarmClocks)
-        assertEquals(mapOf(tue to ReservationApi.INEXACT, wed to ReservationApi.BOTH), ledger.reservations().associate { it.occurrenceId to it.api })
+        assertEquals(mapOf(tue to ReservationApi.INEXACT, wed to ReservationApi.BOTH), apis())
         assertEquals(TriggerKind.PLANNED to tue0700, os.inexacts[tue])
+        assertEquals(emptyList<String>(), os.replaced)
     }
 
     @Test
@@ -446,19 +487,44 @@ class AlarmEngineTest {
         val tue = id(alarm, 1, tue0700)
         val wed = id(alarm, 1, wed0700)
         // Revoked and given back with no pass in between: the check says exact again and the alarm clocks are gone. Another
-        // app's alarm clock at 06:00 comes before ours, so nothing tells.
+        // app's alarm clock at 06:00 comes before ours, and the PendingIntents are still there, so nothing tells.
         os.otherAlarmClock = tue0700.minusSeconds(3600)
         os.dropExactAlarms()
         val calls = os.calls.size
         assertEquals(ReconcileReport(), nextProcess().reconcileAll("APP_START"))
         assertEquals(calls, os.calls.size)
-        // Each occurrence still has a trigger, the inexact alarm of its pair (part 2 asks the alarm clocks again when the
-        // permission is granted).
-        assertEquals(setOf(tue, wed), os.inexacts.keys)
-        // Once the other app's has rung, the next alarm clock tells, and the pairs are asked again.
+        // The earliest occurrence still has a trigger, the inexact alarm of its pair (part 2 asks the alarm clocks again when
+        // the permission is granted); the later one waits for a pass that can tell.
+        assertEquals(setOf(tue), os.inexacts.keys)
+        // Once the other app's has rung, the next alarm clock tells, and the alarm clocks are asked again, they alone.
         os.otherAlarmClock = null
-        assertEquals(setOf(tue, wed), nextProcess().reconcileAll("APP_START").armed.toSet())
+        assertEquals(ReconcileReport(armed = listOf(tue, wed)), nextProcess().reconcileAll("APP_START"))
+        assertEquals(listOf(alarmClock(tue), alarmClock(wed)), os.calls.drop(calls))
         assertEquals(setOf(tue, wed), os.alarmClocks.keys)
+        assertEquals(emptyList<String>(), os.replaced)
+    }
+
+    @Test
+    fun theInexactAlarmOfThePairRunsThePassThatFindsTheAlarmClocksGone() = runTest {
+        os.revocable = true
+        val alarm = create()
+        val tue = id(alarm, 1, tue0700)
+        val wed = id(alarm, 1, wed0700)
+        val thu = id(alarm, 1, thu0700)
+        // Revoked and given back in the evening with no pass, another app's alarm clock before ours all along. The revocation
+        // ended the process, so by the morning nothing holds the alarm clocks' PendingIntents. 07:00 has no alarm clock: its
+        // inexact alarm comes 30 seconds late.
+        os.otherAlarmClock = tue0700.minusSeconds(3600)
+        os.dropExactAlarms()
+        os.collectAlarmClockIntents()
+        clock.now = tue0700.plusSeconds(30)
+        os.deliverInexact(tue)
+        val calls = os.calls.size
+        val report = nextProcess().reconcileAll("TRIGGER", DeliveredTrigger(tue, tue0700))
+        // Its pass finds Wednesday's alarm clock gone and asks for it again, with the inexact alarm: it is the earliest now.
+        assertEquals(listOf(alarmClock(wed), inexact(wed), alarmClock(thu)), os.calls.drop(calls))
+        assertEquals(ReconcileReport(armed = listOf(wed, thu)), report)
+        assertEquals(mapOf(wed to ReservationApi.BOTH, thu to ReservationApi.ALARM_CLOCK), apis() - tue)
     }
 
     @Test
@@ -473,11 +539,13 @@ class AlarmEngineTest {
         os.otherAlarmClock = tue0700.minusSeconds(3600)
         os.dropExactAlarms()
         os.collectAlarmClockIntents()
+        val calls = os.calls.size
         val report = nextProcess().reconcileAll("APP_START")
-        assertEquals(setOf(tue, wed), report.armed.toSet())
-        assertFalse(report.inexact)
+        assertEquals("the alarm clocks alone", listOf(alarmClock(tue), alarmClock(wed)), os.calls.drop(calls))
+        assertEquals(ReconcileReport(armed = listOf(tue, wed)), report)
         assertEquals(setOf(tue, wed), os.alarmClocks.keys)
-        assertEquals(setOf(ReservationApi.BOTH), ledger.reservations().map { it.api }.toSet())
+        assertEquals(emptyList<String>(), os.replaced)
+        assertEquals(mapOf(tue to ReservationApi.BOTH, wed to ReservationApi.ALARM_CLOCK), apis())
     }
 
     @Test
@@ -487,16 +555,275 @@ class AlarmEngineTest {
         val tue = id(alarm, 1, tue0700)
         val wed = id(alarm, 1, wed0700)
         // An inexact alarm asked less than 10 seconds before its trigger has no window, and a revocation takes it with the
-        // alarm clock. Nothing holds its PendingIntent then: that tells, and only that occurrence is asked again.
+        // alarm clock. Nothing holds its PendingIntent then: that tells, and it is asked again (Wednesday's, which had the
+        // alarm clock alone, gets its inexact alarm as after any revocation).
         os.revokeExact()
         os.dropAlarm(tue)
         os.collect(tue)
+        val calls = os.calls.size
         val report = nextProcess().reconcileAll("APP_START")
-        assertEquals(listOf(tue), report.armed)
-        assertTrue(report.inexact)
+        assertEquals(listOf(inexact(tue), inexact(wed)), os.calls.drop(calls))
+        assertEquals(ReconcileReport(armed = listOf(tue, wed), inexact = true), report)
         assertEquals(mapOf(tue to (TriggerKind.PLANNED to tue0700), wed to (TriggerKind.PLANNED to wed0700)), os.inexacts)
         assertEquals(emptyList<String>(), os.replaced)
-        assertEquals(setOf(ReservationApi.INEXACT), ledger.reservations().map { it.api }.toSet())
+        assertEquals(mapOf(tue to ReservationApi.INEXACT, wed to ReservationApi.INEXACT), apis())
+    }
+
+    @Test
+    fun onlyTheAlarmOfAPairThatWentIsAskedAgain() = runTest {
+        os.revocable = true
+        val alarm = create()
+        val tue = id(alarm, 1, tue0700)
+        val wed = id(alarm, 1, wed0700)
+        val pair = TriggerKind.PLANNED to tue0700
+        assertEquals(pair, os.inexacts[tue])
+        // Android 12. AlarmManager no longer holds the alarm clock of 07:00 and the system let its PendingIntent go; the
+        // inexact alarm of the pair is held. Another app's alarm clock comes first, so the next alarm clock tells nothing.
+        os.otherAlarmClock = tue0700.minusSeconds(1)
+        os.alarmClocks.remove(tue)
+        os.collect(OsAlarm.ALARM_CLOCK, tue)
+        // The app is opened two seconds before 07:00.
+        clock.now = tue0700.minusSeconds(2)
+        val calls = os.calls.size
+        val report = nextProcess().reconcileAll("APP_START")
+        // The alarm clock is asked again, it alone: asking for the inexact alarm too would replace the one about to come and
+        // put it at least 5 seconds out. (Wednesday's occurrence is the earliest still more than a minute away, and gets the
+        // inexact alarm it did not have.)
+        assertEquals(listOf(alarmClock(tue), inexact(wed)), os.calls.drop(calls))
+        assertEquals(emptyList<String>(), os.replaced)
+        assertEquals(pair, os.inexacts[tue])
+        assertEquals(pair, os.alarmClocks[tue])
+        assertEquals(ReconcileReport(armed = listOf(tue, wed)), report)
+        assertEquals(mapOf(tue to ReservationApi.BOTH, wed to ReservationApi.BOTH), apis())
+    }
+
+    @Test
+    fun theInexactAlarmOfAPairThatWentIsAskedAgainAlone() = runTest {
+        os.revocable = true
+        val alarm = create()
+        val tue = id(alarm, 1, tue0700)
+        // The other way round: the inexact alarm is gone with its PendingIntent, and the alarm clock is held.
+        os.inexacts.remove(tue)
+        os.collect(OsAlarm.INEXACT, tue)
+        clock.now = tue0700.minusSeconds(90)
+        val calls = os.calls.size
+        val report = nextProcess().reconcileAll("APP_START")
+        assertEquals(listOf(inexact(tue)), os.calls.drop(calls))
+        assertEquals(emptyList<String>(), os.replaced)
+        assertEquals(ReconcileReport(armed = listOf(tue)), report)
+        assertEquals(TriggerKind.PLANNED to tue0700, os.alarmClocks[tue])
+    }
+
+    @Test
+    fun anInexactAlarmThatWentIsNotAskedAgainWhereNothingWantsIt() = runTest {
+        // The OS took both inexactly, and with the permission back the alarm clocks were added beside. No pair is kept here:
+        // the permission cannot be revoked.
+        os.answerInexact = true
+        val alarm = create()
+        val tue = id(alarm, 1, tue0700)
+        val wed = id(alarm, 1, wed0700)
+        os.answerInexact = false
+        engine.reconcileAll("PERMISSION")
+        assertEquals(mapOf(tue to ReservationApi.BOTH, wed to ReservationApi.BOTH), apis())
+        // Tuesday's inexact alarm is gone with its PendingIntent. Its alarm clock stands, so nothing wants the inexact alarm:
+        // it is not asked again, and the record tells of the alarm clock alone.
+        os.inexacts.remove(tue)
+        os.collect(OsAlarm.INEXACT, tue)
+        val calls = os.calls.size
+        assertEquals(ReconcileReport(), nextProcess().reconcileAll("APP_START"))
+        assertEquals(calls, os.calls.size)
+        assertEquals(mapOf(tue to ReservationApi.ALARM_CLOCK, wed to ReservationApi.BOTH), apis())
+    }
+
+    @Test
+    fun aDueTriggerIsNotAskedAnewWhileOneOfItsAlarmsMayStillCome() = runTest {
+        os.revocable = true
+        val alarm = create()
+        val tue = id(alarm, 1, tue0700)
+        val pair = TriggerKind.PLANNED to tue0700
+        // 20 seconds past 07:00 and no trigger was recorded: the plan calls for a late ring now. The alarm clock's PendingIntent
+        // is gone, but the inexact alarm of 07:00 is held and may be on its way: asking anew would replace it.
+        os.alarmClocks.remove(tue)
+        os.collect(OsAlarm.ALARM_CLOCK, tue)
+        clock.now = tue0700.plusSeconds(20)
+        val calls = os.calls.size
+        nextProcess().reconcileAll("APP_START")
+        assertEquals(emptyList<String>(), os.calls.drop(calls).filter { it.endsWith(tue) })
+        assertEquals(pair, os.inexacts[tue])
+        assertEquals(emptyList<String>(), os.replaced)
+        // With both gone there is nothing to wait for: the late ring is asked at once.
+        os.inexacts.remove(tue)
+        os.collect(OsAlarm.INEXACT, tue)
+        clock.now = tue0700.plusSeconds(25)
+        assertTrue(tue in nextProcess().reconcileAll("APP_START").armed)
+        assertEquals(TriggerKind.LATE to clock.now, os.alarmClocks[tue])
+        assertEquals(TriggerKind.LATE to clock.now, os.inexacts[tue])
+    }
+
+    @Test
+    fun thePairIsKeptForTheEarliestOccurrenceAndTwoHoursOn() = runTest {
+        os.revocable = true
+        // 07:00, 08:30 and 09:30 every day: after a revocation with no pass the inexact alarm of 07:00 may come as late as
+        // 08:00, and its pass gives the rest theirs; 08:30 might be due before that pass ran, 09:30 not.
+        val first = create(LocalTime.of(7, 0))
+        val second = create(LocalTime.of(8, 30))
+        val third = create(LocalTime.of(9, 30))
+        val tue0830 = tue0700.plusSeconds(5400)
+        val tue0930 = tue0700.plusSeconds(9000)
+        assertEquals(setOf(id(first, 1, tue0700), id(second, 1, tue0830)), os.inexacts.keys)
+        assertEquals(
+            setOf(
+                id(first, 1, tue0700), id(second, 1, tue0830), id(third, 1, tue0930),
+                id(first, 1, wed0700), id(second, 1, tue0830.plus(Duration.ofDays(1))), id(third, 1, tue0930.plus(Duration.ofDays(1))),
+            ),
+            os.alarmClocks.keys,
+        )
+        assertEquals(8, os.alarmClocks.size + os.inexacts.size)
+        // A pass that changes nothing asks nothing.
+        val calls = os.calls.size
+        assertEquals(ReconcileReport(), nextProcess().reconcileAll("APP_START"))
+        assertEquals(calls, os.calls.size)
+    }
+
+    @Test
+    fun thePairGoesByTheEarliestOccurrenceMoreThanAMinuteAway() = runTest {
+        os.revocable = true
+        // Saved 30 seconds before 07:00: an inexact alarm asked this close may have no window, and a revocation takes an alarm
+        // without one. So the occurrence after it has the pair as well.
+        clock.now = tue0700.minusSeconds(30)
+        val alarm = create()
+        assertEquals(mapOf(id(alarm, 1, tue0700) to ReservationApi.BOTH, id(alarm, 1, wed0700) to ReservationApi.BOTH), apis())
+    }
+
+    @Test
+    fun whereThePermissionCannotBeRevokedNoPairIsAsked() = runTest {
+        // API 33+ (USE_EXACT_ALARM) and below 31: one alarm an occurrence.
+        create()
+        assertEquals(emptyMap<String, Any>(), os.inexacts)
+        assertEquals(2, os.alarmClocks.size)
+    }
+
+    @Test
+    fun atAlarmManagersLimitTheFarthestOccurrenceIsLeftWithoutAndTold() = runTest {
+        // AlarmManager lets an app hold 500 alarms; here three.
+        os.cap = 3
+        val first = create(LocalTime.of(7, 0))
+        // The fourth alarm is refused (IllegalStateException on a device): the pass goes on, the save is told as failed and
+        // the occurrence written down as failed.
+        val second = create(LocalTime.of(8, 0))
+        val tue0800 = tue0700.plusSeconds(3600)
+        val wed0800 = wed0700.plusSeconds(3600)
+        val last = id(second, 1, wed0800)
+        assertEquals(SaveNotice.Failed(second), local.notice.value)
+        assertEquals(setOf(id(first, 1, tue0700), id(first, 1, wed0700), id(second, 1, tue0800)), os.alarmClocks.keys)
+        assertEquals(ReservationApi.FAILED, apis()[last])
+        // Every pass asks for it again and tells of it, with nothing thrown and nothing else touched.
+        val calls = os.calls.size
+        assertEquals(ReconcileReport(failed = listOf(last)), nextProcess().reconcileAll("APP_START"))
+        assertEquals(listOf(alarmClock(last), inexact(last)), os.calls.drop(calls))
+        assertEquals(emptyList<String>(), os.replaced)
+        // 07:00 rings: its alarm is gone from AlarmManager. The room goes to the nearest occurrence without an alarm,
+        // Wednesday 08:00, not to Thursday 07:00, which the plan adds now.
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(id(first, 1, tue0700))
+        val report = nextProcess().reconcileAll("TRIGGER", DeliveredTrigger(id(first, 1, tue0700), tue0700))
+        assertEquals(ReconcileReport(armed = listOf(last), failed = listOf(id(first, 1, thu0700))), report)
+        assertEquals(setOf(id(first, 1, wed0700), id(second, 1, tue0800), last), os.alarmClocks.keys)
+    }
+
+    @Test
+    fun whatNothingWantsMakesRoomFirst() = runTest {
+        // AlarmManager has room for one alarm, and a reservation nothing wants holds it.
+        val stray = "11111111-2222-5333-8444-555555555555"
+        os.arm(OsAlarm.ALARM_CLOCK, stray, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", TriggerKind.PLANNED, thu0700)
+        ledger.putReservation(Reservation(stray, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", TriggerKind.PLANNED, thu0700, null, ReservationApi.ALARM_CLOCK, 7, clock.now))
+        os.cap = 1
+        val at = Instant.parse("2026-12-21T10:00:00Z")
+        val alarm = create(LocalTime.of(19, 0), emptySet())
+        assertEquals(SaveNotice.Saved(alarm, at, limited = false), local.notice.value)
+        assertEquals(mapOf(id(alarm, 1, at) to (TriggerKind.PLANNED to at)), os.alarmClocks)
+    }
+
+    @Test
+    fun whenEverythingIsAskedAgainTheNearestOccurrencesComeFirst() = runTest {
+        val first = create(LocalTime.of(7, 0))
+        val second = create(LocalTime.of(8, 0))
+        val tue0800 = tue0700.plusSeconds(3600)
+        // A force-stop took everything, and AlarmManager has room for two alarms only.
+        os.forceStop(cancelsPendingIntents = false)
+        os.cap = 2
+        val report = nextProcess().reconcileAll("APP_START")
+        // Tuesday's two, not the two of the first alarm.
+        assertEquals(setOf(id(first, 1, tue0700), id(second, 1, tue0800)), os.alarmClocks.keys)
+        assertEquals(listOf(id(first, 1, tue0700), id(second, 1, tue0800)), report.armed)
+        assertEquals(listOf(id(first, 1, wed0700), id(second, 1, wed0700.plusSeconds(3600))), report.failed)
+    }
+
+    @Test
+    fun aRefusedInexactAlarmOfAPairLeavesTheAlarmClockAndIsAskedAgain() = runTest {
+        os.revocable = true
+        // Room for one alarm, and a one-time alarm an hour from now: its alarm clock is taken and the inexact alarm of the
+        // pair refused. That is no failure, and the occurrence is not limited: the alarm clock stands.
+        os.cap = 1
+        val at = Instant.parse("2026-12-21T10:00:00Z")
+        val alarm = create(LocalTime.of(19, 0), emptySet())
+        val once = id(alarm, 1, at)
+        assertEquals(SaveNotice.Saved(alarm, at, limited = false), local.notice.value)
+        assertEquals(mapOf(once to ReservationApi.ALARM_CLOCK), apis())
+        // It is asked again at every pass, the alarm clock untouched …
+        val calls = os.calls.size
+        assertEquals(ReconcileReport(), nextProcess().reconcileAll("APP_START"))
+        assertEquals(listOf(inexact(once)), os.calls.drop(calls))
+        assertEquals(emptyList<String>(), os.replaced)
+        // … and added once there is room.
+        os.cap = Int.MAX_VALUE
+        assertEquals(ReconcileReport(armed = listOf(once)), nextProcess().reconcileAll("APP_START"))
+        assertEquals(mapOf(once to ReservationApi.BOTH), apis())
+        assertEquals(mapOf(once to (TriggerKind.PLANNED to at)), os.alarmClocks)
+        assertEquals(emptyList<String>(), os.replaced)
+    }
+
+    @Test
+    fun withoutThePermissionARefusedInexactAlarmLeavesTheAlarmClockAsItIs() = runTest {
+        val alarm = create()
+        val tue = id(alarm, 1, tue0700)
+        val wed = id(alarm, 1, wed0700)
+        val planned = mapOf(tue to (TriggerKind.PLANNED to tue0700), wed to (TriggerKind.PLANNED to wed0700))
+        // The exact check is false, and AlarmManager refuses the inexact alarms. Whether it still holds the alarm clocks cannot
+        // be told: nothing can be vouched for (failed), and the alarm clocks are not cancelled.
+        os.exact = false
+        os.refuse = true
+        assertEquals(ReconcileReport(failed = listOf(tue, wed)), nextProcess().reconcileAll("APP_START"))
+        assertEquals(planned, os.alarmClocks)
+        assertEquals(emptyList<String>(), os.replaced)
+        assertEquals(mapOf(tue to ReservationApi.FAILED, wed to ReservationApi.FAILED), apis())
+        // Taken at the next pass, beside the alarm clocks.
+        os.refuse = false
+        assertEquals(ReconcileReport(armed = listOf(tue, wed), inexact = true), nextProcess().reconcileAll("APP_START"))
+        assertEquals(planned, os.alarmClocks)
+        assertEquals(planned, os.inexacts)
+        assertEquals(emptyList<String>(), os.replaced)
+    }
+
+    @Test
+    fun anAlarmClockRefusedForAPairLeavesTheInexactAlarmAndIsToldAsLimited() = runTest {
+        os.revocable = true
+        val alarm = create()
+        val tue = id(alarm, 1, tue0700)
+        val wed = id(alarm, 1, wed0700)
+        // The alarm clock of 07:00 is gone (its PendingIntent too), and AlarmManager refuses to take it again.
+        os.alarmClocks.remove(tue)
+        os.collect(OsAlarm.ALARM_CLOCK, tue)
+        os.refuse = true
+        val report = nextProcess().reconcileAll("APP_START")
+        // The occurrence stands by its inexact alarm, which is not touched: limited, not failed.
+        assertEquals(ReconcileReport(inexact = true), report)
+        assertEquals(mapOf(tue to ReservationApi.INEXACT, wed to ReservationApi.ALARM_CLOCK), apis())
+        assertEquals(TriggerKind.PLANNED to tue0700, os.inexacts[tue])
+        assertEquals(emptyList<String>(), os.replaced)
+        os.refuse = false
+        assertEquals(ReconcileReport(armed = listOf(tue)), nextProcess().reconcileAll("APP_START"))
+        assertEquals(ReservationApi.BOTH, apis()[tue])
     }
 
     @Test
@@ -506,7 +833,7 @@ class AlarmEngineTest {
         val tue = id(alarm, 1, tue0700)
         val wed = id(alarm, 1, wed0700)
         os.exact = false
-        assertEquals(ReconcileReport(inexact = true), nextProcess().reconcileAll("APP_START"))
+        assertEquals(ReconcileReport(armed = listOf(wed), inexact = true), nextProcess().reconcileAll("APP_START"))
         // A force-stop takes every alarm, the inexact ones too: the sentinel tells.
         os.forceStop(cancelsPendingIntents = false)
         clock.now = tue0700.minusSeconds(30)
@@ -530,6 +857,42 @@ class AlarmEngineTest {
         assertTrue(tue in report.armed)
         assertEquals(TriggerKind.PLANNED to tue0700, os.inexacts[tue])
         assertFalse(tue in os.alarmClocks)
+    }
+
+    @Test
+    fun anInexactAlarmOfAnotherMomentDoesNotStayBesideTheAlarmClock() = runTest {
+        // Asked without the exact permission: inexact alarms.
+        os.exact = false
+        val alarm = create()
+        val tue = id(alarm, 1, tue0700)
+        // The reservation was asked for another moment than the plan now gives, and the permission is there: the alarm clock
+        // is asked for the new moment, and the inexact alarm of the old one is cancelled.
+        val reservation = ledger.reservations().single { it.occurrenceId == tue }
+        ledger.putReservation(reservation.copy(triggerAt = tue0700.minusSeconds(600)))
+        os.exact = true
+        val report = nextProcess().reconcileAll("APP_START")
+        assertTrue(tue in report.armed)
+        assertEquals(TriggerKind.PLANNED to tue0700, os.alarmClocks[tue])
+        assertFalse(tue in os.inexacts)
+        assertEquals(ReservationApi.ALARM_CLOCK, apis()[tue])
+    }
+
+    @Test
+    fun anAlarmAskedAgainKeepsTheMomentItsRecordTellsOf() = runTest {
+        val alarm = create()
+        val late = id(alarm, 1, tue0700)
+        // The phone was off at 07:00: five minutes late the ring is asked for now.
+        os.reboot()
+        clock.now = tue0700.plusSeconds(300)
+        nextProcess().reconcileAll("BOOT")
+        val askedFor = clock.now
+        // Twenty seconds on its PendingIntent is gone, and the alarm with it. It is asked again for the moment the record
+        // tells of: that is the moment its trigger carries, and the one the delivery is recorded on.
+        os.cancelPendingIntent(late)
+        clock.now = askedFor.plusSeconds(20)
+        assertEquals(listOf(late), nextProcess().reconcileAll("APP_START").armed)
+        assertEquals(TriggerKind.LATE to askedFor, os.alarmClocks[late])
+        assertEquals(askedFor, ledger.reservations().single { it.occurrenceId == late }.triggerAt)
     }
 
     @Test
@@ -590,7 +953,7 @@ class AlarmEngineTest {
         os.deliver(tue)
         val calls = os.calls.size
         engine.reconcileAll("TRIGGER", DeliveredTrigger(tue, null))
-        assertEquals(listOf("arm ${id(alarm, 1, thu0700)}"), os.calls.drop(calls))
+        assertEquals(listOf(alarmClock(id(alarm, 1, thu0700))), os.calls.drop(calls))
         assertEquals(null, ledger.reservations().single { it.occurrenceId == tue }.deliveredAt)
     }
 
@@ -603,7 +966,7 @@ class AlarmEngineTest {
         os.deliver(tue)
         val calls = os.calls.size
         engine.reconcileAll("TRIGGER", DeliveredTrigger(tue, tue0700))
-        assertEquals("only the next occurrence is added", listOf("arm ${id(alarm, 1, thu0700)}"), os.calls.drop(calls))
+        assertEquals("only the next occurrence is added", listOf(alarmClock(id(alarm, 1, thu0700))), os.calls.drop(calls))
         assertEquals(tue0700.plusSeconds(1), ledger.reservations().single { it.occurrenceId == tue }.deliveredAt)
         // The plan calls it due (a late ring, until it rings: part 2) in every later pass. A new process with its PendingIntent
         // collected, a reboot, a force-stop: none asks for it again.
@@ -614,7 +977,7 @@ class AlarmEngineTest {
         assertFalse(tue in nextProcess().reconcileAll("BOOT").armed)
         os.forceStop(cancelsPendingIntents = false)
         assertFalse(tue in nextProcess().reconcileAll("APP_START").armed)
-        assertFalse("arm $tue" in os.calls.drop(calls))
+        assertEquals(emptyList<String>(), os.calls.drop(calls).filter { it.endsWith(tue) })
     }
 
     @Test
@@ -628,7 +991,7 @@ class AlarmEngineTest {
         clock.now = tue0700.minusSeconds(600)
         val calls = os.calls.size
         assertFalse(tue in nextProcess().reconcileAll("APP_START").armed)
-        assertFalse("arm $tue" in os.calls.drop(calls))
+        assertEquals(emptyList<String>(), os.calls.drop(calls).filter { it.endsWith(tue) })
     }
 
     @Test
@@ -650,7 +1013,7 @@ class AlarmEngineTest {
         clock.now = clock.now.plusSeconds(120)
         os.collect(late)
         nextProcess().reconcileAll("APP_START")
-        assertFalse("arm $late" in os.calls.drop(calls))
+        assertEquals(emptyList<String>(), os.calls.drop(calls).filter { it.endsWith(late) })
     }
 
     @Test
@@ -667,7 +1030,7 @@ class AlarmEngineTest {
         val calls = os.calls.size
         engine.reconcileAll("TRIGGER", DeliveredTrigger(a, tue0700))
         engine.reconcileAll("TRIGGER", DeliveredTrigger(b, tue0700))
-        assertEquals("only the next occurrences", setOf("arm ${id(first, 1, thu0700)}", "arm ${id(second, 1, thu0700)}"), os.calls.drop(calls).toSet())
+        assertEquals("only the next occurrences", setOf(alarmClock(id(first, 1, thu0700)), alarmClock(id(second, 1, thu0700))), os.calls.drop(calls).toSet())
         assertEquals(2, os.calls.size - calls)
     }
 
@@ -813,11 +1176,18 @@ class AlarmEngineTest {
     fun aRefusedReservationIsReportedAndTriedAgain() = runTest {
         os.refuse = true
         val alarm = create()
-        assertTrue(local.notice.value is SaveNotice.Failed)
-        assertEquals(emptyList<Reservation>(), ledger.reservations())
+        val tue = id(alarm, 1, tue0700)
+        val wed = id(alarm, 1, wed0700)
+        assertEquals(SaveNotice.Failed(alarm), local.notice.value)
+        // Written down as failed (PRD 6.3.6: what was wanted and what the OS took), the inexact alarm having been tried too.
+        assertEquals(mapOf(tue to ReservationApi.FAILED, wed to ReservationApi.FAILED), apis())
+        assertEquals(listOf(alarmClock(tue), inexact(tue), alarmClock(wed), inexact(wed), "sentinel"), os.calls)
+        assertEquals("every pass tells of it", ReconcileReport(failed = listOf(tue, wed)), engine.reconcileAll("TEST"))
         os.refuse = false
-        assertEquals(2, engine.reconcileAll("TEST").armed.size)
-        assertEquals(setOf(id(alarm, 1, tue0700), id(alarm, 1, wed0700)), os.armed.keys)
+        assertEquals(ReconcileReport(armed = listOf(tue, wed)), engine.reconcileAll("TEST"))
+        assertEquals(setOf(tue, wed), os.alarmClocks.keys)
+        assertEquals(emptyMap<String, Any>(), os.inexacts)
+        assertEquals(mapOf(tue to ReservationApi.ALARM_CLOCK, wed to ReservationApi.ALARM_CLOCK), apis())
     }
 
     @Test
@@ -846,16 +1216,20 @@ class AlarmEngineTest {
  * ([forceStop]); a reboot drops all three ([reboot]); a revoked exact permission drops the exact alarms ([dropExactAlarms])
  * and turns the check ([revokeExact] is both), while a battery exemption taken away turns the check alone; a delivered alarm
  * goes, its PendingIntent only when collected ([deliver], [collect]); a process that merely ends changes none of them. The
- * alarm clock and the inexact alarm of an occurrence are alarms of their own, as their PendingIntents are.
+ * alarm clock and the inexact alarm of an occurrence are alarms of their own, as their PendingIntents are, and AlarmManager
+ * holds no more than [cap] of them.
  */
 class FakeOsAlarms : OsAlarms {
     /** What `canScheduleExactAlarms` answers. */
     var exact = true
-    /** API 31–32: the exact permission can be taken back, so the inexact alarm is asked with every alarm clock. */
+    /** API 31–32: the exact permission can be taken back. */
     var revocable = false
     var boot: Int? = 7
+    /** AlarmManager refuses every alarm. */
     var refuse = false
-    /** The exact permission goes between the check and the call: asked exactly, answered inexactly. */
+    /** How many alarms AlarmManager lets the app hold (500 on a device). */
+    var cap = Int.MAX_VALUE
+    /** The exact permission goes between the check and the call: the alarm clock is not allowed. */
     var answerInexact = false
     var onArm: (String) -> Unit = {}
     /** Asking for this occurrence throws: the pass does not finish. */
@@ -874,41 +1248,38 @@ class FakeOsAlarms : OsAlarms {
     val armed: Map<String, Pair<TriggerKind, Instant>> get() = inexacts + alarmClocks
     private val alarmClockIntents = mutableSetOf<String>()
     private val inexactIntents = mutableSetOf<String>()
+    /** What AlarmManager and JobScheduler were asked, in order: "alarm clock <id>", "inexact <id>", "disarm <id>", "sentinel". */
     val calls = mutableListOf<String>()
-    /** Alarms AlarmManager still held when they were set again, or cancelled for the other kind: what the engine must not do to a live trigger. */
+    /** Alarms AlarmManager still held when they were set again or cancelled alone: what the engine must not do to a live trigger. */
     val replaced = mutableListOf<String>()
+
+    private fun alarms(alarm: OsAlarm) = if (alarm == OsAlarm.ALARM_CLOCK) alarmClocks else inexacts
+
+    private fun intents(alarm: OsAlarm) = if (alarm == OsAlarm.ALARM_CLOCK) alarmClockIntents else inexactIntents
+
+    private fun name(alarm: OsAlarm) = if (alarm == OsAlarm.ALARM_CLOCK) "alarm clock" else "inexact"
 
     override fun exactAllowed() = exact
 
+    override fun exactRevocable() = revocable
+
     override fun bootCount() = boot
 
-    override fun arm(occurrenceId: String, alarmId: String, kind: TriggerKind, at: Instant, beside: Boolean): ReservationApi? {
+    override fun arm(alarm: OsAlarm, occurrenceId: String, alarmId: String, kind: TriggerKind, at: Instant): Asked {
         check(occurrenceId != failOn) { "the pass stops here" }
-        if (refuse) return null
         onArm(occurrenceId)
-        calls += "arm $occurrenceId"
-        if (exact && !answerInexact) {
-            if (alarmClocks.put(occurrenceId, kind to at) != null) replaced += "alarm clock $occurrenceId"
-            alarmClockIntents += occurrenceId
-            if (revocable) {
-                setInexact(occurrenceId, kind, at)
-                return ReservationApi.BOTH
-            }
-            inexacts -= occurrenceId
-            inexactIntents -= occurrenceId
-            return ReservationApi.ALARM_CLOCK
-        }
-        setInexact(occurrenceId, kind, at)
-        if (!beside) {
-            if (alarmClocks.remove(occurrenceId) != null) replaced += "alarm clock $occurrenceId"
-            alarmClockIntents -= occurrenceId
-        }
-        return ReservationApi.INEXACT
+        calls += "${name(alarm)} $occurrenceId"
+        if (alarm == OsAlarm.ALARM_CLOCK && (!exact || answerInexact)) return Asked.NOT_ALLOWED
+        // AlarmManager checks its limit before it takes out the alarm the PendingIntent had: a replacement is refused too.
+        if (refuse || alarmClocks.size + inexacts.size >= cap) return Asked.REFUSED
+        if (alarms(alarm).put(occurrenceId, kind to at) != null) replaced += "${name(alarm)} $occurrenceId"
+        intents(alarm) += occurrenceId
+        return Asked.SET
     }
 
-    private fun setInexact(occurrenceId: String, kind: TriggerKind, at: Instant) {
-        if (inexacts.put(occurrenceId, kind to at) != null) replaced += "inexact $occurrenceId"
-        inexactIntents += occurrenceId
+    override fun cancel(alarm: OsAlarm, occurrenceId: String) {
+        if (alarms(alarm).remove(occurrenceId) != null) replaced += "${name(alarm)} $occurrenceId"
+        intents(alarm) -= occurrenceId
     }
 
     override fun disarm(occurrenceId: String) {
@@ -916,7 +1287,7 @@ class FakeOsAlarms : OsAlarms {
         cancelPendingIntent(occurrenceId)
     }
 
-    override fun isArmed(occurrenceId: String, api: ReservationApi) = occurrenceId in if (api.exact) alarmClockIntents else inexactIntents
+    override fun isArmed(alarm: OsAlarm, occurrenceId: String) = occurrenceId in intents(alarm)
 
     override fun nextAlarmClock(): Instant? = (alarmClocks.values.map { it.second } + listOfNotNull(otherAlarmClock)).minOrNull()
 
@@ -991,6 +1362,12 @@ class FakeOsAlarms : OsAlarms {
     fun collect(occurrenceId: String) {
         alarmClockIntents.remove(occurrenceId)
         inexactIntents.remove(occurrenceId)
+    }
+
+    /** The system lets one PendingIntent go: nothing holds it once its alarm is gone. */
+    fun collect(alarm: OsAlarm, occurrenceId: String) {
+        check(occurrenceId !in alarms(alarm)) { "AlarmManager holds the PendingIntent of an alarm it keeps" }
+        intents(alarm) -= occurrenceId
     }
 
     /** The system lets the alarm clocks' PendingIntents go: nothing holds one once its alarm and the app's process are gone. */
