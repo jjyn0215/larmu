@@ -47,4 +47,4 @@ ADR은 PRD와 다르게 정한 것, PRD가 정하지 않은 것, 저장소 운�
 | [0032](0032-desktop-electron.md) | 리눅스·윈도우 데스크톱은 Electron + 웹 v4, PoC 먼저 | 채택 | 2026-12-21 |
 | [0033](0033-ui-contract-platform-outputs.md) | UI 계약(토큰·문구)의 원본과 플랫폼 표준 생성물 | 채택 | 2026-12-21(Android R0) |
 | [0034](0034-android-app-modules.md) | 새 Android 앱의 빌드와 모듈 경계 | 채택 | 2026-12-21(R0) |
-| [0035](0035-android-inexact-alarm-beside-alarm-clock.md) | Android 예약: 부정확 알람은 PendingIntent를 따로, 정확 권한이 없다는 이유로 교체하지 않음. 알람마다 따로 판단, 가까운 회차에만 쌍, 한도 거절은 예약 실패 | 채택(PRD 개정 18) | 2026-12-22(R2 1부 5차·6차 리뷰) |
+| [0035](0035-android-inexact-alarm-beside-alarm-clock.md) | Android 예약: 부정확 알람은 PendingIntent를 따로, 정확 권한이 없다는 이유로 교체하지 않음. 알람마다 따로 판단, 가까운 회차에만 쌍, 거절된 요청은 아무것도 바꾸지 않음(남은 알람과 기록 그대로, 남은 것이 없을 때만 예약 실패) | 채택(PRD 개정 18) | 2026-12-22(R2 1부 5차·6차·7차 리뷰) |
