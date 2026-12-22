@@ -120,6 +120,21 @@ type ProfileDto struct {
 	ProfileRevision  Dec       `json:"profileRevision"`
 }
 
+// PreferencesUpdate is PATCH /account/preferences: the given members change, under the profile's revision.
+type PreferencesUpdate struct {
+	UILanguage    *string    `json:"uiLanguage,omitempty"`
+	FormatLocale  *string    `json:"formatLocale,omitempty"`
+	DisplayZoneID *string    `json:"displayZoneId,omitempty"`
+	HourCycle     *HourCycle `json:"hourCycle,omitempty"`
+	BaseRevision  Dec        `json:"baseRevision"`
+}
+
+// ProfileUpdate is PATCH /account/profile (본인 정정).
+type ProfileUpdate struct {
+	DisplayName  string `json:"displayName"`
+	BaseRevision Dec    `json:"baseRevision"`
+}
+
 // ---------------------------------------------------------------- devices / sessions
 
 // DeviceRegistration is POST /devices: an installation's sign-in with a Google identity.
@@ -161,6 +176,37 @@ type DeviceDto struct {
 	PendingAlarms        *int32   `json:"pendingAlarms,omitempty"`
 	FailedAlarms         *int32   `json:"failedAlarms,omitempty"`
 	RingerEnabled        *bool    `json:"ringerEnabled,omitempty"`
+}
+
+// DeviceUpdate is PATCH /devices/{id}: the given members change; clearPushToken wins over pushToken.
+type DeviceUpdate struct {
+	AlarmEnabled         *bool     `json:"alarmEnabled,omitempty"`
+	PushToken            *string   `json:"pushToken,omitempty"`
+	ClearPushToken       bool      `json:"clearPushToken" strict:"optional"`
+	PushEnvironment      *string   `json:"pushEnvironment,omitempty"`
+	Capabilities         *[]string `json:"capabilities,omitempty"`
+	EngineVersion        *string   `json:"engineVersion,omitempty"`
+	PlanAlgorithmVersion *int32    `json:"planAlgorithmVersion,omitempty"`
+	TzdbVersion          *string   `json:"tzdbVersion,omitempty"`
+	SchemaVersion        *int32    `json:"schemaVersion,omitempty"`
+	AppVersion           *string   `json:"appVersion,omitempty"`
+	OsVersion            *string   `json:"osVersion,omitempty"`
+	DisplayName          *string   `json:"displayName,omitempty"`
+}
+
+// DeviceList is GET /devices: the caller's live devices and the plan's limits (S1-d).
+type DeviceList struct {
+	Devices            []DeviceDto `json:"devices"`
+	ActiveAlarmDevices int32       `json:"activeAlarmDevices"`
+	AlarmDeviceLimit   int32       `json:"alarmDeviceLimit"`
+	ActiveWebRingers   *int32      `json:"activeWebRingers,omitempty"`
+	WebRingerLimit     *int32      `json:"webRingerLimit,omitempty"`
+	WebSessionLimit    *int32      `json:"webSessionLimit,omitempty"`
+}
+
+// RingerUpdate is PUT /devices/{id}/ringer on one of the caller's browsers.
+type RingerUpdate struct {
+	Enabled bool `json:"enabled"`
 }
 
 // SessionGrant is a native session's secret, shown once.

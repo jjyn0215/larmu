@@ -308,6 +308,42 @@ func (q *Queries) LiveDeviceByInstallKeyForUpdate(ctx context.Context, arg LiveD
 	return i, err
 }
 
+const liveDeviceForUpdate = `-- name: LiveDeviceForUpdate :one
+SELECT id, user_id, installation_id, platform, alarm_enabled, capabilities, engine_version, plan_algorithm_version, tzdb_version, schema_version, app_version, os_version, session_epoch, push_token_cipher, push_token_hash, push_environment, last_seen_at, revoked_at, created_at, updated_at, display_name, ringer_enabled_at, install_key_hash FROM devices WHERE id = $1 AND revoked_at IS NULL FOR UPDATE
+`
+
+// PUT /devices/{id}/ringer (setRinger): the row by id alone, as there (the caller checked it is one of the user's live devices).
+func (q *Queries) LiveDeviceForUpdate(ctx context.Context, id uuid.UUID) (Device, error) {
+	row := q.db.QueryRow(ctx, liveDeviceForUpdate, id)
+	var i Device
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.InstallationID,
+		&i.Platform,
+		&i.AlarmEnabled,
+		&i.Capabilities,
+		&i.EngineVersion,
+		&i.PlanAlgorithmVersion,
+		&i.TzdbVersion,
+		&i.SchemaVersion,
+		&i.AppVersion,
+		&i.OsVersion,
+		&i.SessionEpoch,
+		&i.PushTokenCipher,
+		&i.PushTokenHash,
+		&i.PushEnvironment,
+		&i.LastSeenAt,
+		&i.RevokedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DisplayName,
+		&i.RingerEnabledAt,
+		&i.InstallKeyHash,
+	)
+	return i, err
+}
+
 const liveDeviceIDsOfUser = `-- name: LiveDeviceIDsOfUser :many
 SELECT id FROM devices WHERE user_id = $1 AND revoked_at IS NULL
 `
@@ -326,6 +362,77 @@ func (q *Queries) LiveDeviceIDsOfUser(ctx context.Context, userID uuid.UUID) ([]
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const liveDeviceOfUserForUpdate = `-- name: LiveDeviceOfUserForUpdate :one
+SELECT id, user_id, installation_id, platform, alarm_enabled, capabilities, engine_version, plan_algorithm_version, tzdb_version, schema_version, app_version, os_version, session_epoch, push_token_cipher, push_token_hash, push_environment, last_seen_at, revoked_at, created_at, updated_at, display_name, ringer_enabled_at, install_key_hash FROM devices WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL FOR UPDATE
+`
+
+type LiveDeviceOfUserForUpdateParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+// PATCH /devices/{id}, POST /devices/{id}/resync (updateDevice, resync).
+func (q *Queries) LiveDeviceOfUserForUpdate(ctx context.Context, arg LiveDeviceOfUserForUpdateParams) (Device, error) {
+	row := q.db.QueryRow(ctx, liveDeviceOfUserForUpdate, arg.ID, arg.UserID)
+	var i Device
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.InstallationID,
+		&i.Platform,
+		&i.AlarmEnabled,
+		&i.Capabilities,
+		&i.EngineVersion,
+		&i.PlanAlgorithmVersion,
+		&i.TzdbVersion,
+		&i.SchemaVersion,
+		&i.AppVersion,
+		&i.OsVersion,
+		&i.SessionEpoch,
+		&i.PushTokenCipher,
+		&i.PushTokenHash,
+		&i.PushEnvironment,
+		&i.LastSeenAt,
+		&i.RevokedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DisplayName,
+		&i.RingerEnabledAt,
+		&i.InstallKeyHash,
+	)
+	return i, err
+}
+
+const liveWebDeviceIDsOfUser = `-- name: LiveWebDeviceIDsOfUser :many
+SELECT DISTINCT s.device_id FROM sessions s JOIN devices d ON d.id = s.device_id
+WHERE d.user_id = $1 AND d.platform = 'WEB' AND s.revoked_at IS NULL AND s.expires_at > $2
+`
+
+type LiveWebDeviceIDsOfUserParams struct {
+	UserID    uuid.UUID
+	ExpiresAt time.Time
+}
+
+func (q *Queries) LiveWebDeviceIDsOfUser(ctx context.Context, arg LiveWebDeviceIDsOfUserParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, liveWebDeviceIDsOfUser, arg.UserID, arg.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var device_id uuid.UUID
+		if err := rows.Scan(&device_id); err != nil {
+			return nil, err
+		}
+		items = append(items, device_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -420,6 +527,21 @@ func (q *Queries) SetPushToken(ctx context.Context, arg SetPushTokenParams) erro
 	return err
 }
 
+const setRinger = `-- name: SetRinger :exec
+UPDATE devices SET ringer_enabled_at = $2, updated_at = $3 WHERE id = $1
+`
+
+type SetRingerParams struct {
+	ID              uuid.UUID
+	RingerEnabledAt *time.Time
+	UpdatedAt       time.Time
+}
+
+func (q *Queries) SetRinger(ctx context.Context, arg SetRingerParams) error {
+	_, err := q.db.Exec(ctx, setRinger, arg.ID, arg.RingerEnabledAt, arg.UpdatedAt)
+	return err
+}
+
 const touchDevice = `-- name: TouchDevice :exec
 UPDATE devices SET last_seen_at = $2 WHERE id = $1
 `
@@ -431,6 +553,101 @@ type TouchDeviceParams struct {
 
 func (q *Queries) TouchDevice(ctx context.Context, arg TouchDeviceParams) error {
 	_, err := q.db.Exec(ctx, touchDevice, arg.ID, arg.LastSeenAt)
+	return err
+}
+
+const unrevokedDevicesOfUser = `-- name: UnrevokedDevicesOfUser :many
+SELECT id, user_id, installation_id, platform, alarm_enabled, capabilities, engine_version, plan_algorithm_version, tzdb_version, schema_version, app_version, os_version, session_epoch, push_token_cipher, push_token_hash, push_environment, last_seen_at, revoked_at, created_at, updated_at, display_name, ringer_enabled_at, install_key_hash FROM devices WHERE user_id = $1 AND revoked_at IS NULL
+`
+
+// Accounts.kt liveDevices: the user's devices not revoked, without an order, as there; browsers are kept by liveWebDeviceIDs.
+func (q *Queries) UnrevokedDevicesOfUser(ctx context.Context, userID uuid.UUID) ([]Device, error) {
+	rows, err := q.db.Query(ctx, unrevokedDevicesOfUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Device
+	for rows.Next() {
+		var i Device
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.InstallationID,
+			&i.Platform,
+			&i.AlarmEnabled,
+			&i.Capabilities,
+			&i.EngineVersion,
+			&i.PlanAlgorithmVersion,
+			&i.TzdbVersion,
+			&i.SchemaVersion,
+			&i.AppVersion,
+			&i.OsVersion,
+			&i.SessionEpoch,
+			&i.PushTokenCipher,
+			&i.PushTokenHash,
+			&i.PushEnvironment,
+			&i.LastSeenAt,
+			&i.RevokedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DisplayName,
+			&i.RingerEnabledAt,
+			&i.InstallKeyHash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateDeviceFields = `-- name: UpdateDeviceFields :exec
+UPDATE devices SET alarm_enabled = COALESCE($1, alarm_enabled),
+                   capabilities = COALESCE($2, capabilities),
+                   engine_version = COALESCE($3, engine_version),
+                   plan_algorithm_version = COALESCE($4, plan_algorithm_version),
+                   tzdb_version = COALESCE($5, tzdb_version),
+                   schema_version = COALESCE($6, schema_version),
+                   app_version = COALESCE($7, app_version),
+                   os_version = COALESCE($8, os_version),
+                   display_name = COALESCE($9, display_name),
+                   updated_at = $10
+WHERE id = $11
+`
+
+type UpdateDeviceFieldsParams struct {
+	AlarmEnabled         *bool
+	Capabilities         *string
+	EngineVersion        *string
+	PlanAlgorithmVersion *int32
+	TzdbVersion          *string
+	SchemaVersion        *int32
+	AppVersion           *string
+	OsVersion            *string
+	DisplayName          *string
+	UpdatedAt            time.Time
+	ID                   uuid.UUID
+}
+
+// PATCH /devices/{id}: a member left out (NULL) keeps the stored value; the Kotlin statement sets only the given columns.
+func (q *Queries) UpdateDeviceFields(ctx context.Context, arg UpdateDeviceFieldsParams) error {
+	_, err := q.db.Exec(ctx, updateDeviceFields,
+		arg.AlarmEnabled,
+		arg.Capabilities,
+		arg.EngineVersion,
+		arg.PlanAlgorithmVersion,
+		arg.TzdbVersion,
+		arg.SchemaVersion,
+		arg.AppVersion,
+		arg.OsVersion,
+		arg.DisplayName,
+		arg.UpdatedAt,
+		arg.ID,
+	)
 	return err
 }
 

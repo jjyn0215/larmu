@@ -79,3 +79,36 @@ SELECT id FROM devices WHERE user_id = $1 AND revoked_at IS NULL;
 
 -- name: TouchDevice :exec
 UPDATE devices SET last_seen_at = $2 WHERE id = $1;
+
+-- PATCH /devices/{id}, POST /devices/{id}/resync (updateDevice, resync).
+-- name: LiveDeviceOfUserForUpdate :one
+SELECT * FROM devices WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL FOR UPDATE;
+
+-- PUT /devices/{id}/ringer (setRinger): the row by id alone, as there (the caller checked it is one of the user's live devices).
+-- name: LiveDeviceForUpdate :one
+SELECT * FROM devices WHERE id = $1 AND revoked_at IS NULL FOR UPDATE;
+
+-- Accounts.kt liveDevices: the user's devices not revoked, without an order, as there; browsers are kept by liveWebDeviceIDs.
+-- name: UnrevokedDevicesOfUser :many
+SELECT * FROM devices WHERE user_id = $1 AND revoked_at IS NULL;
+
+-- name: LiveWebDeviceIDsOfUser :many
+SELECT DISTINCT s.device_id FROM sessions s JOIN devices d ON d.id = s.device_id
+WHERE d.user_id = $1 AND d.platform = 'WEB' AND s.revoked_at IS NULL AND s.expires_at > $2;
+
+-- PATCH /devices/{id}: a member left out (NULL) keeps the stored value; the Kotlin statement sets only the given columns.
+-- name: UpdateDeviceFields :exec
+UPDATE devices SET alarm_enabled = COALESCE(sqlc.narg(alarm_enabled), alarm_enabled),
+                   capabilities = COALESCE(sqlc.narg(capabilities), capabilities),
+                   engine_version = COALESCE(sqlc.narg(engine_version), engine_version),
+                   plan_algorithm_version = COALESCE(sqlc.narg(plan_algorithm_version), plan_algorithm_version),
+                   tzdb_version = COALESCE(sqlc.narg(tzdb_version), tzdb_version),
+                   schema_version = COALESCE(sqlc.narg(schema_version), schema_version),
+                   app_version = COALESCE(sqlc.narg(app_version), app_version),
+                   os_version = COALESCE(sqlc.narg(os_version), os_version),
+                   display_name = COALESCE(sqlc.narg(display_name), display_name),
+                   updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id);
+
+-- name: SetRinger :exec
+UPDATE devices SET ringer_enabled_at = $2, updated_at = $3 WHERE id = $1;

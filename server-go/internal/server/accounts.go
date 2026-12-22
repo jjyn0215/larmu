@@ -38,6 +38,51 @@ func (rs *routes) accountRoutes(rt *httpx.Router) {
 		}
 		return httpx.WriteJSON(w, http.StatusOK, profile)
 	})
+	rt.Handle("PATCH "+v1+"/account/preferences", func(w http.ResponseWriter, r *http.Request) error {
+		p, body, err := rs.principalAndBody(r)
+		if err != nil {
+			return err
+		}
+		var req api.PreferencesUpdate
+		if err := httpx.DecodeStrict(body, &req); err != nil {
+			return err
+		}
+		return rs.idempotentWrite(w, r, p, string(body), func(q *store.Queries) (service.Stored, error) {
+			return jsonStored(rs.app.UpdatePreferences(r.Context(), q, p, req))
+		})
+	})
+	rt.Handle("PATCH "+v1+"/account/profile", func(w http.ResponseWriter, r *http.Request) error {
+		p, body, err := rs.principalAndBody(r)
+		if err != nil {
+			return err
+		}
+		var req api.ProfileUpdate
+		if err := httpx.DecodeStrict(body, &req); err != nil {
+			return err
+		}
+		return rs.idempotentWrite(w, r, p, string(body), func(q *store.Queries) (service.Stored, error) {
+			return jsonStored(rs.app.UpdateProfile(r.Context(), q, p, req))
+		})
+	})
+}
+
+// principalAndBody is the start of a write route: the caller, then the body (Routes.kt principal, then receiveBody).
+func (rs *routes) principalAndBody(r *http.Request) (service.Principal, []byte, error) {
+	p, err := rs.principal(r)
+	if err != nil {
+		return service.Principal{}, nil, err
+	}
+	body, err := httpx.ReadBody(r)
+	return p, body, err
+}
+
+// jsonStored is a 200 answer kept in a receipt (Routes.kt: HttpStatusCode.OK to encode(…)).
+func jsonStored[T any](v T, err error) (service.Stored, error) {
+	if err != nil {
+		return service.Stored{}, err
+	}
+	b, err := httpx.Encode(v)
+	return service.Stored{Status: http.StatusOK, Body: string(b)}, err
 }
 
 // deviceRoutes are the device and session routes of G3 (Routes.kt deviceRoutes).
@@ -56,6 +101,78 @@ func (rs *routes) deviceRoutes(rt *httpx.Router) {
 			return err
 		}
 		return httpx.WriteJSON(w, http.StatusCreated, out)
+	})
+	rt.Handle("GET "+v1+"/devices", func(w http.ResponseWriter, r *http.Request) error {
+		p, err := rs.principal(r)
+		if err != nil {
+			return err
+		}
+		list, err := rs.app.ListDevices(r.Context(), p)
+		if err != nil {
+			return err
+		}
+		return httpx.WriteJSON(w, http.StatusOK, list)
+	})
+	rt.Handle("PATCH "+v1+"/devices/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		p, body, err := rs.principalAndBody(r)
+		if err != nil {
+			return err
+		}
+		var req api.DeviceUpdate
+		if err := httpx.DecodeStrict(body, &req); err != nil {
+			return err
+		}
+		deviceID, err := pathID(r, "id")
+		if err != nil {
+			return err
+		}
+		return rs.idempotentWrite(w, r, p, string(body), func(q *store.Queries) (service.Stored, error) {
+			return jsonStored(rs.app.UpdateDevice(r.Context(), q, p, deviceID, req))
+		})
+	})
+	rt.Handle("DELETE "+v1+"/devices/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		// The body is not read (Routes.kt), and the receipt is bound to an empty one.
+		p, err := rs.principal(r)
+		if err != nil {
+			return err
+		}
+		deviceID, err := pathID(r, "id")
+		if err != nil {
+			return err
+		}
+		return rs.idempotentWrite(w, r, p, "", func(q *store.Queries) (service.Stored, error) {
+			return service.NoContent, rs.app.RemoveDevice(r.Context(), q, p, deviceID, httpx.RequestID(r.Context()))
+		})
+	})
+	rt.Handle("POST "+v1+"/devices/{id}/resync", func(w http.ResponseWriter, r *http.Request) error {
+		p, err := rs.principal(r)
+		if err != nil {
+			return err
+		}
+		deviceID, err := pathID(r, "id")
+		if err != nil {
+			return err
+		}
+		return rs.idempotentWrite(w, r, p, "", func(q *store.Queries) (service.Stored, error) {
+			return service.NoContent, rs.app.Resync(r.Context(), q, p, deviceID, httpx.RequestID(r.Context()))
+		})
+	})
+	rt.Handle("PUT "+v1+"/devices/{id}/ringer", func(w http.ResponseWriter, r *http.Request) error {
+		p, body, err := rs.principalAndBody(r)
+		if err != nil {
+			return err
+		}
+		var req api.RingerUpdate
+		if err := httpx.DecodeStrict(body, &req); err != nil {
+			return err
+		}
+		deviceID, err := pathID(r, "id")
+		if err != nil {
+			return err
+		}
+		return rs.idempotentWrite(w, r, p, string(body), func(q *store.Queries) (service.Stored, error) {
+			return jsonStored(rs.app.SetRinger(r.Context(), q, p, deviceID, req, httpx.RequestID(r.Context())))
+		})
 	})
 	rt.Handle("POST "+v1+"/sessions/web", func(w http.ResponseWriter, r *http.Request) error {
 		if err := rs.requireWebOrigin(r); err != nil {

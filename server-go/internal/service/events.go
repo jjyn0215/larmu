@@ -121,6 +121,22 @@ func (a *App) EmitSessionRevoked(ctx context.Context, q *store.Queries, userID, 
 	return nil
 }
 
+// EmitFetchHint appends a durable SYNC_FETCH_HINT, "re-read aggregateID over REST" for reason (Events.kt emitFetchHint):
+// its cursor is the user's log position before this event, and route carries the group, membership epoch and push
+// routing (its other members are ignored). Nothing is written when the user row is gone or the account is not active.
+func (a *App) EmitFetchHint(ctx context.Context, q *store.Queries, userID uuid.UUID, reason string, aggregateID uuid.UUID, revision int64,
+	route EventSpec) error {
+	cursor, err := q.UserEventSeq(ctx, userID)
+	if found, err := noRows(err); err != nil || !found {
+		return err
+	}
+	_, _, err = a.Emit(ctx, q, userID, EventSpec{Type: domain.MsgSyncFetchHint, AggregateID: aggregateID, AggregateRevision: revision,
+		Payload: domain.FetchHint{AggregateID: aggregateID.String(), Revision: revision, Cursor: cursor, Reason: reason},
+		GroupID: route.GroupID, MembershipEpoch: route.MembershipEpoch, Push: route.Push, OnlyDevice: route.OnlyDevice,
+		ExcludeDevice: route.ExcludeDevice})
+	return err
+}
+
 func (a *App) enqueue(ctx context.Context, q *store.Queries, now time.Time, e emitted, userID, deviceID uuid.UUID, epoch int64,
 	spec EventSpec, priority string) error {
 	expires := now.Add(stateMessageTTL)

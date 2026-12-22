@@ -33,6 +33,7 @@ import kotlin.system.exitProcess
  *  POST /_test/clock {now}           moves the clock
  *  POST /_test/stop                  ends the API server and its pool (the database goes to the other implementation)
  *  POST /_test/plaintexts {jdbcUrl}  every ciphertext of that database opened with this server's keys and formats
+ *  POST /_test/seal-receipt {userId, idemKey, body}  that receipt body sealed by this server → {"needsSeal", "sealed"}
  */
 object ParityServer {
     private class ParityClock : Clock {
@@ -59,6 +60,7 @@ object ParityServer {
         control.createContext("/_test/clock") { ex -> handle(ex) { clock.current = Instant.parse(field(it, "now")); null } }
         control.createContext("/_test/stop") { ex -> handle(ex) { stop(); null } }
         control.createContext("/_test/plaintexts") { ex -> handle(ex) { plaintexts(field(it, "jdbcUrl")) } }
+        control.createContext("/_test/seal-receipt") { ex -> handle(ex) { sealReceipt(it) } }
         control.start()
         val tmp = File(addrFile.path + ".tmp")
         tmp.writeText("127.0.0.1:${control.address.port}")
@@ -112,6 +114,13 @@ object ParityServer {
         server = null
         db?.close()
         db = null
+    }
+
+    /** [ReceiptSeal] as this server seals: whether it would seal the body itself, and the body sealed for that row. */
+    private fun sealReceipt(req: JsonObject): JsonElement {
+        val body = field(req, "body")
+        val sealed = ReceiptSeal.seal(Keys(masterKey).receipt, UUID.fromString(field(req, "userId")), field(req, "idemKey"), body)
+        return JsonObject(mapOf("needsSeal" to JsonPrimitive(ReceiptSeal.needsSeal(body)), "sealed" to JsonPrimitive(sealed)))
     }
 
     private fun plaintexts(jdbcUrl: String): JsonElement {

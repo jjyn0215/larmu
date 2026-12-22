@@ -81,6 +81,60 @@ func (q *Queries) SetAccountEpoch(ctx context.Context, arg SetAccountEpochParams
 	return err
 }
 
+const updateDisplayName = `-- name: UpdateDisplayName :exec
+UPDATE users SET display_name = $2, profile_revision = $3, updated_at = $4 WHERE id = $1
+`
+
+type UpdateDisplayNameParams struct {
+	ID              uuid.UUID
+	DisplayName     *string
+	ProfileRevision int64
+	UpdatedAt       time.Time
+}
+
+func (q *Queries) UpdateDisplayName(ctx context.Context, arg UpdateDisplayNameParams) error {
+	_, err := q.db.Exec(ctx, updateDisplayName,
+		arg.ID,
+		arg.DisplayName,
+		arg.ProfileRevision,
+		arg.UpdatedAt,
+	)
+	return err
+}
+
+const updatePreferences = `-- name: UpdatePreferences :exec
+UPDATE users SET ui_language = COALESCE($1, ui_language),
+                 format_locale = COALESCE($2, format_locale),
+                 display_zone_id = COALESCE($3, display_zone_id),
+                 hour_cycle = COALESCE($4, hour_cycle),
+                 profile_revision = $5, updated_at = $6
+WHERE id = $7
+`
+
+type UpdatePreferencesParams struct {
+	UiLanguage      *string
+	FormatLocale    *string
+	DisplayZoneID   *string
+	HourCycle       *string
+	ProfileRevision int64
+	UpdatedAt       time.Time
+	ID              uuid.UUID
+}
+
+// PATCH /account/preferences: a member left out (NULL) keeps the stored value, as the Kotlin statement sets only the given ones.
+func (q *Queries) UpdatePreferences(ctx context.Context, arg UpdatePreferencesParams) error {
+	_, err := q.db.Exec(ctx, updatePreferences,
+		arg.UiLanguage,
+		arg.FormatLocale,
+		arg.DisplayZoneID,
+		arg.HourCycle,
+		arg.ProfileRevision,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
 const updateUserOnEnroll = `-- name: UpdateUserOnEnroll :exec
 UPDATE users SET terms_version = $2, privacy_version = $3, age16_confirmed_at = $4, age_policy_version = $5, email = $6,
                  updated_at = $7

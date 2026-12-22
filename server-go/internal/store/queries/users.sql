@@ -32,3 +32,15 @@ SELECT event_seq FROM users WHERE id = $1;
 -- Events.kt emit: the per-user log position, serialized by the users row lock.
 -- name: NextEventSeq :one
 UPDATE users SET event_seq = event_seq + 1 WHERE id = $1 AND deletion_status = 'ACTIVE' RETURNING event_seq;
+
+-- PATCH /account/preferences: a member left out (NULL) keeps the stored value, as the Kotlin statement sets only the given ones.
+-- name: UpdatePreferences :exec
+UPDATE users SET ui_language = COALESCE(sqlc.narg(ui_language), ui_language),
+                 format_locale = COALESCE(sqlc.narg(format_locale), format_locale),
+                 display_zone_id = COALESCE(sqlc.narg(display_zone_id), display_zone_id),
+                 hour_cycle = COALESCE(sqlc.narg(hour_cycle), hour_cycle),
+                 profile_revision = sqlc.arg(profile_revision), updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id);
+
+-- name: UpdateDisplayName :exec
+UPDATE users SET display_name = $2, profile_revision = $3, updated_at = $4 WHERE id = $1;

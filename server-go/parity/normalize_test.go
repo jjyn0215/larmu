@@ -146,3 +146,41 @@ func TestRenderKeepsUUIDVersions(t *testing.T) {
 		}
 	}
 }
+
+// An upper-case copy of a named id in a path (Http.kt parseUuid takes either case) is named after it, and so is the hash
+// of the request that carries it; one whose lower-case form has no name, or of mixed case, is kept as it is.
+func TestRenderNamesUpperCaseCopies(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	obs := func(device string) Observation {
+		path := "/api/v1/devices/" + strings.ToUpper(device)
+		return Observation{
+			Exchanges: []Exchange{
+				{Label: "login", Method: "POST", Path: "/api/v1/devices", Status: 201, RespBody: `{"deviceId":"` + device + `"}`},
+				{Label: "edit", Method: "PATCH", Path: path, ReqBody: `{}`, Status: 200},
+			},
+			Tables: map[string][]string{"action_receipts": {`{"request_hash":"` + sha("PATCH "+path+"\n{}") + `"}`}},
+		}
+	}
+	a, b := NewNormalizer(master).Render(obs(uuid.NewString())), NewNormalizer(master).Render(obs(uuid.NewString()))
+	if d := FirstDifference(a, b); d != "" {
+		t.Fatalf("random values left after normalization:\n%s", d)
+	}
+	if !strings.Contains(a, "/api/v1/devices/upper(uuid4#1)") || !strings.Contains(a, `<sha256(PATCH /api/v1/devices/upper(uuid4#1)`) {
+		t.Fatalf("upper-case copy not named:\n%s", a)
+	}
+	// The same id sent in lower case is another request: told apart.
+	lower := func(device string) Observation {
+		o := obs(device)
+		o.Exchanges[1].Path = "/api/v1/devices/" + device
+		return o
+	}
+	if FirstDifference(a, NewNormalizer(master).Render(lower(uuid.NewString()))) == "" {
+		t.Fatal("upper- and lower-case paths rendered alike")
+	}
+	for _, raw := range []string{"6F1D2C3B-4A59-4E68-9D7C-0B1A2F3E4D5C", "6f1d2c3b-4A59-4e68-9d7c-0b1a2f3e4d5c"} {
+		out := NewNormalizer(master).Render(Observation{Exchanges: []Exchange{{Label: "x", Method: "GET", Path: "/api/v1/devices/" + raw, Status: 404}}})
+		if !strings.Contains(out, raw) {
+			t.Errorf("%s renamed:\n%s", raw, out)
+		}
+	}
+}

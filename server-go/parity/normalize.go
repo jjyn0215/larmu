@@ -71,12 +71,15 @@ func DeriveSubKeys(master []byte) []SubKey {
 //	web-…           a browser's installation id (web- + 12 random bytes, base64url)
 //	UUID            row ids and request ids: a random one (version 4, RFC variant) is named uuid4#n; a version 5 one is
 //	                renamed only when recomputed (namespace and name of this run); any other stays as it is
+//	UPPER-CASE UUID a client's upper-case copy of a named id (Http.kt parseUuid takes either case): upper(uuid4#n); one
+//	                whose lower-case form has no name stays as it is
 //	hex run         a 64-character one is a SHA-256 or HMAC, a 24-character one an audit reference; others stay
 var token = regexp.MustCompile(`\\\\x[0-9a-f]*|sealed:v[0-9]+:[A-Za-z0-9+/=]*|las_[A-Za-z0-9_-]{43}|web-[A-Za-z0-9_-]{16}|` +
-	`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]+`)
+	`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}|[0-9a-f]+`)
 
 var (
 	uuidShape  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	upperShape = regexp.MustCompile(`^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$`)
 	jsonString = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"`)
 )
 
@@ -137,7 +140,7 @@ func (n *Normalizer) scan(text string) {
 // database's (and so random ids') choice.
 func (n *Normalizer) mask(text string) string {
 	return token.ReplaceAllStringFunc(text, func(m string) string {
-		if a, ok := n.alias[m]; ok {
+		if a, ok := n.named(m); ok {
 			return a
 		}
 		if n.kindOf(m) != "" || len(m) == 64 || len(m) == 24 {
@@ -154,11 +157,24 @@ func (n *Normalizer) mask(text string) string {
 // never share a label (a value with no name is not blanked, unlike mask).
 func (n *Normalizer) label(text string) string {
 	return token.ReplaceAllStringFunc(text, func(m string) string {
-		if a, ok := n.alias[m]; ok {
+		if a, ok := n.named(m); ok {
 			return a
 		}
 		return m
 	})
+}
+
+// named is m's name: its alias, or upper(alias) for the upper-case copy of a named id.
+func (n *Normalizer) named(m string) (string, bool) {
+	if a, ok := n.alias[m]; ok {
+		return a, true
+	}
+	if upperShape.MatchString(m) {
+		if a, ok := n.alias[strings.ToLower(m)]; ok {
+			return "upper(" + a + ")", true
+		}
+	}
+	return "", false
 }
 
 // uuid5Namespaces are the name-based ID namespaces of SPEC.md 2.6 (internal/domain uuid.go), recomputed with
@@ -205,7 +221,7 @@ func (n *Normalizer) derive() {
 // apply renders text with every recognised value renamed.
 func (n *Normalizer) apply(text string) string {
 	return token.ReplaceAllStringFunc(text, func(m string) string {
-		if a, ok := n.alias[m]; ok {
+		if a, ok := n.named(m); ok {
 			return a
 		}
 		switch {

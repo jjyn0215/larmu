@@ -1,10 +1,14 @@
 package server
 
 import (
+	"errors"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"larmu.app/server/internal/config"
+	"larmu.app/server/internal/httpx"
 	"larmu.app/server/internal/service"
 )
 
@@ -55,6 +59,47 @@ func TestBearerAndCookie(t *testing.T) {
 		got := requestCookie(r, "la_session")
 		if (got == nil) != (want == nil) || got != nil && *got != *want {
 			t.Errorf("%q: %v, want %v", header, got, want)
+		}
+	}
+}
+
+// TestPathID is Http.kt parseUuid: 36 characters java.util.UUID.fromString (JDK 17) takes and writes back the same but
+// for case; everything else 404 NOT_FOUND.
+func TestPathID(t *testing.T) {
+	const id = "6f1d2c3b-4a59-4e68-9d7c-0b1a2f3e4d5c"
+	for value, ok := range map[string]bool{
+		id:                                      true,
+		"6F1D2C3B-4A59-4E68-9D7C-0B1A2F3E4D5C":  true,
+		"6f1D2c3B-4a59-4E68-9d7c-0b1a2f3e4d5C":  true,
+		"00000000-0000-0000-0000-000000000000":  true,
+		"":                                      false,
+		"nope":                                  false,
+		"6f1d2c3b-4a59-4e68-9d7c-0b1a2f3e4d5":   false, // 35
+		"6f1d2c3b-4a59-4e68-9d7c-0b1a2f3e4d5c0": false, // 37
+		"{6f1d2c3b-4a59-4e68-9d7c-0b1a2f3e4d}":  false,
+		"+f1d2c3b-4a59-4e68-9d7c-0b1a2f3e4d5c":  false, // fromString1 parses the sign; toString differs
+		"6f1d2c3b-4a59-4e68-9d7c-+b1a2f3e4d5c":  false,
+		"6f1d2c3b4a594e689d7c0b1a2f3e4d5c0000":  false,
+		// Forms uuid.Parse takes at other lengths: refused by the length first, as there.
+		"6f1d2c3b4a594e689d7c0b1a2f3e4d5c":              false,
+		"{6f1d2c3b-4a59-4e68-9d7c-0b1a2f3e4d5c}":        false,
+		"urn:uuid:6f1d2c3b-4a59-4e68-9d7c-0b1a2f3e4d5c": false,
+		"6f1d2c3b-4a59-4e68-9d7c_0b1a2f3e4d5c":          false,
+		"6f1d2c3g-4a59-4e68-9d7c-0b1a2f3e4d5c":          false,
+		"6f1d2c3b-4a59-4e68-9d7c-0b1a2f3e4d5ｃ":          false, // a full-width letter: 36 UTF-16 units, not hex
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.SetPathValue("id", value)
+		got, err := pathID(r, "id")
+		if ok {
+			if err != nil || !strings.EqualFold(got.String(), value) {
+				t.Errorf("%q: %v, %v", value, got, err)
+			}
+			continue
+		}
+		var e *httpx.Error
+		if !errors.As(err, &e) || e.Status != http.StatusNotFound || e.Code != "NOT_FOUND" {
+			t.Errorf("%q: %v, %v, want 404 NOT_FOUND", value, got, err)
 		}
 	}
 }

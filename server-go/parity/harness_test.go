@@ -225,6 +225,7 @@ func TestParity(t *testing.T) {
 			}
 		})
 	}
+	t.Run("receipt-seal-rule", func(t *testing.T) { h.checkSealRule(t) })
 }
 
 func (h *harness) check(t *testing.T, sc scenario) {
@@ -324,7 +325,7 @@ func (h *harness) runOnce(t *testing.T, sc scenario, mode string, order []*impl,
 	h.exec(t, "postgres", "CREATE DATABASE "+name+" TEMPLATE parity_template")
 	defer h.exec(t, "postgres", "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
 	jdbc := h.pg.JDBCURL(name)
-	s := &S{t: t, mode: mode, order: order, jdbc: jdbc, now: start, Value: value, connect: func() *pgx.Conn { return h.pg.Connect(t, name) }, client: &http.Client{
+	s := &S{t: t, mode: mode, order: order, jdbc: jdbc, now: start, Value: value, h: h, connect: func() *pgx.Conn { return h.pg.Connect(t, name) }, client: &http.Client{
 		Timeout:       30 * time.Second,
 		Transport:     &http.Transport{DisableCompression: true, DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -440,6 +441,7 @@ type S struct {
 	// Value is the known difference's value or control (empty otherwise).
 	Value   string
 	connect func() *pgx.Conn
+	h       *harness
 }
 
 // Stored is one text value the run's database holds now (query with $1… args), "<null>" for NULL, "<no row>" without a
@@ -462,6 +464,43 @@ func (s *S) Stored(query string, args ...any) string {
 }
 
 func (s *S) current() *impl { return s.order[s.cur] }
+
+// Exec changes the run's database directly ($1… args): for state no G3 route reaches (a plan change, another
+// implementation's sealed receipt). The same statement runs in every mode, so the comparison still holds.
+func (s *S) Exec(query string, args ...any) {
+	s.t.Helper()
+	conn := s.connect()
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(context.Background(), query, args...); err != nil {
+		s.t.Fatalf("%s: %v", query, err)
+	}
+}
+
+// other is the implementation that is not serving now (the current one again without Kotlin).
+func (s *S) other() *impl {
+	if s.h.kotlin == nil {
+		return s.h.golang
+	}
+	if s.current() == s.h.kotlin {
+		return s.h.golang
+	}
+	return s.h.kotlin
+}
+
+// sealed is a receipt body as an implementation seals it (POST /_test/seal-receipt).
+type sealed struct {
+	NeedsSeal bool   `json:"needsSeal"`
+	Sealed    string `json:"sealed"`
+}
+
+func (i *impl) seal(t *testing.T, userID, idemKey, body string) sealed {
+	t.Helper()
+	var out sealed
+	if err := json.Unmarshal(i.call(t, "/_test/seal-receipt", map[string]string{"userId": userID, "idemKey": idemKey, "body": body}), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
 
 // Switch hands the database to the next implementation of the mode (or restarts the same one): a fresh server, as after
 // a deploy or a rollback, with in-memory state (rate-limit buckets) gone.
@@ -574,6 +613,17 @@ func (s *S) Do(label string, want int, r Req) Resp {
 		s.t.Errorf("%s/%s %s: status %d, want %d: %s", s.mode, s.current().name, label, resp.StatusCode, want, b)
 	}
 	return Resp{Status: resp.StatusCode, Body: string(b), Header: resp.Header}
+}
+
+// Refuse is Do for a refusal: the answer must be status with the error code (the Kotlin server's, by hand), so a run
+// checks the code even where both modes run the same implementation.
+func (s *S) Refuse(label string, status int, code string, r Req) Resp {
+	s.t.Helper()
+	resp := s.Do(label, status, r)
+	if got := resp.Field("code"); got != code {
+		s.t.Errorf("%s/%s %s: code %q, want %q: %s", s.mode, s.current().name, label, got, code, resp.Body)
+	}
+	return resp
 }
 
 // H is a header.

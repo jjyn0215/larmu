@@ -48,6 +48,7 @@ func testHooks(getenv func(string) string) func(context.Context, *slog.Logger, *
 		mux.HandleFunc("POST /_test/clock", h.setClock)
 		mux.HandleFunc("POST /_test/stop", h.stopHandler)
 		mux.HandleFunc("POST /_test/plaintexts", h.plaintexts)
+		mux.HandleFunc("POST /_test/seal-receipt", h.sealReceipt)
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			return err
@@ -257,6 +258,28 @@ func eachRow(ctx context.Context, pool *pgxpool.Pool, sql string, fn func(uuid.U
 		fn(id, b, extra)
 	}
 	return rows.Err()
+}
+
+// sealReceipt seals a receipt body with this implementation's key and format for (userId, idemKey), and says whether this
+// implementation would seal that body itself (a secret member): the harness stores one implementation's sealed receipt
+// for the other to replay, and holds both to the same sealing rule.
+func (h *hooks) sealReceipt(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		UserID  string `json:"userId"`
+		IdemKey string `json:"idemKey"`
+		Body    string `json:"body"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	user, err := uuid.Parse(req.UserID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeHookJSON(w, map[string]any{"needsSeal": service.NeedsSeal(req.Body),
+		"sealed": service.SealReceipt(h.cfg.Keys.Receipt, user, req.IdemKey, req.Body)})
 }
 
 func writeHookJSON(w http.ResponseWriter, v any) {
