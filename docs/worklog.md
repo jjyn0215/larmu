@@ -1397,3 +1397,8 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   - 부정확 알람은 창의 끝(최대 1시간)에 올 수 있어 늦은 울림 10분을 넘기면 놓침으로 기록된다(redroid에서는 두 번 다 창의 끝에 왔다). 제한 알림의 문구와 시점을 여기에 맞춘다.
   - R5: 옛 앱의 부정확 예약은 요청 코드 0이다. 새 앱이 그 회차를 요청하거나 취소하면 함께 지워진다(권한 없이 요청할 때는 시각이 같은 기록이 없으므로 취소).
   - 회차당 OS 예약이 둘이라 앱당 한도 500(PRD 6.3.2 "예약 상한 부하 시험")에 절반의 알람 수에서 닿는다. 부정확 알람이 거부되면 알람 시계만 남기도록 해 두었다.
+
+## pgBackRest 고정 버전 2.59.3 → 2.60.2(2026-12-22, 브랜치 `pgbackrest-bump`)
+- PGDG bookworm 저장소에서 `2.59.3-1.pgdg12+1`이 빠져(남은 것은 2.60.0~2.60.2) CI 이미지 잡 두 개가 모든 브랜치에서 실패했다. `deploy/postgres-pitr.Dockerfile`을 `2.60.2-1.pgdg12+1`로 올렸다. 운영 oracle은 pgBackRest를 쓰지 않으므로(`compose.oracle.yaml`, PITR 꺼짐) 개발·리허설·CI 이미지만 바뀐다.
+- 릴리스 노트(2.60.0~2.60.2) 확인: 우리가 쓰는 명령(`stanza-create`·`stanza-upgrade`·`check`·`backup --type=full|diff`·`info --output=json`의 `label`·`stop`·비동기 `archive-push`·`restore --type=time --target-action=promote`)과 `pgbackrest.conf` 옵션에 이름·형식 변경이 없다. 2.60.0의 중요 변경(페이지 체크섬이 틀리면 restore·expire가 오류, `checksum-page-error`)은 데이터 체크섬이 켜진 클러스터에만 해당하는데, 우리 postgres 17은 `data_checksums=off`(initdb 기본)라 해당 없다. 2.60.2는 PostgreSQL 17 이상에서 동시 WAL 전환 뒤 `check`가 시간 초과하던 문제(`pitr-loop.sh`의 매시 `check`)와 비동기 archive-push의 다중 저장소 오류를 고쳤다.
+- 로컬 확인(LXC, 시험용 이름·볼륨, 끝나고 지움): 2.59.3 이미지로 stanza·`check`·전체 백업을 만든 저장소와 데이터를 2.60.2 이미지가 이어받아 `pitr-loop.sh`의 stanza 줄·`check`·차등 백업·`pitr-health.sh`(ok)를 통과했고, 2.60.2로 시점 복구한 클러스터에 T 시점의 행만 남았다(10행).
