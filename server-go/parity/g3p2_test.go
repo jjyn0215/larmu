@@ -27,6 +27,10 @@ var g3Part2 = []scenario{
 	{name: "sealed-receipts", cross: true, run: sealedReceiptsScenario},
 	{name: "refresh-limit", cross: true, run: refreshLimitScenario},
 	{name: "cookie-encoding", run: cookieEncodingScenario},
+	// README 알려진 차이 15, measured in CI #89: a malformed escape is Ktor's unhandled URLDecodeException there, the raw
+	// value (no session) here. Each side is pinned on its own (first), so a change on either is noticed.
+	{name: "cookie-malformed-escape/kotlin", first: "K", run: malformedCookie(500, "INTERNAL")},
+	{name: "cookie-malformed-escape/go", first: "G", run: malformedCookie(401, "UNAUTHENTICATED")},
 }
 
 // refusals is the error code of every refusal these scenarios expect, by label (Accounts.kt, Routes.kt, Http.kt).
@@ -401,25 +405,35 @@ func refreshLimitScenario(s *S) {
 
 // cookieEncodingScenario (README 알려진 차이 15): the session cookie's value as the servers decode it (Ktor
 // CookieEncoding.URI_ENCODING there, routes.go requestCookie here). A real token with one character percent-encoded
-// authenticates only if the value is decoded; '+' and a malformed escape show how each is read. The statuses are not
-// fixed in advance (0): the comparison with the Kotlin server decides.
+// authenticates only if the value is decoded. Measured against the Kotlin server (CI #89): both decode it, both take the
+// value in double quotes, and a '+' after the token is no session for either.
 func cookieEncodingScenario(s *S) {
 	s.Do("enroll", 200, post("/account/enroll", enrollBody("dev:alice", "Alice", "")))
 	c := browser(s, "Firefox", "dev:alice").cookie
 	// The encoded token has no name in the rendering, so the request is recorded with the header described (Req.Logged).
-	described := func(label, value, how string) {
-		s.Do(label, 0, Req{Method: "GET", Path: "/sessions/csrf", Headers: [][2]string{cookie(value)},
+	described := func(label, value, how string, want int) {
+		s.Do(label, want, Req{Method: "GET", Path: "/sessions/csrf", Headers: [][2]string{cookie(value)},
 			Logged: [][2]string{H("Cookie", cookieName+"=<the session token, "+how+">")}})
 	}
 	encoded := strings.Replace(c, "las_", "las%5F", 1)
-	described("cookie with a percent-encoded character", encoded, "its _ written %5F")
-	described("cookie with a lower-case escape", strings.Replace(c, "las_", "las%5f", 1), "its _ written %5f")
-	described("cookie in quotes, encoded", `"`+encoded+`"`, "its _ written %5F, in double quotes")
-	s.Do("cookie with a plus", 0, get("/sessions/csrf", cookie(c+"+")))
-	s.Do("cookie with a malformed escape", 0, get("/sessions/csrf", cookie(c+"%zz")))
-	s.Do("cookie with a trailing percent", 0, get("/sessions/csrf", cookie(c+"%")))
-	s.Do("cookie in quotes", 0, get("/sessions/csrf", cookie(`"`+c+`"`)))
+	described("cookie with a percent-encoded character", encoded, "its _ written %5F", 200)
+	described("cookie with a lower-case escape", strings.Replace(c, "las_", "las%5f", 1), "its _ written %5f", 200)
+	described("cookie in quotes, encoded", `"`+encoded+`"`, "its _ written %5F, in double quotes", 200)
+	s.Refuse("cookie with a plus", 401, "UNAUTHENTICATED", get("/sessions/csrf", cookie(c+"+")))
+	s.Do("cookie in quotes", 200, get("/sessions/csrf", cookie(`"`+c+`"`)))
 	s.Do("the cookie as set", 200, get("/sessions/csrf", cookie(c)))
+}
+
+// malformedCookie sends a session cookie with a malformed escape after a real token, as only a broken or hostile client
+// would, and expects one implementation's answer.
+func malformedCookie(status int, code string) func(*S) {
+	return func(s *S) {
+		s.Do("enroll", 200, post("/account/enroll", enrollBody("dev:alice", "Alice", "")))
+		c := browser(s, "Firefox", "dev:alice").cookie
+		s.Refuse("cookie with a malformed escape", status, code, get("/sessions/csrf", cookie(c+"%zz")))
+		s.Refuse("cookie with a trailing percent", status, code, get("/sessions/csrf", cookie(c+"%")))
+		s.Do("the cookie as set", 200, get("/sessions/csrf", cookie(c)))
+	}
 }
 
 // sealedReceiptsScenario: a receipt sealed by the implementation not serving is replayed by the serving one (Core.kt

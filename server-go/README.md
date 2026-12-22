@@ -153,6 +153,7 @@ G3 2단계 시나리오(`parity/g3p2_test.go`, 모두 교차):
 - `resync`: 브라우저·수신 꺼진 기기(422), 기기마다 10분에 3번(4번째 429와 감사 행, 창 경계는 1ms 단위), 한도에 걸려도 같은 키는 재생, 다시 띄운 서버는 빈 버킷.
 - `ringer`: `PUT /devices/{id}/ringer`. 앱 기기(422 `RINGER_WEB_ONLY`), 켜기는 그 브라우저 자신만(403), 끄기는 어느 기기든, 같은 상태는 그대로. 플랜 한도는 G3 라우트로 바꿀 수 없어 시험이 DB에서 `PAID`(브라우저 3)로 올렸다가 `FREE`(1)로 내린다. 그래서 422 `RINGER_LIMIT_EXCEEDED`와 `activeRingers`(울리는 다른 브라우저들)가 나온다. 로그아웃한 브라우저와 세션이 만료된 브라우저는 목록에 없고 404다.
 - `sealed-receipts`: 이번에 서비스하지 않는 구현이 봉인한 영수증(`/_test/seal-receipt`)을 DB에 넣고, 서비스하는 구현이 재생한다(K가 봉인하면 G가, G가 봉인하면 K가). 다른 키로 봉인한 것은 410 `IDEMPOTENCY_RECEIPT_UNREADABLE`이고, 서버를 바꾼 뒤에도 같다. G3 라우트의 응답에는 비밀 멤버가 없어 라우트만으로는 봉인 영수증이 생기지 않는다.
+- `cookie-encoding`: 세션 쿠키 값의 퍼센트 인코딩·큰따옴표·`+`(두 서버가 같음). 잘못된 이스케이프는 알려진 차이 15라 구현마다 따로 단언한다(`cookie-malformed-escape/*`). 인코딩한 토큰은 정규화가 이름을 붙일 수 없어, 기록에는 헤더를 말로 적는다(`Req.Logged`).
 - `refresh-limit`: 데스크톱 세션 refresh는 기기마다 시간당 10번(11번째 429, 창 경계 1ms 단위). 잃어버린 응답의 재생은 세지 않고, 다시 띄운 서버는 빈 버킷이다. 계정 라우트의 속도 제한은 이것과 가입·로그인(`rate-limit`), resync가 전부다(`Accounts.kt:168,519,681`).
 - `receipt-seal-rule`: 봉인 규칙(`"…token":"` 또는 `"…Token":"`)을 손으로 쓴 표 19개로 두 구현에 묻고, 각 구현이 봉인한 값을 Go 코드로 열어 본다(다른 키로는 열리지 않아야 함).
 
@@ -190,7 +191,11 @@ G3 2단계 시나리오(`parity/g3p2_test.go`, 모두 교차):
     이런 값은 DB(`V2__core.sql:167-168`)와 Kotlin(`Consent.kt:42-43`)이 막는다. 들어와도 판정 결과는 같다. 전파는 행위자의 동의를 scope보다 먼저 봐서 `ACTOR_CONSENT_OFF`가 되고, `SetScope`도 동의를 먼저 봐서 `CONSENT_REQUIRED`가 된다.
 13. 기기 이름의 Unicode 판정(`Cc`·`Cf`·`Zl`·`Zp` 거부)은 Go `unicode`(17.0.0)를 쓰고, Kotlin 이미지의 JDK 17은 Unicode 13.0이다. 13.0 뒤에 `Cf`로 생긴 글자(예: U+0890·U+0891, Unicode 14)가 든 이름을 Go는 거부(400 `INVALID_DEVICE_NAME`)하고 Kotlin은 받는다(아직 배정 전 글자로 봄). 표시 이름의 ISO 제어 문자 검사는 범위가 고정이라 같다.
 14. JSON 문자열의 짝 없는 서로게이트 이스케이프(`"\ud800"`)를 Go 엄격 디코더는 U+FFFD로 바꾸고, kotlinx는 그대로 둔다. 그래서 기기 이름에서 Kotlin은 `Cs`로 거부(또는 이름 없음)하고 Go는 U+FFFD가 든 이름으로 받는다. 계정 표시 이름은 Kotlin이 서로게이트를 검사하지 않아 DB에 `?`로 저장되고 Go는 U+FFFD로 저장된다. 지금 클라이언트는 이런 문자열을 보내지 않는다.
-15. 쿠키 값의 퍼센트 디코딩은 Go가 `url.QueryUnescape`(`+`는 공백, 잘못된 `%`면 원래 값)로 한다. Ktor의 `URI_ENCODING` 디코딩과 `+`·잘못된 `%` 처리가 같은지는 확인하지 않았다. 세션 토큰은 base64url이라 `+`·`%`가 없어 영향이 없다.
+15. 세션 쿠키 값의 디코딩(2026-12-22 비교 시험 `cookie-encoding`, CI #89 실측). 퍼센트 인코딩(`%5F`·`%5f`)은 두 서버 모두 풀어서 인증하고, 큰따옴표로 감싼 값도 둘 다 벗겨서 받는다. 토큰 뒤에 `+`가 붙으면 둘 다 401이다. 다른 것은 잘못된 이스케이프(`%zz`, 끝의 `%`)뿐이다:
+    - Kotlin: Ktor `decodeURLQueryComponent`의 `URLDecodeException`을 처리하지 못해 500 `INTERNAL`을 내고 ERROR 로그를 남긴다.
+    - Go: 원래 값으로 보고 401 `UNAUTHENTICATED`를 낸다(`url.QueryUnescape` 실패).
+
+    `cookie-malformed-escape/kotlin`·`/go`가 양쪽 응답을 따로 고정한다. 세션 토큰은 base64url이라 정상 클라이언트는 이런 값을 보내지 않는다.
 16. Firebase ID 토큰 검증(ADR 0036, `internal/auth/firebase.go`). 검사 순서와 401·503 경계는 Java SDK 9.11.0 소스와 Kotlin `tokenErrorCode`를 따랐고 Go 시험(가짜 키 서버·토큰 엔드포인트·Identity Toolkit)이 고정한다. Java SDK는 키 URL을 바꿀 수 없어 Kotlin과의 비교 시험은 없다. 다음은 같게 하지 않았다.
     - 기동: `FIREBASE_AUTH_EMULATOR_HOST`가 있으면 Go는 기동을 거부한다(SDK는 에뮬레이터 모드에서 kid·alg·서명 검사를 건너뛴다). 프로젝트 ID(`FIREBASE_PROJECT_ID` → 키 파일 `project_id` → `GOOGLE_CLOUD_PROJECT` → `GCLOUD_PROJECT`)가 없을 때도 기동을 거부한다(Kotlin은 기동하고 모든 로그인에 503).
     - 자격 증명: Go는 Google 기본 universe의 `service_account` 키 파일만 받는다(`GoogleCredentials.fromStream`은 사용자·외부·가장 자격 증명도 받는다). `token_uri`가 http(s) 절대 URL이 아니거나 개인 키가 PKCS#8 RSA가 아니면 기동을 거부한다(Kotlin은 기동하고 첫 조회 때 실패해 503).
