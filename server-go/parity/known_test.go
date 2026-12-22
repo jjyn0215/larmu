@@ -33,7 +33,18 @@ func knownRun(zone string, takes bool) Observation {
 }
 
 var zoneKnown = &known{note: "test", label: "enroll", takes: "kotlin", value: "SystemV/EST5", control: "Asia/Seoul",
-	refusal: answer{400, "INVALID_REQUEST"}, rows: map[string]int{"users": 1, "audit_events": 1}}
+	refusal: answer{400, "INVALID_REQUEST"}, rows: map[string]int{"users": 1, "audit_events": 1},
+	answerField: "displayZoneId", storedIn: map[string]string{"users": "display_zone_id"}}
+
+// keepOther makes a run take its request but answer and/or store another zone than it was sent.
+func keepOther(o *Observation, sent, kept string, answer, store bool) {
+	if answer {
+		o.Exchanges[0].RespBody = strings.Replace(o.Exchanges[0].RespBody, `"displayZoneId":"`+sent+`"`, `"displayZoneId":"`+kept+`"`, 1)
+	}
+	if store {
+		o.Tables["users"][0] = strings.Replace(o.Tables["users"][0], `"display_zone_id":"`+sent+`"`, `"display_zone_id":"`+kept+`"`, 1)
+	}
+}
 
 // judgeBoth judges a Kotlin run that takes the value and a Go run that refuses it (after the edits), and reports what
 // the harness would: each run's own errors, then the control and the rest compared across the two.
@@ -56,6 +67,21 @@ func judgeBoth(master []byte, editK, editG func(obs, ctl *Observation)) []string
 		errs = append(errs, "rest: "+d)
 	}
 	return errs
+}
+
+func TestKnownNeedsTheValuesPlace(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	k := *zoneKnown
+	k.storedIn = map[string]string{"devices": "zone"}
+	j := judgeKnown(master, &k, "kotlin", knownRun(k.value, true), knownRun(k.control, true))
+	if len(j.errs) == 0 || !strings.Contains(strings.Join(j.errs, "\n"), "does not allow rows in") {
+		t.Errorf("a stored column outside the allowed rows passes: %v", j.errs)
+	}
+	k = *zoneKnown
+	k.answerField = ""
+	if j := judgeKnown(master, &k, "kotlin", knownRun(k.value, true), knownRun(k.control, true)); len(j.errs) == 0 {
+		t.Error("a known difference without the value's place passes")
+	}
 }
 
 func TestKnownAllowsOnlyTheAnswerAndItsRows(t *testing.T) {
@@ -103,6 +129,27 @@ func TestKnownAllowsOnlyTheAnswerAndItsRows(t *testing.T) {
 			o.Exchanges = append(o.Exchanges, Exchange{Label: "profile", Method: "GET", Path: "/api/v1/account/profile", Status: 403})
 		}, "rest:"},
 		{"the exchange is missing", nil, func(o, _ *Observation) { o.Exchanges[0].Label = "other" }, "0 exchanges labelled"},
+		// Review 2026-12-22: answering and storing the control instead of the value used to pass, the swap making both the same.
+		{"the taking side keeps the control instead of the value", func(o, _ *Observation) {
+			keepOther(o, "SystemV/EST5", "Asia/Seoul", true, true)
+		}, nil, `answers displayZoneId=Asia/Seoul, want "SystemV/EST5"`},
+		{"the taking side stores the control instead of the value", func(o, _ *Observation) {
+			keepOther(o, "SystemV/EST5", "Asia/Seoul", false, true)
+		}, nil, `stored users.display_zone_id=Asia/Seoul, want "SystemV/EST5"`},
+		{"the taking side answers the control instead of the value", func(o, _ *Observation) {
+			keepOther(o, "SystemV/EST5", "Asia/Seoul", true, false)
+		}, nil, `answers displayZoneId=Asia/Seoul, want "SystemV/EST5"`},
+		{"the taking side keeps a third zone", func(o, _ *Observation) {
+			keepOther(o, "SystemV/EST5", "UTC", true, true)
+		}, nil, `want "SystemV/EST5"`},
+		{"the taking side keeps nothing", func(o, _ *Observation) {
+			o.Exchanges[0].RespBody = strings.Replace(o.Exchanges[0].RespBody, `,"displayZoneId":"SystemV/EST5"`, ``, 1)
+		}, nil, "answers displayZoneId=<nil>"},
+		{"a control kept as another zone, the same on both sides", func(_, c *Observation) {
+			keepOther(c, "Asia/Seoul", "UTC", true, true)
+		}, func(_, c *Observation) {
+			keepOther(c, "Asia/Seoul", "UTC", true, true)
+		}, `given the control: answers displayZoneId=UTC, want "Asia/Seoul"`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			errs := judgeBoth(master, c.editK, c.editG)

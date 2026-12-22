@@ -7,17 +7,21 @@ import (
 )
 
 // known is a difference the README lists for the user's decision (docs/server-go-plan.md 3.2 5), narrowed to one
-// exchange: the implementation that takes value answers it as it answers control (a value both take) and writes exactly
-// rows for it; the other answers refusal and writes none of them. With that exchange's answer and those rows taken out,
-// the implementations must render the same; any other difference fails. The scenario reads the value from S.Value.
+// exchange: the implementation that takes value keeps it (in the answer's member answerField and in column storedIn[t] of
+// every row it writes in table t), answers it as it answers control (a value both take, kept the same way) and writes
+// exactly rows for it; the other answers refusal and writes none of them. With that exchange's answer and those rows
+// taken out, the implementations must render the same; any other difference fails. The scenario reads the value from
+// S.Value.
 type known struct {
-	note    string // the README entry
-	label   string // the exchange
-	takes   string // the implementation that takes value: "kotlin" or "go"
-	value   string
-	control string
-	refusal answer
-	rows    map[string]int // per table, the rows the taking implementation writes for it
+	note        string // the README entry
+	label       string // the exchange
+	takes       string // the implementation that takes value: "kotlin" or "go"
+	value       string
+	control     string
+	refusal     answer
+	rows        map[string]int    // per table, the rows the taking implementation writes for it
+	answerField string            // the answer's top-level member that holds the value
+	storedIn    map[string]string // per table (one of rows), the column that holds the value
 }
 
 type answer struct {
@@ -37,6 +41,14 @@ func judgeKnown(master []byte, k *known, impl string, obs, ctl Observation) judg
 	render := func(o Observation) string { return NewNormalizer(master).Render(o) }
 	j := judgement{control: render(ctl), value: render(obs)}
 	fail := func(format string, a ...any) { j.errs = append(j.errs, fmt.Sprintf(format, a...)) }
+	if k.answerField == "" || len(k.storedIn) == 0 {
+		fail("the known difference names no answer member or column that holds the value")
+	}
+	for tbl := range k.storedIn {
+		if _, ok := k.rows[tbl]; !ok {
+			fail("the value is stored in %s, which the known difference does not allow rows in", tbl)
+		}
+	}
 	ce, err := exchangeOf(ctl, k.label)
 	if err != nil {
 		fail("control: %v", err)
@@ -44,6 +56,10 @@ func judgeKnown(master []byte, k *known, impl string, obs, ctl Observation) judg
 	}
 	if ce.Status/100 != 2 {
 		fail("%s refuses the control %q: %d %s", impl, k.control, ce.Status, ce.RespBody)
+	} else {
+		for _, p := range keeps(k, ce, ctl, k.control) {
+			fail("%s, given the control: %s", impl, p)
+		}
 	}
 	e, err := exchangeOf(obs, k.label)
 	if err != nil {
@@ -52,7 +68,14 @@ func judgeKnown(master []byte, k *known, impl string, obs, ctl Observation) judg
 	}
 	rest := copyObservation(obs)
 	if impl == k.takes {
-		// Taking the value is answering it as the control: the value is the only change.
+		// Taking the value is keeping it where the control is kept (first: the swap below cannot tell a server that kept
+		// another value from one that kept this one), and answering it as the control: the value is the only change.
+		if e.Status/100 != 2 {
+			fail("%s refuses %q: %d %s", impl, k.value, e.Status, e.RespBody)
+		}
+		for _, p := range keeps(k, e, obs, k.value) {
+			fail("%s takes %q but %s", impl, k.value, p)
+		}
 		j.swapped = render(swap(obs, k.value, k.control))
 		if d := FirstDifference(j.control, j.swapped); d != "" {
 			fail("%s takes %q but not as it takes %q:\n%s", impl, k.value, k.control, d)
@@ -83,6 +106,31 @@ func judgeKnown(master []byte, k *known, impl string, obs, ctl Observation) judg
 	}
 	j.rest = render(rest)
 	return j
+}
+
+// keeps lists where an accepted exchange e of run o does not hold want: the answer's member and the stored columns.
+func keeps(k *known, e Exchange, o Observation, want string) []string {
+	var problems []string
+	var answer map[string]any
+	if err := json.Unmarshal([]byte(e.RespBody), &answer); err != nil {
+		problems = append(problems, fmt.Sprintf("its answer is not a JSON object: %s", e.RespBody))
+	} else if got, ok := answer[k.answerField].(string); !ok || got != want {
+		problems = append(problems, fmt.Sprintf("answers %s=%v, want %q", k.answerField, answer[k.answerField], want))
+	}
+	for tbl, col := range k.storedIn {
+		if len(o.Tables[tbl]) == 0 {
+			problems = append(problems, fmt.Sprintf("wrote no row in %s", tbl))
+		}
+		for _, row := range o.Tables[tbl] {
+			var fields map[string]any
+			if err := json.Unmarshal([]byte(row), &fields); err != nil {
+				problems = append(problems, fmt.Sprintf("%s row is not JSON: %s", tbl, row))
+			} else if got, ok := fields[col].(string); !ok || got != want {
+				problems = append(problems, fmt.Sprintf("stored %s.%s=%v, want %q", tbl, col, fields[col], want))
+			}
+		}
+	}
+	return problems
 }
 
 // exchangeOf is the one exchange labelled label.

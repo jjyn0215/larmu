@@ -134,13 +134,13 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
 - **정규화**: 무작위 값만 처음 나온 순서로 이름을 붙인다(무작위 UUID(버전 4, RFC 변형) → `uuid4#n`, `las_` 토큰 → `token#n`, 웹 설치 ID → `web#n`, 암호문 → `<bytes:길이>`). 다른 버전·변형의 UUID는 그대로 둔다. 버전 5 UUID는 시험이 이번 실행의 값으로 다시 계산해 맞을 때만 `<uuid5:occurrence(uuid4#1)>`처럼 namespace와 이름을 붙인다. 해시·HMAC·감사 참조도 다시 계산해 맞을 때만 이름으로 바꾼다(`<sha256(token#1)>`, `<hmac:csrf(uuid4#4)>`, `<ref:audit-ref(ip:127.0.0.1)>`). 이름에는 입력을 이름 붙인 값은 그 이름으로, 이름 없는 값은 원래 글자 그대로 쓴다. 그래서 서로 다른 입력의 해시가 같은 이름이 되지 않는다. 맞지 않으면 그대로 남아 차이로 드러난다. 시각은 시험이 정하므로 그대로 비교한다. 응답 헤더는 `Date`·`Content-Length`·`Connection`·`Transfer-Encoding`만 뺀다.
 - **판정**: 정규화한 기록(요청·상태·헤더·본문, 모든 테이블의 행, 암호문 평문)이 글자까지 같아야 한다. 시나리오마다 기대 상태 코드도 적어 두어, 두 서버가 똑같이 실패해서 통과하는 일을 막는다.
 - **Kotlin 없이**: classpath 파일이 없으면 Go끼리 두 번 돌려 비교한다. 정규화 뒤 무작위 값이 남지 않는지 보는 자체 시험이다. CI는 `PARITY_KOTLIN=required`라 classpath가 없으면 실패한다.
-- **암호문 수**: 덤프의 bytea(모두 암호문)와 `sealed:` 값의 수가 시험 갈고리가 연 암호문 수와 같아야 한다. 새 암호화 열이 생기면 갈고리에 더해야 통과한다.
+- **암호문 목록**(`parity/ciphers.go`): 암호문이 들어가는 열을 목록으로 둔다(`devices.push_token_cipher`·`sessions.rotated_grant`는 bytea, `action_receipts.response_body`는 `sealed:`로 시작하는 값). 실행마다 그 열의 암호문을 갈고리와 같은 키(`표.열/행 키`)로 모아, 갈고리가 연 것과 집합이 같아야 한다. 다른 열의 글자(표시 이름 `sealed:v1:Alice` 등)는 세지 않는다. 시작할 때 스키마의 bytea 열이 목록의 bytea 열과 정확히 같은지, 목록의 sealed 열이 text인지 본다. 그래서 bytea 열이 새로 생기면 목록과 갈고리에 더할 때까지 실패한다. text 열에 새로 봉인 값을 넣는 경우는 스키마로 알 수 없어서 목록과 갈고리에 함께 더해야 한다.
 - **알려진 차이 시나리오**(`parity/known.go`): README에 사용자 확인 대기로 적은 차이는 교환 하나로 좁혀 `known`으로 적는다. 빈 DB에서 그 교환만 하는 시나리오를 서버마다 값으로 한 번, 두 서버가 다 받는 대조 값(`Asia/Seoul`)으로 한 번 돌린다. 판정은 다음이 모두 맞아야 통과한다.
-  - 받는 서버: 값을 대조 값으로 바꾼 기록이 대조 실행과 글자까지 같고, 선언한 테이블에 정확히 선언한 행 수를 쓴다(계정 가입이면 `users` 1, `audit_events` 1).
+  - 받는 서버: 먼저 값을 그대로 지켰는지 본다. 응답의 선언한 필드(`displayZoneId`)와 선언한 열(`users.display_zone_id`)이 보낸 값과 같아야 한다. 대조 실행도 같은 자리에 대조 값을 지켜야 한다(두 서버 모두). 그다음 값을 대조 값으로 바꾼 기록이 대조 실행과 글자까지 같고, 선언한 테이블에 정확히 선언한 행 수를 쓴다(계정 가입이면 `users` 1, `audit_events` 1). 값을 먼저 보는 것은, 받는 서버가 보낸 값 대신 대조 값을 저장해도 바꾸고 나면 같아 보이기 때문이다(2차 리뷰).
   - 거부하는 서버: 선언한 상태와 오류 코드(400 `INVALID_REQUEST`)로 답하고, 선언한 테이블에 행을 쓰지 않는다. 대조 값은 받는다.
   - 두 서버의 대조 실행이 같다. 그 교환의 응답(상태·헤더·본문)과 선언한 테이블만 빼고 나머지 기록(요청, 다른 교환, 다른 테이블)이 같다.
-  - 판정 자체는 합성 입력으로 시험한다(`known_test.go`: 거부 코드·상태, 선언한 행·다른 테이블, 대조와 다른 응답, 다른 요청·교환).
-  - 지금은 알려진 차이 17의 시간대 이름 17개(`zone-known/*`). 한 서버만 받는 이름을 그 서버가 저장한 뒤 다른 서버가 읽고, 로그인하고, 다른 시간대로 다시 가입하는 경로는 엄격한 교차 시나리오로 따로 본다(`zone-stored-by-kotlin`은 K·KG만, `zone-stored-by-go`는 G·GK만 돌고 기록이 같아야 한다). 알람 쪽 시간대 이름은 G4.
+  - 판정 자체는 합성 입력으로 시험한다(`known_test.go`: 거부 코드·상태, 선언한 행·다른 테이블, 대조와 다른 응답, 다른 요청·교환, 보낸 값 대신 대조 값이나 다른 값을 응답·저장, 대조 값을 지키지 않는 대조 실행).
+  - 지금은 알려진 차이 17의 시간대 이름 17개(`zone-known/*`). 한 서버만 받는 이름을 그 서버가 저장한 뒤 다른 서버가 읽고, 로그인하고, 다른 시간대로 다시 가입하는 경로는 엄격한 교차 시나리오로 따로 본다(`zone-stored-by-kotlin`은 K·KG만, `zone-stored-by-go`는 G·GK만 돌고 기록이 같아야 한다). 두 실행이 같은 서버로 시작하므로 비교만으로는 그 서버가 잘못 저장한 것을 잡지 못한다. 그래서 단계마다 응답의 `displayZoneId`와 DB의 `users.display_zone_id`가 보낸 이름과 같은지 직접 단언한다(`S.Stored`). 다시 가입해도 기존 계정의 시간대는 그대로다(`Accounts.kt:191-198`). 알람 쪽 시간대 이름은 G4.
 - **CI**: `parity` 잡(JDK 17·Gradle·Go). `:server:parityClasspath` 뒤 `go test -tags parity`. 첫 실행(2026-12-22, Gradle 캐시 없음) 잡 전체 3분 15초: Gradle 2분, `go test` 51초(빌드·컨테이너 포함, 시나리오 32초). 가장 긴 잡(shared UI·Android)과 병렬이라 전체 시간은 늘지 않는다. 시나리오가 늘면 시나리오당 실행 수(2 또는 4, 알려진 차이는 4) × 1초 남짓씩 는다. 기록과 두 서버 로그는 아티팩트 `parity`(시험이 만든 값만 있음).
 - **아직 없는 것**: 워커 한 번 비우기·정기 작업·보낸 푸시 기록 갈고리(계획서 3.2 3)는 워커가 생기는 G5에서 더한다. 지금 푸시는 `delivery_outbox` 행으로만 비교한다.
 
@@ -180,7 +180,7 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
 14. JSON 문자열의 짝 없는 서로게이트 이스케이프(`"\ud800"`)를 Go 엄격 디코더는 U+FFFD로 바꾸고, kotlinx는 그대로 둔다. 그래서 기기 이름에서 Kotlin은 `Cs`로 거부(또는 이름 없음)하고 Go는 U+FFFD가 든 이름으로 받는다. 계정 표시 이름은 Kotlin이 서로게이트를 검사하지 않아 DB에 `?`로 저장되고 Go는 U+FFFD로 저장된다. 지금 클라이언트는 이런 문자열을 보내지 않는다.
 15. 쿠키 값의 퍼센트 디코딩은 Go가 `url.QueryUnescape`(`+`는 공백, 잘못된 `%`면 원래 값)로 한다. Ktor의 `URI_ENCODING` 디코딩과 `+`·잘못된 `%` 처리가 같은지는 확인하지 않았다. 세션 토큰은 base64url이라 `+`·`%`가 없어 영향이 없다.
 16. `AUTH_VERIFIER=firebase`는 G3 2단계까지 Go가 기동을 거부한다(운영 전환 전 단계라 영향 없음).
-17. 시간대 이름: Kotlin(java.time)만 받는 `SystemV/*` 13개와 Go만 받는 `EST`·`HST`·`MST`·`ROC`(아래 "도메인과 fixture 러너"의 시간대 이름 항목). 계정 `displayZoneId`에서는 받는 서버가 200으로 가입시키고, 다른 서버는 400 `INVALID_REQUEST`로 답하고 아무것도 쓰지 않는다(비교 시험 `zone-known/*`가 이름마다 고정). 한 서버가 저장한 값은 다른 서버도 그대로 읽고, 그 계정의 로그인과 다른 시간대로의 다시 가입을 받는다(`zone-stored-by-*`). 같은 이름을 다른 서버에 다시 보내면 거부된다(이 차이 그대로). 알람의 시간대는 G4에서 같은 방식으로 본다. 처리 방침은 server-go-plan 4.2의 리허설 대조 뒤 정한다.
+17. 시간대 이름: Kotlin(java.time)만 받는 `SystemV/*` 13개와 Go만 받는 `EST`·`HST`·`MST`·`ROC`(아래 "도메인과 fixture 러너"의 시간대 이름 항목). 계정 `displayZoneId`에서는 받는 서버가 200으로 가입시키고, 다른 서버는 400 `INVALID_REQUEST`로 답하고 아무것도 쓰지 않는다(비교 시험 `zone-known/*`가 이름마다 고정). 한 서버가 저장한 값은 다른 서버도 그대로 읽고, 그 계정의 로그인과 다른 시간대로의 다시 가입을 받는다(기존 계정이라 저장된 이름은 그대로 남는다, `zone-stored-by-*`). 같은 이름을 다른 서버에 다시 보내면 거부된다(이 차이 그대로). 알람의 시간대는 G4에서 같은 방식으로 본다. 처리 방침은 server-go-plan 4.2의 리허설 대조 뒤 정한다.
 
 ## 도메인과 fixture 러너 (G2)
 
@@ -235,4 +235,5 @@ G1에는 해당 DTO·마이그레이션이 없어 지금은 동작에 영향이 
 - 세션 시작 매개변수: pgJDBC는 시작 메시지에 `client_encoding=UTF8`, `DateStyle=ISO`, `TimeZone`(JVM 기본 시간대) 등을 넣는다. `application_name`은 시작 메시지에 넣지 않고, 인증과 연결 설정이 끝난 뒤 초기 쿼리에서 `SET application_name`으로 정한다(`ApplicationName`이 없으면 `PostgreSQL JDBC Driver`; pgjdbc REL42.7.5 `ConnectionFactoryImpl.java` L383 시작 메시지, L925 초기 쿼리). Go는 `user`·`database`·`default_transaction_isolation`과 `JDBC_URL`이 정한 것만 보낸다(서버 기본값을 따름). G3 1단계의 SQL은 시각을 모두 `timestamptz` 값으로 주고받고 문자열로 바꾸지 않아 세션 시간대·날짜 형식의 영향을 받지 않는다(비교 시험의 DB 덤프는 자기 연결에서 `TimeZone=UTC`). 그런 SQL이 생기면 그때 맞춘다.
 - `CheckSchema`는 `version IS NOT NULL`인 행만 본다. 반복 마이그레이션(`R__`, version NULL)의 실패 기록은 놓친다. 지금 `R__` 파일은 없고, 생기면 확인 범위를 넓힌다.
 - 행동 요청: `DecodeActionRequest`는 Kotlin `OccurrenceActionRequest`(`Messages.kt`)와 같은 필드를 받는다. `snoozeUntil`만 선택이고, `actionId`는 소문자 정규 UUID여야 한다(`Actions.kt:201`). G4의 `POST /occurrences/{id}/actions` 라우트가 이 함수를 쓴다. 웹 세션의 SELF 한정과 같은 `actionId` 반복 처리는 라우트 몫이다.
+- 비교 시험 정규화의 UUIDv5 재계산(G4): 지금 후보 이름은 실행에 나온 문자열과 별칭 값, `uuid:문자열` 조합뿐이다. 실제 회차 ID의 이름 `<alarmId>|<scheduleVersion>|<plannedAt>`(SPEC.md 3.3)과 effect ID의 이름 `<originActionId>|<targetUserId>|<type>`은 후보에 없어서, 두 서버가 같은 회차 ID를 만들어도 원래 값 그대로 남는다. 그 값은 실행마다 다른 알람 ID에서 나오므로 K와 G가 다르게 보인다(맞는 ID도 차이로 판정). 회차가 생기는 G4에서 이 꼴의 이름을 후보에 더하고, 합성 입력 시험을 함께 넣는다.
 - protocol `golden`의 "DTO↔도메인 왕복"(SPEC.md 6.3, Kotlin 권장)은 Go에 따로 DTO 층이 없어 해당하지 않는다. 도메인 타입이 바로 wire를 읽고 쓴다.

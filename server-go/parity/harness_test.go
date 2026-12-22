@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,7 +16,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -43,10 +43,6 @@ import (
 // logs (a CI artifact); they hold only values the test made up.
 
 var start = time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
-
-// ciphertext is a bytea (all of them encrypted: devices.push_token_cipher, sessions.rotated_grant) or a sealed receipt in
-// row_to_json text.
-var ciphertext = regexp.MustCompile(`\\\\x[0-9a-f]*|sealed:v[0-9]+:[A-Za-z0-9+/=]*`)
 
 type harness struct {
 	pg      *testdb.Instance
@@ -219,6 +215,7 @@ type scenario struct {
 
 func TestParity(t *testing.T) {
 	h := newHarness(t)
+	h.checkCipherSchema(t)
 	for _, sc := range scenarios {
 		t.Run(sc.name, func(t *testing.T) {
 			if sc.known != nil {
@@ -327,7 +324,7 @@ func (h *harness) runOnce(t *testing.T, sc scenario, mode string, order []*impl,
 	h.exec(t, "postgres", "CREATE DATABASE "+name+" TEMPLATE parity_template")
 	defer h.exec(t, "postgres", "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
 	jdbc := h.pg.JDBCURL(name)
-	s := &S{t: t, mode: mode, order: order, jdbc: jdbc, now: start, Value: value, client: &http.Client{
+	s := &S{t: t, mode: mode, order: order, jdbc: jdbc, now: start, Value: value, connect: func() *pgx.Conn { return h.pg.Connect(t, name) }, client: &http.Client{
 		Timeout:       30 * time.Second,
 		Transport:     &http.Transport{DisableCompression: true, DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -359,17 +356,42 @@ func (h *harness) runOnce(t *testing.T, sc scenario, mode string, order []*impl,
 		plain = p
 	}
 	obs.Plaintexts = plain
-	// Every ciphertext in the tables is one the hooks opened: a new encrypted column must be added to them.
-	seen := 0
-	for _, rows := range obs.Tables {
-		for _, row := range rows {
-			seen += len(ciphertext.FindAllString(row, -1))
-		}
-	}
-	if seen != len(plain) {
-		t.Errorf("%s/%s: %d ciphertexts in the tables, the hooks opened %d", sc.name, mode, seen, len(plain))
+	// Every ciphertext in the listed columns is one the hooks opened, and they opened nothing else (ciphers.go).
+	if err := checkCipherKeys(obs.Tables, plain); err != nil {
+		t.Errorf("%s/%s: %v", sc.name, mode, err)
 	}
 	return obs
+}
+
+// checkCipherSchema holds cipherColumns against the migrated schema: a new bytea column fails until it is listed (and opened
+// by the hooks).
+func (h *harness) checkCipherSchema(t *testing.T) {
+	t.Helper()
+	conn := h.pg.Connect(t, "parity_template")
+	defer conn.Close(context.Background())
+	rows, err := conn.Query(context.Background(), `SELECT table_name || '.' || column_name, data_type FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name <> 'flyway_schema_history'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bytea []string
+	types := map[string]string{}
+	for rows.Next() {
+		var name, typ string
+		if err := rows.Scan(&name, &typ); err != nil {
+			t.Fatal(err)
+		}
+		types[name] = typ
+		if typ == "bytea" {
+			bytea = append(bytea, name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkCipherSchema(bytea, types); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // dump is every table's rows (but Flyway's history) as row_to_json text, timestamps in UTC.
@@ -416,7 +438,27 @@ type S struct {
 	client *http.Client
 	log    []Exchange
 	// Value is the known difference's value or control (empty otherwise).
-	Value string
+	Value   string
+	connect func() *pgx.Conn
+}
+
+// Stored is one text value the run's database holds now (query with $1… args), "<null>" for NULL, "<no row>" without a
+// row: for the scenarios that assert what a server kept, which the comparison alone cannot (both modes may start on the
+// same server).
+func (s *S) Stored(query string, args ...any) string {
+	s.t.Helper()
+	conn := s.connect()
+	defer conn.Close(context.Background())
+	var v *string
+	if err := conn.QueryRow(context.Background(), query, args...).Scan(&v); errors.Is(err, pgx.ErrNoRows) {
+		return "<no row>"
+	} else if err != nil {
+		s.t.Fatalf("%s: %v", query, err)
+	}
+	if v == nil {
+		return "<null>"
+	}
+	return *v
 }
 
 func (s *S) current() *impl { return s.order[s.cur] }

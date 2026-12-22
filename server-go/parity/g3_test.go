@@ -5,6 +5,7 @@ package parity
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -254,6 +255,7 @@ func zoneScenarios() []scenario {
 			out = append(out, scenario{name: "zone-known/" + z, run: zoneEnroll, known: &known{
 				note: "README 알려진 차이 17, 한쪽 서버만 받는 시간대 이름", label: "enroll", takes: list.takes, value: z,
 				control: "Asia/Seoul", refusal: answer{400, "INVALID_REQUEST"}, rows: map[string]int{"users": 1, "audit_events": 1},
+				answerField: "displayZoneId", storedIn: map[string]string{"users": "display_zone_id"},
 			}})
 		}
 	}
@@ -273,18 +275,29 @@ func zoneEnroll(s *S) {
 
 func zoneStored(zones []string) func(*S) {
 	return func(s *S) {
+		// What the first server kept is asserted, not only compared: K and KG (G and GK) both start on it.
+		kept := func(step, subject, answer, want string) {
+			s.t.Helper()
+			if answer != want {
+				s.t.Errorf("%s/%s %s: answer displayZoneId %q, want %q", s.mode, s.current().name, step, answer, want)
+			}
+			if got := s.Stored(`SELECT display_zone_id FROM users WHERE auth_subject = $1`, strings.TrimPrefix(subject, "dev:")); got != want {
+				s.t.Errorf("%s/%s %s: users.display_zone_id %q, want %q", s.mode, s.current().name, step, got, want)
+			}
+		}
 		tokens := make([]string, len(zones))
 		for i, z := range zones {
 			subject := fmt.Sprintf("dev:zone%02d", i)
-			s.Do("enroll in "+z, 200, post("/account/enroll", zoneEnrollBody(subject, z)))
+			kept("enroll in "+z, subject, s.Do("enroll in "+z, 200, post("/account/enroll", zoneEnrollBody(subject, z))).Field("displayZoneId"), z)
 			tokens[i] = s.Do("sign in "+z, 201, post("/devices", deviceBody(subject, fmt.Sprintf("inst-zone-%02d", i), "ANDROID", ""))).Field("session.sessionToken")
 		}
 		s.Switch()
 		for i, z := range zones {
 			subject := fmt.Sprintf("dev:zone%02d", i)
-			s.Do("profile stored in "+z, 200, get("/account/profile", bearer(tokens[i])))
+			kept("profile stored in "+z, subject, s.Do("profile stored in "+z, 200, get("/account/profile", bearer(tokens[i]))).Field("displayZoneId"), z)
 			s.Do("sign in again in "+z, 201, post("/devices", deviceBody(subject, fmt.Sprintf("inst-zone-%02d", i), "ANDROID", "")))
-			s.Do("enroll again elsewhere", 200, post("/account/enroll", zoneEnrollBody(subject, "Asia/Seoul")))
+			// An existing account keeps its profile; enrolling again changes only versions, age and email (Accounts.kt:191-198).
+			kept("enroll again elsewhere", subject, s.Do("enroll again elsewhere", 200, post("/account/enroll", zoneEnrollBody(subject, "Asia/Seoul"))).Field("displayZoneId"), z)
 		}
 	}
 }
