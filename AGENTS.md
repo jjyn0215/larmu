@@ -1,6 +1,6 @@
 # 저장소 규칙
 
-역할은 구현 담당. 기준 docs/PRD-SRS.md 개정 17, 특히6/9/10절을 우선한다.
+역할은 구현 담당. 기준 docs/PRD-SRS.md 개정 18, 특히6/9/10절을 우선한다.
 로컬 커밋은 작업 단위로 알아서 한다(2026-10-22 사용자 지시). 커밋 전 비밀 파일이 gitignore로 빠졌는지 확인한다.
 원격은 공개 저장소 github.com/jjyn0215/larmu 하나(2026-12-13 사용자 결정): 작업 브랜치는 묻지 않고 `tools/push-branch.sh <branch>`로 push해도 된다. main 반영(`tools/push-branch.sh --main`, master→main)은 사용자 요청 때만.
 force push·원격 브랜치 삭제는 작업 브랜치에서만. 로컬 이력에는 개인정보(presentation/ 등)가 있으므로 `git push`를 직접 쓰지 않고 언제나 이 도구로만 올린다.
