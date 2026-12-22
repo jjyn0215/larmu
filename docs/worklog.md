@@ -1324,3 +1324,8 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   - README 알려진 차이 11을 바로잡았다. Kotlin도 participation의 `snoozeMinutes`와 GROUP scope 동의를 검사한다(`Consent.kt:40,42-43`). Kotlin이 보지 않는 것은 후보 중복과 `OwnState`·게이트의 음수·SNOOZED인데 `snoozeUntil` 없음이다.
   - README 차이 12를 더했다. Go participation은 GROUP scope 동의 위반을 받아들이지만, 판정 결과는 같다.
   - server-go-plan §3.2 8에 행동 요청 경로 전체 비교(G4)를, §4.2 5에 SNOOZED·`own_snooze_until IS NULL` 행 수 대조를 더했다.
+
+## pgBackRest 고정 버전 2.59.3 → 2.60.2(2026-12-22, 브랜치 `pgbackrest-bump`)
+- PGDG bookworm 저장소에서 `2.59.3-1.pgdg12+1`이 빠져(남은 것은 2.60.0~2.60.2) CI 이미지 잡 두 개가 모든 브랜치에서 실패했다. `deploy/postgres-pitr.Dockerfile`을 `2.60.2-1.pgdg12+1`로 올렸다. 운영 oracle은 pgBackRest를 쓰지 않으므로(`compose.oracle.yaml`, PITR 꺼짐) 개발·리허설·CI 이미지만 바뀐다.
+- 릴리스 노트(2.60.0~2.60.2) 확인: 우리가 쓰는 명령(`stanza-create`·`stanza-upgrade`·`check`·`backup --type=full|diff`·`info --output=json`의 `label`·`stop`·비동기 `archive-push`·`restore --type=time --target-action=promote`)과 `pgbackrest.conf` 옵션에 이름·형식 변경이 없다. 2.60.0의 중요 변경(페이지 체크섬이 틀리면 restore·expire가 오류, `checksum-page-error`)은 데이터 체크섬이 켜진 클러스터에만 해당하는데, 우리 postgres 17은 `data_checksums=off`(initdb 기본)라 해당 없다. 2.60.2는 PostgreSQL 17 이상에서 동시 WAL 전환 뒤 `check`가 시간 초과하던 문제(`pitr-loop.sh`의 매시 `check`)와 비동기 archive-push의 다중 저장소 오류를 고쳤다.
+- 로컬 확인(LXC, 시험용 이름·볼륨, 끝나고 지움): 2.59.3 이미지로 stanza·`check`·전체 백업을 만든 저장소와 데이터를 2.60.2 이미지가 이어받아 `pitr-loop.sh`의 stanza 줄·`check`·차등 백업·`pitr-health.sh`(ok)를 통과했고, 2.60.2로 시점 복구한 클러스터에 T 시점의 행만 남았다(10행).
