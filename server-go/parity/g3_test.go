@@ -21,7 +21,7 @@ var scenarios = append([]scenario{
 	{name: "refresh", cross: true, run: refreshScenario},
 	{name: "revoke", cross: true, run: revokeScenario},
 	{name: "rate-limit", cross: true, run: rateLimitScenario},
-}, append(g3Part2, zoneScenarios()...)...)
+}, append(append(g3Part2, zoneScenarios()...), g4Part1...)...)
 
 const (
 	origin     = "https://app.example"

@@ -1488,3 +1488,20 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   - 플랜 한도(422 `RINGER_LIMIT_EXCEEDED`)는 G3 라우트로 만들 수 없어 시험이 DB에서 플랜을 `PAID`→`FREE`로 바꾼다.
 - 쿠키 디코딩(README 알려진 차이 15): `cookie-encoding`으로 Kotlin을 실측했다(CI #89). 퍼센트 인코딩·큰따옴표·`+`는 같고, 잘못된 이스케이프(`%zz`, 끝의 `%`)만 Kotlin 500(Ktor `URLDecodeException`을 처리하지 못함)·Go 401로 다르다. 이 둘은 Kotlin의 500을 따라 하지 않고 `cookie-malformed-escape/kotlin`·`/go`로 구현마다 따로 고정했다.
 - 변이 확인(로컬, Go끼리 비교와 단위 시험): 15개가 모두 잡혔다(봉인 규칙·AAD·refresh 한도 포함). 처음에 살아남은 셋 가운데 둘(토큰 지우기, 세션이 만료된 브라우저의 목록)은 시나리오에 단언과 단계를 더해 잡았다. 나머지 하나는 경로 ID의 글자별 검사였는데 `uuid.Parse`와 겹치는 중복이라 지웠고, 대신 길이 검사의 변이를 단위 시험으로 잡았다. 응답 본문·DB 내용의 변이는 Kotlin과의 비교(CI)만 잡는다.
+
+## Go G4 1단계: 알람 정의·가져오기·참여·연결·적용 상태(2026-12-23, 브랜치 `server-go-g4`)
+
+- 착수: master `1ae04e74`에서 worktree `../alarm-servergo4`(sparse). 먼저 G3 재리뷰의 남은 이슈를 따로 커밋했다. README 알려진 차이 16의 `token_uri`를 JDK 17.0.19 `java.net.URI`와 Go 1.27.5 `url.Parse`로 재서 고쳤고(`|`·공백 등은 Kotlin만 기동 거부, `""`는 Go 기본 URI와 Java 빈 URI), `TestFirebaseSignature`가 혼자 돌아도 키를 만든다.
+- 라우트 10개(Routes.kt:317-320·352-355·430-449·474-481 순서 그대로: 호출자 → 본문·엄격 디코딩 → 경로 ID → 영수증): `POST·GET /alarms`, `GET·PATCH·DELETE /alarms/{id}`, `GET /alarms/{id}/devices`, `PUT /alarms/{id}/participation`, `POST /alarms/{id}/consents/revoke`, `PUT /devices/{id}/alarm-bindings/{alarmId}`, `POST /imports`. `GET /devices`의 `pendingAlarms`·`failedAlarms`도 이제 센다.
+  - 동작은 `service/Alarms.kt` create·update·delete·get·list·import·setParticipation·revokeConsent·setBinding·alarmDevices(:163-470)와 `ApplyStatus.kt`를 따랐다(`internal/service/alarms.go`, `applystatus.go`, 쿼리 `internal/store/queries/alarms.sql`, DTO `internal/api/alarms.go`).
+  - 맞춘 순서: 만들기는 규칙 → 범위·그룹 → 제목(AlarmDefinition의 require). 고치기는 접근 검사 → 규칙 → GONE·CONFLICT → 제목. 가져오기는 가져오기 ID → 크기 → 항목마다 로컬 ID 길이(UTF-16) → 이미 있는 대응 → 한도 → 로컬 UUID(정규 소문자이고 빈 ID일 때만) → 버전 → 스누즈 → 소리 → 규칙 → 제목. 참여는 revision → 웹 동의 → 개인 규칙 → 스누즈 → 소리 → 동의 확인·scope. 연결은 기기 → 브라우저 → 알람 → 지움 → 참여 → revision.
+  - 맞춘 값: `limit`은 Kotlin `toIntOrNull`(BMP 10진 숫자 전부, 부호, 앞자리 0)로 1..100, 커서는 `parseUuid`(36자, 대소문자 무관, 그 밖 404). DELETE 영수증은 빈 본문과 쿼리까지 포함한 URI에 묶인다. 요청 시각은 pgJDBC처럼 마이크로초 반올림으로 저장(`storedInstant`). `notifyGroup` 샤드는 `java.util.UUID.hashCode`(JDK 실측값 시험).
+  - 엄격 JSON: 같은 이름의 멤버가 둘이면 값이 객체여도 마지막 하나만 남긴다(`httpx.lastWins`, kotlinx와 같음). README "G2~G7에서 다룰 항목"의 중복 키 항목을 닫았다.
+  - 시각·날짜 DTO: kotlinx-datetime 0.6.2를 JVM에서 재서 거부 범위를 표로 시험했다(`api/alarms_test.go`). kotlinx만 받는 표기는 README 알려진 차이 18로 적었고, 오프셋 한도 ±18:00은 Go도 둔다.
+- 비교 시험 시나리오 15개(`parity/g4_test.go`): alarms, alarm-list, alarm-limits, imports, participation, group-alarms, bindings, apply-states(모두 교차), 시간대 이름 알람 쪽 6개(`alarm-zones/*`, `alarm-zone-stored-by-*`, `alarm-zone-rename/*`). 그룹·멤버십, 기기 보고(`device_alarm_acks`), 전달 기록 상태, 한도 채우기용 알람은 G4 1단계 라우트가 쓰지 않아 시험이 DB에 직접 쓴다. 목록 순서가 무작위 ID에 기대지 않게, 목록에 나오는 무작위 ID 알람은 하나로 두고 나머지는 고정 ID로 가져온다.
+  - Go끼리 비교가 처음에 잡은 것: `InsertParticipation`의 `CASE … THEN $15 END`에서 매개변수 형이 엇갈려(42P08) 알람을 만들 수 없었다. `$15::timestamptz`로 고쳤다(서비스에 DB 단위 시험이 없어 비교 시험이 처음 잡음).
+  - 시나리오를 고친 것: 영수증은 쿼리까지 묶이므로 다른 쿼리로 재생하면 409다(Kotlin `request.uri`도 같음). 재생은 원래 쿼리로 보내고, 다른 쿼리는 409로 단언한다.
+  - Go끼리 비교로는 보이지 않는 값(가져오기가 유지한 ID, 마이크로초 반올림, 버전마다 저장된 시간대)은 `S.Stored`와 응답으로 직접 단언한다.
+- 변이 확인(로컬, Go끼리 비교): 10개 모두 잡혔다(만들기의 제목 순서, 가져오기의 한도 순서, 연결의 브라우저 검사 순서, `limit` 100, Member 쓰기, 동의 확인, DELETE 오류 코드, 참여의 스누즈 순서, 마이크로초 자르기, 대문자 로컬 UUID 유지). 응답 본문이나 DB 내용만 바뀌는 변이(적용 상태 판정, 새 멤버십 기간 처리 등)는 Kotlin과의 비교(CI)만 잡는다.
+- README: 알려진 차이 17에 알람 쪽 결과(제목만 바꾸는 편집도 일정을 다시 보내므로 `SystemV/*` 알람은 Go에서 이름 바꾸기도 400), 새 차이 18, G4 1단계 시나리오 목록.
+- 남은 것: 그룹·초대·멤버는 G4 2단계. 회차 행동(429/400 순서), 회차·effect ID의 v5 정규화 후보, 계획·today·ring-plan·기록, 라벨의 CLDR 맞춤은 G4 3단계. 계약 골든은 4단계.

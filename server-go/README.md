@@ -1,7 +1,7 @@
 # server-go
 
 Larmu API 서버의 Go 재작성(ADR [0031](../docs/adr/0031-native-apps-with-per-platform-logic.md), [server-go-plan](../docs/server-go-plan.md)).
-병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3 1단계**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·로그인 속도 제한과 Kotlin 비교 시험 틀, 아래 '비교 시험')다. 기기 관리·Firebase 검증은 G3 2단계, 나머지 라우트·워커는 G4~G6.
+병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태)다. 그룹·초대·멤버는 G4 2단계, 회차 행동·계획·today·ring-plan·기록은 G4 3단계, 나머지 라우트·워커는 G5~G6.
 
 ## 명령
 
@@ -69,7 +69,7 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 - 오류 본문 `{"code","messageKey":"error.<소문자>","requestId",…}`, `application/json`(charset 없음), null 항목 생략.
 - 없는 경로 404 `NOT_FOUND`, 있는 경로의 다른 메서드 405 `METHOD_NOT_ALLOWED`(Allow 헤더 없음), HEAD·OPTIONS도 405.
 - 경로: 빈 세그먼트는 무시(`//api//health` = `/api/health`), 끝 슬래시·`.`·`..`·`%2e`·`%2F`는 그대로 세그먼트라 404, 리다이렉트 없음, 퍼센트 인코딩된 글자는 풀어서 비교.
-- 엄격 JSON: 모르는 키·대소문자 다른 키·빠진 필수 키·null(nullable 아닌 곳)·남는 내용·BOM은 400 `INVALID_REQUEST`, 중복 키는 받고 마지막 값.
+- 엄격 JSON: 모르는 키·대소문자 다른 키·빠진 필수 키·null(nullable 아닌 곳)·남는 내용·BOM은 400 `INVALID_REQUEST`, 중복 키는 받고 마지막 값. 값이 객체·배열이어도 마지막 값 하나만 남긴다(kotlinx는 객체를 멤버 차례로 읽어 같은 이름을 덮어씀, G4 1단계 `httpx.lastWins`: 디코딩 전에 객체마다 같은 이름의 앞 멤버를 지운다).
 - 본문: `Content-Length` > 131072면 읽기 전에 413 `BODY_TOO_LARGE`, 길이 없는 본문은 글자 수(UTF-16 단위)로 131072까지.
 - 클라이언트 주소: `X-Forwarded-For`의 마지막 값(비면 연결 주소), 참조는 HMAC(`audit-ref-v1`) 24자, 네트워크 참조(IPv4 그대로, IPv6 /64를 Kotlin 표기로).
 
@@ -141,7 +141,7 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
   - 거부하는 서버: 선언한 상태와 오류 코드(400 `INVALID_REQUEST`)로 답하고, 선언한 테이블에 행을 쓰지 않는다. 대조 값은 받는다.
   - 두 서버의 대조 실행이 같다. 그 교환의 응답(상태·헤더·본문)과 선언한 테이블만 빼고 나머지 기록(요청, 다른 교환, 다른 테이블)이 같다.
   - 판정 자체는 합성 입력으로 시험한다(`known_test.go`: 거부 코드·상태, 선언한 행·다른 테이블, 대조와 다른 응답, 다른 요청·교환, 보낸 값 대신 대조 값이나 다른 값을 응답·저장, 대조 값을 지키지 않는 대조 실행).
-  - 지금은 알려진 차이 17의 시간대 이름 17개(`zone-known/*`). 한 서버만 받는 이름을 그 서버가 저장한 뒤 다른 서버가 읽고, 로그인하고, 다른 시간대로 다시 가입하는 경로는 엄격한 교차 시나리오로 따로 본다(`zone-stored-by-kotlin`은 K·KG만, `zone-stored-by-go`는 G·GK만 돌고 기록이 같아야 한다). 두 실행이 같은 서버로 시작하므로 비교만으로는 그 서버가 잘못 저장한 것을 잡지 못한다. 그래서 단계마다 응답의 `displayZoneId`와 DB의 `users.display_zone_id`가 보낸 이름과 같은지 직접 단언한다(`S.Stored`). 다시 가입해도 기존 계정의 시간대는 그대로다(`Accounts.kt:191-198`). 알람 쪽 시간대 이름은 G4.
+  - 지금은 알려진 차이 17의 시간대 이름 17개(`zone-known/*`). 한 서버만 받는 이름을 그 서버가 저장한 뒤 다른 서버가 읽고, 로그인하고, 다른 시간대로 다시 가입하는 경로는 엄격한 교차 시나리오로 따로 본다(`zone-stored-by-kotlin`은 K·KG만, `zone-stored-by-go`는 G·GK만 돌고 기록이 같아야 한다). 두 실행이 같은 서버로 시작하므로 비교만으로는 그 서버가 잘못 저장한 것을 잡지 못한다. 그래서 단계마다 응답의 `displayZoneId`와 DB의 `users.display_zone_id`가 보낸 이름과 같은지 직접 단언한다(`S.Stored`). 다시 가입해도 기존 계정의 시간대는 그대로다(`Accounts.kt:191-198`). 알람 쪽 시간대 이름은 G4 1단계 시나리오(아래).
 - **CI**: `parity` 잡(JDK 17·Gradle·Go). `:server:parityClasspath` 뒤 `go test -tags parity`. 첫 실행(2026-12-22, Gradle 캐시 없음) 잡 전체 3분 15초: Gradle 2분, `go test` 51초(빌드·컨테이너 포함, 시나리오 32초). Gradle 캐시가 있으면 잡 전체 1분 22초~1분 51초(같은 날 이후 실행들). 가장 긴 잡(shared UI·Android)과 병렬이라 전체 시간은 늘지 않는다. 시나리오가 늘면 시나리오당 실행 수(2 또는 4, 알려진 차이는 4) × 1초 남짓씩 는다. 기록과 두 서버 로그는 아티팩트 `parity`(시험이 만든 값만 있음).
 - **아직 없는 것**: 워커 한 번 비우기·정기 작업·보낸 푸시 기록 갈고리(계획서 3.2 3)는 워커가 생기는 G5에서 더한다. 지금 푸시는 `delivery_outbox` 행으로만 비교한다.
 
@@ -160,6 +160,18 @@ G3 2단계 시나리오(`parity/g3p2_test.go`, 모두 교차):
 비교 시험이 잡아 맞춘 것(1단계 CI 첫 실행): 로그아웃 때 지우는 쿠키에 Kotlin은 `Max-Age=0`을 붙인다(`__Host-la_session=; Max-Age=0; Path=/; Secure; HttpOnly; $x-enc=URI_ENCODING`, SameSite 없음). 로그인 쿠키(`…; Max-Age=604800; Path=/; Secure; HttpOnly; SameSite=Strict; $x-enc=RAW`)와 빈 204의 `Content-Type: text/plain; charset=UTF-8`은 처음부터 같았다.
 
 리뷰가 잡아 맞춘 것(1단계 반려, 2026-12-22): 가입 로캘(`uiLanguage`·`formatLocale`)의 언어 판정은 JDK 17 `Locale.forLanguageTag`를 따른다(`internal/service/validate.go` `javaLanguage`, OpenJDK 17.0.19 실측 표가 시험). `und`는 소문자일 때만 언어 없음이라 거부하고(`UND`·`Und-KR`은 받음), 둘째 하위 태그가 세 글자 영문이면 그것이 언어다(`und-cmn-Hans` → `cmn`). 옛 태그(`zh-min-nan`, `art-lojban` 등)는 태그 전체로 바꾼다. 비교 시험 `locales`가 이런 로캘을 두 서버에 보낸다.
+
+G4 1단계 시나리오(`parity/g4_test.go`). 그룹 라우트는 G4 2단계라, 그룹·멤버십은 시험이 DB에 직접 쓴다(`S.Exec`, 모든 실행에 같은 문장). 알람 ID는 무작위이고 목록은 ID 순이다. 그래서 목록에 나오는 알람 중 무작위 ID는 하나뿐이고, 나머지는 고정 ID로 가져온다(어느 무작위 ID보다 작은 `00000000-…`, 큰 `ffffffff-…`).
+
+- `alarms`(교차): 만들기의 검사 순서(엄격 JSON, 규칙 먼저 → 범위·그룹 → 제목 마지막), 규칙(요일 0..127, `HH:MM`, 날짜, 시간대, 일회성의 끝 날짜, 끝 < 시작, `enabled` null), 제목 80/81 code point, 영수증 재생과 다른 본문. 읽기(대문자 ID, 다른 사람 알람 404). 고치기(접근 검사 뒤 규칙, 규칙은 revision보다 먼저, 제목은 revision 뒤, 409의 `latestAlarm`), 브라우저 쓰기, 지우기(`baseRevision` 쿼리, 첫 값, 빈 본문에 묶인 영수증, 쿼리가 다르면 409, 지운 뒤 410, 읽기는 됨). `GET /alarms/{id}/devices`와 `GET /devices`의 수.
+- `alarm-list`(교차): 쪽 나누기와 `nextCursor`, 커서(대문자, 없는 ID, 잘못된 꼴 404), `limit`(Kotlin `toIntOrNull`: `+1`·`03`·아랍-인도 숫자 `٢`는 받고, `0`·`101`·`abc`·빈 값·`1.0`은 400 `INVALID_LIMIT`, 첫 값).
+- `alarm-limits`(교차): 개인 알람 한도 100(DB에 97개를 쓰고 시작), 가져오기에서 이미 있는 대응은 한도 전에 답하고 새 항목은 422(요청 전체가 남지 않음), 101개 가져오기 400 `INVALID_IMPORT`, 지운 뒤 다시 만들기.
+- `imports`(교차): 거부 코드 전부와 검사 순서(가져오기 ID → 크기 → 항목마다 로컬 ID 길이(UTF-16) → 이미 있는 대응 → 한도 → 버전 → 스누즈 → 소리 → 규칙 → 제목), 나쁜 항목 하나면 앞의 좋은 항목도 남지 않음. 로컬 UUID 유지(정규 소문자이고 비어 있을 때만), 미래 시각은 지금으로, 나노초는 마이크로초 반올림(`.9999995`가 다음 초로), 오프셋 시각, 같은 로컬 ID 반복, 다른 가져오기 ID, `alarms` 멤버 두 번(마지막 값).
+- `participation`(교차, 개인 알람): 검사 순서(revision → 개인 규칙 → 스누즈 → 소리), 그대로면 쓰지 않음, 소리 없음·null은 그대로 둠, 브라우저, 동의 철회(준 적 없는 것, 재생, 지운 알람도 됨), 지운 알람의 참여 410.
+- `group-alarms`(교차): Owner·Admin·Member 권한(403·404), 행이 없는 참여(revision 0, 꺼짐), 동의 확인(422), 동의 없는 넓히기(422 `CONSENT_REQUIRED`), 브라우저의 동의 주기·넓히기(403)와 좁히기, 철회와 다시 주기, 나가면 둘 다 끝남, 새 멤버십 기간(epoch), 참여 없이 연결 끄기(참여 행이 revision 1로 생김), 나간 멤버 404, 그룹 한도 50(Owner 플랜), 보관된 그룹(만들기·고치기 422, 철회는 됨).
+- `bindings`(교차): 검사 순서(기기 → 브라우저 422 → 알람 → 지움 410 → 참여 → revision), 같은 값은 쓰지 않음, 대문자 ID, 브라우저가 앱 기기 연결 바꾸기, 지운 기기 404.
+- `apply-states`(교차): 기기 보고(`device_alarm_acks`)와 전달 기록(`delivery_outbox`)은 G4 라우트가 쓰지 않아 시험이 DB에 쓴다. APPLIED·FAILED(FAILED·UNSUPPORTED 보고, 죽은 푸시)·SENT(RECEIVED·STALE 보고, 보낸 푸시)·PENDING·UNKNOWN·OFF가 모두 나오고, 새 revision 뒤에는 옛 적용이 세지 않는다. `GET /devices`의 `pendingAlarms`·`failedAlarms`도 본다.
+- 시간대 이름(알려진 차이 17): `alarm-zones/kotlin`·`/go`는 구현마다 따로 고정(받는 이름은 201과 저장 값, 다른 쪽 이름은 400), `alarm-zone-stored-by-*`는 한쪽이 저장한 알람을 다른 쪽이 읽고 `Asia/Seoul`로 옮기고 지운다(엄격, 버전마다 저장 값 단언), `alarm-zone-rename/*`는 저장된 `SystemV/EST5`(DB에 직접)의 이름만 바꾸는 편집이 Kotlin 200, Go 400인 것을 고정한다.
 
 ## 알려진 차이 (G7 차이 목록 후보, 사용자 확인 필요)
 
@@ -211,7 +223,8 @@ G3 2단계 시나리오(`parity/g3p2_test.go`, 모두 교차):
     - 조회 응답: Go는 `users`의 꼴과 첫 사용자의 `localId`·`disabled`·`validSince`만 읽는다. SDK는 다른 필드(`createdAt`·`providerUserInfo`·`lastRefreshAt`·`customAttributes` 등)의 형이 틀려도 실패(503)하는데, Go는 받는다.
     - 액세스 토큰: 재시도 대기(1·2·4초)에 라이브러리의 10% 흔들림이 없다. 라이브러리는 남은 시간이 3분 45초 이하이면 백그라운드에서 갱신하고, Go는 그 요청 안에서 갱신한다(실패하면 3분 넘게 남은 이전 토큰을 쓴다). 토큰 엔드포인트와 조회의 3xx는 따라가지 않고 503으로 답한다(bearer 토큰이 다른 곳으로 가지 않게).
     - 토큰 JSON은 Go가 `encoding/json`으로 한 번 읽는다. 표준 JSON이 아닌 토큰은 두 서버 모두 키를 받기 전에 401이다(Kotlin은 kotlinx 검사나 SDK 읽기에서). 짝 없는 서로게이트 이스케이프는 14와 같이 U+FFFD가 된다. Google이 서명한 토큰에는 없다. 1024비트 미만 RSA 키는 Go `crypto/rsa`가 검증을 거부한다(Google 키는 2048비트).
-17. 시간대 이름: Kotlin(java.time)만 받는 `SystemV/*` 13개와 Go만 받는 `EST`·`HST`·`MST`·`ROC`(아래 "도메인과 fixture 러너"의 시간대 이름 항목). 계정 `displayZoneId`에서는 받는 서버가 200으로 가입시키고, 다른 서버는 400 `INVALID_REQUEST`로 답하고 아무것도 쓰지 않는다(비교 시험 `zone-known/*`가 이름마다 고정). 한 서버가 저장한 값은 다른 서버도 그대로 읽고, 그 계정의 로그인과 다른 시간대로의 다시 가입을 받는다(기존 계정이라 저장된 이름은 그대로 남는다, `zone-stored-by-*`). 같은 이름을 다른 서버에 다시 보내면 거부된다(이 차이 그대로). 알람의 시간대는 G4에서 같은 방식으로 본다. 처리 방침은 server-go-plan 4.2의 리허설 대조 뒤 정한다.
+17. 시간대 이름: Kotlin(java.time)만 받는 `SystemV/*` 13개와 Go만 받는 `EST`·`HST`·`MST`·`ROC`(아래 "도메인과 fixture 러너"의 시간대 이름 항목). 계정 `displayZoneId`에서는 받는 서버가 200으로 가입시키고, 다른 서버는 400 `INVALID_REQUEST`로 답하고 아무것도 쓰지 않는다(비교 시험 `zone-known/*`가 이름마다 고정). 한 서버가 저장한 값은 다른 서버도 그대로 읽고, 그 계정의 로그인과 다른 시간대로의 다시 가입을 받는다(기존 계정이라 저장된 이름은 그대로 남는다, `zone-stored-by-*`). 같은 이름을 다른 서버에 다시 보내면 거부된다(이 차이 그대로). 알람도 같다(G4 1단계 `alarm-zones/*`·`alarm-zone-stored-by-*`): 만들 때 받는 서버만 201이고, 저장된 알람은 다른 서버도 읽고 다른 시간대로 옮기고 지운다. 다만 편집은 제목만 바꿔도 일정 전체를 다시 보낸다. 그래서 Go로 바꾼 뒤에는 `SystemV/*`에 저장된 알람의 이름을 바꾸는 편집도 400이 되고, 시간대를 다른 이름으로 바꿔야 고칠 수 있다(`alarm-zone-rename/*`가 Kotlin 200, Go 400을 고정). 처리 방침은 server-go-plan 4.2의 리허설 대조 뒤 정한다.
+18. 시각·날짜 표기(kotlinx-datetime 0.6.2, 2026-12-23 JVM 실측): 가져오기의 `effectiveAt`(instant)과 일정의 `startDate`·`endDate`(날짜)를 kotlinx는 Go보다 넓게 받는다. instant: 소문자 `t`·`z`, 시만 있는 오프셋(`+09`), 초가 있는 오프셋(`+09:00:00`), 부호 있는 연도(`-0001`, `+10000`). 날짜: `0000-01-01`, `-0001-01-01`, `+10000-01-01`. Go(`api.InstantIn`·`api.LocalDate`, SPEC.md 2.3 표기)는 400이다. 그 밖의 거부(초 없음, `+0900`, 소수 10자리, 쉼표 소수, `24:00`, `:60`, 없는 날짜, 부호 없는 5자리 연도 등)는 같고, 오프셋 한도 ±18:00은 Go도 kotlinx처럼 둔다(`+18:01` 거부). 클라이언트는 정규 표기만 보내므로 Go 동작을 권한다.
 
 ## 도메인과 fixture 러너 (G2)
 
@@ -261,11 +274,11 @@ G3 2단계 시나리오(`parity/g3p2_test.go`, 모두 교차):
 
 G1에는 해당 DTO·마이그레이션이 없어 지금은 동작에 영향이 없다. 그 단계에서 확인한다.
 
-- 중복 키의 값이 객체·맵이면 encoding/json은 앞 값에 합치고(맵은 키를 더하고 구조체는 빠진 필드를 남김) kotlinx는 마지막 값으로 바꾼다. G3 1단계 요청 DTO에는 중첩 객체가 없다(배열 `capabilities`는 둘 다 마지막 값). 중첩 DTO가 생길 때(G4) 맞춘다.
+- (G4 1단계에서 맞춤) 중복 키의 값이 객체·맵이면 encoding/json은 앞 값에 합치는데 kotlinx는 마지막 값으로 바꾼다. 이제 엄격 디코더가 디코딩 전에 객체마다 앞 멤버를 지워 마지막 값 하나만 남긴다(`httpx.lastWins`, `TestDecodeStrictRepeatedMemberKeepsLastWhole`, 비교 시험 `imports`의 `alarms` 두 번).
 - `any`(interface) 필드의 수는 float64로 읽혀 2^53을 넘는 정수가 바뀐다. 요청 DTO에는 `any` 대신 구체 타입이나 `json.RawMessage`를 쓴다.
 - 세션 시작 매개변수: pgJDBC는 시작 메시지에 `client_encoding=UTF8`, `DateStyle=ISO`, `TimeZone`(JVM 기본 시간대) 등을 넣는다. `application_name`은 시작 메시지에 넣지 않고, 인증과 연결 설정이 끝난 뒤 초기 쿼리에서 `SET application_name`으로 정한다(`ApplicationName`이 없으면 `PostgreSQL JDBC Driver`; pgjdbc REL42.7.5 `ConnectionFactoryImpl.java` L383 시작 메시지, L925 초기 쿼리). Go는 `user`·`database`·`default_transaction_isolation`과 `JDBC_URL`이 정한 것만 보낸다(서버 기본값을 따름). G3 1단계의 SQL은 시각을 모두 `timestamptz` 값으로 주고받고 문자열로 바꾸지 않아 세션 시간대·날짜 형식의 영향을 받지 않는다(비교 시험의 DB 덤프는 자기 연결에서 `TimeZone=UTC`). 그런 SQL이 생기면 그때 맞춘다.
 - `CheckSchema`는 `version IS NOT NULL`인 행만 본다. 반복 마이그레이션(`R__`, version NULL)의 실패 기록은 놓친다. 지금 `R__` 파일은 없고, 생기면 확인 범위를 넓힌다.
 - 행동 요청: `DecodeActionRequest`는 Kotlin `OccurrenceActionRequest`(`Messages.kt`)와 같은 필드를 받는다. `snoozeUntil`만 선택이고, `actionId`는 소문자 정규 UUID여야 한다(`Actions.kt:201`). G4의 `POST /occurrences/{id}/actions` 라우트가 이 함수를 쓴다. 웹 세션의 SELF 한정과 같은 `actionId` 반복 처리는 라우트 몫이다.
 - 비교 시험 정규화의 UUIDv5 재계산(G4): 지금 후보 이름은 실행에 나온 문자열과 별칭 값, `uuid:문자열` 조합뿐이다. 실제 회차 ID의 이름 `<alarmId>|<scheduleVersion>|<plannedAt>`(SPEC.md 3.3)과 effect ID의 이름 `<originActionId>|<targetUserId>|<type>`은 후보에 없어서, 두 서버가 같은 회차 ID를 만들어도 원래 값 그대로 남는다. 그 값은 실행마다 다른 알람 ID에서 나오므로 K와 G가 다르게 보인다(맞는 ID도 차이로 판정). 회차가 생기는 G4에서 이 꼴의 이름을 후보에 더하고, 합성 입력 시험을 함께 넣는다.
-- `GET /devices`의 `pendingAlarms`·`failedAlarms`(앱 기기의 미적용·실패 알람 수): Kotlin은 참여 알람과 기기별 적용 상태(`applyStates`)로 센다. G3에는 알람 라우트가 없어 Go는 0으로 둔다. 알람이 생기는 G4에서 같은 계산을 넣고 비교 시험으로 본다.
+- (G4 1단계에서 맞춤) `GET /devices`의 `pendingAlarms`·`failedAlarms`: Kotlin처럼 참여 알람과 기기별 적용 상태(`applyStates`)로 센다(`internal/service/applystatus.go`, 비교 시험 `apply-states`).
 - protocol `golden`의 "DTO↔도메인 왕복"(SPEC.md 6.3, Kotlin 권장)은 Go에 따로 DTO 층이 없어 해당하지 않는다. 도메인 타입이 바로 wire를 읽고 쓴다.

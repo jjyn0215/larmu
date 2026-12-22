@@ -23,20 +23,28 @@ type ScheduleWire struct {
 	Enabled         bool
 }
 
-// DefinitionWire is an alarm's definition on the wire.
+// DefinitionWire is an alarm's definition on the wire (Messages.kt AlarmDefinitionDto): the optional members are left out
+// when nil. UpdatedByDisplayName is only ever set on live responses, never in the durable log (D5).
 type DefinitionWire struct {
-	AlarmID  string
-	Scope    AlarmScope
-	GroupID  *string
-	Title    string
-	Revision int64
-	Schedule ScheduleWire
+	AlarmID              string
+	Scope                AlarmScope
+	OwnerUserID          *string
+	GroupID              *string
+	Title                string
+	Revision             int64
+	Schedule             ScheduleWire
+	DeletedAt            *time.Time
+	UpdatedAt            *time.Time
+	UpdatedByDisplayName *string
+	RingableFrom         *time.Time
 }
 
-// ParticipationWire is the recipient's own participation on the wire.
+// ParticipationWire is the recipient's own participation on the wire (Messages.kt ParticipationDto). The server always
+// sets Sound (its default included); the fixtures' bodies leave it out.
 type ParticipationWire struct {
 	Participation
-	Sound *string
+	OptedInAt *time.Time
+	Sound     *string
 }
 
 // BindingWire is the recipient device's binding to the alarm.
@@ -77,6 +85,32 @@ type AlarmUpsert struct {
 	Effects       []EffectWire
 }
 
+// AlarmDelete is the ALARM_DELETE body: a tombstone effective at its deletion.
+type AlarmDelete struct {
+	AlarmID     string
+	Revision    int64
+	DeletedAt   time.Time
+	EffectiveAt time.Time
+}
+
+// ParticipationChanged is the PARTICIPATION_CHANGED body: the recipient's own participation and, for the device it is
+// about, its binding.
+type ParticipationChanged struct {
+	Participation ParticipationWire
+	Binding       *BindingWire
+}
+
+// ConsentChanged is the CONSENT_CHANGED body: the participation after a change of remote consent only.
+type ConsentChanged struct {
+	Participation ParticipationWire
+}
+
+// RemoteEffectRevoked is the REMOTE_EFFECT_REVOKED body: pending group effects on one occurrence that were cancelled.
+type RemoteEffectRevoked struct {
+	OccurrenceID string
+	EffectIDs    []string
+}
+
 // StopOccurrence is the STOP_OCCURRENCE body.
 type StopOccurrence struct {
 	AlarmID             string
@@ -102,9 +136,13 @@ type SessionRevoked struct {
 
 func (SessionRevoked) bodyType() MessageType { return MsgSessionRevoked }
 
-func (AlarmUpsert) bodyType() MessageType    { return MsgAlarmUpsert }
-func (StopOccurrence) bodyType() MessageType { return MsgStopOccurrence }
-func (FetchHint) bodyType() MessageType      { return MsgSyncFetchHint }
+func (AlarmUpsert) bodyType() MessageType          { return MsgAlarmUpsert }
+func (AlarmDelete) bodyType() MessageType          { return MsgAlarmDelete }
+func (ParticipationChanged) bodyType() MessageType { return MsgParticipationChanged }
+func (ConsentChanged) bodyType() MessageType       { return MsgConsentChanged }
+func (RemoteEffectRevoked) bodyType() MessageType  { return MsgRemoteEffectRevoked }
+func (StopOccurrence) bodyType() MessageType       { return MsgStopOccurrence }
+func (FetchHint) bodyType() MessageType            { return MsgSyncFetchHint }
 
 // EncodeBody writes a body as wire JSON.
 func EncodeBody(body Body) []byte {
@@ -113,53 +151,12 @@ func EncodeBody(body Body) []byte {
 	w.str("type", string(body.bodyType()))
 	switch x := body.(type) {
 	case AlarmUpsert:
-		w.object("definition", func(d *wireObject) {
-			def := x.Definition
-			d.str("alarmId", def.AlarmID)
-			d.str("scope", string(def.Scope))
-			d.strOpt("groupId", def.GroupID)
-			d.str("title", def.Title)
-			d.dec("revision", def.Revision)
-			d.object("schedule", func(s *wireObject) {
-				sc := def.Schedule
-				s.dec("scheduleVersion", sc.ScheduleVersion)
-				s.instant("effectiveAt", sc.EffectiveAt)
-				s.str("localTime", sc.LocalTime)
-				s.int("weekdays", sc.Weekdays)
-				s.str("zoneId", sc.ZoneID)
-				s.str("startDate", sc.StartDate)
-				s.strOpt("endDate", sc.EndDate)
-				s.boolean("enabled", sc.Enabled)
-				s.end()
-			})
-			d.end()
-		})
+		w.object("definition", func(d *wireObject) { writeDefinition(d, x.Definition) })
 		if p := x.Participation; p != nil {
-			w.object("participation", func(o *wireObject) {
-				o.str("alarmId", p.AlarmID)
-				o.str("userId", p.UserID)
-				o.boolean("optedIn", p.OptedIn)
-				o.dec("revision", p.Revision)
-				o.decOpt("membershipEpoch", p.MembershipEpoch)
-				o.int("snoozeMinutes", p.SnoozeMinutes)
-				o.str("dismissScope", string(p.DismissScope))
-				o.str("snoozeScope", string(p.SnoozeScope))
-				o.boolean("allowRemoteDismiss", p.AllowRemoteDismiss)
-				o.boolean("allowRemoteSnooze", p.AllowRemoteSnooze)
-				o.dec("dismissConsentEpoch", p.DismissConsentEpoch)
-				o.dec("snoozeConsentEpoch", p.SnoozeConsentEpoch)
-				o.strOpt("sound", p.Sound)
-				o.end()
-			})
+			w.object("participation", func(o *wireObject) { writeParticipation(o, *p) })
 		}
 		if bd := x.Binding; bd != nil {
-			w.object("binding", func(o *wireObject) {
-				o.str("deviceId", bd.DeviceID)
-				o.str("alarmId", bd.AlarmID)
-				o.boolean("enabled", bd.Enabled)
-				o.dec("revision", bd.Revision)
-				o.end()
-			})
+			w.object("binding", func(o *wireObject) { writeBinding(o, *bd) })
 		}
 		w.objects("ownStates", len(x.OwnStates), func(i int, o *wireObject) {
 			s := x.OwnStates[i]
@@ -174,6 +171,21 @@ func EncodeBody(body Body) []byte {
 			o.end()
 		})
 		w.objects("effects", len(x.Effects), func(i int, o *wireObject) { writeEffect(o, x.Effects[i]) })
+	case AlarmDelete:
+		w.str("alarmId", x.AlarmID)
+		w.dec("revision", x.Revision)
+		w.instant("deletedAt", x.DeletedAt)
+		w.instant("effectiveAt", x.EffectiveAt)
+	case ParticipationChanged:
+		w.object("participation", func(o *wireObject) { writeParticipation(o, x.Participation) })
+		if bd := x.Binding; bd != nil {
+			w.object("binding", func(o *wireObject) { writeBinding(o, *bd) })
+		}
+	case ConsentChanged:
+		w.object("participation", func(o *wireObject) { writeParticipation(o, x.Participation) })
+	case RemoteEffectRevoked:
+		w.str("occurrenceId", x.OccurrenceID)
+		w.strs("effectIds", x.EffectIDs)
 	case StopOccurrence:
 		w.str("alarmId", x.AlarmID)
 		w.str("occurrenceId", x.OccurrenceID)
@@ -192,6 +204,58 @@ func EncodeBody(body Body) []byte {
 	}
 	w.end()
 	return b.Bytes()
+}
+
+func writeDefinition(d *wireObject, def DefinitionWire) {
+	d.str("alarmId", def.AlarmID)
+	d.str("scope", string(def.Scope))
+	d.strOpt("ownerUserId", def.OwnerUserID)
+	d.strOpt("groupId", def.GroupID)
+	d.str("title", def.Title)
+	d.dec("revision", def.Revision)
+	d.object("schedule", func(s *wireObject) {
+		sc := def.Schedule
+		s.dec("scheduleVersion", sc.ScheduleVersion)
+		s.instant("effectiveAt", sc.EffectiveAt)
+		s.str("localTime", sc.LocalTime)
+		s.int("weekdays", sc.Weekdays)
+		s.str("zoneId", sc.ZoneID)
+		s.str("startDate", sc.StartDate)
+		s.strOpt("endDate", sc.EndDate)
+		s.boolean("enabled", sc.Enabled)
+		s.end()
+	})
+	d.instantOpt("deletedAt", def.DeletedAt)
+	d.instantOpt("updatedAt", def.UpdatedAt)
+	d.strOpt("updatedByDisplayName", def.UpdatedByDisplayName)
+	d.instantOpt("ringableFrom", def.RingableFrom)
+	d.end()
+}
+
+func writeParticipation(o *wireObject, p ParticipationWire) {
+	o.str("alarmId", p.AlarmID)
+	o.str("userId", p.UserID)
+	o.boolean("optedIn", p.OptedIn)
+	o.dec("revision", p.Revision)
+	o.decOpt("membershipEpoch", p.MembershipEpoch)
+	o.int("snoozeMinutes", p.SnoozeMinutes)
+	o.str("dismissScope", string(p.DismissScope))
+	o.str("snoozeScope", string(p.SnoozeScope))
+	o.boolean("allowRemoteDismiss", p.AllowRemoteDismiss)
+	o.boolean("allowRemoteSnooze", p.AllowRemoteSnooze)
+	o.dec("dismissConsentEpoch", p.DismissConsentEpoch)
+	o.dec("snoozeConsentEpoch", p.SnoozeConsentEpoch)
+	o.instantOpt("optedInAt", p.OptedInAt)
+	o.strOpt("sound", p.Sound)
+	o.end()
+}
+
+func writeBinding(o *wireObject, bd BindingWire) {
+	o.str("deviceId", bd.DeviceID)
+	o.str("alarmId", bd.AlarmID)
+	o.boolean("enabled", bd.Enabled)
+	o.dec("revision", bd.Revision)
+	o.end()
 }
 
 func writeEffect(o *wireObject, e EffectWire) {
@@ -218,29 +282,15 @@ func DecodeBody(payload string) (Body, error) {
 	case MsgAlarmUpsert:
 		u := AlarmUpsert{OwnStates: []OwnStateWire{}, Effects: []EffectWire{}}
 		if d, ok := o.object("definition", true); ok {
-			u.Definition = DefinitionWire{AlarmID: d.str("alarmId"), Scope: AlarmScope(d.str("scope")), GroupID: d.strOpt("groupId"),
-				Title: d.str("title"), Revision: d.dec("revision")}
-			if s, ok := d.object("schedule", true); ok {
-				u.Definition.Schedule = ScheduleWire{ScheduleVersion: s.dec("scheduleVersion"), EffectiveAt: s.instant("effectiveAt"),
-					LocalTime: s.str("localTime"), Weekdays: s.int("weekdays"), ZoneID: s.str("zoneId"), StartDate: s.str("startDate"),
-					EndDate: s.strOpt("endDate"), Enabled: s.boolean("enabled")}
-				s.done()
-			}
-			d.done()
+			u.Definition = readDefinition(d)
 		}
 		if p, ok := o.object("participation", false); ok {
-			u.Participation = &ParticipationWire{Participation: Participation{
-				AlarmID: p.str("alarmId"), UserID: p.str("userId"), OptedIn: p.boolean("optedIn"), Revision: p.dec("revision"),
-				MembershipEpoch: p.decOpt("membershipEpoch"), SnoozeMinutes: p.int("snoozeMinutes"),
-				DismissScope: Scope(p.str("dismissScope")), SnoozeScope: Scope(p.str("snoozeScope")),
-				AllowRemoteDismiss: p.boolean("allowRemoteDismiss"), AllowRemoteSnooze: p.boolean("allowRemoteSnooze"),
-				DismissConsentEpoch: p.dec("dismissConsentEpoch"), SnoozeConsentEpoch: p.dec("snoozeConsentEpoch"),
-			}, Sound: p.strOpt("sound")}
-			p.done()
+			part := readParticipation(p)
+			u.Participation = &part
 		}
 		if bd, ok := o.object("binding", false); ok {
-			u.Binding = &BindingWire{DeviceID: bd.str("deviceId"), AlarmID: bd.str("alarmId"), Enabled: bd.boolean("enabled"), Revision: bd.dec("revision")}
-			bd.done()
+			binding := readBinding(bd)
+			u.Binding = &binding
 		}
 		for _, s := range o.objects("ownStates") {
 			u.OwnStates = append(u.OwnStates, OwnStateWire{OccurrenceID: s.str("occurrenceId"), OwnState: OwnState{
@@ -254,6 +304,26 @@ func DecodeBody(payload string) (Body, error) {
 			u.Effects = append(u.Effects, readEffect(e))
 		}
 		body = u
+	case MsgAlarmDelete:
+		body = AlarmDelete{AlarmID: o.str("alarmId"), Revision: o.dec("revision"), DeletedAt: o.instant("deletedAt"),
+			EffectiveAt: o.instant("effectiveAt")}
+	case MsgParticipationChanged, MsgConsentChanged:
+		var part ParticipationWire
+		if p, ok := o.object("participation", true); ok {
+			part = readParticipation(p)
+		}
+		if t == MsgConsentChanged {
+			body = ConsentChanged{Participation: part}
+			break
+		}
+		c := ParticipationChanged{Participation: part}
+		if bd, ok := o.object("binding", false); ok {
+			binding := readBinding(bd)
+			c.Binding = &binding
+		}
+		body = c
+	case MsgRemoteEffectRevoked:
+		body = RemoteEffectRevoked{OccurrenceID: o.str("occurrenceId"), EffectIDs: o.strs("effectIds")}
 	case MsgStopOccurrence:
 		s := StopOccurrence{AlarmID: o.str("alarmId"), OccurrenceID: o.str("occurrenceId"), MemberStateRevision: o.dec("memberStateRevision")}
 		if e, ok := o.object("effect", false); ok {
@@ -273,6 +343,39 @@ func DecodeBody(payload string) (Body, error) {
 		return nil, r.err
 	}
 	return body, nil
+}
+
+func readDefinition(d *wireFields) DefinitionWire {
+	def := DefinitionWire{AlarmID: d.str("alarmId"), Scope: AlarmScope(d.str("scope")), OwnerUserID: d.strOpt("ownerUserId"),
+		GroupID: d.strOpt("groupId"), Title: d.str("title"), Revision: d.dec("revision")}
+	if s, ok := d.object("schedule", true); ok {
+		def.Schedule = ScheduleWire{ScheduleVersion: s.dec("scheduleVersion"), EffectiveAt: s.instant("effectiveAt"),
+			LocalTime: s.str("localTime"), Weekdays: s.int("weekdays"), ZoneID: s.str("zoneId"), StartDate: s.str("startDate"),
+			EndDate: s.strOpt("endDate"), Enabled: s.boolean("enabled")}
+		s.done()
+	}
+	def.DeletedAt, def.UpdatedAt = d.instantOpt("deletedAt"), d.instantOpt("updatedAt")
+	def.UpdatedByDisplayName, def.RingableFrom = d.strOpt("updatedByDisplayName"), d.instantOpt("ringableFrom")
+	d.done()
+	return def
+}
+
+func readParticipation(p *wireFields) ParticipationWire {
+	part := ParticipationWire{Participation: Participation{
+		AlarmID: p.str("alarmId"), UserID: p.str("userId"), OptedIn: p.boolean("optedIn"), Revision: p.dec("revision"),
+		MembershipEpoch: p.decOpt("membershipEpoch"), SnoozeMinutes: p.int("snoozeMinutes"),
+		DismissScope: Scope(p.str("dismissScope")), SnoozeScope: Scope(p.str("snoozeScope")),
+		AllowRemoteDismiss: p.boolean("allowRemoteDismiss"), AllowRemoteSnooze: p.boolean("allowRemoteSnooze"),
+		DismissConsentEpoch: p.dec("dismissConsentEpoch"), SnoozeConsentEpoch: p.dec("snoozeConsentEpoch"),
+	}, OptedInAt: p.instantOpt("optedInAt"), Sound: p.strOpt("sound")}
+	p.done()
+	return part
+}
+
+func readBinding(bd *wireFields) BindingWire {
+	b := BindingWire{DeviceID: bd.str("deviceId"), AlarmID: bd.str("alarmId"), Enabled: bd.boolean("enabled"), Revision: bd.dec("revision")}
+	bd.done()
+	return b
 }
 
 func readEffect(e *wireFields) EffectWire {

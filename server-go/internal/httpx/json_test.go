@@ -213,6 +213,50 @@ func TestDecodeStrictNested(t *testing.T) {
 	}
 }
 
+// bareInner has no Unmarshaler, so encoding/json alone would decode a repeated value into the earlier one.
+type bareInner struct {
+	A *int32 `json:"a,omitempty"`
+	B string `json:"b"`
+}
+
+type repeated struct {
+	Items []bareInner        `json:"items" strict:"optional"`
+	Tags  map[string]int32   `json:"tags" strict:"optional"`
+	Obj   *bareInner         `json:"obj,omitempty"`
+	Deep  map[string][]int32 `json:"deep" strict:"optional"`
+	S     string             `json:"s" strict:"optional"`
+}
+
+// A repeated member keeps its last value whole, as kotlinx replaces it (G4: README 알려진 차이 목록 밖, 이전 "G2~G7에서
+// 다룰 항목"): nothing of an earlier object, map or list element survives.
+func TestDecodeStrictRepeatedMemberKeepsLastWhole(t *testing.T) {
+	var v repeated
+	err := DecodeStrict([]byte(`{"items":[{"a":9,"b":"1"},{"a":8,"b":"x"}],"tags":{"k":1},"obj":{"a":9,"b":"1"},`+
+		`"deep":{"d":[1,2]},"s":"\u00e9\n\"","items":[{"b":"2"}],"tags":{"j":2},"obj":{"b":"2"},"deep":{"d":[3]}}`), &v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Items) != 1 || v.Items[0].A != nil || v.Items[0].B != "2" {
+		t.Errorf("items = %+v", v.Items)
+	}
+	if len(v.Tags) != 1 || v.Tags["j"] != 2 {
+		t.Errorf("tags = %v", v.Tags)
+	}
+	if v.Obj == nil || v.Obj.A != nil || v.Obj.B != "2" {
+		t.Errorf("obj = %+v", v.Obj)
+	}
+	if len(v.Deep["d"]) != 1 || v.Deep["d"][0] != 3 {
+		t.Errorf("deep = %v", v.Deep)
+	}
+	if v.S != "é\n\"" {
+		t.Errorf("s = %q", v.S)
+	}
+	// Each occurrence is still checked: an earlier one that breaks the rules is refused.
+	if err := DecodeStrict([]byte(`{"obj":{"b":1},"obj":{"b":"2"}}`), &repeated{}); !errors.Is(err, ErrInvalidRequest) {
+		t.Errorf("a bad earlier occurrence: err = %v", err)
+	}
+}
+
 func TestDecodeErrorNamesNoInput(t *testing.T) {
 	var e enrollRequest
 	err := DecodeStrict([]byte(`{`+enrollBase+`,"secret-key-name":"secret-value"}`), &e)

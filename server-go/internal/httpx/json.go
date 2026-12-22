@@ -31,7 +31,9 @@ func invalidAt(path, reason string) error { return &decodeError{path, reason} }
 //   - member names match exactly (encoding/json alone would also take "IdToken" for "idToken"); an unknown name is refused;
 //   - a member without a default must be present, and null is refused unless the member is nullable;
 //   - list elements and map values are non-null unless their type is a pointer;
-//   - nothing but whitespace may follow the value; a repeated name is taken, each occurrence checked, the last one kept.
+//   - nothing but whitespace may follow the value; a repeated name is taken, each occurrence checked, the last one kept
+//     whole (kotlinx decodes the member again and replaces it; encoding/json alone would merge a repeated object, map or
+//     list element into the earlier one, so the value is decoded from a copy that keeps only the last occurrences).
 //
 // The Go field declares the Kotlin member:
 //
@@ -65,7 +67,11 @@ func DecodeStrict(data []byte, v any) error {
 	if err := checkValue(dec, tok, rv.Type().Elem(), "$"); err != nil {
 		return err
 	}
-	full := json.NewDecoder(bytes.NewReader(data))
+	last, err := lastWins(data)
+	if err != nil {
+		return invalidAt("$", "not one JSON value")
+	}
+	full := json.NewDecoder(bytes.NewReader(last))
 	full.DisallowUnknownFields()
 	if err := full.Decode(v); err != nil {
 		var de *decodeError
@@ -225,6 +231,107 @@ func wrapSyntax(err error, path string) error {
 		return invalidAt(path, "broken JSON")
 	}
 	return nil
+}
+
+// lastWins writes one valid JSON value again with every object keeping only the last occurrence of each member name, in
+// the place it occurred last. Strings and numbers keep their meaning (a string is escaped again, a number keeps its text).
+func lastWins(data []byte) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	if err := rewrite(dec, tok, &out); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+func rewrite(dec *json.Decoder, tok json.Token, out *bytes.Buffer) error {
+	switch t := tok.(type) {
+	case json.Delim:
+		if t == '[' {
+			out.WriteByte('[')
+			for i := 0; dec.More(); i++ {
+				if i > 0 {
+					out.WriteByte(',')
+				}
+				et, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				if err := rewrite(dec, et, out); err != nil {
+					return err
+				}
+			}
+			out.WriteByte(']')
+			_, err := dec.Token()
+			return err
+		}
+		type member struct {
+			name  string
+			value []byte
+		}
+		var members []member
+		last := map[string]int{}
+		for dec.More() {
+			kt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			name, _ := kt.(string)
+			vt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			var v bytes.Buffer
+			if err := rewrite(dec, vt, &v); err != nil {
+				return err
+			}
+			last[name] = len(members)
+			members = append(members, member{name, v.Bytes()})
+		}
+		out.WriteByte('{')
+		written := 0
+		for i, m := range members {
+			if last[m.name] != i {
+				continue
+			}
+			if written > 0 {
+				out.WriteByte(',')
+			}
+			written++
+			if err := writeJSONString(out, m.name); err != nil {
+				return err
+			}
+			out.WriteByte(':')
+			out.Write(m.value)
+		}
+		out.WriteByte('}')
+		_, err := dec.Token()
+		return err
+	case string:
+		return writeJSONString(out, t)
+	case json.Number:
+		out.WriteString(t.String())
+	case bool:
+		if t {
+			out.WriteString("true")
+		} else {
+			out.WriteString("false")
+		}
+	case nil:
+		out.WriteString("null")
+	}
+	return nil
+}
+
+func writeJSONString(out *bytes.Buffer, s string) error {
+	b, err := json.Marshal(s)
+	out.Write(b)
+	return err
 }
 
 // skipValue consumes the rest of a value whose first token was tok.

@@ -117,8 +117,8 @@ func (a *App) liveDevices(ctx context.Context, q *store.Queries, userID uuid.UUI
 }
 
 // ListDevices is GET /devices (Accounts.kt listDevices) with the plan's limits (S1-d). An app device's pendingAlarms and
-// failedAlarms count the alarms it should hold that are not applied yet or failed; with no alarm routes before G4 both
-// are 0 here (README: G2~G7에서 다룰 항목).
+// failedAlarms count the alarms it should hold that are not applied yet (PENDING or SENT) or failed (applyStates over
+// the alarms the user takes part in).
 func (a *App) ListDevices(ctx context.Context, p Principal) (api.DeviceList, error) {
 	var out api.DeviceList
 	err := a.ReadTx(ctx, func(q *store.Queries) error {
@@ -130,13 +130,23 @@ func (a *App) ListDevices(ctx context.Context, p Principal) (api.DeviceList, err
 		if err != nil {
 			return err
 		}
+		apps := make([]store.Device, 0, len(rows))
+		for _, d := range rows {
+			if d.Platform != string(api.Web) {
+				apps = append(apps, d)
+			}
+		}
+		pending, failed, err := deviceAlarmCounts(ctx, q, p.UserID, apps)
+		if err != nil {
+			return err
+		}
 		out = api.DeviceList{Devices: make([]api.DeviceDto, 0, len(rows)), AlarmDeviceLimit: int32(limits.AlarmDevices),
 			WebRingerLimit: ptr(int32(limits.WebRingers)), WebSessionLimit: ptr(int32(limits.WebSessions))}
 		var ringers int32
 		for _, d := range rows {
 			dto := deviceDtoOf(d, &p.DeviceID)
 			if d.Platform != string(api.Web) {
-				dto.PendingAlarms, dto.FailedAlarms = ptr(int32(0)), ptr(int32(0)) // G4: applyStates
+				dto.PendingAlarms, dto.FailedAlarms = ptr(pending[d.ID]), ptr(failed[d.ID])
 			} else if d.RingerEnabledAt != nil {
 				ringers++
 			}

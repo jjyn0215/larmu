@@ -64,17 +64,7 @@ func ptr[T any](v T) *T { return &v }
 // pathID is a path parameter read as Http.kt parseUuid reads it: 36 characters that java.util.UUID.fromString takes and
 // writes back the same but for case, i.e. the 8-4-4-4-12 hex form in either case (uuid.Parse at that length, which checks
 // the dashes and every digit); anything else is 404 NOT_FOUND.
-func pathID(r *http.Request, name string) (uuid.UUID, error) {
-	v := r.PathValue(name)
-	if len(v) != 36 {
-		return uuid.UUID{}, httpx.NotFound("")
-	}
-	id, err := uuid.Parse(v)
-	if err != nil {
-		return uuid.UUID{}, httpx.NotFound("")
-	}
-	return id, nil
-}
+func pathID(r *http.Request, name string) (uuid.UUID, error) { return parseUUID(r.PathValue(name)) }
 
 var unsafeMethods = map[string]bool{http.MethodPost: true, http.MethodPut: true, http.MethodPatch: true, http.MethodDelete: true}
 

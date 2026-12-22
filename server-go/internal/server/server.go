@@ -1,5 +1,6 @@
 // Package server wires the routes (Routes.kt apiRoutes): process health, and the /api/v1 product routes as they arrive
-// (G3: accounts, devices and sessions; the rest in G3–G6, docs/server-go-plan.md 5).
+// (G3: accounts, devices and sessions; G4: alarms, participation, bindings and imports; the rest in G4–G6,
+// docs/server-go-plan.md 5).
 package server
 
 import (
@@ -51,6 +52,7 @@ func Handler(d Deps) http.Handler {
 		rt.OnDenied = api.denied
 		api.accountRoutes(rt)
 		api.deviceRoutes(rt)
+		api.alarmRoutes(rt)
 	}
 	return rt
 }
