@@ -64,8 +64,9 @@ const (
 	firebaseIssuer     = "https://securetoken.google.com/"
 	// clockSkewSeconds is the SDK's acceptable skew for exp and iat (FirebaseTokenUtils: 5 minutes).
 	clockSkewSeconds = 300
-	// requestTimeout bounds each outbound call. google-http-client's GET defaults to 20 s connect + 20 s read; the
-	// SDK's authorized calls default to no timeout at all (FirebaseOptions 0), which Go does not copy (README).
+	// requestTimeout bounds each outbound call, connect to the end of the body. The SDK's key fetch and the auth
+	// library's token exchange use google-http-client's defaults (20 s connect, 20 s per read); its account lookup
+	// uses FirebaseOptions' 0 (no timeout), which Go does not copy (README).
 	requestTimeout = 20 * time.Second
 )
 

@@ -1361,6 +1361,8 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - `AUTH_VERIFIER=firebase` 기동: 키 파일을 읽어 검사하고, 에뮬레이터 환경 변수가 있거나 프로젝트 ID가 없으면 기동을 거부한다(`cmd/server` `newVerifier`).
 - 시험: 시험 안에서 만든 RSA·EC 키와 가짜 서버(키 문서·토큰 엔드포인트·Identity Toolkit). 변이 28개를 넣어 모두 시험이 잡았다.
 - 문서: ADR 0036(0031의 인증 검증 부분만 대체), server-go-plan 0·2절·출처의 Firebase 줄, README 구성 표와 알려진 차이 16.
+- 리뷰 반려 수정(2026-12-23): 키 문서를 한도+1바이트까지 읽어 1 MiB를 넘으면 실패, 객체 뒤에 공백 말고 다른 내용이 있어도 실패로 바꿨다(전에는 첫 객체만 읽고 나머지를 버려 1,048,578바이트 응답이 통과했다). 시험 9건 추가, 변이 5개가 모두 잡혔다. README 16의 사실 오류를 고쳤다: Kotlin도 기동 때 키 파일을 읽어 잘못된 PKCS#8 RSA 키에 기동하지 않고, OAuth 토큰 교환은 `FirebaseOptions`가 아니라 google-http-client 기본값(연결 20초, 읽기 20초)을 쓴다.
+- 사용자 결정(2026-12-23): 알려진 차이 13(기기 이름 Unicode 판)은 Go 동작(17.0)을 수용한다. 16의 운영 자격 증명 형식은 G8 전환 리허설 때 VM에서 키 파일의 `type` 필드만 확인한다(오케스트레이터가 TASKS에 기록).
 
 ## Go G3 2단계: 기기·프로필 라우트와 봉인 영수증 비교(2026-12-22, 브랜치 `server-go-g3`)
 - 라우트(Kotlin `Routes.kt` accountRoutes·deviceRoutes와 같은 순서·검사): `PATCH /account/preferences`, `PATCH /account/profile`, `GET /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}`(본문 읽지 않음, 영수증은 빈 본문), `POST /devices/{id}/resync`(기기마다 10분에 3번), `PUT /devices/{id}/ringer`.

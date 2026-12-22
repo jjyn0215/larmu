@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/x509"
@@ -37,7 +38,8 @@ type publicKeys struct {
 // refreshSkewMillis is GooglePublicKeysManager.REFRESH_SKEW_MILLIS.
 const refreshSkewMillis = 300000
 
-// maxKeyDocument bounds the key document read; Google's is a few kilobytes.
+// maxKeyDocument bounds the key document, whitespace after the object included; Google's is a few kilobytes. The SDK
+// has no bound (README).
 const maxKeyDocument = 1 << 20
 
 func (p *publicKeys) get(ctx context.Context) ([]crypto.PublicKey, error) {
@@ -75,7 +77,15 @@ func (p *publicKeys) fetch(ctx context.Context) ([]crypto.PublicKey, int64, erro
 		return nil, 0, err
 	}
 	expires := p.now().UnixMilli() + seconds*1000 // Java long arithmetic
-	keys, err := parseKeyDocument(io.LimitReader(resp.Body, maxKeyDocument))
+	// One byte past the bound is read, so a longer document fails instead of being cut to its first object.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxKeyDocument+1))
+	if err != nil {
+		return nil, 0, fmt.Errorf("key fetch: %w", err)
+	}
+	if len(body) > maxKeyDocument {
+		return nil, 0, errors.New("key fetch: key document over 1 MiB")
+	}
+	keys, err := parseKeyDocument(body)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -123,10 +133,11 @@ func javaLongValueOf(s string) (int64, error) {
 
 // parseKeyDocument reads the JSON object of PEM certificates in document order (repeated names included, as the
 // manager's streaming loop does) and keeps each certificate's public key. Anything that is not an object of strings,
-// or a value that is not a certificate, fails the fetch (CertificateException / IOException → 503); what follows the
-// object is not read, as there.
-func parseKeyDocument(r io.Reader) ([]crypto.PublicKey, error) {
-	dec := json.NewDecoder(r)
+// or a value that is not a certificate, fails the fetch (CertificateException / IOException → 503). The document is the
+// object alone: whitespace may follow it, anything else fails the fetch (the SDK stops reading at the closing brace;
+// README).
+func parseKeyDocument(doc []byte) ([]crypto.PublicKey, error) {
+	dec := json.NewDecoder(bytes.NewReader(doc))
 	tok, err := dec.Token()
 	if err != nil {
 		return nil, fmt.Errorf("key fetch: %w", err)
@@ -155,6 +166,9 @@ func parseKeyDocument(r io.Reader) ([]crypto.PublicKey, error) {
 	}
 	if _, err := dec.Token(); err != nil { // the closing brace
 		return nil, fmt.Errorf("key fetch: %w", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("key fetch: content after the object")
 	}
 	return keys, nil
 }

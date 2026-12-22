@@ -489,7 +489,8 @@ func TestFirebaseSignature(t *testing.T) {
 			strings.Join(append(strings.Split(token(nil, nil), ".")[:2], strings.Split(token(nil, func(m map[string]any) { m["sub"] = "x" }), ".")[2]), "."), invalid},
 		{"a non-RSA key before the signer", `{"e":` + ec + `,"k1":` + rsa1 + `}`, token(nil, nil), unavail},
 		{"a non-RSA key after the signer", `{"k1":` + rsa1 + `,"e":` + ec + `}`, token(nil, nil), ok},
-		{"trailing data after the document", `{"k1":` + rsa1 + `} trailing`, token(nil, nil), ok},
+		// The SDK stops at the closing brace; Go fails the fetch (README 알려진 차이 16).
+		{"trailing data after the document", `{"k1":` + rsa1 + `} trailing`, token(nil, nil), unavail},
 	}
 	for _, c := range cases {
 		r := newRig(t, nil)
@@ -507,6 +508,7 @@ func TestFirebaseSignature(t *testing.T) {
 }
 
 func TestFirebaseKeyFetchFailures(t *testing.T) {
+	testKeys(t) // the table below holds certificates
 	cases := []struct {
 		name  string
 		serve func(http.ResponseWriter)
@@ -520,6 +522,14 @@ func TestFirebaseKeyFetchFailures(t *testing.T) {
 		{"not PEM", keyDocument("max-age=60", `{"k":"MIIB"}`)},
 		{"a PEM key, not a certificate", keyDocument("max-age=60", `{"k":"-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"}`)},
 		{"truncated", keyDocument("max-age=60", `{"k1":`+mustJSON(cert1))},
+		// The bound counts the whole body: a good object followed by whitespace past 1 MiB fails.
+		{"one byte over 1 MiB", keyDocument("max-age=60", padded(maxKeyDocument+1))},
+		{"two bytes over 1 MiB", keyDocument("max-age=60", padded(maxKeyDocument+2))},
+		{"content after the object", keyDocument("max-age=60", goodDocument()+"x")},
+		{"a second object", keyDocument("max-age=60", goodDocument()+"{}")},
+		{"a comma after the object", keyDocument("max-age=60", goodDocument()+",")},
+		{"a brace after whitespace", keyDocument("max-age=60", goodDocument()+" \n}")},
+		{"content after the whitespace padding", keyDocument("max-age=60", padded(maxKeyDocument-1)+"x")},
 		{"max-age out of range", keyDocument("max-age=9223372036854775808", `{}`)},
 		{"unreadable Age", func(w http.ResponseWriter) {
 			w.Header().Set("Age", "soon")
@@ -551,6 +561,35 @@ func TestFirebaseKeyFetchFailures(t *testing.T) {
 	r.v.keys.url = "http://127.0.0.1:1/certs"
 	if got := outcome(func() error { _, err := r.v.Verify(context.Background(), token(nil, nil)); return err }()); got != unavail {
 		t.Errorf("unreachable: %s", got)
+	}
+}
+
+// goodDocument is a key document with cert1 (made after the test keys are).
+func goodDocument() string {
+	if cert1 == "" {
+		panic("goodDocument before testKeys")
+	}
+	return `{"k1":` + mustJSON(cert1) + `}`
+}
+
+// padded is goodDocument followed by whitespace to n bytes.
+func padded(n int) string {
+	return goodDocument() + strings.Repeat(" \t\r\n", n)[:n-len(goodDocument())]
+}
+
+// A document of exactly 1 MiB, and whitespace after the object, are read.
+func TestFirebaseKeyDocumentBound(t *testing.T) {
+	testKeys(t)
+	for _, body := range []string{padded(maxKeyDocument), goodDocument() + "\n", " \n" + goodDocument() + " "} {
+		r := newRig(t, nil)
+		r.certs = keyDocument("max-age=3600", body)
+		_, err := r.v.Verify(context.Background(), token(nil, nil))
+		if got := outcome(err); got != ok {
+			t.Errorf("document of %d bytes: %s", len(body), got)
+		}
+	}
+	if n := len(padded(maxKeyDocument + 2)); n != 1048578 {
+		t.Fatalf("padded: %d bytes", n)
 	}
 }
 
