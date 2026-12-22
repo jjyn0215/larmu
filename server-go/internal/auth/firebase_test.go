@@ -474,6 +474,7 @@ func TestFirebaseTimeBoundaries(t *testing.T) {
 }
 
 func TestFirebaseSignature(t *testing.T) {
+	testKeys(t) // the table below holds certificates
 	rsa1, rsa2, ec := mustJSON(cert1), mustJSON(cert2), mustJSON(certEC)
 	cases := []struct {
 		name, doc, token, want string
