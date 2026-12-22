@@ -17,6 +17,10 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/google/uuid"
+
+	"larmu.app/server/internal/domain"
 )
 
 // Observation is everything one run of one scenario left behind.
@@ -65,7 +69,8 @@ func DeriveSubKeys(master []byte) []SubKey {
 //	sealed:vN:…     a sealed receipt body
 //	las_…           a session token (las_ + 32 random bytes, base64url)
 //	web-…           a browser's installation id (web- + 12 random bytes, base64url)
-//	UUID            row ids and request ids (random version 4)
+//	UUID            row ids and request ids: a random one (version 4, RFC variant) is named uuid4#n; a version 5 one is
+//	                renamed only when recomputed (namespace and name of this run); any other stays as it is
 //	hex run         a 64-character one is a SHA-256 or HMAC, a 24-character one an audit reference; others stay
 var token = regexp.MustCompile(`\\\\x[0-9a-f]*|sealed:v[0-9]+:[A-Za-z0-9+/=]*|las_[A-Za-z0-9_-]{43}|web-[A-Za-z0-9_-]{16}|` +
 	`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]+`)
@@ -107,8 +112,8 @@ func (n *Normalizer) kindOf(m string) string {
 		return "token"
 	case strings.HasPrefix(m, "web-"):
 		return "web"
-	case uuidShape.MatchString(m):
-		return "id"
+	case uuidShape.MatchString(m) && m[14] == '4' && strings.IndexByte("89ab", m[19]) >= 0:
+		return "uuid4"
 	}
 	return ""
 }
@@ -145,10 +150,25 @@ func (n *Normalizer) mask(text string) string {
 	})
 }
 
-// derive recomputes every hash the servers could have written from the run's values.
+// label names a hash's input: the run's random values by their names, everything else as it is, so different inputs
+// never share a label (a value with no name is not blanked, unlike mask).
+func (n *Normalizer) label(text string) string {
+	return token.ReplaceAllStringFunc(text, func(m string) string {
+		if a, ok := n.alias[m]; ok {
+			return a
+		}
+		return m
+	})
+}
+
+// uuid5Namespaces are the name-based ID namespaces of SPEC.md 2.6 (internal/domain uuid.go), recomputed with
+// github.com/google/uuid rather than the server's own function.
+var uuid5Namespaces = []struct{ label, ns string }{{"occurrence", domain.OccurrenceNamespace}, {"effect", domain.EffectNamespace}}
+
+// derive recomputes every hash and name-based ID the servers could have written from the run's values.
 func (n *Normalizer) derive() {
 	n.derived = map[string]string{}
-	name := func(s string) string { return n.mask(s) }
+	name := n.label
 	put := func(h, label string) {
 		if _, ok := n.derived[h]; !ok {
 			n.derived[h] = label
@@ -176,6 +196,9 @@ func (n *Normalizer) derive() {
 			put(h, "hmac:"+k.Label+"("+name(s)+")")
 			put(h[:24], "ref:"+k.Label+"("+name(s)+")")
 		}
+		for _, ns := range uuid5Namespaces {
+			put(uuid.NewSHA1(uuid.MustParse(ns.ns), []byte(s)).String(), "uuid5:"+ns.label+"("+name(s)+")")
+		}
 	}
 }
 
@@ -190,7 +213,7 @@ func (n *Normalizer) apply(text string) string {
 			return fmt.Sprintf("<bytes:%d>", (len(m)-3)/2)
 		case strings.HasPrefix(m, "sealed:"):
 			return "<sealed>"
-		case len(m) == 64 || len(m) == 24:
+		case len(m) == 64 || len(m) == 24 || uuidShape.MatchString(m):
 			if d, ok := n.derived[m]; ok {
 				return "<" + d + ">"
 			}

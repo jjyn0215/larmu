@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -42,6 +43,10 @@ import (
 // logs (a CI artifact); they hold only values the test made up.
 
 var start = time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+
+// ciphertext is a bytea (all of them encrypted: devices.push_token_cipher, sessions.rotated_grant) or a sealed receipt in
+// row_to_json text.
+var ciphertext = regexp.MustCompile(`\\\\x[0-9a-f]*|sealed:v[0-9]+:[A-Za-z0-9+/=]*`)
 
 type harness struct {
 	pg      *testdb.Instance
@@ -202,19 +207,26 @@ func (i *impl) reset(t *testing.T, jdbcURL string, now time.Time) string {
 func instant(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
 // scenario is one G3 parity case. cross: it calls S.Switch, so it also runs with the implementations swapped there.
+// first: only the modes that start on that implementation ("K" or "G"), for what only one of them takes (a value the
+// other refuses cannot be stored by it); without Kotlin a "K" scenario is skipped.
 type scenario struct {
 	name  string
 	cross bool
-	// known names a difference the README lists for the user's decision (docs/server-go-plan.md 3.2 5): K and G must then
-	// differ, and only the cross runs must match their first server (KG = K, GK = G: what one server stored, the other reads).
-	known string
+	first string
+	known *known
 	run   func(*S)
 }
 
 func TestParity(t *testing.T) {
 	h := newHarness(t)
 	for _, sc := range scenarios {
-		t.Run(sc.name, func(t *testing.T) { h.check(t, sc) })
+		t.Run(sc.name, func(t *testing.T) {
+			if sc.known != nil {
+				h.checkKnown(t, sc)
+			} else {
+				h.check(t, sc)
+			}
+		})
 	}
 }
 
@@ -235,44 +247,87 @@ func (h *harness) check(t *testing.T, sc scenario) {
 			modes = append(modes, mode{"GG", []*impl{h.golang, h.golang}})
 		}
 	}
-	texts := map[string]string{}
-	var firstName string
-	for _, m := range modes {
-		text := NewNormalizer(h.master).Render(h.runOnce(t, sc, m.name, m.order))
-		path := filepath.Join(h.out, sc.name+"."+m.name+".txt")
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		texts[m.name] = text
-		against := firstName
-		if sc.known != "" && h.kotlin != nil && len(m.name) == 2 {
-			against = m.name[:1] // KG against K, GK against G
-		}
-		if firstName == "" {
-			firstName = m.name
-			continue
-		}
-		if sc.known != "" && h.kotlin != nil && m.name == "G" {
-			if d := FirstDifference(texts["K"], text); d == "" {
-				t.Errorf("K and G no longer differ: the known difference (%s) is gone, update the README", sc.known)
-			} else {
-				t.Logf("known difference (%s), K and G:\n%s", sc.known, d)
+	if sc.first != "" {
+		kept := modes[:0]
+		for _, m := range modes {
+			if strings.HasPrefix(m.name, sc.first) {
+				kept = append(kept, m)
 			}
+		}
+		modes = kept
+	}
+	if len(modes) == 0 {
+		t.Skipf("no mode starts on %s without the Kotlin server", sc.first)
+	}
+	var first string
+	for _, m := range modes {
+		text := h.render(t, sc.name+"."+m.name, h.runOnce(t, sc, m.name, m.order, ""))
+		if first == "" {
+			first = text
 			continue
 		}
-		if d := FirstDifference(texts[against], text); d != "" {
-			t.Errorf("%s and %s differ (%s):\n%s", against, m.name, path, d)
+		if d := FirstDifference(first, text); d != "" {
+			t.Errorf("%s and %s differ:\n%s", modes[0].name, m.name, d)
 		}
 	}
 }
 
-func (h *harness) runOnce(t *testing.T, sc scenario, mode string, order []*impl) Observation {
+// render normalizes an observation and keeps it in PARITY_OUT.
+func (h *harness) render(t *testing.T, name string, o Observation) string {
+	t.Helper()
+	text := NewNormalizer(h.master).Render(o)
+	h.keep(t, name, text)
+	return text
+}
+
+func (h *harness) keep(t *testing.T, name, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(h.out, strings.ReplaceAll(name, "/", "_")+".txt"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkKnown runs a known difference on each implementation twice, with the value and with the control (judgeKnown).
+func (h *harness) checkKnown(t *testing.T, sc scenario) {
+	k := sc.known
+	impls := []*impl{h.golang}
+	if h.kotlin != nil {
+		impls = []*impl{h.kotlin, h.golang}
+	}
+	var js []judgement
+	for _, i := range impls {
+		m := strings.ToUpper(i.name[:1])
+		ctl := h.runOnce(t, sc, m+"-control", []*impl{i}, k.control)
+		obs := h.runOnce(t, sc, m, []*impl{i}, k.value)
+		j := judgeKnown(h.master, k, i.name, obs, ctl)
+		for suffix, text := range map[string]string{"-control": j.control, "": j.value, "-swapped": j.swapped, "-rest": j.rest} {
+			if text != "" {
+				h.keep(t, sc.name+"."+m+suffix, text)
+			}
+		}
+		for _, e := range j.errs {
+			t.Errorf("%s: %s", sc.name, e)
+		}
+		js = append(js, j)
+	}
+	if len(js) == 2 {
+		if d := FirstDifference(js[0].control, js[1].control); d != "" {
+			t.Errorf("K and G differ on the control %q:\n%s", k.control, d)
+		}
+		if d := FirstDifference(js[0].rest, js[1].rest); d != "" {
+			t.Errorf("K and G differ beyond the known difference (%s):\n%s", k.note, d)
+		}
+	}
+}
+
+// runOnce is one run of a scenario in a mode on a fresh copy of the template; value is the known difference's S.Value.
+func (h *harness) runOnce(t *testing.T, sc scenario, mode string, order []*impl, value string) Observation {
 	t.Helper()
 	name := fmt.Sprintf("p%d", h.counter.Add(1))
 	h.exec(t, "postgres", "CREATE DATABASE "+name+" TEMPLATE parity_template")
 	defer h.exec(t, "postgres", "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
 	jdbc := h.pg.JDBCURL(name)
-	s := &S{t: t, mode: mode, order: order, jdbc: jdbc, now: start, client: &http.Client{
+	s := &S{t: t, mode: mode, order: order, jdbc: jdbc, now: start, Value: value, client: &http.Client{
 		Timeout:       30 * time.Second,
 		Transport:     &http.Transport{DisableCompression: true, DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -304,6 +359,16 @@ func (h *harness) runOnce(t *testing.T, sc scenario, mode string, order []*impl)
 		plain = p
 	}
 	obs.Plaintexts = plain
+	// Every ciphertext in the tables is one the hooks opened: a new encrypted column must be added to them.
+	seen := 0
+	for _, rows := range obs.Tables {
+		for _, row := range rows {
+			seen += len(ciphertext.FindAllString(row, -1))
+		}
+	}
+	if seen != len(plain) {
+		t.Errorf("%s/%s: %d ciphertexts in the tables, the hooks opened %d", sc.name, mode, seen, len(plain))
+	}
 	return obs
 }
 
@@ -350,6 +415,8 @@ type S struct {
 	now    time.Time
 	client *http.Client
 	log    []Exchange
+	// Value is the known difference's value or control (empty otherwise).
+	Value string
 }
 
 func (s *S) current() *impl { return s.order[s.cur] }

@@ -62,8 +62,8 @@ func TestRenderNamesRandomValuesAndRecomputesHashes(t *testing.T) {
 		t.Fatalf("two runs of the same behaviour differ:\n%s\n%s", d, a)
 	}
 	for _, want := range []string{
-		`"sessionToken":"token#1"`, `<hmac:csrf(id#4)>`, `<sha256(token#1)>`, `<hmac:install-key(id#3:key-a)>`,
-		`<ref:audit-ref(id#3)>`, `<ref:audit-ref(ip:127.0.0.1)>`, `"cipher":"<bytes:5>"`, `devices.push_token_cipher/id#2 = push-a`,
+		`"sessionToken":"token#1"`, `<hmac:csrf(uuid4#4)>`, `<sha256(token#1)>`, `<hmac:install-key(uuid4#3:key-a)>`,
+		`<ref:audit-ref(uuid4#3)>`, `<ref:audit-ref(ip:127.0.0.1)>`, `"cipher":"<bytes:5>"`, `devices.push_token_cipher/uuid4#2 = push-a`,
 	} {
 		if !strings.Contains(a, want) {
 			t.Errorf("render lacks %s:\n%s", want, a)
@@ -81,5 +81,68 @@ func TestRenderKeepsUnrecognisedHashes(t *testing.T) {
 	}
 	if strings.Count(b, "<hmac:csrf(") != 0 {
 		t.Fatalf("wrong-key CSRF token recognised:\n%s", b)
+	}
+}
+
+// hashOf is a run whose row holds the SHA-256 of one of two values the client sent: which one must stay visible, even
+// when the values themselves have no name (here: hex strings, which are never renamed).
+func hashOf(which string) Observation {
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	return Observation{
+		Exchanges: []Exchange{{Label: "send", Method: "POST", Path: "/x", ReqHeaders: [][2]string{{"X-A", a}, {"X-B", b}}, Status: 204}},
+		Tables:    map[string][]string{"t": {`{"h":"` + sha(map[string]string{"a": a, "b": b}[which]) + `"}`}},
+	}
+}
+
+func TestRenderTellsHashesOfUnnamedInputsApart(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	a, b := NewNormalizer(master).Render(hashOf("a")), NewNormalizer(master).Render(hashOf("b"))
+	if FirstDifference(a, b) == "" {
+		t.Fatalf("the SHA-256 of two different inputs rendered alike:\n%s", a)
+	}
+	if !strings.Contains(a, "<sha256("+strings.Repeat("a", 64)+")>") || !strings.Contains(b, "<sha256("+strings.Repeat("b", 64)+")>") {
+		t.Fatalf("hash inputs not named as they are:\n%s\n%s", a, b)
+	}
+}
+
+// idField is a run whose row's id field is a random v4 id, or a v5 id recomputable from the run's values, or a v5 id that
+// is not: the three must render differently, and the recomputable one by its namespace and name.
+func idField(kind string) Observation {
+	alarm := uuid.NewString()
+	var id string
+	switch kind {
+	case "v4":
+		id = uuid.NewString()
+	case "v5":
+		id = uuid.NewSHA1(uuid.MustParse(uuid5Namespaces[0].ns), []byte(alarm)).String()
+	case "v5-other":
+		id = uuid.NewSHA1(uuid.MustParse(uuid5Namespaces[0].ns), []byte("something else")).String()
+	}
+	return Observation{
+		Exchanges: []Exchange{{Label: "create", Method: "POST", Path: "/x", Status: 201, RespBody: `{"alarmId":"` + alarm + `"}`}},
+		Tables:    map[string][]string{"t": {`{"id":"` + id + `"}`}},
+	}
+}
+
+func TestRenderKeepsUUIDVersions(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	v4, v5, other := NewNormalizer(master).Render(idField("v4")), NewNormalizer(master).Render(idField("v5")),
+		NewNormalizer(master).Render(idField("v5-other"))
+	if FirstDifference(v4, v5) == "" || FirstDifference(v5, other) == "" || FirstDifference(v4, other) == "" {
+		t.Fatalf("v4, recomputable v5 and other v5 ids rendered alike:\n%s\n%s\n%s", v4, v5, other)
+	}
+	if !strings.Contains(v4, `{"id":"uuid4#2"}`) || !strings.Contains(v5, `{"id":"<uuid5:occurrence(uuid4#1)>"}`) {
+		t.Fatalf("names:\n%s\n%s", v4, v5)
+	}
+	// Two runs with different random v4 ids, and two runs of the same recomputable v5 id, still compare equal.
+	if FirstDifference(v4, NewNormalizer(master).Render(idField("v4"))) != "" || FirstDifference(v5, NewNormalizer(master).Render(idField("v5"))) != "" {
+		t.Fatal("random values left after normalization")
+	}
+	// A v4-shaped id with another variant, and other versions, are not random ids: kept as they are.
+	for _, raw := range []string{"00000000-0000-4000-0000-000000000000", "00000000-0000-1000-8000-000000000000", "00000000-0000-7000-8000-000000000000"} {
+		out := NewNormalizer(master).Render(Observation{Tables: map[string][]string{"t": {`{"id":"` + raw + `"}`}}})
+		if !strings.Contains(out, raw) {
+			t.Errorf("%s renamed:\n%s", raw, out)
+		}
 	}
 }

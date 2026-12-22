@@ -11,16 +11,16 @@ import (
 // G3 part 1 (docs/server-go-plan.md 5): enrolment, native and browser sign-in, the session's principal (bearer, cookie,
 // CSRF, Origin, X-Expected-User), re-authentication, refresh with its replay, revocation, and the sign-in rate limit.
 // The expected statuses are the Kotlin server's (Routes.kt, Accounts.kt); the comparison checks the rest.
-var scenarios = []scenario{
+var scenarios = append([]scenario{
 	{name: "enroll", run: enrollScenario},
+	{name: "locales", cross: true, run: localesScenario},
 	{name: "devices", cross: true, run: devicesScenario},
 	{name: "web", cross: true, run: webScenario},
 	{name: "reauth", cross: true, run: reauthScenario},
 	{name: "refresh", cross: true, run: refreshScenario},
 	{name: "revoke", cross: true, run: revokeScenario},
 	{name: "rate-limit", cross: true, run: rateLimitScenario},
-	{name: "zone-names", cross: true, known: "README 시간대 이름: SystemV/* Kotlin만, EST·HST·MST·ROC Go만", run: zoneNamesScenario},
-}
+}, zoneScenarios()...)
 
 const (
 	origin     = "https://app.example"
@@ -70,6 +70,30 @@ func enrollScenario(s *S) {
 	// 1..40 code points after trimming (Accounts.kt validName): an emoji is one, though two UTF-16 units.
 	s.Do("enroll a 41-code-point name", 400, post("/account/enroll", enrollBody("dev:carol", longName(40)+"🙂", "")))
 	s.Do("enroll a 40-code-point name", 200, post("/account/enroll", enrollBody("dev:carol", longName(39)+"🙂", "")))
+}
+
+// localesScenario: Accounts.kt validLocale takes a tag of the shape whose Locale.forLanguageTag(tag).language is not
+// empty (JDK 17, measured): "und" only in lower case, an extlang names the language, a legacy tag maps whole.
+func localesScenario(s *S) {
+	body := func(subject, ui, format string) string {
+		return fmt.Sprintf(`{"idToken":%q,"termsVersion":"terms-2026-10","privacyVersion":"privacy-2026-10","displayName":"L",`+
+			`"uiLanguage":%q,"formatLocale":%q,"displayZoneId":"Asia/Seoul"}`, subject, ui, format)
+	}
+	taken := []string{"UND", "Und-KR", "und-cmn-Hans", "zh-min-nan", "ZH-MIN-NAN", "art-lojban", "EN-us", "iw", "abcd-efg"}
+	tokens := make([]string, len(taken))
+	for i, tag := range taken {
+		subject := fmt.Sprintf("dev:loc%02d", i)
+		s.Do("enroll in "+tag, 200, post("/account/enroll", body(subject, tag, tag)))
+		tokens[i] = s.Do("sign in "+tag, 201, post("/devices", deviceBody(subject, fmt.Sprintf("inst-loc-%02d", i), "ANDROID", ""))).Field("session.sessionToken")
+	}
+	for _, tag := range []string{"und", "und-KR", "und-Hans", "und-x-foo", "und-001", "und-ab-cde"} {
+		s.Do("language "+tag, 400, post("/account/enroll", body("dev:locbad", tag, "ko-KR")))
+		s.Do("format "+tag, 400, post("/account/enroll", body("dev:locbad", "ko", tag)))
+	}
+	s.Switch()
+	for i, tag := range taken {
+		s.Do("profile in "+tag, 200, get("/account/profile", bearer(tokens[i])))
+	}
 }
 
 func longName(n int) string {
@@ -207,19 +231,60 @@ func rateLimitScenario(s *S) {
 	}
 }
 
-// zoneNamesScenario is docs/server-go-plan.md 3.2 6 for the account's displayZoneId: each server's own answer to the names
-// only one of them takes (the known difference), and what one server stored read and updated by the other (must match).
-func zoneNamesScenario(s *S) {
-	users := []struct{ subject, zone string }{{"sysv", "SystemV/EST5"}, {"sysvdst", "SystemV/PST8PDT"}, {"est", "EST"}, {"roc", "ROC"}}
-	tokens := make([]string, len(users))
-	for i, u := range users {
-		body := fmt.Sprintf(`{"idToken":"dev:%s","termsVersion":"t","privacyVersion":"p","displayName":"Z","uiLanguage":"ko","formatLocale":"ko-KR","displayZoneId":%q}`, u.subject, u.zone)
-		s.Do("enroll in "+u.zone, 0, post("/account/enroll", body))
-		tokens[i] = s.Do("sign in "+u.subject, 0, post("/devices", deviceBody("dev:"+u.subject, "inst-"+u.subject+"-01", "ANDROID", ""))).Field("session.sessionToken")
+// The zone names only one server takes (README 알려진 차이, docs/server-go-plan.md 3.2 6): java.time takes the 13
+// SystemV/* links (Schedule.kt Zones.requireIana), Go's list the four old tzdb zones (internal/domain zonenames.go).
+var (
+	onlyKotlinZones = []string{"SystemV/AST4", "SystemV/AST4ADT", "SystemV/CST6", "SystemV/CST6CDT", "SystemV/EST5",
+		"SystemV/EST5EDT", "SystemV/HST10", "SystemV/MST7", "SystemV/MST7MDT", "SystemV/PST8", "SystemV/PST8PDT",
+		"SystemV/YST9", "SystemV/YST9YDT"}
+	onlyGoZones = []string{"EST", "HST", "MST", "ROC"}
+)
+
+// zoneScenarios: per name, the known difference on an empty database (the server that takes it enrolls the account as
+// it would in Asia/Seoul, the other answers 400 INVALID_REQUEST and writes nothing); then, strictly, what each server
+// stored read, signed in to and enrolled again elsewhere by the other (sending the same name to the other server again is
+// the known difference itself).
+func zoneScenarios() []scenario {
+	var out []scenario
+	for _, list := range []struct {
+		takes string
+		zones []string
+	}{{"kotlin", onlyKotlinZones}, {"go", onlyGoZones}} {
+		for _, z := range list.zones {
+			out = append(out, scenario{name: "zone-known/" + z, run: zoneEnroll, known: &known{
+				note: "README 알려진 차이 17, 한쪽 서버만 받는 시간대 이름", label: "enroll", takes: list.takes, value: z,
+				control: "Asia/Seoul", refusal: answer{400, "INVALID_REQUEST"}, rows: map[string]int{"users": 1, "audit_events": 1},
+			}})
+		}
 	}
-	s.Switch()
-	for i, u := range users {
-		s.Do("profile stored in "+u.zone+" by the other server", 0, get("/account/profile", bearer(tokens[i])))
-		s.Do("enroll again elsewhere", 0, post("/account/enroll", enrollBody("dev:"+u.subject, "Z", "")))
+	return append(out,
+		scenario{name: "zone-stored-by-kotlin", cross: true, first: "K", run: zoneStored(onlyKotlinZones)},
+		scenario{name: "zone-stored-by-go", cross: true, first: "G", run: zoneStored(onlyGoZones)})
+}
+
+func zoneEnrollBody(token, zone string) string {
+	return fmt.Sprintf(`{"idToken":%q,"termsVersion":"terms-2026-10","privacyVersion":"privacy-2026-10","displayName":"Z",`+
+		`"uiLanguage":"ko","formatLocale":"ko-KR","displayZoneId":%q}`, token, zone)
+}
+
+func zoneEnroll(s *S) {
+	s.Do("enroll", 0, post("/account/enroll", zoneEnrollBody("dev:zed", s.Value)))
+}
+
+func zoneStored(zones []string) func(*S) {
+	return func(s *S) {
+		tokens := make([]string, len(zones))
+		for i, z := range zones {
+			subject := fmt.Sprintf("dev:zone%02d", i)
+			s.Do("enroll in "+z, 200, post("/account/enroll", zoneEnrollBody(subject, z)))
+			tokens[i] = s.Do("sign in "+z, 201, post("/devices", deviceBody(subject, fmt.Sprintf("inst-zone-%02d", i), "ANDROID", ""))).Field("session.sessionToken")
+		}
+		s.Switch()
+		for i, z := range zones {
+			subject := fmt.Sprintf("dev:zone%02d", i)
+			s.Do("profile stored in "+z, 200, get("/account/profile", bearer(tokens[i])))
+			s.Do("sign in again in "+z, 201, post("/devices", deviceBody(subject, fmt.Sprintf("inst-zone-%02d", i), "ANDROID", "")))
+			s.Do("enroll again elsewhere", 200, post("/account/enroll", zoneEnrollBody(subject, "Asia/Seoul")))
+		}
 	}
 }

@@ -94,18 +94,57 @@ func deviceNameOrNull(name string) *string {
 
 var localeShape = regexp.MustCompile(`^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$`)
 
-// validLocale is Accounts.kt validLocale: 2..35 chars of the shape above, and Locale.forLanguageTag(tag).language not
-// empty. For that shape the first subtag is always a well-formed language subtag (2..8 letters), which Java keeps except
-// "und" (the undetermined language, Locale.ROOT's empty language) in any case.
+// validLocale is Accounts.kt validLocale (:737-739): 2..35 UTF-16 units of the shape above, and
+// Locale.forLanguageTag(tag).language not empty (javaLanguage).
 func validLocale(tag string) error {
-	if n := utf16Len(tag); n < 2 || n > 35 || !localeShape.MatchString(tag) {
-		return httpx.BadRequest("INVALID_LOCALE")
-	}
-	first, _, _ := strings.Cut(tag, "-")
-	if strings.EqualFold(first, "und") {
+	if n := utf16Len(tag); n < 2 || n > 35 || !localeShape.MatchString(tag) || javaLanguage(tag) == "" {
 		return httpx.BadRequest("INVALID_LOCALE")
 	}
 	return nil
+}
+
+// javaLegacy is JDK 17 LanguageTag.LEGACY for the tags localeShape lets through (not the i-* ones, whose first subtag
+// is one letter): the whole tag, lower-cased, to the language of its preferred value.
+var javaLegacy = map[string]string{
+	"art-lojban": "jbo", "cel-gaulish": "xtg", "en-gb-oed": "en", "no-bok": "nb", "no-nyn": "nn", "sgn-be-fr": "sfb",
+	"sgn-be-nl": "vgt", "sgn-ch-de": "sgg", "zh-guoyu": "cmn", "zh-hakka": "hak", "zh-min": "nan", "zh-min-nan": "nan",
+	"zh-xiang": "hsn",
+}
+
+// javaOldCodes is BaseLocale's mapping of the withdrawn ISO 639 codes, to the new ones since JDK 17.
+var javaOldCodes = map[string]string{"iw": "he", "ji": "yi", "in": "id"}
+
+// javaLanguage is Locale.forLanguageTag(tag).getLanguage() on JDK 17 for a tag of localeShape. LanguageTag.parse looks
+// the whole tag up in LEGACY (case-insensitively) and otherwise takes the first subtag as the language (always one for
+// this shape: 2..8 letters) and up to three 3-letter extlangs after it; InternalLocaleBuilder.setLanguageTag keeps the
+// first extlang if there is one, else the language unless it equals "und", case-sensitively (so "UND" and "Und" stay and
+// become "und", while "und", "und-KR" and "und-x-foo" have no language); the result is lower-cased.
+func javaLanguage(tag string) string {
+	if l, ok := javaLegacy[strings.ToLower(tag)]; ok {
+		return l
+	}
+	subtags := strings.Split(tag, "-")
+	lang := ""
+	switch {
+	case len(subtags) > 1 && len(subtags[1]) == 3 && isAlpha(subtags[1]):
+		lang = subtags[1]
+	case subtags[0] != "und":
+		lang = subtags[0]
+	}
+	lang = strings.ToLower(lang)
+	if n, ok := javaOldCodes[lang]; ok {
+		return n
+	}
+	return lang
+}
+
+func isAlpha(s string) bool {
+	for _, c := range s {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+			return false
+		}
+	}
+	return true
 }
 
 // KotlinTrim is String.trim() for the routes (header values).

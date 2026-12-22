@@ -63,15 +63,36 @@ func TestNames(t *testing.T) {
 }
 
 func TestValidLocale(t *testing.T) {
-	for _, ok := range []string{"ko", "ko-KR", "zh-Hans-CN", "en-US-x-test", "de-1996", "abcdefgh", "unde", "ko-aaaaaaaa-bbbbbbbb-cccccccc-ddddd"} {
+	for _, ok := range []string{"ko", "ko-KR", "zh-Hans-CN", "en-US-x-test", "de-1996", "abcdefgh", "unde", "ko-aaaaaaaa-bbbbbbbb-cccccccc-ddddd",
+		"UND", "Und", "UND-KR", "UND-x", "und-cmn", "und-cmn-Hans", "und-CMN", "zh-min-nan", "art-lojban", "un", "iw"} {
 		if err := validLocale(ok); err != nil {
 			t.Errorf("validLocale(%q): %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "k", "ko_KR", "ko-", "-ko", "abcdefghi", "und", "UND", "und-KR", "1a", "ko-" + strings.Repeat("a", 9),
-		"ko-aaaaaaaa-bbbbbbbb-cccccccc-dddddd", "UND-x"} {
+	for _, bad := range []string{"", "k", "ko_KR", "ko-", "-ko", "abcdefghi", "und", "und-KR", "und-Hans", "und-Hans-cmn", "und-x-foo",
+		"und-001", "und-ab-cde", "1a", "ko-" + strings.Repeat("a", 9), "ko-aaaaaaaa-bbbbbbbb-cccccccc-dddddd", "i-default", "x-foo"} {
 		if err := validLocale(bad); err == nil {
 			t.Errorf("validLocale(%q) accepted", bad)
+		}
+	}
+}
+
+// TestJavaLanguage: Locale.forLanguageTag(tag).getLanguage() as measured on OpenJDK 17.0.19.
+func TestJavaLanguage(t *testing.T) {
+	for tag, want := range map[string]string{
+		"und": "", "UND": "und", "Und": "und", "uNd": "und", "und-KR": "", "UND-KR": "und", "und-cmn": "cmn",
+		"und-cmn-Hans": "cmn", "UND-cmn": "cmn", "und-CMN": "cmn", "und-abc-def": "abc", "und-Hans": "", "und-Hans-cmn": "",
+		"und-x-foo": "", "und-x": "", "und-001": "", "und-12345": "", "und-a-bc": "", "und-u-ca-gregory": "", "und-Latn": "",
+		"und-ab": "", "und-abcd": "", "und-abcde": "", "und-ab-cde": "", "und-u": "", "und-cmn-x-foo": "cmn",
+		"und-aaa-bbb-ccc-ddd": "aaa", "ab-cde": "cde", "abcd-efg": "efg", "abcdefgh-ijk": "ijk", "ab-cde-fgh-ijk-lmn": "cde",
+		"zh-cmn-Hans-CN": "cmn", "en-a-und": "en", "un": "un", "ko-KR": "ko", "EN-us": "en",
+		"zh-min-nan": "nan", "ZH-MIN-NAN": "nan", "zh-min-NAN": "nan", "zh-min": "nan", "zh-guoyu": "cmn", "zh-hakka": "hak",
+		"zh-xiang": "hsn", "art-lojban": "jbo", "Art-Lojban": "jbo", "cel-gaulish": "xtg", "en-GB-oed": "en", "sgn-BE-FR": "sfb",
+		"sgn-BE-NL": "vgt", "SGN-be-nl": "vgt", "sgn-CH-DE": "sgg", "no-bok": "nb", "no-nyn": "nn", "no-bok-x": "bok",
+		"zh-min-nan-x": "min", "iw": "he", "IW-IL": "he", "ji": "yi", "in": "id", "in-ID": "id",
+	} {
+		if got := javaLanguage(tag); got != want {
+			t.Errorf("javaLanguage(%q) = %q, JDK 17 %q", tag, got, want)
 		}
 	}
 }
