@@ -1,0 +1,386 @@
+# 새 Android 앱 검증 기록
+
+기준: [native-migration-plan](native-migration-plan.md) 2.5절(실기기 매트릭스), ADR [0016](adr/0016-android-ringing-policy.md). R2부터 적는다.
+**CI·LXC·redroid·에뮬레이터 결과와 사용자 실기기 결과를 섞지 않는다.** 예약 성공을 실제 울림으로 적지 않는다(AGENTS.md). 기록마다 기기·OS·빌드(커밋)·시각·증거(울림 로그 `adb logcat -s LarmuEngine`, 화면 녹화)를 남긴다.
+
+## 1. 매트릭스 A(로컬)를 누가 하나
+
+에이전트는 redroid 15(10.0.11.3:5555)와 공식 에뮬레이터를 쓸 때만 켜고 끈다(둘은 교대, [android-test-env] 메모). 둘 다 실제 스피커·진동기·제조사 배터리 정책·잠금 해제 암호가 없어서 들리는지, 5초 안에 시작했는지는 판정하지 못한다.
+그 판정과 제조사 동작은 사용자 실기기 몫이다(S24+ Android 17, A40 Android 11, IMUZ K11 Android 15 AOSP, J2 Pro LineageOS Android 11 GMS 없음).
+
+| 묶음 | 시나리오 | 에이전트(redroid·에뮬레이터) | 사용자 실기기 |
+|---|---|---|---|
+| A 로컬 | 정시 울림(소리·진동·소리만) | 예약(`dumpsys alarm`), 트리거 시각과 울림 시작 로그, FGS 타입, 오디오 포커스·재생 시도 로그 | 실제로 들리고 진동하는지, 정시부터 5초 안(PRD 1절 SLI), 4대 |
+| | 잠금 화면, 화면 꺼짐 | `input keyevent` 전원·`wm dismiss-keyguard`로 울림 Activity·전체 화면 알림이 뜨는지(잠금 암호 없음) | 암호 잠금 위 울림 화면, 전원 버튼으로 끈 뒤 진동 재개 |
+| | 무음·DND·음량 0 | `cmd notification set_dnd`, `media volume`으로 소리만 → 진동 대체 경로 로그 | 실제 무음 모드·DND 예외 동작(삼성 설정 포함) |
+| | 정확 알람 권한 회수 | API 33+는 `USE_EXACT_ALARM`이라 회수 불가. API 32 이하 경로는 에뮬레이터(API 31·32 이미지)에서 `appops`로 회수 → 부정확 예약과 제한 표시 | A40·J2 Pro(Android 11)는 권한이 기본 허용이라 회수 시험 없음 |
+| | 알림 권한 거부 | `pm revoke … POST_NOTIFICATIONS` 뒤 울림·제한 표시 | 실기기에서 거부 상태 울림 |
+| A Doze | `dumpsys deviceidle force-idle` 뒤 울림 | redroid·에뮬레이터에서 강제 idle 뒤 예약 시각 트리거 로그 | 밤새 충전기 없이 둔 뒤 아침 울림, 삼성 배터리 최적화 기본값(S24+·A40 우선) |
+| A 부팅 | 재부팅 뒤 잠금 해제 전 울림(DE), 해제 뒤 대사, 재부팅 중 지난 회차 | 컨테이너·에뮬레이터 재시작 뒤 `LOCKED_BOOT_COMPLETED`·`BOOT_COMPLETED` 로그, 지난 회차의 지연 울림·놓침 판정(시계 조작) | 실제 암호 잠금 상태(FBE)에서 잠금 해제 전 울림, 4대 |
+| A 시간대·시계 | 시간대 수동 변경, 시계 앞뒤로, DST 경계 | `cmd alarm set-timezone`·시계 설정 뒤 대사 로그와 예약 시각(IANA 계획대로, 중복·누락 없음) | 설정 앱에서 바꾼 뒤 같은 확인, 4대 |
+
+## 2. 결과
+
+### R2 1부(편집·저장·예약), 2026-12-21
+
+CI·LXC(자동):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:data:testDebugUnitTest`(LXC) | 8 통과: 새 알람, 일회성 날짜, 규칙 변경과 설정만 변경, CAS 충돌·삭제 뒤 Gone, 꺼진 알람 편집, 울린 일회성 켜기, 같은 값 켜기, 사건 재생 |
+| `:core:alarm:testDebugUnitTest`(LXC) | 13 통과: 다음 2회차 setAlarmClock, 다시 돌려도 요청 없음·재부팅 뒤 다시 요청, 정확 권한 없음 → 부정확·제한, 시각 변경 → 옛 회차 영구 취소, 끄기·삭제, 5분 지연 → 지연 울림 한 번·20분 → 놓침, 2시간 지남 → 종료만, 예약 거부 → 실패 알림과 재시도, 아무도 원하지 않는 예약 취소, 저장 알림 / Robolectric AlarmManager: 옛 PendingIntent 식별, 회차별 취소, 부정확 경로 |
+| `:app:testDebugUnitTest`(LXC) | 4 통과: R0 셋 + 빈 화면에서 알람 만들기 → 목록에 보이고 AlarmManager에 alarm clock 1건 |
+| CI #51 | 17개 잡 모두 초록, 재실행 없음(https://github.com/jjyn0215/larmu/actions/runs/50772701114). `android (new app)` 4분 5초: `android/gradlew -p android test assembleDebug` |
+| CI #53(`a72a7326`) | 17개 잡 모두 초록, 재실행 없음(https://github.com/jjyn0215/larmu/actions/runs/50775414856). `:app` 시험은 실제 실행, `:core:data`·`:core:alarm`은 #51 결과 FROM-CACHE |
+
+redroid(에이전트, 2026-12-21 18:53~18:58 KST, Android 15 `redroid15_x86_64`, 커밋 `151ad3cf`을 이 LXC에서 `-PlarmuNext=true`로 빌드한 `app.larmu.next.debug`. 옛 `app.larmu.debug` 0.2.1이 깔려 있어 덮지 않으려고 나란히 설치):
+
+| 항목 | 결과 |
+|---|---|
+| 첫 화면 | 오늘, 빈 화면 문구, `Create alarm` |
+| 편집 → 매일 07:00 저장 | 목록에 07:00, Alarm, Every day, 남은 시간. `dumpsys alarm`에 `app.larmu.next.debug`의 RTC_WAKEUP 2건(`tag=*walarm*:app.larmu.action.ALARM_TRIGGER`, Alarm clock, `exactAllowReason=policy_permission`), 시각 2026-12-22 07:00·12-23 07:00 KST |
+| 끄기 → 켜기 | 예약 0건 → 2건 |
+| 한계 | 예약까지만 봤다(울림은 2부). redroid의 다른 시험 앱(`app.larmu.sikr`) 헤드업 알림이 저장 버튼을 가려 한 번 위로 밀어 접었다(그 앱은 건드리지 않음). lowmemorykiller 로그가 버퍼를 채워 `LarmuEngine` 로그는 남지 않았다 |
+| 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, 옛 패키지 2개는 원래대로), `redroid-gms-intel` 중지 |
+
+사용자 실기기: 1부는 울리지 않으므로 대상 없음. 2부 뒤에 매트릭스 A 전부.
+
+### R2 1부 리뷰 수정(강제종료 복구, 저장 스낵바, 새 알람 시각), 2026-12-21
+
+LXC(자동, 커밋 전 작업 트리):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm:testDebugUnitTest` | 17 통과(13 → 17). 새 시험: Android 15 강제종료(알람·PendingIntent 둘 다 사라짐) → 같은 프로세스에서 다시 예약, Android 14 이하 강제종료(PendingIntent 남음) → 다음 프로세스의 첫 대사가 다시 예약·두 번째는 요청 없음, 검사는 정확인데 OS가 부정확으로 받음 → 제한 알림·권한이 돌아오면 다시 예약, Robolectric `FLAG_NO_CREATE` 확인. 원장 선기록 시험은 AlarmManager가 불릴 때 원장에 회차가 이미 있는지 본다 |
+| `:feature:today:testDebugUnitTest`(새로) | 4 통과: 예약됨·제한(울림 준비)·예약 실패 스낵바가 보이고, 보이는 동안 소비되지 않으며 사라진 뒤 소비, 새 알림이 앞 것을 대신함 |
+| `:app:testDebugUnitTest` | 5 통과: 새 알람이 기기 현재 분으로 저장되고 `Scheduled for Tomorrow …` 스낵바가 보임, 정확 권한 없음 → `Check Ring readiness so it rings on time.`이 보이고 부정확 예약 |
+| 변이 확인 | 소비를 스낵바 앞으로 되돌리면 `NoticeSnackbarTest` 4건·앱 시험 2건 실패. `isArmed` 확인을 빼면 Android 15 강제종료 시험, 첫 대사 재예약을 빼면 Android 14 이하 시험, 원장 기록을 OS 호출 뒤로 옮기면 선기록 시험이 각각 실패. 모두 되돌린 뒤 통과 |
+| CI #55(`a985aff2`) | 17개 잡 모두 초록, 재실행 없음(https://github.com/jjyn0215/larmu/actions/runs/50791663134). 새 앱 `:core:data`·`:core:alarm`·`:feature:today`·`:app` 시험 실제 실행 |
+
+redroid(에이전트, 2026-12-21 20:31~20:33 KST, Android 15, 같은 방식으로 나란히 설치한 `app.larmu.next.debug`, 작업 트리 빌드):
+
+| 항목 | 결과 |
+|---|---|
+| 새 알람 | 편집기가 기기 현재 시각 20:31로 열림, `Rings in 23 hr 59 min` |
+| 매일 저장 | `Scheduled for Tomorrow 20:31` 스낵바가 보임(저장 1.5초 뒤 UI 덤프). `dumpsys alarm`에 alarm clock 2건(12-22·12-23 20:31 KST, `exactAllowReason=policy_permission`) |
+| `am force-stop` | 알람 0건, 프로세스 없음, `dumpsys activity intents`에 PendingIntent 없음 |
+| 다시 열기 | 알람 2건으로 돌아옴(같은 시각). `LarmuEngine`: 회차마다 `REARM`(`firstInProcess=true`)·`ARMED`, `RECONCILED armed=2` |
+| 홈 → 다시 열기(같은 프로세스) | `RECONCILED armed=0 firstInProcess=false`, 알람 2건 그대로 |
+| 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+예약까지만 봤다(울림은 2부). Android 14 이하의 강제종료(PendingIntent가 남는 경우)는 단위 시험으로만 확인했다.
+
+위 "프로세스 첫 대사는 모두 다시 예약"은 2차 리뷰에서 반려됐다(정상 예약을 바꿔 늦춤, 전달된 지연 트리거를 한 번 더 부름). 아래로 대체했다.
+
+### R2 1부 2차 리뷰 수정(일괄 재예약 조건, 전달된 트리거), 2026-12-21
+
+LXC(자동, 커밋 전 작업 트리):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm:testDebugUnitTest` | 25 통과. 엔진 17: 메모리 회수 뒤 새 프로세스가 07:00 2초 전에 떠도 아무것도 다시 묻지 않음, Android 15 강제종료(PendingIntent 없음)는 곧 울릴 회차까지 다시 예약, Android 14 이하 강제종료(종료 사유로 판정)는 한 번만 다시 예약·처리 기록 뒤 다음 프로세스는 요청 없음, 의심(Android 10·강제종료 사유)일 때 1분 안 회차는 바꾸지 않음, 전달된 지연 트리거는 새 프로세스에서도 다시 묻지 않음, 방금 전달된 07:00 트리거는 지연 울림으로 다시 묻지 않음. `AndroidProcessExits` 4(Robolectric 종료 기록): 기록 없음, 강제종료는 처리 전까지만, 가장 최근 종료만, 다른 프로세스 무시 |
+| `:app:testDebugUnitTest` | 6 통과. 새 `AlarmReceiverTest`: 트리거 방송이 회차 ID를 대사(`RECONCILED delivered`)까지 넘김 |
+| 변이 확인 | 각각 하나만 빼거나 되돌리고 돌림: 메모리 회수 뒤에도 첫 대사 재예약 → 2건 실패, 1분 보호 제거 → 2건, 전달 회차 규칙 제거 → 1건, PendingIntent 확인 제거 → 1건, 강제종료를 의심으로 보지 않음 → 2건, 처리 기록 안 함 → 1건, 저장한 처리 시각 무시 → 1건, 주 프로세스 필터 제거 → 1건, 수신기가 회차 ID를 안 넘김 → 앱 시험 1건. 모두 되돌린 뒤 통과 |
+
+redroid(에이전트, 2026-12-21 20:55~20:58 KST, Android 15, 나란히 설치한 `app.larmu.next.debug`, 작업 트리 빌드):
+
+| 항목 | 결과 |
+|---|---|
+| 첫 실행 | `RECONCILED suspect=null`(종료 기록 없음) |
+| 매일 20:56 저장 | `Scheduled for Tomorrow 20:56` 스낵바, alarm clock 2건(12-22·12-23 20:56) |
+| `am force-stop` → 다시 열기 | 0건 → 2건(같은 시각). 회차마다 `REARM why=PENDING_INTENT_GONE`, `RECONCILED suspect=FORCE_STOPPED`(종료 사유로도 판정) |
+| 홈 → 다시 열기(같은 프로세스) | `RECONCILED armed=0` |
+| `run-as … kill -9`(강제종료 아닌 종료) → 다시 열기 | 알람 2건 그대로, 종료 기록 `SIGNALED`, `RECONCILED suspect=null armed=0`(정상 예약을 다시 걸지 않음) |
+| 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+예약까지만 봤다(울림은 2부). 전달된 트리거를 다시 묻지 않는 것은 단위·앱 시험으로만 확인했다(기기에서 트리거를 기다리지 않음). Android 10·14 이하 경로는 단위 시험으로만 확인했다.
+
+위 종료 사유 판정은 3차 리뷰에서 반려됐다(처리한 강제종료를 종료 기록의 벽시계 시각으로 기억해, 시계를 뒤로 돌린 뒤의 강제종료를 놓침). 아래로 대체했다.
+
+### R2 1부 3차 리뷰 수정(감시 작업으로 강제종료 감지, 전달 기록), 2026-12-21
+
+설계([android/README.md](../android/README.md) 로컬 알람): 종료 사유와 처리 시각 저장(`ProcessExits`)을 없앴다. 강제종료는 JobScheduler 감시 작업이 사라진 것으로 안다(강제종료·재부팅이 지운다, API 29~35+ 같은 길, 시각을 기억하지 않음. 4차 리뷰에서 바로잡음: 앱 비활성화·삭제도 지운다).
+그 밖의 증거는 PendingIntent 없음, 다음 알람 시계가 우리 것보다 늦거나 없음, 1분 넘게 지난 정확 알람 시계에 전달 기록 없음. 증거 없이 기록만 바뀐 예약은 트리거 앞뒤 1분 밖에서만 다시 묻는다. 전달은 예약의 `delivered_at`에 남는다(Room 스키마 버전 1을 그대로 고침).
+
+LXC(자동, 커밋 전 작업 트리):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm:testDebugUnitTest` | 33 통과. 엔진 26: 메모리 회수 뒤 새 프로세스는 아무것도 바꾸지 않음, 강제종료(Android 14 이하는 PendingIntent가 남음, 15+는 없음)는 07:00 30초 전이라도 모두 다시 예약하고 감시 작업은 그 뒤에 다시 검, 시계를 뒤로 돌린 뒤의 강제종료, 예약이 중간에 실패하면 감시 작업을 걸지 않아 다음 프로세스가 다시 함, 프로세스 안에서는 감시 작업을 한 번만 읽음, JobScheduler가 답하지 않으면 1분 넘게 남은 것만 다시, PendingIntent만 없어도 다시, 다음 알람 시계로만 알 수 있는 손실(다른 앱 알람이 더 늦거나 없음), 전달된 트리거는 PendingIntent 수거·재부팅·강제종료·시계 되돌림 뒤에도 다시 묻지 않음, 전달된 지연 트리거, 같은 07:00의 두 알람이 서로의 지연 울림을 묻지 않음, 1분 넘게 지난 정확 알람 시계에 전달 기록이 없으면 다시, 부정확 지연 울림은 밀지 않음과 기존 시험. Robolectric 7: 다음 알람 시계 읽기, 감시 작업(영속 아님, 10년 뒤, `BIND_JOB_SERVICE`, 내보내지 않음, Direct Boot 인식), 거부된 감시 작업 |
+| `:app:testDebugUnitTest` | 7 통과. `AlarmReceiverTest` 2: 회차 ID가 대사까지 가고, 그 예약에 전달 시각이 남음 |
+| `android/gradlew -p android test` | 모두 통과(`:core:logic` 13, `:core:data` 8, `:feature:today` 4 포함) |
+| 변이 확인 | 아래 24개를 하나씩 넣고 돌려 모두 1건 이상 실패. 끝난 뒤 소스가 원래대로인지 대조했다 |
+| CI #64(`050fcf49`) | 17개 잡 중 16개 초록, `android (new app)` 5분 41초(`android/gradlew -p android test assembleDebug`). `web e2e 3/6`은 샤드 첫 시험(`responsive.spec.ts` 599px · week)이 60초 시간 초과로 실패했다. 이번 변경은 `android/`와 문서뿐이라 웹은 그대로고, 다른 브랜치에서도 같은 꼴(샤드 첫 시험 시간 초과)이 있었다(https://github.com/jjyn0215/larmu/actions/runs/50810537345). 다음 문서 커밋에서 새로 돌렸다 |
+
+| 변이 | 실패한 시험 |
+|---|---|
+| 감시 작업 무시 | 7 |
+| 감시 작업을 대사 전에 걸기 | 4 |
+| 읽음 표시를 대사 전에 | 1 |
+| 대사마다 감시 작업 다시 읽기 | 1 |
+| JobScheduler 무응답을 "없음"으로 / "있음"으로 | 1 / 1 |
+| 다음 알람 시계 비교 빼기 / 더 이른 것도 증거로 / 1분 안 우리 알람과 비교 | 1 / 6 / 2 |
+| PendingIntent 확인 빼기 | 1 |
+| 지난 정확 알람 시계 믿기 / 지난 부정확 예약도 다시 | 1 / 1 |
+| 앞뒤 1분 보호 빼기 / 앞쪽만 보호 | 2 / 1 |
+| 전달된 예약 유지 빼기 / 전달된 시각 다시 묻기 / 지연 울림을 시각으로 비교 | 4 / 1 / 1 |
+| 전달 기록 안 함(엔진 시험 / 앱 시험) | 3 / 1 |
+| 수신기가 회차 ID를 안 넘김 | 앱 2 |
+| 그대로 둔 예약의 방식 보고 안 함 | 1 |
+| 감시 작업 영속 / 서비스 권한 빼기 / OS 다음 알람 시계 안 읽음 | 1 / 1 / 1 |
+
+redroid(에이전트, 2026-12-21 22:09~22:21 KST, Android 15 `redroid15_x86_64`, VM의 `redroid-gms-intel`, 작업 트리를 `-PlarmuNext=true`로 빌드한 `app.larmu.next.debug`를 옛 패키지 2개 옆에 설치). `Alarm{…}`는 `dumpsys alarm`의 알람 객체 ID로, 같으면 AlarmManager가 그 알람을 바꾸지 않은 것이다:
+
+| 항목 | 결과 |
+|---|---|
+| 첫 실행 | `RECONCILED sentinel=false forgotten=SENTINEL_GONE armed=0` 뒤 `SENTINEL_ARMED ok=true`. `cmd jobscheduler get-job-state` → `waiting`, `dumpsys jobscheduler`에 `AlarmSentinelService`, 최소 지연 3650일 |
+| 일회성 23:10 저장 | `Scheduled for Today 23:10`, alarm clock 1건 `Alarm{97df764}`, 다음 알람 시계 23:10(다른 앱의 다음 날 07:00보다 앞) |
+| `run-as … kill -9` → 다시 열기 | 콜드 시작, `RECONCILED sentinel=true forgotten=null armed=0`, `Alarm{97df764}` 그대로 |
+| `am stop-app`(작업 관리자 중지와 같은 길) → 다시 열기 | 감시 작업·알람 그대로, `armed=0`, `Alarm{97df764}` 그대로 |
+| `am force-stop` | 알람 0건, 감시 작업 없음, PendingIntent 없음, 다음 알람 시계는 다른 앱의 07:00 |
+| 다시 열기 | `REARM why=SENTINEL_GONE` → `ARMED`(23:10 그대로, 새 `Alarm{6ac9a87}`), `SENTINEL_ARMED ok=true` |
+| 일회성 22:15, 22:14:21(39초 전) 강제종료 → 22:14:23 다시 열기 | 1분 안 회차도 `REARM why=SENTINEL_GONE`. 22:15:00.006에 트리거 한 번(`TRIGGER_NO_RING`), `DELIVERED`, 지연 울림 결정은 `KEPT_DELIVERED` |
+| 전달 뒤 `kill -9` → 다시 열기 / 강제종료 → 다시 열기 | `KEPT_DELIVERED armed=0` / 23:10만 `REARM why=SENTINEL_GONE`, 22:15는 `KEPT_DELIVERED` |
+| 일회성 22:20, 22:19:41 최근 앱 화면에서 밀어 닫기 → 22:19:49 다시 열기 | 종료 기록 `USER REQUESTED`·`REMOVE TASK`(옛 설계가 강제종료로 의심하던 사유). `RECONCILED sentinel=true armed=0`, `Alarm{750be52}` 그대로, 22:20:00.004에 트리거 한 번, `DELIVERED` |
+| 앱 업데이트(같은 APK를 `adb install -r`, 22:25~22:27에 컨테이너를 다시 켜서 따로 확인) → 다시 열기 | 프로세스는 끝나고 `Alarm{52bb301}`·감시 작업 그대로, `RECONCILED sentinel=true armed=0`(2부의 `MY_PACKAGE_REPLACED` 대사도 다시 묻지 않는다) |
+| 시계 되돌리기 | 하지 않았다. adb shell은 uid 2000이라 `date`로 바꿀 수 없고, `cmd alarm set-time`은 컨테이너가 함께 쓰는 VM 커널 시계를 바꾼다(금지). 단위 시험(`aClockSetBackDoesNotHideAForceStop`, `aDeliveredTriggerIsNotAskedAgainWhenTheClockGoesBack`)으로만 확인 |
+| 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+예약과 트리거 전달까지만 봤다(울림은 2부, `TRIGGER_NO_RING`은 울리지 않았다는 기록이다). Android 10~14의 강제종료(PendingIntent가 남는 경우)와 다음 알람 시계로만 알 수 있는 손실은 단위 시험으로만 확인했다.
+스키마 버전 1을 그대로 고쳐, 이전 R2 빌드가 깔린 기기는 앱을 지우고 설치해야 한다.
+
+### R2 1부 4차 리뷰 수정(증거가 말하는 예약만 다시, 선 적 없는 감시 작업은 증거 아님), 2026-12-21
+
+반려 2건은 둘 다 "사라졌다는 증거"를 너무 넓게 써서 정상 예약을 바꾸는 문제였다. 반려 내용과 고친 설계는 다음과 같다([android/README.md](../android/README.md) 로컬 알람).
+- 다음 알람 시계: 가장 이른 정확 알람 시계 하나만 보여 주는데, 먼 알람 시계가 빠졌다는 이유로 살아 있는 부정확 예약까지 바꿨다. 이제 정확 알람 시계 예약에만, 그것도 예약마다 적용한다. 다음 알람 시계를 읽은 때보다 5초 넘게 남은 우리 알람 시계에 대해, 다음 알람 시계가 없거나 그보다 늦으면 그 예약만 다시 묻는다. 부정확 예약은 PendingIntent 없음 같은 직접 증거로만 다시 묻는다.
+- 감시 작업 등록 거부: 거부된 뒤의 일반 재시작을 강제종료로 봤다. 이제 감시 작업을 건 부팅 번호를 원장(`engine_state`, Room 스키마 버전 1을 그대로 고침)에 적고, 등록이 거부되면 지운다. 이 부팅에 선 적이 없는 감시 작업이 없는 것은 증거가 아니다. JobScheduler가 답하지 않는 것도 증거가 아니어서, 전에 있던 "1분 넘게 남은 것은 다시"를 없앴다. 이때는 직접 증거만 쓴다.
+- 정확 권한(새 증거, 같은 시나리오의 빈틈): 정확 권한이 지금 없으면 정확 알람 시계 예약을 모두 다시 묻는다. 권한을 회수하면 OS가 앱의 정확 알람을 모두 취소한다(API 31·32). 전에는 다른 앱의 더 이른 알람 시계가 다음 알람 시계를 가리면, 1분 안 회차가 `KEPT_DUE`로 남아 울리지 않을 수 있었다. 부정확 예약에는 쓰지 않는다.
+- 문구: 감시 작업은 앱 비활성화·삭제로도 지워진다.
+
+LXC(자동, 커밋 전 작업 트리):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm:testDebugUnitTest` | 41 통과(엔진 34·Robolectric 7). 새로 넣거나 바꾼 시험은 다음과 같다. (0) 정확 권한 회수 40초 전, 다른 앱의 06:59:50 알람 시계가 가려도 두 알람 시계를 부정확으로 다시 묻는다. (1) 부정확 07:00은 정확 권한 회수로 알람 시계가 빠져도 그대로 두고, 빠진 수요일 알람 시계만 다시 묻는다(`aMissingAlarmClockTellsNothingOfAnInexactReservation`). (2) 다음 알람 시계는 그보다 이른 우리 알람 시계만 말한다. (3) 읽은 때 5초 안 알람 시계는 판단하지 않는다. (4) 거부된 감시 작업 뒤 07:00 2초 전 재시작은 아무것도 다시 묻지 않는다. (5) 강제종료 뒤 다시 걸기가 거부되면 그 뒤 재시작도 그렇다. (6) 서 있는데 기록이 없으면 기록을 고친다. (7) JobScheduler 무응답이면 직접 증거만 쓴다. (8) 무응답 뒤 같은 프로세스의 다음 대사에서 다시 읽는다. (9) 프로세스 안에서는 한 번만 읽는다. 바꾼 기대: 호스트 시험의 "감시 작업 거부 뒤 재시작은 모두 다시"를 "아무것도 다시 묻지 않음"으로 |
+| `android/gradlew -p android test` | 통과(`:core:logic` 13, `:core:data` 8, `:feature:today` 4, `:app` 7, `:core:alarm` 41) |
+| 변이 확인 | 아래 33개를 하나씩 넣고 `AlarmEngineTest`를 돌렸다. 31개는 1건 이상 실패했다. 끝난 뒤 소스가 원래대로인지 해시로 대조했다. 정확 권한 규칙을 넣은 뒤 그 주변 6개(부정확에도 적용, 알람 시계로 취급, "지금+1분" 비교, 없음 빼기, 1분 보호 빼기, 방식 차이 무시)를 다시 돌려 모두 걸렸다 |
+
+| 변이 | 실패한 시험 |
+|---|---|
+| 정확 권한 규칙 빼기 / 부정확 예약에도 적용 | 1 / 2 |
+| 다음 알람 시계를 부정확 예약에도 적용 / 모든 규칙에서 알람 시계로 취급 | 2 / 2 |
+| 예약마다가 아니라 "지금+1분"과 비교(옛 방식) / 없음을 증거에서 빼기 | 9 / 1 |
+| 읽은 때 5초 여유 빼기 / 아직 오지 않았는지 보지 않기 | 1 / 2 |
+| 선 적 없는 감시 작업이 없으면 강제종료로 / 기록 무시(이 부팅이면 없음은 모두 강제종료) | 3 / 4 |
+| 거부해도 기록 안 지움 / 거부해도 기록 적음 / 기록 고치기 빼기 / 기록 저장 안 함(원장) | 1 / 2 / 1 / 6 |
+| 대사마다 읽기 / 무응답도 읽은 것으로 | 1 / 1 |
+| 감시 작업을 대사 전에 걸기 | 4 |
+| 무응답을 "없어짐"으로 / "선 적 없음"으로 / 없어짐을 "선 적 없음"으로 | 2 / 2 / 5 |
+| 감시 작업 무시 / PendingIntent 확인 빼기 | 5 / 2 |
+| 지난 정확 알람 시계 믿기 / 지난 부정확 예약도 다시 / 앞뒤 1분 보호 빼기 / 지연·재개를 시각으로 비교 / 방식 차이 무시 | 1 / 1 / 2 / 1 / 3 |
+| 전달된 예약 유지를 이 대사의 회차로만 / 전달된 지연·재개 다시 묻기 / 전달 시각 대신 지금과 비교 / 전달 기록 안 함 | 4 / 4 / 1 / 3 |
+| 살아남음: 부팅 번호 확인 빼기 | 재부팅은 PendingIntent도 지워 PendingIntent 확인이 같은 일을 한다(이중 장치, 부팅 번호를 못 읽을 때만 다름) |
+| 살아남음: 이 부팅 예약 조건에서 전달 기록 빼기 | 전달된 회차에 더 늦은 트리거가 생길 때만 닿는다(다시 울림, 2부). 2부 시험으로 고정할 것 |
+
+redroid(에이전트, 2026-12-21 23:20~23:46 KST, Android 15 `redroid15_x86_64`, VM의 `redroid-gms-intel`, `boot_count` 80, 작업 트리를 `-PlarmuNext=true`로 빌드한 `app.larmu.next.debug`를 옛 패키지 2개 옆에 설치). `Alarm{…}`가 같으면 AlarmManager가 그 알람을 바꾸지 않은 것이다:
+
+| 항목 | 결과 |
+|---|---|
+| 첫 실행 | `RECONCILED sentinel=UNSET armed=0` 뒤 `SENTINEL_ARMED ok=true`, 원장 `sentinel_boot=80`, 감시 작업 `waiting` |
+| 일회성 23:30·23:35·23:40·23:45 저장 | alarm clock 4건, 다음 알람 시계 23:30 |
+| 23:29:22 `run-as … kill -9` → 23:29:30 다시 열기(30초 전) | 콜드 시작, `RECONCILED sentinel=STANDING armed=0`, 4건 모두 `Alarm{…}` 그대로(다음 알람 시계 23:30보다 늦은 23:35~23:45도 바꾸지 않음). 23:30:00.003에 트리거 한 번, `DELIVERED` |
+| 거부된 감시 작업 재현: 23:34:13 `am stop-app`, `cmd jobscheduler cancel`, 원장 기록을 NULL로(`run-as … sqlite3`) → 23:34:30 다시 열기(30초 전) | `RECONCILED sentinel=UNSET armed=0`, `Alarm{364e18f}` 그대로, 이어서 `SENTINEL_ARMED ok=true`, 기록 80. 23:35:00.003에 트리거 한 번 |
+| 23:39:12 `pm disable-user` | 프로세스 끝남, 감시 작업 없어짐, 알람 2건(`Alarm{bca19a1}`·`Alarm{94daedd}`)은 남음 |
+| `pm enable` → 23:39:30 다시 열기 | `REARM why=SENTINEL_GONE` 2건(같은 시각, 새 `Alarm{37e1e45}`·`Alarm{51b3aa8}`). README에 적은 비용이다. 30초 앞이라 늦지 않고 23:40:00.004에 한 번 옴 |
+| 23:44:25 `am force-stop` → 23:44:35 다시 열기(25초 전) | 강제종료 뒤 알람 0건, 감시 작업 없음, 다음 알람 시계는 다른 앱의 다음 날 07:00. `REARM why=SENTINEL_GONE`, `sentinel=GONE armed=1`(새 `Alarm{ede54cc}`), 23:45:00.003에 한 번 |
+| 정확 알람 권한 회수 | 하지 않았다(위 기기 확인은 정확 권한 규칙을 넣기 전 빌드다. 정확 권한이 늘 있는 redroid에서는 이 규칙이 닿지 않는다). API 33+는 `USE_EXACT_ALARM`(설치 때 허용, 회수 불가)을 쓰고 `SCHEDULE_EXACT_ALARM`은 maxSdk 32라 redroid(API 35)에서 `canScheduleExactAlarms()`가 늘 참이다. 단위 시험으로만 확인했다. API 31·32 에뮬레이터나 실기기로 확인할 것 |
+| 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, 옛 패키지 2개 그대로, deviceidle 꺼짐), `redroid-gms-intel` 중지 |
+
+예약과 트리거 전달까지만 봤다(울림은 2부, `TRIGGER_NO_RING`은 울리지 않았다는 기록이다). 원장 기록을 손으로 비운 것은 등록 거부를 흉내 낸 것이다. 실제 거부는 단위 시험으로만 확인했다.
+
+### R2 1부 5차 리뷰 수정(정확 권한이 없다는 것은 증거가 아님, 부정확 알람은 자기 PendingIntent), 2026-12-22
+
+반려: 4차의 규칙 "정확 권한이 없으면 알람 시계를 모두 다시 요청"이 살아 있는 정확 예약을 부정확 예약으로 바꿨다. API 31·32에서 `canScheduleExactAlarms()`는 권한을 회수해도, 권한 대신 쓰이던 배터리 최적화 예외만 해제해도 false가 되는데, 뒤의 경우 AlarmManager는 아무것도 취소하지 않는다.
+판단과 설계는 [ADR 0035](adr/0035-android-inexact-alarm-beside-alarm-clock.md)에 있다. 요약하면 다음과 같다.
+- 두 경우를 가를 공개 증거는 없다(AOSP `AlarmManagerService` android-12.0.0_r1·12.1.0_r1·13·14·15·16.0.0_r1, `PendingIntentController` 12·15를 읽고 판단). 그래서 권한이 없다는 이유로는 아무것도 교체하지 않는다.
+- 부정확 알람은 알람 시계와 다른 PendingIntent(요청 코드 2)를 쓴다. 요청해도 알람 시계 예약이 바뀌지 않는다.
+- API 31·32에서는 알람 시계를 요청할 때 부정확 알람을 함께 요청한다(원장 `BOTH`). 회수는 정확 알람만 지우므로, 대사가 돌기 전에도 회차마다 트리거가 남는다.
+- 권한이 없을 때 대사는 `BOTH` 기록을 원장에서만 `INEXACT`로 고치고(제한 표시), 알람 시계만 있던 기록에는 부정확 알람을 곁에 더한다.
+- 트리거는 요청된 시각을 싣고 오고, 전달 기록은 그 시각의 예약에만 남긴다(쌍의 두 번째 트리거, 스누즈 뒤에 도착한 앞 시각의 트리거).
+
+LXC(자동, 이 절을 넣은 커밋의 작업 트리):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm:testDebugUnitTest` | 58 통과(엔진 46, Robolectric 12: API 30·31·32·35). 가짜 OS는 권한 검사 답(`exact`)과 예약 상태(알람 시계, 부정확 알람, 각각의 PendingIntent)를 따로 움직이고, 살아 있는 예약을 다시 요청하거나 취소하면 `replaced`에 적는다 |
+| 새 엔진 시험 | (1) 07:00 3초 전 예외만 해제(검사만 false, 알람은 그대로), 다른 앱의 06:59:58 알람 시계가 가림: 요청 0건, 알람 시계 그대로, `replaced` 비어 있음, 원장 `INEXACT`·제한 표시. (2) 실제 회수 40초 전: 요청 0건, 부정확 알람이 회차마다 남음. (3) 회수 뒤 대사 없이 07:00:10에 부정확 알람이 옴: 전달 기록, 다음 회차는 부정확으로 추가. (4) 알람 시계만 있던 기록: 3초 전에도 부정확 알람을 곁에 더하고 알람 시계는 그대로, 다음 대사는 요청 0건. (5) 회수를 본 뒤 권한이 돌아옴(다른 앱이 가림): 1분 밖 회차는 쌍을 다시 요청, 40초 앞 회차는 부정확으로 둠. (6) 회수 뒤 대사 없이 다시 허용(가림, PendingIntent는 아직 있음): 알 수 없어 요청 0건이지만 부정확 알람이 남아 있음, 가림이 풀리면 다시 요청. (7) 같은 경우에 알람 시계의 PendingIntent가 거둬졌으면 가려져 있어도 쌍을 다시 요청. (8) 권한 없이 쌍의 부정확 알람까지 사라지고 그 PendingIntent가 거둬짐: 그 회차만 부정확으로 다시 요청, 교체 없음. (9) 권한 없이 강제종료: 부정확으로 다시 요청. (10) 다른 시각으로 다시 요청하면 옛 시각의 알람 시계를 남기지 않음. (11) 쌍의 두 번째 트리거: 요청 0건, 전달 시각은 첫 번째 것. (12) 스누즈를 요청한 뒤 도착한 07:00 트리거: 스누즈 예약에 전달 기록을 남기지 않고, 그 뒤 강제종료는 스누즈를 다시 요청. (13) 시각을 싣지 않은 트리거는 기록하지 않음 |
+| 새 어댑터 시험(Robolectric) | API 31·32: 알람 시계(요청 코드 0)와 부정확 알람(요청 코드 2, allow-while-idle, 같은 시각·수신기·회차) 둘, 다시 요청하면 각각 교체, 취소는 둘 다. API 30·35: 알람 시계 하나. 권한 없이 `beside`면 알람 시계를 그대로 두고 부정확 알람만 더함, 다른 시각이면 알람 시계 취소. 알람 시계만 요청하면 이전 부정확 알람 취소. extras에 요청 시각 `at` |
+| `:core:data:testDebugUnitTest`, `:app:testDebugUnitTest` | 8, 7 통과(수신기: 다른 시각의 트리거는 기록하지 않고 같은 시각이면 기록) |
+| 전체 `android/gradlew -p android test assembleDebug` | 로컬에서는 위 세 모듈만 돌렸다. 전체는 CI(아래) |
+| CI #77(로컬 `19da306d`, 원격 `ad7af390`) | 17개 잡 모두 초록(https://github.com/jjyn0215/larmu/actions/runs/50851260137). `android (new app)` 4분 55초(`android/gradlew -p android test assembleDebug`). `desktop` 잡이 처음에 Kotlin Gradle 플러그인을 저장소에서 받지 못해 31초 만에 떨어졌고(옛 루트 빌드, 이 변경과 무관), 그 잡만 다시 돌려 통과했다. 그 앞의 #76은 문서 커밋을 이어서 올려 취소된 실행이다 |
+| 변이 확인 | 아래 29개를 하나씩 넣고 `:core:alarm:testDebugUnitTest`(수신기 2개는 `:app:testDebugUnitTest`)를 돌렸다. 29개 모두 1건 이상 실패했다. 끝난 뒤 소스가 원래대로인지 해시로 대조했다. 앞의 27개는 `145ed750`(시험 56개)에서, PendingIntent 2개는 시험 2개를 더한 뒤(58개)에 돌렸다 |
+
+| 변이 | 실패한 시험 |
+|---|---|
+| 옛 규칙(권한 없으면 알람 시계 다시 요청) / 권한 없는 쌍을 알람 시계로 판단 | 5 / 5 |
+| 쌍의 기록을 고치지 않음 / 쌍을 제한으로 알리지 않음 / 제한 표시 끔 | 3 / 4 / 10 |
+| 알람 시계만 있는 기록에 곁에 더하지 않음 / 곁에 두지 않고 알람 시계 취소(엔진) / 언제나 곁에 둠(다른 시각의 알람 시계도 남김) | 1 / 1 / 1 |
+| 어느 시각의 트리거든 전달로 기록(원장) / 전달 기록 안 함 | 1 / 6 |
+| 권한이 돌아와도 부정확 기록을 그대로 둠 / 다음 알람 시계를 부정확 예약에도 적용 / PendingIntent 확인을 늘 알람 시계 것으로 | 3 / 5 / 3 |
+| 쌍을 권한이 있을 때도 부정확 알람의 PendingIntent로 판단 / 권한 없는 쌍의 PendingIntent를 보지 않음 | 1 / 1 |
+| 어댑터: API 31·32에서 부정확 알람 안 함 / 모든 API에서 쌍 / API 31 이상 모두 / API 32 이하 모두 / API 31만 | 2 / 5 / 4 / 1 / 1 |
+| 어댑터: 부정확 알람이 알람 시계와 같은 PendingIntent / `beside`인데 알람 시계 취소 / 알람 시계를 취소하지 않음 | 10 / 1 / 1 |
+| 어댑터: 알람 시계만 요청할 때 이전 부정확 알람을 남김 / 취소가 알람 시계만 / PendingIntent 확인이 방식 무시 / 요청 시각을 싣지 않음 | 1 / 2 / 4 / 4 |
+| 수신기가 시각을 넘기지 않음 / 수신기 경로에서 어느 시각이든 기록 | 1 / 1 |
+
+Android 12(API 31·32) 에뮬레이터: **돌리지 못했다.** 공식 에뮬레이터는 VM(10.0.11.3)에서만 돌 수 있는데(이 LXC에는 `/dev/kvm`이 없다), VM 디스크 여유가 9.84GiB로 에뮬레이터 가드 기준(10GB)보다 겨우 0.3GB 많다. API 31 시스템 이미지(약 3GB)를 받으면 가드가 컨테이너를 바로 멈춘다. 가드와 VM의 다른 파일은 건드리지 않았다.
+
+redroid(에이전트, 2026-12-22, Android 15 `redroid15_x86_64`, VM의 `redroid-gms-intel`). **Android 12가 아니고, 아래 "시험용 빌드" 행은 출시 설정이 아니다.** 회수와 예외 해제가 AlarmManager에 하는 일을 보려고, 커밋하지 않은 두 줄만 바꾼 빌드(`USE_EXACT_ALARM` 없이 `SCHEDULE_EXACT_ALARM`만, 쌍을 모든 API에서 요청)를 `-PlarmuNext=true`로 만들어 `app.larmu.next.debug`로 설치했다. 빌드 뒤 소스는 되돌렸다(해시 대조, APK의 권한과 dex도 대조).
+Android 15의 회수 처리(`removeExactAlarmsOnPermissionRevoked`)는 조건이 12와 같다(`windowLength == 0`, 예외 앱은 건너뜀, 종료). `Alarm{…}`가 같으면 AlarmManager가 그 알람을 바꾸지 않은 것이다.
+
+시험용 빌드, 1차(01:15~01:21 KST, `boot_count` 81):
+
+| 항목 | 결과 |
+|---|---|
+| 앱 연산 허용(`cmd appops set … SCHEDULE_EXACT_ALARM allow`) 뒤 일회성 저장 | 알람 시계 `Alarm{4440f64}`(window=0)와 부정확 `Alarm{1a61c9}`(window=+1h), 원장 `BOTH` |
+| **회수**(`… deny`) | 알람 시계 `4440f64`만 사라지고 부정확 `1a61c9`는 남음. 프로세스 종료(종료 기록 `PERMISSION CHANGE`, "schedule_exact_alarm revoked"), 감시 작업은 그대로 |
+| 회수 뒤 첫 대사(다시 열기) | `EXACT_NOT_ALLOWED stands=INEXACT`, `RECONCILED armed=0 exact=false inexact=true sentinel=STANDING`. `Alarm{1a61c9}` 그대로, 원장 `INEXACT` |
+| 앱 연산은 거부인 채 배터리 예외 추가(`dumpsys deviceidle whitelist +…`) 뒤 대사 | 검사가 true가 되어 `REARM why=CHANGED`, `ARMED api=BOTH`: 알람 시계 `Alarm{480d70f}`와 부정확 `Alarm{65e397a}` |
+| **예외 해제**(`whitelist -…`) | 아무것도 사라지지 않음(두 `Alarm{…}` 그대로), 프로세스도 살아 있음. 검사는 false |
+| 예외 해제 뒤 첫 대사 | `EXACT_NOT_ALLOWED stands=INEXACT`, `RECONCILED armed=0`. 두 알람 그대로(5차 반려의 경로: 살아 있는 알람 시계를 건드리지 않음) |
+| 예외가 있을 때 01:20 일회성 저장 → 예외 해제 → 01:19:00쯤 대사(1분 전) | 요청 0건, 알람 시계 `Alarm{f7174bf}`(01:20:00, window=0)와 부정확 `Alarm{4529ddb}`(window=+51s) 그대로 |
+| 01:20 트리거 | 01:20:00.005 알람 시계의 트리거(`at` 01:20:00), `DELIVERED`, `KEPT_DELIVERED`, `RECONCILED armed=0`. 01:20:51.270 부정확 알람의 트리거(창의 끝): `DELIVERED` 없음(이미 기록), `KEPT_DELIVERED`, `RECONCILED armed=0`. 원장 전달 시각은 01:20:00.005 하나 |
+
+시험용 빌드, 2차(01:33~01:41 KST, `boot_count` 82):
+
+| 항목 | 결과 |
+|---|---|
+| 01:37 일회성 저장(01:34:16) | 알람 시계 `Alarm{e85db89}`(window=0)와 부정확 `Alarm{d776e9a}`(window=+2m2s), 원장 `BOTH` |
+| **회수한 뒤 앱을 열지 않음** | 알람 시계 `e85db89`만 사라짐, 프로세스 종료. 01:39:02까지 프로세스 없음 |
+| 부정확 알람의 트리거 | 01:39:02.665(창의 끝, 2분 2초 늦음)에 프로세스가 새로 떠서 `TRIGGER_NO_RING`(`at` 01:37:00), `DELIVERED`, `KEPT_DELIVERED kind=LATE`, `RECONCILED armed=0 exact=false sentinel=STANDING`. 원장 전달 시각 01:39:02.727 |
+| **회수 뒤 대사 없이 다시 허용**(내일 01:40의 쌍, 다른 앱의 알람 시계 07:00이 우리 것보다 이름) | 회수 때 알람 시계 `16f0f54`가 사라지고 부정확 `b57ccc0`은 남음. 다시 허용해도 그대로. 회수 6초 뒤의 첫 대사: `REARM why=PENDING_INTENT_GONE`, `ARMED api=BOTH`, 알람 시계 `Alarm{4cf72e9}`와 부정확 `Alarm{1a354a5}` |
+
+회수는 PendingIntent를 취소하지 않는다. 그런데도 위에서 PendingIntent 증거가 나온 까닭은 시스템이 PendingIntent를 약한 참조로만 갖고 있어서다(`PendingIntentController.mIntentSenderRecords`): 알람이 지워지고 프로세스가 끝나면 잡고 있는 것이 없어 곧 거둬진다.
+언제 거둘지는 정해져 있지 않으므로, 남아 있다는 것은 증거로 쓰지 않는다(엔진 시험 (6)이 그 경우다).
+
+출시 설정 그대로(`-PlarmuNext=true`만, 01:42~01:47 KST):
+
+| 항목 | 결과 |
+|---|---|
+| 01:44 일회성 저장 | 알람 시계 `Alarm{17646aa}` 하나(부정확 알람 없음), 원장 `ALARM_CLOCK` |
+| 01:44 트리거 | 01:44:00.064 `TRIGGER_NO_RING`(`at` 01:44:00), `DELIVERED`, `KEPT_DELIVERED`, `RECONCILED armed=0`. 그 뒤 100초 동안 두 번째 트리거 없음 |
+| 프로세스 종료(`am stop-app`) 뒤 다시 열기 | 알람 `Alarm{6e74185}` 그대로, `RECONCILED armed=0 sentinel=STANDING` |
+| 강제종료(`am force-stop`) 뒤 다시 열기 | 알람과 감시 작업이 사라짐. `REARM why=SENTINEL_GONE`, `ARMED api=ALARM_CLOCK`, `SENTINEL_ARMED`, 새 알람 `Alarm{89f3204}` |
+| 정리(1차·2차 끝마다) | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, 옛 패키지 2개 그대로, 예외 목록에 없음, deviceidle ACTIVE), `redroid-gms-intel` 중지 |
+
+예약과 트리거 전달까지만 봤다(울림은 2부, `TRIGGER_NO_RING`은 울리지 않았다는 기록이다). 혼자 남은 부정확 알람은 두 번 다 창의 끝에 왔다(51초 창에서 51.27초, 2분 2초 창에서 2분 2.7초). 멀리 잡은 예약은 창이 최대 1시간이다.
+
+남은 확인(Android 12·12L 실기기나 에뮬레이터, VM 디스크를 4GB쯤 비우면 `docs/spikes/scripts/m2_emulator_run.sh` 절차로 가능):
+- 출시 빌드 그대로 설정의 "알람 및 리마인더"를 끄면 알람 시계만 사라지고 부정확 알람이 남는지, 프로세스가 끝나는지, 다시 열면 요청 0건에 제한 표시인지(`dumpsys alarm`의 `Alarm{…}`).
+- 앱 연산 거부 + 배터리 "제한 없음"에서 저장한 뒤 "최적화"로 바꾸면 알람이 그대로이고 알람 시계가 제때 오는지.
+- 회수 뒤 앱을 열지 않았을 때 부정확 알람이 실제로 언제 오는지(Doze 포함). 2부에서 제한 알림까지.
+
+### R2 1부 6차 리뷰 수정(쌍의 알람을 따로 다룸, 가까운 회차에만 쌍, AlarmManager 한도), 2026-12-22
+
+ADR 0035 설계 리뷰의 반려는 둘이다. 5차의 "절전 예외 해제를 회수로 오인"은 해결로 확인됐다.
+1. 쌍 가운데 한쪽만 사라져도 양쪽을 다시 요청했다. API 31·32에서 알람 시계의 PendingIntent만 거둬진 채 06:59:58에 대사가 돌면, 살아 있는 부정확 알람(요청 코드 2)까지 교체돼 07:00:03 뒤로 밀린다.
+2. AlarmManager의 앱당 한도 500에서 `setAlarmClock()`이 던지는 `IllegalStateException`이 대사 밖으로 나갔다(잡는 것은 `SecurityException`뿐이었다). 쌍 때문에 반복 알람 125개에서 닿는다.
+
+고친 것([ADR 0035](adr/0035-android-inexact-alarm-beside-alarm-clock.md) 결정 1·2·6과 "6차 리뷰에서 바뀐 것"):
+- 어댑터는 알람 하나를 요청하거나 취소하는 호출만 갖는다(`arm(alarm, …)`, `cancel(alarm, …)`). 엔진은 알람마다 서 있는지를 따로 판단해 사라진 쪽만 요청한다. 기록이 같은 트리거의 것이면 아무것도 취소하지 않는다.
+- 쌍은 1분 넘게 남은 회차 가운데 가장 이른 것과 그 뒤 2시간까지의 회차에만 둔다. 회수 뒤 대사가 없어도 그 회차의 부정확 알람은 오고, 그 대사가 나머지 회차에 부정확 알람을 건다.
+- 한도: 어댑터가 거절을 결과(`REFUSED`)로 돌려준다. 엔진은 필요 없어진 예약을 먼저 지우고 이른 회차부터 묻는다. 알람이 하나도 서지 못한 회차는 원장 예약 기록에 `FAILED`로 남기고 대사 결과의 실패 목록에 넣으며(저장 직후면 "예약 실패"), 대사마다 다시 묻는다.
+- 변이 확인에서 살아남은 규칙 하나를 뺐다: 기록에 있던 부정확 알람이 사라지면 필요 없어도(쌍 범위 밖이고 알람 시계가 서 있음) 다시 요청하던 것. 지금은 기록만 고친다.
+- PRD 6.3.3은 개정 18(사용자 결정)로 바뀌었고, master를 이 브랜치에 병합했다.
+
+AOSP로 확인한 것(`AlarmManagerService.java`, android-10.0.0_r1·11·12·12.1·13·14·15·16.0.0_r1):
+- `DEFAULT_MAX_ALARMS_PER_UID = 500`이 모든 버전에서 같고, 기기 설정으로는 이보다 낮출 수 없다.
+- `setImpl`은 `mAlarmsPerUid.get(callingUid, 0) >= MAX_ALARMS_PER_UID`면 `IllegalStateException`을 던진다. 같은 PendingIntent의 옛 알람을 지우는 `removeLocked`는 모든 버전에서 그 뒤다(12.0.0_r1은 L2028과 L2056). 그래서 한도에서는 교체 요청도 거절되고 옛 알람이 남는다.
+- 부정확 알람의 창(`maxTriggerTime`, 12.0.0_r1 L1209~1229): 남은 시간의 75 %, 일회성은 최대 1시간, 남은 시간이 10초 미만이면 0.
+
+LXC(자동, 코드 커밋 `ae615351`의 트리):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm:testDebugUnitTest` | 79 통과(엔진 63, Robolectric 16: API 30·31·32·34·35). 가짜 OS는 권한 검사 답, 알람 시계, 부정확 알람, 각각의 PendingIntent, 한도(`cap`), 거절(`refuse`)을 따로 움직인다. 서 있는 알람을 다시 요청하거나 취소하면 `replaced`에 적는다 |
+| 반려 1의 시험(엔진) | (1) API 31·32, 07:00의 알람 시계와 그 PendingIntent가 사라지고 부정확 알람은 서 있음, 다른 앱의 06:59:59 알람 시계가 가림, 06:59:58에 대사: 07:00의 알람 시계만 요청, 부정확 알람은 그대로, `replaced` 비어 있음. (2) 반대로 부정확 알람만 사라짐(90초 전): 부정확 알람만 요청. (3) 쌍을 두지 않는 기기에서 곁에 있던 부정확 알람이 사라짐: 요청 0건, 기록만 `ALARM_CLOCK`. (4) 07:00:20에 전달 기록이 없고 알람 시계의 PendingIntent도 없지만 부정확 알람이 서 있음: 지연 울림으로 새로 묻지 않음(교체 없음). 둘 다 사라지면 바로 묻는다. (5) 부정확 알람만 선 회차에 권한이 돌아옴(40초 전): 알람 시계의 PendingIntent가 없으니 곁에 요청, 부정확 알람은 그대로. (6) 회수를 본 뒤 권한이 돌아왔고 알람 시계의 PendingIntent가 남아 있고 다른 앱이 가림(40초 전): 묻지 않음. 가림이 풀리면(30초 전) 다음 알람 시계가 더 늦으니 그것만 요청. (7) 지연 울림의 알람을 다시 물을 때 기록의 시각 그대로 |
+| 반려 1의 시험(어댑터, Robolectric) | 한 알람을 다시 요청해도 다른 알람은 같은 예약 객체 그대로(`assertSame`). 취소(`cancel`)는 그 알람과 PendingIntent만, `disarm`은 둘 다이고 다른 회차는 그대로 |
+| 쌍의 시험 | (8) 07:00·08:30·09:30 매일: 쌍은 화요일 07:00과 08:30뿐, OS 예약 8개(모든 회차에 쌍이면 12개). 바뀐 것이 없는 대사는 요청 0건. (9) 07:00 30초 전에 저장: 07:00과 다음 날 회차 모두 쌍. (10) 회수할 수 없는 API에서는 쌍 없음. (11) 회수 뒤 대사 없이 07:00의 부정확 알람이 옴: 그 대사가 수요일·목요일 회차에 부정확 알람을 건다 |
+| 반려 2의 시험(엔진) | (12) 한도 3: 넷째 요청이 거절돼도 대사가 끝까지 가고 저장은 "예약 실패", 원장 `FAILED`. 다음 대사는 그 회차만 다시 묻고 실패로 보고, 다른 예약은 그대로. 07:00이 울려 자리가 나면 가장 이른 실패 회차(수요일 08:00)가 자리를 얻고 새로 생긴 목요일 07:00이 실패로 남는다. (13) 필요 없어진 예약이 자리를 잡고 있으면 그것부터 지워 새 알람이 선다. (14) 강제종료 뒤 한도 2: 화요일 두 회차가 서고 수요일 두 회차가 실패. (15) 쌍의 부정확 알람만 거절: 실패도 제한도 아니고(`ALARM_CLOCK`), 대사마다 다시 묻다가 자리가 나면 `BOTH`. (16) 권한 없이 부정확 알람이 거절: `FAILED`, 알람 시계는 취소하지 않음, 다음 대사에서 곁에 선다. (17) 알람 시계가 거절되고 부정확 알람이 서 있음: `INEXACT`(제한), 실패 아님 |
+| 반려 2의 시험(어댑터, Robolectric) | AlarmManager shadow에 한도를 넣었다(AOSP처럼 교체도 거절). 한도에서 새 알람 시계·부정확 알람은 `REFUSED`, 그 요청으로 생긴 PendingIntent는 남지 않고, 갖고 있던 알람의 교체 요청도 `REFUSED`이며 옛 알람과 그 PendingIntent는 그대로, `ALARM_REFUSED` 로그. 권한 없는 알람 시계는 `NOT_ALLOWED` |
+| `:core:data:testDebugUnitTest`, `:app:testDebugUnitTest`, `:core:logic:test` | 8, 7, 13 통과. 모두 master 병합 뒤의 결과다(병합으로 `:core:logic`의 계획·편집·멤버 reducer와 fixture가 바뀌었다). `:core:logic` 13은 fixture 적합성 1, 로캘 3, 러너 자체 시험 6, wire 3 |
+| 전체 `android/gradlew -p android test assembleDebug` | 로컬에서는 위 모듈만 돌렸다. 전체는 CI(아래) |
+| CI #84(로컬 `ae615351`, 원격 `4f7d659a`) | 15개 잡 초록, 2개 실패(https://github.com/jjyn0215/larmu/actions/runs/51060408334). `android (new app)` 3분 57초(`android/gradlew -p android test assembleDebug`) 통과. 실패한 `image amd64`·`image arm64`는 `deploy/postgres-pitr.Dockerfile`이 고정한 `pgbackrest=2.59.3-1.pgdg12+1`이 PGDG 저장소에서 빠져서이고 이 변경과 무관하다(master `c158e639`가 2.60.2로 고쳤다) |
+| CI #85(로컬 `e169d9a5`, 원격 `09fdd581`) | master를 한 번 더 병합한 커밋(바뀐 것은 그 Dockerfile과 작업 기록뿐). 17개 잡 모두 초록(https://github.com/jjyn0215/larmu/actions/runs/51063771117), 재실행 없음. `android (new app)`은 입력이 #84와 같아 1분 27초 |
+| 변이 확인 | 아래 55개를 하나씩 넣고 `:core:alarm:testDebugUnitTest`(수신기 2개는 `:app:testDebugUnitTest`)를 돌렸다. 55개 모두 1건 이상 실패했다. 52개는 그 코드 커밋과 같은 트리에서 이어서 돌리고 끝난 뒤 소스가 원래대로인지 해시로 대조했다. †표 3개는 그 뒤 같은 트리에서 따로 돌렸다(같은 대조). 그 앞의 실행(시험 78개)에서 변이 하나가 살아남았는데, 쓸모없는 규칙이어서 규칙을 빼고 시험을 더한 뒤 반대 방향의 변이(N29)로 바꿨다 |
+
+| 변이 | 실패한 시험 |
+|---|---|
+| 알람별 판단: 쌍의 부정확 알람을 알람 시계와 함께 다시 요청 / 알람 시계를 부정확 알람과 함께 다시 요청† / 같은 트리거의 기록에서도 서지 못한 알람을 취소 | 7 / 2 / 5 |
+| 기록에 없는 알람 시계: 1분 안에도 증거 없이 요청 / 증거가 있어도 1분 안이면 요청하지 않음 / 증거가 없으면 서 있는 것으로 봄 | 2 / 5 / 2 |
+| 다른 트리거의 기록이 1분 안일 때: 알람 시계만 보고 판단 / 기다리지 않고 새로 요청 | 1 / 2 |
+| 증거: 부정확 알람의 PendingIntent를 보지 않음 / 알람 시계의 PendingIntent를 보지 않음 / 다음 알람 시계를 보지 않음 / 다음 알람 시계를 곧 올 것에도 적용 | 4 / 7 / 4 / 2 |
+| 기록: 다시 요청할 때 기록이 아닌 계획의 시각 / 달라진 기록을 고치지 않음 / 권한이 없어도 알람 시계를 기록에 둠 / OS에 묻기 전에 원장에 회차를 쓰지 않음 / 실패를 원장에 적지 않음† | 1 / 15 / 8 / 4 / 2 |
+| 새로 요청: 감시 작업 무시 / 1분 넘게 지난 알람 시계를 그대로 둠 / 지연 울림을 대사마다 새로 요청 / 다른 시각의 알람 시계를 남김 / 다른 시각의 부정확 알람을 남김 | 6 / 1 / 2 / 1 / 1 |
+| 쌍: 모든 회차에 / 가장 이른 회차에만 / 1시간까지만 / 곧 올 회차를 기준으로 / 회수할 수 없는 API에도 / 쌍 없음 | 13 / 1 / 1 / 2 / 20 / 17 |
+| 부정확 알람이 필요한 때: 알람 시계가 서지 못해도 요청하지 않음 / 사라지면 필요 없어도 다시 요청 | 5 / 1 |
+| 한도(엔진): 이른 순서로 요청하지 않음 / 필요 없는 예약을 요청 뒤에 지움 / 실패를 보고하지 않음 / 실패를 제한으로도 알림 / 제한 표시 끔 | 1 / 1 / 4 / 3 / 13 |
+| 한도(어댑터): 한도의 예외가 밖으로 나감 / 권한 없음을 거절로 답함 / 거절된 요청의 PendingIntent를 남김 / 거절된 교체가 갖고 있던 알람의 PendingIntent를 취소 / 거절을 로그에 남기지 않음 | 1 / 1 / 2 / 1 / 1 |
+| 어댑터: 부정확 알람이 알람 시계와 같은 PendingIntent / 한 알람의 취소가 알람 시계를 취소 / 한 알람의 요청이 다른 알람을 취소† / `disarm`이 알람 시계만 | 4 / 2 / 2 / 1 |
+| 어댑터: 회수 가능을 API 31 이상 모두 / API 32 이하 모두 / API 31만 / 요청 시각을 싣지 않음 / 부정확 알람이 allow-while-idle이 아님 | 1 / 1 / 1 / 2 / 2 |
+| 앞선 회차의 규칙(코드는 그대로): 어느 시각의 트리거든 전달로 기록 / 전달을 기록하지 않음 / 전달된 트리거를 다시 요청 / 다른 부팅의 기록을 서 있는 것으로 봄 | 1 / 6 / 9 / 1 |
+| 수신기가 시각을 넘기지 않음 / 수신기 경로에서 어느 시각이든 기록 | 1 / 1 |
+
+에뮬레이터·redroid·실기기: **이번 수정은 돌리지 않았다.** 단위 시험(JVM, Robolectric)과 CI뿐이다. 5차의 redroid 기록(회수는 알람 시계만 지움, 부정확 알람은 창의 끝에 옴)은 쌍을 모든 회차에 두던 빌드의 것이다.
+
+남은 확인(위 5차 목록에 더함, Android 12·12L 실기기나 에뮬레이터):
+- 알람 여러 개에서 `dumpsys alarm`의 쌍이 가장 이른 회차와 2시간 안의 회차에만 있는지, 회수 뒤 앱을 열지 않았을 때 그 부정확 알람의 대사가 나머지 회차에 부정확 알람을 거는지.
+- 한도: 알람을 250개 넘게 만들어 `IllegalStateException` 없이 "예약 실패"가 나오고, 트리거가 올 때마다 가까운 회차부터 채워지는지(PRD 6.3.2 예약 상한 부하 시험과 함께).
+
+### R2 1부 7차 리뷰 수정(거절된 요청은 아무것도 바꾸지 않음: 남은 알람과 기록을 그대로), 2026-12-22
+
+재리뷰의 반려는 하나다. 6차의 "쌍 가운데 사라진 쪽만 다시 요청"과 "한도 예외 처리"는 확인됐다.
+- 교체 요청이 거절되면 살아 있는 기존 예약을 앱이 취소했다. 07:00 부정확 예약이 전달되지 않은 채 07:02에 대사가 돌면 엔진은 `PLANNED`를 `LATE`로 바꾸려 한다. 한도 500에 걸리면 AlarmManager는 교체를 거절하고 옛 알람을 그대로 두는데, 엔진이 그 알람을 취소하고 `FAILED`로 적었다. 다음 대사까지 그 회차가 올 길이 없었다.
+- 반려가 아닌 지적(문서): "먼 회차는 알람 시계 하나"의 근거는 조건부다. 기준 회차의 부정확 알람이 1시간보다 더 밀리면 먼 회차의 시각을 넘긴다.
+
+고친 것([ADR 0035](adr/0035-android-inexact-alarm-beside-alarm-clock.md) 결정 5·6, "받아들인 것", "7차 리뷰에서 바뀐 것"):
+- 엔진: 회차를 새로 요청했는데 새 트리거로 알람이 하나도 서지 못하면 아무것도 취소하지 않는다. 이 부팅에 요청해 아직 전달되지 않은 기록은 옛 트리거 그대로 두고, 아직 서 있을 수 있는 알람만 말하게 한다(기존 증거 그대로. 1분 넘게 지난 알람 시계와 강제종료 뒤의 알람은 서 있지 않은 것으로 본다). 하나도 없을 때만 `FAILED`다. 대사마다 새로 요청한다.
+  새 트리거로 알람이 하나라도 서면 전과 같이 서지 못한 쪽의 옛 알람을 취소한다(회차에 새 트리거의 알람이 있다).
+- 어댑터: PendingIntent가 이미 있으면 그것으로 먼저 요청하고, 받아들여진 뒤에만 extras(`kind`·`at`)를 고쳐 쓴다. 전에는 extras를 먼저 고쳐서, 거절돼 남은 옛 알람이 새 트리거의 종류와 시각을 싣고 왔다(남긴 기록의 시각과 맞지 않아 전달로 적히지 않는다).
+  어댑터 계약은 "받아들여지지 않은 요청은 아무것도 바꾸지 않는다" 하나가 됐다(전에는 "extras는 바뀌고 호출자가 취소한다").
+
+AOSP로 확인한 것:
+- 한도 검사는 옛 알람을 지우기 전이다(6차 기록과 같다. 12.0.0_r1 `setImpl` L2028, `removeLocked` L2056).
+- PendingIntent의 extras: `PendingIntentController.getIntentSender`(android-12.0.0_r1 L128~155, 15.0.0_r1 L167~194)는 `FLAG_UPDATE_CURRENT`면 같은 레코드의 `key.requestIntent` extras를 그 자리에서 바꾸고, `PendingIntentRecord.sendInner`(12.0.0_r1 L313~334)는 보낼 때의 `key.requestIntent`로 인텐트를 만든다. 그래서 요청 전에 고치면 거절돼 남은 옛 알람이 새 extras로 온다.
+- 부정확 알람이 창(최대 1시간)보다 더 밀리는 경우(`AlarmManagerService.java` android-12.0.0_r1. 12.1과 13~16의 같은 함수·상수를 버전마다 대조했고, 다른 것은 아래 Doze 할당량의 값뿐이다):
+  - 백그라운드 제한(배터리 "제한됨"): 알람 시계가 아닌 알람은 앱이 앞에 오거나 제한이 풀릴 때까지 보류(`isBackgroundRestricted` L3844, `triggerAlarmsLocked` L3874~3885).
+  - 앱 대기 버킷: S 이상을 대상으로 하는 앱의 부정확 allow-while-idle 알람은 `FLAG_ALLOW_WHILE_IDLE`이 지워지고 `FLAG_ALLOW_WHILE_IDLE_COMPAT`을 받는다(L2517~2557). `isExemptFromAppStandby`(L4016)는 `FLAG_ALLOW_WHILE_IDLE`만 보므로 예외가 아니고, 한 시간 할당량(Working 10, Frequent 2, Rare 1, Restricted 버킷은 하루 1. L552~560)을 다 쓰면 앞선 전달에서 한 시간(하루) 뒤로 밀린다(L2250~). 세는 것은 예외가 아닌 알람의 전달뿐이다(L5021).
+    처음에는 "allow-while-idle 알람은 대기 버킷 예외"로 읽었다가 플래그 교체(L2555~2556)를 보고 고쳤다.
+  - Doze·배터리 세이버: 보류하지 않고 앱당 9분에 하나(`ALLOW_WHILE_IDLE_COMPAT_QUOTA`·`_WINDOW` L569·L573, L2128~2243). 14~16은 한 시간에 7이다.
+
+LXC(자동, 코드 커밋 `035bdafa`의 트리):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm:testDebugUnitTest` | 95 통과(엔진 76, Robolectric 19: API 30·31·32·34·35). 가짜 OS는 거절하면 가진 알람과 그 알람이 싣고 올 내용(종류·시각)을 그대로 둔다(AOSP·어댑터와 같다). 서 있는 알람을 다시 요청하거나 취소하면 `replaced`에 적는다 |
+| 반려의 시험(엔진) | (1) 리뷰의 시나리오: 정확 권한 없이 건 07:00 부정확 알람, 한도가 찬 채 07:02에 대사. 07:00의 알람은 취소되지 않고(`replaced` 비어 있음) 기록은 전과 같으며 결과는 실패가 아니라 제한이다(알람이 없던 목요일 회차만 실패). 07:03의 대사도 같다. 07:04에 옛 알람이 제 시각(07:00)을 싣고 오면 그 기록에 전달로 적히고, 자리가 나도 늦은 울림을 다시 요청하지 않는다. (2) 전달 전에 자리가 나면 늦은 울림으로 교체된다. (3) 쌍이 다른 시각으로 서 있고 한도가 참: 두 알람 모두 그대로, 기록 그대로, 결과에 실패 없음. 자리가 나면 둘 다 계획의 시각으로 요청. (4) 같은 상태에서 정확 권한 없음: 아무것도 취소하지 않고 기록은 부정확 알람만 말한다(`INEXACT`, 제한). (5) 옛 알람과 PendingIntent가 모두 없음: `FAILED`, 받아 주면 요청. (6) 07:00의 알람 시계가 오지 않은 쌍(1분 넘게 지남), 늦은 울림이 거절: 부정확 알람은 그대로이고 기록은 `PLANNED` 07:00에 `INEXACT`만. 다음 대사도 같다. 그 알람이 오면 전달로 적히고 늦은 울림을 다시 요청하지 않는다. (7) 알람 시계만 있던 회차의 늦은 울림이 거절: 남은 것이 없으니 `FAILED`, 자리가 나면 요청. (8) 한쪽만 받아들여짐(늦은 울림의 알람 시계는 서고 부정확 알람의 교체는 거절): 회차는 늦은 울림의 것이 되고, 07:00의 부정확 알람은 취소돼 그 자리가 다음 회차에 간다. (9) 강제종료 뒤 모두 거절: `FAILED`, 감시 작업이 다시 서고 PendingIntent가 남아 있어도 다음 대사가 다시 요청. (10) 감시 작업만 사라지고 알람은 살아 있는데 모두 거절: 아무것도 취소하지 않는다. (11) 울린 뒤 스누즈가 거절: 쌍의 남은 부정확 알람을 취소하지 않고, 그 알람이 와서 돈 대사가 스누즈를 요청 |
+| 반려의 시험(어댑터, Robolectric) | 한도에서 거절된 교체(`LATE`, 다른 시각) 뒤에 갖고 있던 알람은 그대로이고 그 PendingIntent의 extras는 `PLANNED`와 옛 시각이다. 권한 없음(`NOT_ALLOWED`)으로 거절된 알람 시계도 같다. 받아들여진 교체는 같은 PendingIntent에 새 시각이고 extras는 새 트리거(`LATE`, 새 시각, `alarmId`)다(두 알람 모두). 알람은 없고 PendingIntent만 남은 상태에서 요청하면 그 PendingIntent에 새 extras |
+| '1시간 넘게 늦은 전달'의 시험 | 07:00과 09:30(쌍 범위 밖) 알람, 회수 뒤 대사 없음. (12) 07:00의 부정확 알람이 창의 끝인 08:00에 옴: 그 대사가 09:30에 부정확 알람을 건다. (13) 09:45까지 밀림: 09:30은 15분 지나 놓침(`RecoveryMissed`, 종료)으로 기록되고 요청하지 않는다. 앞으로 올 회차에는 부정확 알람을 건다 |
+| `:app:testDebugUnitTest` | 7 통과(다시 실행) |
+| `:core:data:testDebugUnitTest`, `:core:logic:test` | 8, 13. 입력이 그대로라 UP-TO-DATE였다(같은 날 앞선 실행의 결과) |
+| 전체 `android/gradlew -p android test assembleDebug` | 로컬에서는 위 모듈만 돌렸다. 전체는 CI(아래) |
+| CI #91(로컬 `035bdafa`, 원격 `b6ca4341`) | 17개 잡 모두 초록(https://github.com/jjyn0215/larmu/actions/runs/51079645721), 재실행 없음. `android (new app)` 1분 58초: `:core:alarm`·`:app`의 시험은 실행됐고, `:core:data`·`:core:logic`은 입력이 그대로라 빌드 캐시에서 왔다 |
+| 변이 확인 | 71개를 하나씩 넣고 `:core:alarm:testDebugUnitTest`(수신기 2개는 `:app:testDebugUnitTest`)를 돌렸다. 71개 모두 1건 이상 실패했다. 코드 커밋과 같은 트리에서 이어서 돌리고 끝난 뒤 소스가 원래대로인지 해시로 대조했다. †표 1개는 처음 형태가 컴파일되지 않아(스마트 캐스트) 같은 뜻의 다른 형태로 따로 돌렸다(같은 트리, 같은 대조). 6차 표의 55개(문구가 옮겨진 5개는 새 문구로)는 변이마다 실패 수가 6차와 같거나 많다. 새 16개는 아래 |
+
+| 변이(7차) | 실패한 시험 |
+|---|---|
+| 엔진, 취소: 하나도 서지 못해도 서지 못한 알람을 취소(6차 동작) / 이 부팅의 기록이 없을 때는 거절돼도 취소 / 새 트리거로 알람이 서도 서지 못한 쪽의 옛 알람을 남김 | 7 / 1 / 3 |
+| 엔진, 기록: 거절된 교체를 `FAILED`로 적음† / 남긴 기록을 서 있을 수 있는 알람으로 고치지 않음 / 남긴 기록을 새 트리거로 바꿈 / 결과를 고치기 전 기록으로 알림 | 6 / 6 / 6 / 7 |
+| 엔진, 남긴 기록이 말하는 알람: 강제종료 뒤에도 부정확 알람을 서 있는 것으로 / 1분 넘게 지난 알람 시계를 서 있는 것으로 / 권한이 없어도 알람 시계를 둠 / 알람 시계의 증거를 보지 않음 / 부정확 알람의 PendingIntent를 보지 않음 / 기록에 없는 알람 시계를 서 있는 것으로 | 1 / 2 / 1 / 1 / 1 / 1 |
+| 어댑터: 요청 전에 extras를 고침(6차 동작) / 받아들여진 교체 뒤 extras를 고치지 않음 / 새 PendingIntent에 extras를 싣지 않음 | 2 / 4 / 2 |
+
+에뮬레이터·redroid·실기기: **이번 수정은 돌리지 않았다.** 단위 시험(JVM, Robolectric)과 CI뿐이다. 요청한 뒤에 extras를 고쳐 쓰는 순서와 거절 뒤의 상태는 AOSP 소스와 Robolectric shadow로만 확인했다.
+
+남은 확인(위 5차·6차 목록에 더함, Android 12·12L 실기기나 에뮬레이터):
+- 한도에서 교체가 거절된 뒤 `dumpsys alarm`에 옛 알람이 그대로 있고 그 트리거가 옛 extras(`kind`·`at`)로 오는지, 받아들여진 교체는 새 extras로 오는지.
+- 회수 뒤 부정확 알람이 얼마나 밀리는지: 배터리 "제한됨", 대기 버킷(`adb shell am set-standby-bucket app.larmu rare`), Doze.

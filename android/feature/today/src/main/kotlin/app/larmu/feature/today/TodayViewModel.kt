@@ -1,19 +1,76 @@
 package app.larmu.feature.today
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.larmu.core.alarm.LocalAlarms
+import app.larmu.core.alarm.di.AlarmScope
+import app.larmu.core.alarm.SaveNotice
+import app.larmu.core.data.AlarmRepository
+import app.larmu.core.data.LocalAlarm
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.Clock
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
 import javax.inject.Inject
 
-/** R0 placeholder: the state the screen will show (alarms of the day) arrives with :core:data in R2. */
+/** The local alarms as 오늘 lists them; "now" moves every minute so the time left stays right. */
 @HiltViewModel
-class TodayViewModel @Inject constructor() : ViewModel() {
-    private val state = MutableStateFlow<TodayUiState>(TodayUiState.Empty)
-    val uiState: StateFlow<TodayUiState> = state.asStateFlow()
+class TodayViewModel @Inject constructor(
+    repository: AlarmRepository,
+    private val localAlarms: LocalAlarms,
+    private val clock: Clock,
+    // The switch's write and reconcile finish even when the screen goes away meanwhile.
+    @AlarmScope private val writes: CoroutineScope,
+) : ViewModel() {
+    private val minutes = flow {
+        while (true) {
+            val now = clock.instant()
+            emit(now)
+            delay(60_000L - now.toEpochMilli() % 60_000L)
+        }
+    }
+
+    val uiState: StateFlow<TodayUiState> = combine(repository.observeAlarms(), minutes) { alarms, now ->
+        TodayUiState.Loaded(now, alarms.map { it.row(now) }.sortedWith(compareBy({ it.time }, { it.id })))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TodayUiState.Loading)
+
+    val notice: StateFlow<SaveNotice?> = localAlarms.notice
+
+    fun setEnabled(alarmId: String, enabled: Boolean) {
+        writes.launch { localAlarms.setEnabled(alarmId, enabled) }
+    }
+
+    fun consume(notice: SaveNotice) = localAlarms.consume(notice)
 }
 
 sealed interface TodayUiState {
-    data object Empty : TodayUiState
+    data object Loading : TodayUiState
+
+    data class Loaded(val now: Instant, val alarms: List<AlarmRow>) : TodayUiState
+}
+
+/** One alarm in the list. [on]: it will ring (off, a spent one-time alarm and a deleted one are not). */
+data class AlarmRow(
+    val id: String,
+    val title: String,
+    val time: LocalTime,
+    val days: Set<DayOfWeek>,
+    val zone: ZoneId,
+    val on: Boolean,
+    val nextAt: Instant?,
+)
+
+internal fun LocalAlarm.row(now: Instant): AlarmRow {
+    val armed = armed(now)
+    return AlarmRow(id, title, current.localTime, current.weekdays, current.zone, armed, if (armed) nextOccurrence(now)?.plannedAt else null)
 }
