@@ -153,6 +153,7 @@ G3 2단계 시나리오(`parity/g3p2_test.go`, 모두 교차):
 - `resync`: 브라우저·수신 꺼진 기기(422), 기기마다 10분에 3번(4번째 429와 감사 행, 창 경계는 1ms 단위), 한도에 걸려도 같은 키는 재생, 다시 띄운 서버는 빈 버킷.
 - `ringer`: `PUT /devices/{id}/ringer`. 앱 기기(422 `RINGER_WEB_ONLY`), 켜기는 그 브라우저 자신만(403), 끄기는 어느 기기든, 같은 상태는 그대로. 플랜 한도는 G3 라우트로 바꿀 수 없어 시험이 DB에서 `PAID`(브라우저 3)로 올렸다가 `FREE`(1)로 내린다. 그래서 422 `RINGER_LIMIT_EXCEEDED`와 `activeRingers`(울리는 다른 브라우저들)가 나온다. 로그아웃한 브라우저와 세션이 만료된 브라우저는 목록에 없고 404다.
 - `sealed-receipts`: 이번에 서비스하지 않는 구현이 봉인한 영수증(`/_test/seal-receipt`)을 DB에 넣고, 서비스하는 구현이 재생한다(K가 봉인하면 G가, G가 봉인하면 K가). 다른 키로 봉인한 것은 410 `IDEMPOTENCY_RECEIPT_UNREADABLE`이고, 서버를 바꾼 뒤에도 같다. G3 라우트의 응답에는 비밀 멤버가 없어 라우트만으로는 봉인 영수증이 생기지 않는다.
+- `refresh-limit`: 데스크톱 세션 refresh는 기기마다 시간당 10번(11번째 429, 창 경계 1ms 단위). 잃어버린 응답의 재생은 세지 않고, 다시 띄운 서버는 빈 버킷이다. 계정 라우트의 속도 제한은 이것과 가입·로그인(`rate-limit`), resync가 전부다(`Accounts.kt:168,519,681`).
 - `receipt-seal-rule`: 봉인 규칙(`"…token":"` 또는 `"…Token":"`)을 손으로 쓴 표 19개로 두 구현에 묻고, 각 구현이 봉인한 값을 Go 코드로 열어 본다(다른 키로는 열리지 않아야 함).
 
 비교 시험이 잡아 맞춘 것(1단계 CI 첫 실행): 로그아웃 때 지우는 쿠키에 Kotlin은 `Max-Age=0`을 붙인다(`__Host-la_session=; Max-Age=0; Path=/; Secure; HttpOnly; $x-enc=URI_ENCODING`, SameSite 없음). 로그인 쿠키(`…; Max-Age=604800; Path=/; Secure; HttpOnly; SameSite=Strict; $x-enc=RAW`)와 빈 204의 `Content-Type: text/plain; charset=UTF-8`은 처음부터 같았다.

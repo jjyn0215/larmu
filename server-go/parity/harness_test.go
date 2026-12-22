@@ -527,6 +527,9 @@ type Req struct {
 	Path    string // under /api/v1 unless it starts with /api/
 	Body    string
 	Headers [][2]string
+	// Logged, when set, is recorded instead of Headers: for a header made from a random value in a form the normalizer
+	// cannot name (a percent-encoded session token), described in words instead.
+	Logged [][2]string
 }
 
 // Resp is an answer.
@@ -607,7 +610,11 @@ func (s *S) Do(label string, want int, r Req) Resp {
 			hdr = append(hdr, [2]string{strings.ToLower(k), v})
 		}
 	}
-	s.log = append(s.log, Exchange{Label: label, Method: r.Method, Path: path, ReqHeaders: r.Headers, ReqBody: r.Body,
+	logged := r.Headers
+	if r.Logged != nil {
+		logged = r.Logged
+	}
+	s.log = append(s.log, Exchange{Label: label, Method: r.Method, Path: path, ReqHeaders: logged, ReqBody: r.Body,
 		Status: resp.StatusCode, RespHeader: hdr, RespBody: string(b)})
 	if want != 0 && resp.StatusCode != want {
 		s.t.Errorf("%s/%s %s: status %d, want %d: %s", s.mode, s.current().name, label, resp.StatusCode, want, b)

@@ -25,6 +25,8 @@ var g3Part2 = []scenario{
 	{name: "resync", cross: true, run: resyncScenario},
 	{name: "ringer", cross: true, run: ringerScenario},
 	{name: "sealed-receipts", cross: true, run: sealedReceiptsScenario},
+	{name: "refresh-limit", cross: true, run: refreshLimitScenario},
+	{name: "cookie-encoding", run: cookieEncodingScenario},
 }
 
 // refusals is the error code of every refusal these scenarios expect, by label (Accounts.kt, Routes.kt, Http.kt).
@@ -86,6 +88,9 @@ var refusals = map[string]string{
 	"ringer over the plan":                      "RINGER_LIMIT_EXCEEDED",
 	"ringer still over the plan":                "RINGER_LIMIT_EXCEEDED",
 	"ringer of a browser whose session expired": "NOT_FOUND",
+	"refresh 11 is limited":                     "RATE_LIMITED",
+	"refresh still limited":                     "RATE_LIMITED",
+	"refresh after restart 11":                  "RATE_LIMITED",
 	"ringer of a signed-out browser":            "NOT_FOUND",
 	"replay a receipt sealed for another key":   "IDEMPOTENCY_RECEIPT_UNREADABLE",
 }
@@ -360,6 +365,61 @@ func ringerScenario(s *S) {
 		s.t.Errorf("%s: a browser without a live session is listed: %s", s.mode, r.Body)
 	}
 	ringer("ringer of a browser whose session expired", 404, w1.device, `{"enabled":false}`, auth, key("ringer-key-0015"))
+}
+
+// refreshLimitScenario: a desktop's session refreshes ten times an hour (Accounts.kt SessionPolicy.REFRESH_PER_HOUR, per
+// device, in memory); a lost answer's replay is not counted, and a restarted server starts with an empty bucket.
+func refreshLimitScenario(s *S) {
+	s.Do("enroll", 200, post("/account/enroll", enrollBody("dev:alice", "Alice", "")))
+	tok := s.Do("sign in desktop", 201, post("/devices", deviceBody("dev:alice", "inst-alice-pc", "DESKTOP", `,"alarmEnabled":true`))).Field("session.sessionToken")
+	refresh := func(label string, want int, n int) {
+		s.t.Helper()
+		r := s.expect(label, want, post("/sessions/refresh", "", bearer(tok), key(fmt.Sprintf("refresh-key-%04d", n))))
+		if want == 200 {
+			tok = r.Field("sessionToken")
+		}
+	}
+	var last string
+	for i := 1; i <= 10; i++ {
+		s.Advance(time.Second)
+		last = tok
+		refresh(fmt.Sprintf("refresh %d", i), 200, i)
+	}
+	refresh("refresh 11 is limited", 429, 11)
+	s.Do("replay the tenth answer", 200, post("/sessions/refresh", "", bearer(last), key("refresh-key-0010")))
+	// The first refresh was 9s before now: it leaves the window an hour after it, not a millisecond earlier.
+	s.Advance(time.Hour - 9*time.Second - time.Millisecond)
+	refresh("refresh still limited", 429, 12)
+	s.Advance(time.Millisecond)
+	refresh("refresh after the first left the window", 200, 13)
+	s.Switch() // a restarted server starts with an empty bucket
+	for i := 1; i <= 10; i++ {
+		refresh(fmt.Sprintf("refresh after restart %d", i), 200, 20+i)
+	}
+	refresh("refresh after restart 11", 429, 31)
+}
+
+// cookieEncodingScenario (README 알려진 차이 15): the session cookie's value as the servers decode it (Ktor
+// CookieEncoding.URI_ENCODING there, routes.go requestCookie here). A real token with one character percent-encoded
+// authenticates only if the value is decoded; '+' and a malformed escape show how each is read. The statuses are not
+// fixed in advance (0): the comparison with the Kotlin server decides.
+func cookieEncodingScenario(s *S) {
+	s.Do("enroll", 200, post("/account/enroll", enrollBody("dev:alice", "Alice", "")))
+	c := browser(s, "Firefox", "dev:alice").cookie
+	// The encoded token has no name in the rendering, so the request is recorded with the header described (Req.Logged).
+	described := func(label, value, how string) {
+		s.Do(label, 0, Req{Method: "GET", Path: "/sessions/csrf", Headers: [][2]string{cookie(value)},
+			Logged: [][2]string{H("Cookie", cookieName+"=<the session token, "+how+">")}})
+	}
+	encoded := strings.Replace(c, "las_", "las%5F", 1)
+	described("cookie with a percent-encoded character", encoded, "its _ written %5F")
+	described("cookie with a lower-case escape", strings.Replace(c, "las_", "las%5f", 1), "its _ written %5f")
+	described("cookie in quotes, encoded", `"`+encoded+`"`, "its _ written %5F, in double quotes")
+	s.Do("cookie with a plus", 0, get("/sessions/csrf", cookie(c+"+")))
+	s.Do("cookie with a malformed escape", 0, get("/sessions/csrf", cookie(c+"%zz")))
+	s.Do("cookie with a trailing percent", 0, get("/sessions/csrf", cookie(c+"%")))
+	s.Do("cookie in quotes", 0, get("/sessions/csrf", cookie(`"`+c+`"`)))
+	s.Do("the cookie as set", 200, get("/sessions/csrf", cookie(c)))
 }
 
 // sealedReceiptsScenario: a receipt sealed by the implementation not serving is replayed by the serving one (Core.kt

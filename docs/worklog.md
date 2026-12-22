@@ -1366,8 +1366,8 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 라우트(Kotlin `Routes.kt` accountRoutes·deviceRoutes와 같은 순서·검사): `PATCH /account/preferences`, `PATCH /account/profile`, `GET /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}`(본문 읽지 않음, 영수증은 빈 본문), `POST /devices/{id}/resync`(기기마다 10분에 3번), `PUT /devices/{id}/ringer`.
   - 동작은 `Accounts.kt` updatePreferences·updateProfile·listDevices·updateDevice·resync·setRinger·liveDevices, `Events.kt` emitFetchHint를 따랐다(`internal/service/devices.go`, `events.go` `EmitFetchHint`). 경로 ID는 `Http.kt` parseUuid(36자, 대소문자 무관, 그 밖 404).
   - `GET /devices`의 `pendingAlarms`·`failedAlarms`는 알람 라우트가 없어 0이다(G4에서 `applyStates`, README).
-- 비교 시험: 시나리오 6개(profile-edits, device-edits, device-removal, resync, ringer, sealed-receipts)와 봉인 규칙 표(`receipt-seal-rule`). 거부마다 Kotlin 기준 오류 코드를 손으로 적어 Go끼리도 코드를 확인한다.
+- 비교 시험: 시나리오 7개(profile-edits, device-edits, device-removal, resync, ringer, sealed-receipts, refresh-limit)와 봉인 규칙 표(`receipt-seal-rule`). refresh-limit은 1단계에서 구현한 refresh 시간당 10회 한도를 처음 비교한다. 거부마다 Kotlin 기준 오류 코드를 손으로 적어 Go끼리도 코드를 확인한다.
   - 봉인 영수증 양방향: 두 서버에 `/_test/seal-receipt` 갈고리를 더해, 서비스하지 않는 구현이 봉인한 영수증을 서비스하는 구현이 재생한다. 다른 키로 봉인한 것은 410.
   - 정규화: 경로에 대문자로 보낸 이름 붙은 ID를 `upper(uuid4#n)`으로 바꾼다(자체 시험 추가).
   - 플랜 한도(422 `RINGER_LIMIT_EXCEEDED`)는 G3 라우트로 만들 수 없어 시험이 DB에서 플랜을 `PAID`→`FREE`로 바꾼다.
-- 변이 확인(로컬, Go끼리 비교와 단위 시험): 14개가 모두 잡혔다(봉인 규칙·AAD 2개 포함). 처음에 살아남은 셋 가운데 둘(토큰 지우기, 세션이 만료된 브라우저의 목록)은 시나리오에 단언과 단계를 더해 잡았다. 나머지 하나는 경로 ID의 글자별 검사였는데 `uuid.Parse`와 겹치는 중복이라 지웠고, 대신 길이 검사의 변이를 단위 시험으로 잡았다. 응답 본문·DB 내용의 변이는 Kotlin과의 비교(CI)만 잡는다.
+- 변이 확인(로컬, Go끼리 비교와 단위 시험): 15개가 모두 잡혔다(봉인 규칙·AAD·refresh 한도 포함). 처음에 살아남은 셋 가운데 둘(토큰 지우기, 세션이 만료된 브라우저의 목록)은 시나리오에 단언과 단계를 더해 잡았다. 나머지 하나는 경로 ID의 글자별 검사였는데 `uuid.Parse`와 겹치는 중복이라 지웠고, 대신 길이 검사의 변이를 단위 시험으로 잡았다. 응답 본문·DB 내용의 변이는 Kotlin과의 비교(CI)만 잡는다.
