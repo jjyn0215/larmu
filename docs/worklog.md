@@ -1352,3 +1352,12 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - PGDG bookworm 저장소에서 `2.59.3-1.pgdg12+1`이 빠져(남은 것은 2.60.0~2.60.2) CI 이미지 잡 두 개가 모든 브랜치에서 실패했다. `deploy/postgres-pitr.Dockerfile`을 `2.60.2-1.pgdg12+1`로 올렸다. 운영 oracle은 pgBackRest를 쓰지 않으므로(`compose.oracle.yaml`, PITR 꺼짐) 개발·리허설·CI 이미지만 바뀐다.
 - 릴리스 노트(2.60.0~2.60.2) 확인: 우리가 쓰는 명령(`stanza-create`·`stanza-upgrade`·`check`·`backup --type=full|diff`·`info --output=json`의 `label`·`stop`·비동기 `archive-push`·`restore --type=time --target-action=promote`)과 `pgbackrest.conf` 옵션에 이름·형식 변경이 없다. 2.60.0의 중요 변경(페이지 체크섬이 틀리면 restore·expire가 오류, `checksum-page-error`)은 데이터 체크섬이 켜진 클러스터에만 해당하는데, 우리 postgres 17은 `data_checksums=off`(initdb 기본)라 해당 없다. 2.60.2는 PostgreSQL 17 이상에서 동시 WAL 전환 뒤 `check`가 시간 초과하던 문제(`pitr-loop.sh`의 매시 `check`)와 비동기 archive-push의 다중 저장소 오류를 고쳤다.
 - 로컬 확인(LXC, 시험용 이름·볼륨, 끝나고 지움): 2.59.3 이미지로 stanza·`check`·전체 백업을 만든 저장소와 데이터를 2.60.2 이미지가 이어받아 `pitr-loop.sh`의 stanza 줄·`check`·차등 백업·`pitr-health.sh`(ok)를 통과했고, 2.60.2로 시점 복구한 클러스터에 T 시점의 행만 남았다(10행).
+
+## Go G3 2단계: Firebase ID 토큰 검증기(2026-12-22, 브랜치 `server-go-g3`, 사용자 결정 ADR 0036)
+- `internal/auth`에 표준 라이브러리만으로 검증기를 썼다(`firebase.go` 형식·내용·서명, `googlekeys.go` 공개키 캐시, `serviceaccount.go` 서비스 계정 액세스 토큰, `lookup.go` checkRevoked).
+  - 기준은 Firebase Admin Java SDK 9.11.0과 그 의존(google-api-client 2.7.2, google-oauth-client 1.36.0, google-http-client 2.2.0, google-auth-library 1.52.0) 소스, 그리고 Kotlin `Identity.kt`(`validateFormat`·`tokenErrorCode`·`identityOf`).
+  - 순서: 형식(Kotlin) → SDK의 형 바인딩 → kid·alg·aud·iss·sub·exp·iat → 서명(키 전부, kid 무관) → `accounts:lookup`(없음 401 `INVALID_ID_TOKEN`, 비활성·validSince 401 `ID_TOKEN_REVOKED`, 그 밖 503).
+  - 키 캐시는 `max-age − Age`, 만료 5분 전 갱신. 조회 재시도는 503에 4회(0.5·1·2·4초, Retry-After 60초 이하), 401이면 토큰을 새로 받는다.
+- `AUTH_VERIFIER=firebase` 기동: 키 파일을 읽어 검사하고, 에뮬레이터 환경 변수가 있거나 프로젝트 ID가 없으면 기동을 거부한다(`cmd/server` `newVerifier`).
+- 시험: 시험 안에서 만든 RSA·EC 키와 가짜 서버(키 문서·토큰 엔드포인트·Identity Toolkit). 변이 28개를 넣어 모두 시험이 잡았다.
+- 문서: ADR 0036(0031의 인증 검증 부분만 대체), server-go-plan 0·2절·출처의 Firebase 줄, README 구성 표와 알려진 차이 16.

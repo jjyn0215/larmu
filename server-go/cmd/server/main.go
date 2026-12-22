@@ -77,6 +77,11 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		log.Warn("WORKER_ENABLED: the delivery worker, LISTEN and housekeeping are not in this build yet (server-go G5/G6)")
 	}
 
+	verifier, err := newVerifier(cfg, clock.System{}, log, getenv)
+	if err != nil {
+		return err
+	}
+
 	pool, err := db.Open(ctx, cfg.JDBCURL, cfg.DBUser, cfg.DBPassword(), config.DBPoolSize)
 	if err != nil {
 		return errors.New("database connection failed: " + redact.Error(err))
@@ -91,10 +96,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	}
 	log.Info("database schema", "version", db.ExpectedSchemaVersion)
 
-	app, err := buildApp(cfg, pool, clock.System{}, log)
-	if err != nil {
-		return err
-	}
+	app := buildApp(cfg, pool, clock.System{}, verifier, log)
 	handler := server.Handler(server.Deps{
 		Log:    log,
 		PingDB: func(ctx context.Context) error { return db.Ping(ctx, pool) },
@@ -129,20 +131,52 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	return nil
 }
 
-// buildApp picks the ID-token verifier (Application.kt buildApp) and wires the service over the pool and clock source.
-func buildApp(cfg *config.Config, pool *pgxpool.Pool, src clock.Source, log *slog.Logger) (*service.App, error) {
-	var verifier auth.Verifier
+// buildApp wires the service over the pool, clock source and ID-token verifier.
+func buildApp(cfg *config.Config, pool *pgxpool.Pool, src clock.Source, verifier auth.Verifier, log *slog.Logger) *service.App {
+	return service.NewApp(cfg, pool, src, verifier, log)
+}
+
+// newVerifier picks the ID-token verifier (Application.kt buildApp, FirebaseSupport.app). Firebase mode reads the
+// service-account key file here, so a bad one stops the start instead of failing every sign-in.
+func newVerifier(cfg *config.Config, src clock.Source, log *slog.Logger, getenv func(string) string) (auth.Verifier, error) {
 	switch cfg.AuthVerifier {
 	case config.AuthDevInsecure:
 		log.Warn("AUTH_VERIFIER=dev-insecure: local development only, never production")
-		verifier = auth.DevInsecure{Now: src.Now} // the raw clock, as there
+		return auth.DevInsecure{Now: src.Now}, nil // the raw clock, as there
 	case config.AuthDisabled:
-		verifier = auth.Disabled{}
-	default:
-		// Firebase ID-token verification arrives in G3 part 2; starting without it would answer every sign-in wrongly.
-		return nil, errors.New("AUTH_VERIFIER=firebase: not in this build yet (server-go G3 part 2)")
+		return auth.Disabled{}, nil
 	}
-	return service.NewApp(cfg, pool, src, verifier, log), nil
+	// The SDK's emulator mode skips the kid, algorithm and signature checks; the Go server has none (README).
+	if getenv("FIREBASE_AUTH_EMULATOR_HOST") != "" {
+		return nil, errors.New("AUTH_VERIFIER=firebase: FIREBASE_AUTH_EMULATOR_HOST is set, and the Go server has no emulator mode")
+	}
+	data := cfg.FirebaseCredentialsJSON()
+	if data == nil {
+		file, err := os.ReadFile(cfg.FirebaseCredentialsFile)
+		if err != nil {
+			return nil, errors.New("FIREBASE_CREDENTIALS_FILE is not readable")
+		}
+		data = file
+	}
+	account, err := auth.ParseServiceAccount(data)
+	if err != nil {
+		return nil, err // names the field, never the file
+	}
+	project := auth.ResolveProjectID(cfg.FirebaseProjectID, account, getenv)
+	if project == "" {
+		// The SDK starts and then fails every verifyIdToken (503); the Go server refuses to start instead.
+		return nil, errors.New("AUTH_VERIFIER=firebase: no project ID (FIREBASE_PROJECT_ID, the key file's project_id, GOOGLE_CLOUD_PROJECT or GCLOUD_PROJECT)")
+	}
+	verifier, err := auth.NewFirebase(auth.FirebaseOptions{ProjectID: project, Credentials: account, Log: log})
+	if err != nil {
+		return nil, err
+	}
+	from := "FIREBASE_PROJECT_ID"
+	if cfg.FirebaseProjectID == "" {
+		from = "credentials or environment"
+	}
+	log.Info("firebase id token verifier ready", "project", project, "from", from)
+	return verifier, nil
 }
 
 // healthcheck is the Compose healthcheck: the Kotlin image ran curl --fail on the same URL.

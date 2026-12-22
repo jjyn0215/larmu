@@ -36,7 +36,7 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 | `internal/service` | 라우트 뒤의 동작: 요청마다 READ COMMITTED 트랜잭션 하나(40001·40P01은 3회까지), 계정·세션·기기, 감사·폐기 기록, 멱등 영수증, 동기화 이벤트 | `service/Accounts.kt`, `Core.kt`, `Events.kt`, `Entitlements.kt`, `Rights.kt` journal |
 | `internal/store` | sqlc가 만든 쿼리 코드(`queries/*.sql`이 원본, 스키마는 Flyway SQL 그대로) | Exposed 문장 |
 | `internal/api` | wire DTO(요청은 엄격 디코더, 64비트는 10진 문자열) | shared `protocol/Api.kt` |
-| `internal/auth` | ID 토큰 검증기: `disabled`, `dev-insecure`(운영 거부). `firebase`는 G3 2단계(지금은 기동 거부) | `auth/Identity.kt` |
+| `internal/auth` | ID 토큰 검증기: `disabled`, `dev-insecure`(운영 거부), `firebase`(표준 라이브러리로 직접 씀, ADR 0036: 형식·내용·서명, Google 공개키 캐시, 서비스 계정 액세스 토큰, Identity Toolkit `accounts:lookup`) | `auth/Identity.kt`, Firebase Admin Java SDK 9.11.0 |
 | `internal/clock`, `internal/ratelimit` | 밀리초로 자른 서버 시계, 메모리 안의 슬라이딩 창 속도 제한 | `Core.kt` ServerClock·RateLimiter |
 | `parity` | Kotlin 서버와 같은 시나리오를 돌려 비교하는 틀(`-tags parity`) | 계획서 3.2 |
 | `internal/redact` | 로그용 오류 표기(형식·SQLSTATE·코드 위치만, 메시지 없음) | `Http.kt` redacted |
@@ -179,7 +179,14 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
 13. 기기 이름의 Unicode 판정(`Cc`·`Cf`·`Zl`·`Zp` 거부)은 Go `unicode`(17.0.0)를 쓰고, Kotlin 이미지의 JDK 17은 Unicode 13.0이다. 13.0 뒤에 `Cf`로 생긴 글자(예: U+0890·U+0891, Unicode 14)가 든 이름을 Go는 거부(400 `INVALID_DEVICE_NAME`)하고 Kotlin은 받는다(아직 배정 전 글자로 봄). 표시 이름의 ISO 제어 문자 검사는 범위가 고정이라 같다.
 14. JSON 문자열의 짝 없는 서로게이트 이스케이프(`"\ud800"`)를 Go 엄격 디코더는 U+FFFD로 바꾸고, kotlinx는 그대로 둔다. 그래서 기기 이름에서 Kotlin은 `Cs`로 거부(또는 이름 없음)하고 Go는 U+FFFD가 든 이름으로 받는다. 계정 표시 이름은 Kotlin이 서로게이트를 검사하지 않아 DB에 `?`로 저장되고 Go는 U+FFFD로 저장된다. 지금 클라이언트는 이런 문자열을 보내지 않는다.
 15. 쿠키 값의 퍼센트 디코딩은 Go가 `url.QueryUnescape`(`+`는 공백, 잘못된 `%`면 원래 값)로 한다. Ktor의 `URI_ENCODING` 디코딩과 `+`·잘못된 `%` 처리가 같은지는 확인하지 않았다. 세션 토큰은 base64url이라 `+`·`%`가 없어 영향이 없다.
-16. `AUTH_VERIFIER=firebase`는 G3 2단계까지 Go가 기동을 거부한다(운영 전환 전 단계라 영향 없음).
+16. Firebase ID 토큰 검증(ADR 0036, `internal/auth/firebase.go`). 검사 순서와 401·503 경계는 Java SDK 9.11.0 소스와 Kotlin `tokenErrorCode`를 따랐고 Go 시험(가짜 키 서버·토큰 엔드포인트·Identity Toolkit)이 고정한다. Java SDK는 키 URL을 바꿀 수 없어 Kotlin과의 비교 시험은 없다. 다음은 같게 하지 않았다.
+    - 기동: `FIREBASE_AUTH_EMULATOR_HOST`가 있으면 Go는 기동을 거부한다(SDK는 에뮬레이터 모드에서 kid·alg·서명 검사를 건너뛴다). 프로젝트 ID(`FIREBASE_PROJECT_ID` → 키 파일 `project_id` → `GOOGLE_CLOUD_PROJECT` → `GCLOUD_PROJECT`)가 없을 때도 기동을 거부한다(Kotlin은 기동하고 모든 로그인에 503).
+    - 자격 증명: Go는 Google 기본 universe의 `service_account` 키 파일만 받는다(`GoogleCredentials.fromStream`은 사용자·외부·가장 자격 증명도 받는다). `token_uri`가 http(s) 절대 URL이 아니거나 개인 키가 PKCS#8 RSA가 아니면 기동을 거부한다(Kotlin은 기동하고 첫 조회 때 실패해 503).
+    - 시간 제한: Go는 키 문서·토큰 엔드포인트·조회 요청마다 20초에서 끊고 503으로 답한다. SDK는 키 문서에 google-http-client 기본값(연결 20초, 읽기 20초)을, 토큰 엔드포인트와 조회에는 `FirebaseOptions` 기본값 0(제한 없음)을 쓴다.
+    - 키 문서를 받은 뒤 읽다가 실패하면(잘못된 인증서 등) SDK는 만료 시각을 먼저 정해 둔 탓에 그때까지 읽은 키만 다음 만료까지 쓴다(그동안 다른 키로 서명된 토큰은 401). Go는 아무것도 남기지 않고 다음 검증 때 다시 받는다(고쳐질 때까지 503). 1 MiB를 넘는 키 문서는 Go가 실패로 본다. 키 값은 PEM `CERTIFICATE`만 읽고, `x509.ParseCertificate`가 Java보다 엄격하다(음수 일련번호 등). Google 문서는 PEM이다.
+    - 조회 응답: Go는 `users`의 꼴과 첫 사용자의 `localId`·`disabled`·`validSince`만 읽는다. SDK는 다른 필드(`createdAt`·`providerUserInfo`·`lastRefreshAt`·`customAttributes` 등)의 형이 틀려도 실패(503)하는데, Go는 받는다.
+    - 액세스 토큰: 재시도 대기(1·2·4초)에 라이브러리의 10% 흔들림이 없다. 라이브러리는 남은 시간이 3분 45초 이하이면 백그라운드에서 갱신하고, Go는 그 요청 안에서 갱신한다(실패하면 3분 넘게 남은 이전 토큰을 쓴다). 토큰 엔드포인트와 조회의 3xx는 따라가지 않고 503으로 답한다(bearer 토큰이 다른 곳으로 가지 않게).
+    - 토큰 JSON은 Go가 `encoding/json`으로 한 번 읽는다. 표준 JSON이 아닌 토큰은 두 서버 모두 키를 받기 전에 401이다(Kotlin은 kotlinx 검사나 SDK 읽기에서). 짝 없는 서로게이트 이스케이프는 14와 같이 U+FFFD가 된다. Google이 서명한 토큰에는 없다. 1024비트 미만 RSA 키는 Go `crypto/rsa`가 검증을 거부한다(Google 키는 2048비트).
 17. 시간대 이름: Kotlin(java.time)만 받는 `SystemV/*` 13개와 Go만 받는 `EST`·`HST`·`MST`·`ROC`(아래 "도메인과 fixture 러너"의 시간대 이름 항목). 계정 `displayZoneId`에서는 받는 서버가 200으로 가입시키고, 다른 서버는 400 `INVALID_REQUEST`로 답하고 아무것도 쓰지 않는다(비교 시험 `zone-known/*`가 이름마다 고정). 한 서버가 저장한 값은 다른 서버도 그대로 읽고, 그 계정의 로그인과 다른 시간대로의 다시 가입을 받는다(기존 계정이라 저장된 이름은 그대로 남는다, `zone-stored-by-*`). 같은 이름을 다른 서버에 다시 보내면 거부된다(이 차이 그대로). 알람의 시간대는 G4에서 같은 방식으로 본다. 처리 방침은 server-go-plan 4.2의 리허설 대조 뒤 정한다.
 
 ## 도메인과 fixture 러너 (G2)

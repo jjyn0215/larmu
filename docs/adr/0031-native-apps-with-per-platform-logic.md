@@ -1,6 +1,6 @@
 # 0031. 네이티브 앱과 플랫폼별 알람 로직
 
-- 상태: 채택
+- 상태: 채택, 일부 대체됨(→ [0036](0036-firebase-id-token-verifier-stdlib.md): Go 서버의 Firebase ID 토큰 검증)
 - 날짜: 2026-12-21(제안·채택, 사용자 결정: native D1~D12·server S1~S10 모두 권장안)
 - 대체: [0002](0002-tech-stack.md) 전체, [0003](0003-module-boundaries.md)의 해당 줄(아래 "대체하는 0003의 줄"), [0006](0006-ui-contract.md)의 "공통 Compose 화면"·Compose 리소스 생성 줄,
   [0025](0025-desktop-client.md)의 macOS·iOS 순서와 "엔진·화면을 Android와 같은 코드로" 줄(리눅스·윈도우 부분은 [0032](0032-desktop-electron.md)가 대체).

@@ -43,7 +43,8 @@ ADR은 PRD와 다르게 정한 것, PRD가 정하지 않은 것, 저장소 운�
 | [0027](0027-android-release-apk.md) | Android 릴리스 APK와 서명 | 채택 | 2026-12-01(직접 전달 A안), 2026-12-10(Play 앱 서명 키, 사용자 결정) |
 | [0028](0028-legal-documents.md) | 약관·개인정보처리방침의 원본과 시행일 | 채택 | 2026-12-03(정식본), 2026-12-09(문서별 시행일, 개정 B) |
 | [0029](0029-web-sign-in.md) | 웹 Google 로그인 방식 | 채택 | 2026-12-02(리디렉션), 2026-12-09(FedCM, 랜딩 버튼) |
-| [0031](0031-native-apps-with-per-platform-logic.md) | 네이티브 앱(Android 재작성, iOS·macOS SwiftUI), 서버 Go, 플랫폼별 알람 로직과 공통 fixture | 채택 | 2026-12-21 |
+| [0031](0031-native-apps-with-per-platform-logic.md) | 네이티브 앱(Android 재작성, iOS·macOS SwiftUI), 서버 Go, 플랫폼별 알람 로직과 공통 fixture | 채택, 일부 대체됨(→ 0036) | 2026-12-21 |
 | [0032](0032-desktop-electron.md) | 리눅스·윈도우 데스크톱은 Electron + 웹 v4, PoC 먼저 | 채택 | 2026-12-21 |
 | [0033](0033-ui-contract-platform-outputs.md) | UI 계약(토큰·문구)의 원본과 플랫폼 표준 생성물 | 채택 | 2026-12-21(Android R0) |
 | [0034](0034-android-app-modules.md) | 새 Android 앱의 빌드와 모듈 경계 | 채택 | 2026-12-21(R0) |
+| [0036](0036-firebase-id-token-verifier-stdlib.md) | Go 서버의 Firebase ID 토큰 검증은 표준 라이브러리로 직접 쓴다 | 채택 | 2026-12-22(server-go G3) |

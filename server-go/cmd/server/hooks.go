@@ -110,12 +110,13 @@ func (h *hooks) reset(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "schema: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	app, err := buildApp(&cfg, pool, h.clock, h.log)
+	verifier, err := newVerifier(&cfg, h.clock, h.log, os.Getenv)
 	if err != nil {
 		pool.Close()
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	app := buildApp(&cfg, pool, h.clock, verifier, h.log)
 	handler := server.Handler(server.Deps{Log: h.log, PingDB: func(ctx context.Context) error { return db.Ping(ctx, pool) }, App: app})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
