@@ -56,10 +56,9 @@ interface OsAlarms {
 
     /**
      * Asks for [alarm] of [occurrenceId] at [at]: the alarm clock (`setAlarmClock`) or the inexact alarm
-     * (`setAndAllowWhileIdle`). It replaces the earlier alarm of that kind and never touches the other kind's. When the
-     * request is not taken ([Asked.NOT_ALLOWED], [Asked.REFUSED]) an alarm held before is still held, its PendingIntent now
-     * carrying what was asked (the caller cancels one that was for another moment), and no PendingIntent is left that was
-     * not there.
+     * (`setAndAllowWhileIdle`). It replaces the earlier alarm of that kind and never touches the other kind's. A request that
+     * is not taken ([Asked.NOT_ALLOWED], [Asked.REFUSED]) changes nothing: an alarm held before is still held, its trigger
+     * telling what it told (kind, moment), and no PendingIntent is left that was not there.
      */
     fun arm(alarm: OsAlarm, occurrenceId: String, alarmId: String, kind: TriggerKind, at: Instant): Asked
 
@@ -105,7 +104,8 @@ interface OsAlarms {
  * Two immutable PendingIntents per occurrence, one for each call: the alarm clock's has the old app's identity (action + data
  * URI, request code 0), the inexact alarm's request code 2. Arming again replaces the alarm of the same call, so a reconcile
  * never doubles one, and a reservation the old app made is replaced or cancelled too. Each carries the moment it was asked
- * for, which the receiver hands to the reconcile.
+ * for, which the receiver hands to the reconcile. That is written once AlarmManager took the alarm: a replacement it does not
+ * take leaves the alarm held before and what its trigger tells as they were.
  */
 @Singleton
 class AndroidOsAlarms @Inject constructor(@ApplicationContext private val context: Context, private val log: EngineLog) : OsAlarms {
@@ -119,14 +119,18 @@ class AndroidOsAlarms @Inject constructor(@ApplicationContext private val contex
         runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1).takeIf { it >= 0 }
 
     override fun arm(alarm: OsAlarm, occurrenceId: String, alarmId: String, kind: TriggerKind, at: Instant): Asked {
-        val had = isArmed(alarm, occurrenceId)
-        var operation: PendingIntent? = null
+        // AlarmManager is asked with the PendingIntent as it is when there is one, and that tells of the new trigger only once
+        // the alarm is taken: an alarm held meanwhile, or after a refusal, comes with what it was asked for.
+        val held = operation(context, occurrenceId, alarm.requestCode, PendingIntent.FLAG_NO_CREATE)
+        var made: PendingIntent? = null
         val asked = try {
-            operation = checkNotNull(operation(context, occurrenceId, alarm.requestCode, PendingIntent.FLAG_UPDATE_CURRENT, kind, alarmId, at))
+            if (held == null) made = operation(context, occurrenceId, alarm.requestCode, 0, kind, alarmId, at)
+            val pending = checkNotNull(held ?: made)
             when (alarm) {
-                OsAlarm.ALARM_CLOCK -> alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(at.toEpochMilli(), showIntent()), operation)
-                OsAlarm.INEXACT -> alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.toEpochMilli(), operation)
+                OsAlarm.ALARM_CLOCK -> alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(at.toEpochMilli(), showIntent()), pending)
+                OsAlarm.INEXACT -> alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.toEpochMilli(), pending)
             }
+            if (held != null) operation(context, occurrenceId, alarm.requestCode, PendingIntent.FLAG_UPDATE_CURRENT, kind, alarmId, at)
             Asked.SET
         } catch (_: SecurityException) {
             // The exact permission went after the check.
@@ -138,7 +142,7 @@ class AndroidOsAlarms @Inject constructor(@ApplicationContext private val contex
             Asked.REFUSED
         }
         // A PendingIntent made for an alarm AlarmManager did not take would tell of an alarm that is not there.
-        if (asked != Asked.SET && !had) operation?.cancel()
+        if (asked != Asked.SET) made?.cancel()
         return asked
     }
 

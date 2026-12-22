@@ -64,8 +64,12 @@ data class DeliveredTrigger(val occurrenceId: String, val at: Instant?)
  *   beside the alarm clock where the pair is kept (below). One the record tells of stands while its PendingIntent is there.
  *   A wanted one that does not stand is asked, at any time: that replaces nothing, and the alarm clock is not touched.
  *
- * The occurrence is asked anew as the plan says, and an alarm not set then is cancelled (it would come for a moment nothing
- * waits for), when the record tells of nothing that could stand:
+ * The occurrence is asked anew as the plan says when the record tells of nothing that could stand for the trigger the plan
+ * wants (below). Once an alarm is set for that trigger, one that is not is cancelled: it would come for a moment nothing
+ * waits for. When AlarmManager takes none (its limit, further down), nothing is cancelled: it refuses before it removes
+ * anything, so the alarms it held are as they were, each still telling the trigger it was asked for. A record of this boot
+ * whose trigger has not come then stays, telling of those of its alarms that may still stand (judged as above; an alarm
+ * clock more than [NEAR] past does not, nor anything after a force-stop), and every pass asks anew. The cases:
  * - There is none of this boot, or its trigger came and the plan wants a later one.
  * - The sentinel job ([OsAlarms.sentinelPresent]) scheduled this boot is gone. A force-stop cancels it with every alarm,
  *   before Android 15 too, when the PendingIntents outlive the alarms; disabling or uninstalling the app cancels it as well,
@@ -90,11 +94,13 @@ data class DeliveredTrigger(val occurrenceId: String, val at: Instant?)
  * without a trigger: the first inexact alarm that comes runs a pass, which asks the inexact alarm for every other occurrence.
  * So the pair is kept for the earliest occurrence more than [NEAR] away (asked that far ahead, an inexact alarm has a window,
  * and only an alarm without one goes with the exact alarms) and for every occurrence up to [PAIR_AHEAD] after it: those are
- * due before that pass may run, an inexact alarm coming up to an hour late. A later occurrence has its alarm clock alone.
+ * due before that pass may run, an inexact alarm coming up to an hour late by AlarmManager's window. A later occurrence has
+ * its alarm clock alone: held back beyond that hour (a battery restriction), the pass comes too late for one due by then.
  *
- * AlarmManager lets one app hold 500 alarms and refuses the next, a replacement too ([Asked.REFUSED]). Occurrences are asked
- * nearest first, so the farthest are the ones left without. An occurrence without an alarm the record can tell of is
- * recorded as [ReservationApi.FAILED] and reported (예약 실패), and every pass asks for it again.
+ * AlarmManager lets one app hold 500 alarms and refuses the next, a replacement too ([Asked.REFUSED]): the alarm it was to
+ * replace is still held, for the trigger it was asked for. Occurrences are asked nearest first, so the farthest are the ones
+ * left without. An occurrence without an alarm the record can tell of is recorded as [ReservationApi.FAILED] and reported
+ * (예약 실패), and every pass asks for it again.
  *
  * The receiver tells which trigger came and the moment it was asked for ([reconcileAll] `delivered`): that is recorded on the
  * reservation asked for that moment, and the ring it was for (a late or resumed ring due now, or that moment again) is never
@@ -284,6 +290,16 @@ class AlarmEngine @Inject constructor(
         /** Whether AlarmManager is known not to hold an inexact alarm of [record]: it tells of none, or the PendingIntent is gone. */
         private fun inexactGone(record: Reservation): Boolean = !record.api.inexact || !os.isArmed(OsAlarm.INEXACT, record.occurrenceId)
 
+        /**
+         * The alarms of [record] AlarmManager may still hold once it took nothing for the trigger the occurrence was asked anew
+         * for ([why]): judged as those of a record that stands are. An alarm clock more than [NEAR] past is not held (it comes
+         * on time), and after a force-stop nothing is.
+         */
+        private fun stillHeld(record: Reservation, why: String?): ReservationApi = ReservationApi.of(
+            alarmClock = exact && why == "CHANGED" && record.api.alarmClock && alarmClockGone(record) == null,
+            inexact = why != "SENTINEL_GONE" && !inexactGone(record),
+        )
+
         /** Why [record] (of this boot, its trigger not come) is asked anew as the plan says; null: it is of the trigger [arm] wants. */
         private fun whyAnew(record: Reservation, arm: Arm): String? = when {
             sentinel == Sentinel.GONE -> "SENTINEL_GONE"
@@ -359,12 +375,21 @@ class AlarmEngine @Inject constructor(
                 }
                 inexact = ask(OsAlarm.INEXACT)
             }
-            if (told == null) {
-                // Asked anew: an alarm of another moment does not stay.
+            val api = ReservationApi.of(alarmClock = clock, inexact = inexact)
+            if (told == null && api != ReservationApi.FAILED) {
+                // Asked anew and taken: the occurrence is of the new trigger, and an alarm of another moment does not stay.
                 if (!clock) os.cancel(OsAlarm.ALARM_CLOCK, arm.id)
                 if (!inexact) os.cancel(OsAlarm.INEXACT, arm.id)
             }
-            val api = ReservationApi.of(alarmClock = clock, inexact = inexact)
+            if (told == null && api == ReservationApi.FAILED && record != null) {
+                // AlarmManager took nothing for the new trigger. It refuses before it removes anything: what it held for the
+                // record's trigger is as it was and comes telling that trigger. So the record stays, and nothing is cancelled.
+                val kept = stillHeld(record, why)
+                if (kept != record.api) ledger.putReservation(record.copy(api = kept))
+                log.event("KEPT_REFUSED", "cause" to cause, "occurrenceId" to arm.id, "why" to why, "api" to kept.name)
+                stands(arm.id, kept)
+                return
+            }
             if (told == null) {
                 ledger.putReservation(Reservation(arm.id, arm.alarmId, arm.kind, arm.at, arm.until, api, boot, now))
             } else if (api != told.api) {

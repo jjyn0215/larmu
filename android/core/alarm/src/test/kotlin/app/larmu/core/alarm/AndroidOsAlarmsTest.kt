@@ -144,11 +144,14 @@ class AndroidOsAlarmsTest {
         val other = "4c3d9a1b-9a5f-5d4e-8b2c-3d4e5f6a7b8c"
         assertEquals(Asked.REFUSED, arm(OsAlarm.ALARM_CLOCK, occurrenceId = other))
         assertFalse(os.isArmed(OsAlarm.ALARM_CLOCK, other))
-        // A replacement is refused too (the limit is checked first), and the alarm held before stays with its PendingIntent.
-        assertEquals(Asked.REFUSED, arm(OsAlarm.ALARM_CLOCK))
+        // A replacement is refused too (the limit is checked first), and the alarm held before stays with its PendingIntent,
+        // which still tells the trigger that alarm was asked for: it comes as what it is.
+        assertEquals(Asked.REFUSED, arm(OsAlarm.ALARM_CLOCK, at, TriggerKind.LATE))
         assertSame(held, alarms.scheduledAlarms.single())
         assertEquals(at.minusSeconds(60).toEpochMilli(), held.triggerAtMs)
         assertTrue(os.isArmed(OsAlarm.ALARM_CLOCK, occurrence))
+        assertEquals("PLANNED", shadowOf(held.operation).savedIntent.getStringExtra("kind"))
+        assertEquals(at.minusSeconds(60).toEpochMilli(), shadowOf(held.operation).savedIntent.getLongExtra("at", -1))
 
         assertEquals(listOf("ALARM_REFUSED", "ALARM_REFUSED", "ALARM_REFUSED"), events.map { it.first })
         assertEquals(mapOf("occurrenceId" to occurrence, "alarm" to "INEXACT", "error" to "IllegalStateException"), events.first().second)
@@ -169,6 +172,50 @@ class AndroidOsAlarmsTest {
         // The inexact alarm needs no permission.
         assertEquals(Asked.SET, arm(OsAlarm.INEXACT))
         assertEquals(emptyList<Any>(), events)
+    }
+
+    @Test
+    fun anAlarmClockNotAllowedLeavesTheOneHeldAsItWas() {
+        assertEquals(Asked.SET, arm(OsAlarm.ALARM_CLOCK, at.minusSeconds(60)))
+        val held = alarms.scheduledAlarms.single()
+        // Only the battery exemption went: AlarmManager keeps the alarm clock and takes no other.
+        StrictAlarmManager.denyExact = true
+        assertEquals(Asked.NOT_ALLOWED, arm(OsAlarm.ALARM_CLOCK, at, TriggerKind.LATE))
+        assertSame(held, alarms.scheduledAlarms.single())
+        assertEquals(at.minusSeconds(60).toEpochMilli(), held.triggerAtMs)
+        assertEquals("PLANNED", shadowOf(held.operation).savedIntent.getStringExtra("kind"))
+        assertEquals(at.minusSeconds(60).toEpochMilli(), shadowOf(held.operation).savedIntent.getLongExtra("at", -1))
+    }
+
+    @Test
+    fun anAlarmThatReplacesAnotherTellsOfTheNewTrigger() {
+        for (alarm in OsAlarm.entries) {
+            assertEquals(Asked.SET, arm(alarm, at.minusSeconds(60)))
+            val before = byRequestCode().getValue(if (alarm == OsAlarm.ALARM_CLOCK) 0 else 2)
+            // Ten minutes late the ring is asked for now, with the PendingIntent the earlier alarm had.
+            val late = at.plusSeconds(600)
+            assertEquals(Asked.SET, arm(alarm, late, TriggerKind.LATE))
+            val after = byRequestCode().getValue(if (alarm == OsAlarm.ALARM_CLOCK) 0 else 2)
+            assertEquals(late.toEpochMilli(), after.triggerAtMs)
+            assertSame("the same PendingIntent: AlarmManager replaced the alarm", before.operation, after.operation)
+            assertEquals("LATE", shadowOf(after.operation).savedIntent.getStringExtra("kind"))
+            assertEquals(late.toEpochMilli(), shadowOf(after.operation).savedIntent.getLongExtra("at", -1))
+            assertEquals("alarm", shadowOf(after.operation).savedIntent.getStringExtra("alarmId"))
+        }
+    }
+
+    @Test
+    fun anAlarmAskedWithALeftoverPendingIntentTellsOfItsOwnTrigger() {
+        // AlarmManager no longer holds the alarm (it came) and its PendingIntent is still there (the system lets it go later):
+        // asked again, the new alarm is held by that PendingIntent and tells what it was asked for.
+        assertEquals(Asked.SET, arm(OsAlarm.INEXACT, at.minusSeconds(60)))
+        context.getSystemService(AlarmManager::class.java).cancel(alarms.scheduledAlarms.single().operation!!)
+        assertEquals(emptyList<Any>(), alarms.scheduledAlarms)
+        assertTrue(os.isArmed(OsAlarm.INEXACT, occurrence))
+        assertEquals(Asked.SET, arm(OsAlarm.INEXACT, at, TriggerKind.SNOOZE))
+        val pending = shadowOf(alarms.scheduledAlarms.single().operation).savedIntent
+        assertEquals("SNOOZE", pending.getStringExtra("kind"))
+        assertEquals(at.toEpochMilli(), pending.getLongExtra("at", -1))
     }
 
     @Test
