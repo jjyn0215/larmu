@@ -1,6 +1,6 @@
 # 저장소 규칙
 
-역할은 구현 담당. 기준 docs/PRD-SRS.md 개정 17, 특히6/9/10절을 우선한다.
+역할은 구현 담당. 기준 docs/PRD-SRS.md 개정 18, 특히6/9/10절을 우선한다.
 로컬 커밋은 작업 단위로 알아서 한다(2026-10-22 사용자 지시). 커밋 전 비밀 파일이 gitignore로 빠졌는지 확인한다.
 원격은 공개 저장소 github.com/jjyn0215/larmu 하나(2026-12-13 사용자 결정): 작업 브랜치는 묻지 않고 `tools/push-branch.sh <branch>`로 push해도 된다. main 반영(`tools/push-branch.sh --main`, master→main)은 사용자 요청 때만.
 force push·원격 브랜치 삭제는 작업 브랜치에서만. 로컬 이력에는 개인정보(presentation/ 등)가 있으므로 `git push`를 직접 쓰지 않고 언제나 이 도구로만 올린다.
@@ -29,7 +29,7 @@ teamproject1 코드 복사 금지.
 - shared/ui(**동결**): 공통 Compose 화면·상태·토큰·문자열(commonMain), 플랫폼 기능은 포트 인터페이스 뒤로. `:shared`·`:shared:storage`·`:shared:client`만 의존,
   `android.*`/`androidx.activity` 직접 import는 androidMain에서만. 서버는 shared/ui 미의존.
 - server(**동결**, Go 전환 전 운영 서버, server-go-plan): shared 도메인 의존, 인가/Exposed/Flyway, 단일 JVM 워커. 웹은 projection만.
-- fixtures: shared/fixtures가 모든 구현(서버, 새 Android, Swift, 데스크톱 TS, 옛 앱)의 공통 입력 원본. 의미(입력·출력·경계 규칙·값 표기·미정 목록)는 `shared/fixtures/SPEC.md`, 러너마다 자기 폴더의 `fixture-manifest.json`으로 적용 스위트를 선언한다(형식 SPEC.md 7). fixture를 고치면 `python3 -I shared/fixtures/tools/reference.py`(diff 없어야 함)와 `python3 -I shared/fixtures/tools/lint.py`를 돌리고, 모든 러너(지금 `shared/conformance`, `android/gradlew -p android :core:logic:test`)가 CI에서 통과해야 병합한다. 예약 성공을 실제 울림으로 보고 금지.
+- fixtures: shared/fixtures가 모든 구현(서버, 새 Android, Swift, 데스크톱 TS, 옛 앱)의 공통 입력 원본. 의미(입력·출력·경계 규칙·값 표기·미정 목록)는 `shared/fixtures/SPEC.md`, 러너마다 자기 폴더의 `fixture-manifest.json`으로 적용 스위트를 선언한다(형식 SPEC.md 7). fixture를 고치면 `python3 -I shared/fixtures/tools/reference.py`(diff 없어야 함)와 `python3 -I shared/fixtures/tools/lint.py`를 돌리고, 모든 러너(지금 `shared/conformance`, `android/gradlew -p android :core:logic:test`, `cd server-go && go test -run TestFixtureConformance ./internal/domain`)가 CI에서 통과해야 병합한다. 예약 성공을 실제 울림으로 보고 금지.
 - shared/client(**동결**): Android·Desktop API 클라이언트(P9). `:shared`·ktor-client만 의존(저장소는 `OutboxStore` 포트 뒤로), 서버 미의존(BoundaryTest).
   HTTP 응답 판정은 shared `protocol/ApiStatus` 하나(storage `OutboxRouting`·웹 `web/src/api`도 같은 규칙).
 - shared/engine(M10, **동결**): 울림 엔진(`EngineCore`, 엔진 포트), 서버 계약(`RemoteApplier`, `PushMessageAdapter`), 계정 핵심(`AccountCore`, `AccountLedger`, `SessionStore` 포트),

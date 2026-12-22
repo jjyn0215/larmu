@@ -1105,6 +1105,30 @@
    ]
   },
   {
+   "name": "deleted-at-epoch-zero",
+   "note": "deletedAt 1970-01-01T00:00:00Z is instant 0 and still a bound: the only occurrence (1970-01-02 07:00 KST) lies after it, so none",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "1969-12-31T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "1970-01-02",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "deletedAt": "1970-01-01T00:00:00Z",
+   "query": {
+    "kind": "plan",
+    "from": "1969-12-31T00:00:00Z",
+    "until": "1970-01-31T00:00:00Z"
+   },
+   "expected": []
+  },
+  {
    "name": "next-two-across-versions",
    "note": "Android keeps the next two armed; crosses the v1->v2 boundary",
    "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
@@ -1256,6 +1280,398 @@
      "localDate": "2012-01-01"
     }
    ]
+  },
+  {
+   "name": "window-exactly-366-days",
+   "note": "until - from = 366 x 24 h passes; the occurrence lies past the 365th day, so nothing was cut short",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-12-01T00:00:00Z",
+     "localTime": "23:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2028-01-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2027-01-01T00:00:00Z",
+    "until": "2028-01-02T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "f80274ab-115e-5d59-bca3-93ab3c1b6e80",
+     "scheduleVersion": "1",
+     "plannedAt": "2028-01-01T14:00:00Z",
+     "localDate": "2028-01-01"
+    }
+   ]
+  },
+  {
+   "name": "window-empty",
+   "note": "from = until is a window of 0: nothing, not even an occurrence at that instant",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-12-01T00:00:00Z",
+     "localTime": "23:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2028-01-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2028-01-01T14:00:00Z",
+    "until": "2028-01-01T14:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": []
+  },
+  {
+   "name": "next-count-zero",
+   "note": "count 0 is allowed and finds nothing",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-12",
+     "endDate": "2026-10-14",
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "next",
+    "after": "2026-10-01T00:00:00Z",
+    "count": 0
+   },
+   "deletedAt": null,
+   "expected": []
+  },
+  {
+   "name": "next-count-100",
+   "note": "count 100 is allowed; the rule ends after three days, so three",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-12",
+     "endDate": "2026-10-14",
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "next",
+    "after": "2026-10-01T00:00:00Z",
+    "count": 100
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "392b0aab-2381-5b01-9dc5-b9e0f15bebcb",
+     "scheduleVersion": "1",
+     "plannedAt": "2026-10-11T22:00:00Z",
+     "localDate": "2026-10-12"
+    },
+    {
+     "id": "eb2f75a7-4c1d-5202-b059-9d3c42a2c342",
+     "scheduleVersion": "1",
+     "plannedAt": "2026-10-12T22:00:00Z",
+     "localDate": "2026-10-13"
+    },
+    {
+     "id": "b052e490-5ab3-5acd-a01c-00966073c114",
+     "scheduleVersion": "1",
+     "plannedAt": "2026-10-13T22:00:00Z",
+     "localDate": "2026-10-14"
+    }
+   ]
+  }
+ ],
+ "invalid": [
+  {
+   "name": "window-366-days-and-1ms",
+   "note": "one millisecond over 366 x 24 h",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-12-01T00:00:00Z",
+     "localTime": "23:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2028-01-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2027-01-01T00:00:00Z",
+    "until": "2028-01-02T00:00:00.001Z"
+   },
+   "deletedAt": null
+  },
+  {
+   "name": "window-366-days-and-1ns",
+   "note": "one nanosecond over 366 x 24 h: the window is compared at full precision",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-12-01T00:00:00Z",
+     "localTime": "23:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2028-01-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2027-01-01T00:00:00Z",
+    "until": "2028-01-02T00:00:00.000000001Z"
+   },
+   "deletedAt": null
+  },
+  {
+   "name": "window-reversed",
+   "note": "until one millisecond before from",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-12-01T00:00:00Z",
+     "localTime": "23:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2028-01-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2027-01-01T00:00:00.001Z",
+    "until": "2027-01-01T00:00:00Z"
+   },
+   "deletedAt": null
+  },
+  {
+   "name": "window-reversed-1ns",
+   "note": "until one nanosecond before from",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-12-01T00:00:00Z",
+     "localTime": "23:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2028-01-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2027-01-01T00:00:00.000000001Z",
+    "until": "2027-01-01T00:00:00Z"
+   },
+   "deletedAt": null
+  },
+  {
+   "name": "next-count-101",
+   "note": "one over the largest count",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-12",
+     "endDate": "2026-10-14",
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "next",
+    "after": "2026-10-01T00:00:00Z",
+    "count": 101
+   },
+   "deletedAt": null
+  },
+  {
+   "name": "next-count-negative",
+   "note": "a negative count",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-12",
+     "endDate": "2026-10-14",
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "next",
+    "after": "2026-10-01T00:00:00Z",
+    "count": -1
+   },
+   "deletedAt": null
+  }
+ ],
+ "invalidRules": [
+  {
+   "name": "one-time-with-end-date",
+   "note": "a one-time rule (no weekdays) with an endDate after its startDate",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-12",
+     "endDate": "2026-10-14",
+     "enabled": true
+    }
+   ],
+   "deletedAt": null
+  },
+  {
+   "name": "one-time-with-end-date-same-day",
+   "note": "a one-time rule whose endDate is its startDate is refused too: one-time has no endDate at all",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-12",
+     "endDate": "2026-10-12",
+     "enabled": true
+    }
+   ],
+   "deletedAt": null
+  },
+  {
+   "name": "later-version-one-time-with-end-date",
+   "note": "version 1 is valid, version 2 is one-time with an endDate: every version is checked",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-12",
+     "endDate": null,
+     "enabled": true
+    },
+    {
+     "version": "2",
+     "effectiveAt": "2026-10-05T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-12",
+     "endDate": "2026-10-13",
+     "enabled": true
+    }
+   ],
+   "deletedAt": null
+  },
+  {
+   "name": "end-date-before-start-date",
+   "note": "a repeating rule whose endDate is the day before its startDate",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": "1",
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-14",
+     "endDate": "2026-10-13",
+     "enabled": true
+    }
+   ],
+   "deletedAt": null
   }
  ]
 }

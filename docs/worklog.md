@@ -1254,6 +1254,77 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 2차 리뷰 반려(Codex) 수정: pgx v5.13.0이 읽는 환경 변수 25개와 `$HOME` 파일을 전부 막았다(`internal/db/pgxpin.go`). TLS는 `sslcertmode=allow`·`sslpassword=''`를 더 명시하고, `PGTARGETSESSIONATTRS`·프로토콜 버전·`PGCHANNELBINDING`·`PGREQUIREAUTH`는 pgJDBC 기본값으로, `PGPASSFILE`은 `passfile=''`로, `PGDATABASE`는 `dbname`을 늘 써서, `PGAPPNAME`·`PGOPTIONS`·`PGTZ`는 시작 매개변수를 `JDBC_URL`의 것으로 바꿔 막는다. `PGSERVICE`는 기동 거부. SNI는 pgJDBC를 Java 17에서 돌려 잰 규칙(점이 있는 LDH 이름만, IP·점 없는 이름·`_`는 안 보냄)과 같게 정하고, verify-full의 호스트 검사는 `VerifyConnection`으로 옮겼다. 비ASCII·`1.2.3` 같은 호스트와 빈 URL `user=`는 기동 거부.
   시험(`tls_test.go`): 설정 필드 대신 실제 TLS 핸드셰이크로 검사 수준과 SNI를 판정한다. 24개 변수를 엉뚱한 값으로 두고 HOME을 채운 채 pgproto3로 만든 가짜 PostgreSQL 서버에 실제로 붙어 결과가 깨끗한 환경과 같은지 보고, 대조 시험으로 pgx만 쓰면 `PGSSLCERTMODE=require`에 연결이 실패하고 `PGSSLSNI=0`에 SNI가 빠짐을 보인다. 고정을 하나씩 빼는 변이 확인에서 결과를 바꾸는 고정은 모두 시험이 잡았다. README TLS 표의 pgJDBC 열(sslrootcert 없음 → `~/.postgresql/root.crt`, 빈 값 → 실패, `system` → 일반 파일)을 고치고 환경 변수 표를 더했다. `SUCCESSION_INACTIVE_DAYS`는 1..106751만 받는다(넘치기 전에 검사, `-1000000000`이 양수로 넘쳐 통과하던 것을 막음).
 
+## fixture 입력 한도를 규칙으로(2026-12-21, 브랜치 `spec-limits`, 사용자 결정, Go G2 선행)
+
+- SPEC 8절 "fixture에 없는 입력 한도"를 규칙으로 올렸다. 값은 옛 구현(동결 Kotlin `shared`) 그대로: 계획 창 0~366일(경과 시간, `from ≤ until`)·`next` 개수 0~100(3.2, `OccurrencePlanner`), eventId 기억 처음 본 순서로 최근 64개(4.2, `SeenEvents`), 알람 제목 1~80 code point(5.1, `AlarmDefinition`). 2.6 상수 표에도 넣고 8절 행은 지웠다.
+- 경계 fixture: `plan`에 통과 경계(`window-exactly-366-days`·`window-empty`·`next-count-zero`·`next-count-100`)와 새 섹션 `invalid`(366일+1ms, 뒤집힌 창, 101개, -1개), 기대값은 `reference.py`가 한도 검사와 함께 만든다. `memberReducer`에 `event-memory-keeps-64`(64개 기억, 다시 온 것은 순서 그대로, 65번째에 가장 오래된 것을 잊고 그것이 다시 오면 STALE), reference.py의 serverState 재검사도 64개 기억으로 바꿨다. `revision` `edits`에 제목 80자·81자·빈 제목·이모지 80개·81개·결합 문자 81 code point(`expect: "ERROR"`, 상태 그대로), 손계산.
+- 러너: Kotlin `shared/conformance`와 새 Android `android/core/logic` 러너가 `plan` `invalid`와 `edits`의 `ERROR`를 판정한다. 매니페스트는 둘 다 `plan` 전체 적용이라 바꾸지 않았다. server-go에는 아직 러너가 없다(G2).
+- 새 Android 구현이 한도를 지키지 않아 고쳤다(`AlarmRules` 상수, `AlarmPlan.between`·`next` 거부, `MemberReducer` 기억 64개, `AlarmEdits.edit` 제목 검사). `android-r2`는 core/logic을 건드리지 않고, 편집 화면이 이미 제목을 80 code point로 막는다.
+- 리뷰 반려 수정: `reference.py`가 datetime(마이크로초)으로 창을 재서 366일+1ns와 1ns 뒤집힌 창을 받던 것을 정수 나노초 비교로 고쳤다(계획의 버전 경계·질의 필터도, `parse_utc`는 나노초가 남으면 잘라 내지 않고 오류). `invalid`에 그 두 경우를 더했다. 두 러너의 `plan` `invalid`·`edits` `ERROR` 판정은 IllegalArgumentException(구현의 `require`)만 거부로 인정하고 다른 예외는 실패로 낸다(Kotlin `Ctx.rejects`, Android `Item.refusesInput`). `memberReducer`에 `epoch-rejected-event-stays-seen`(epoch로 거부된 eventId가 맞는 epoch로 다시 와도 DUPLICATE, 옛 `Member.kt` serverState 순서)을 더했다.
+- 2차 반려 수정: 나노초 정수에서 epoch가 0이라 `reference.py`의 `if deleted:`가 epoch 삭제 경계를 빠뜨렸다. 있음 판정을 모두 `is not None`으로 바꿨고(삭제 경계·종료일·serverView·serverState 재검사), `plan`에 `deleted-at-epoch-zero`(기대 0개)를 더했다. 생성기는 삭제 경계 케이스 셋의 손계산 `plannedAt`(`PLAN_HAND`)과 다르면 멈춘다.
+
+## Go G2 1단계: internal/domain 시간·계획과 fixture 러너(2026-12-21, 브랜치 `server-go-g2`)
+
+- `server-go/internal/domain`을 SPEC.md와 fixture로 새로 썼다(동결 Kotlin은 동작 확인용으로만 읽음, 표준 라이브러리만): instant(RFC 3339, 나노초), decimal string, 날짜·벽시계·요일 비트셋, `LoadZone`(`""`·`Local`·오프셋 꼴 거부)과 벽시계 → instant(`ZoneBounds`로 틈은 전이 전 오프셋, 겹침은 이른 순간), 회차 계획(`Timeline.Plan`·`Next`·`OccurrenceAt`, 한도 366일·100개, 같은 순간은 늦은 날짜), 회차·effect ID(UUIDv5), revision guard·epoch·prune, 조건부 편집(제목 1~80 code point), 영수증, 승계, 소리 id. 입력 거부는 `ErrInvalidInput`을 감싼 오류.
+- 러너 `conformance_test.go`와 매니페스트 `server-go/internal/domain/fixture-manifest.json`: 스위트 목록 대조, 섹션별 판정 수, 판정 키 엄격(읽지 않은 키·모르는 섹션·매개변수·op·kind는 실패), 입력 거부는 `ErrInvalidInput`만 인정. 적용: wallTimeToUtc, plan(`invalid` 포함), occurrenceId, sha1, stringEscaping, revision(`alarmSequences` 빼고, `edits` ERROR 포함), succession, sound(`constants`·`ids`). 2단계(memberReducer `serverView`, snoozeGate, consent, consentMatrix, protocol)는 매니페스트에 "G2 phase 2"로 표시.
+- tzdb: 러너가 2025b 이상(`America/Coyhaique`)인지 먼저 확인. CI `server-go` 잡이 시스템 tzdb와 Go 내장 tzdb(1.27.5 = 2026c)로 러너를 두 번 돌린다. `time/tzdata` 임포트는 시스템 tzdb가 없을 때만 쓰여 버전 고정이 아니다(운영 이미지 선택은 G8).
+- 변이 확인(로컬): 틈·겹침, 창 한도·뒤집힘, `next` 100, 버전 창 아래·위 끝, 삭제 경계, 같은 순간, 위조 버전, 비활성, 제목 바이트 세기, 거부 오류 종류, +1ms, 제목만 편집, 승계 30일, epoch null, UUID 버전 비트, 소수 초, prune 경계, 소리 id 65자, 영수증 결과 22개 모두 러너가 실패. fixture 복사본으로 모르는 키·섹션·매개변수, 64비트 수 표기, 32비트 문자열, 모르는 kind·op, 빠진 섹션, 스위트 목록 차이, 판정 수 부족도 실패하는 것을 확인.
+- AGENTS.md 러너 목록, SPEC.md 7.3 표, fixtures README에 Go 러너를 더했다.
+- 1단계 리뷰 반려 수정:
+  - `ParseInstant`와 러너의 시각 읽기는 오프셋을 RFC 3339 범위(시 00~23, 분 00~59)로만 받는다(`+24:00`·`+09:60` 거부).
+  - `LoadZone`은 Go 1.27.5 zoneinfo.zip(tzdb 2026c)에서 생성한 정식 이름 595개(`zonenames.go`, Zone과 backward 링크, `Factory`·`GMT±0` 제외)만 받는다. `localtime`·`right/…`·`posix/…`·경로 꼴은 거부된다. 옛 Kotlin과의 차이(`SystemV/*`는 Kotlin만, `EST`·`HST`·`MST`·`ROC`는 Go만 받음)는 `server-go/README.md`.
+  - 러너가 엄격해졌다. 빈 섹션(배열·객체)은 실패이고, 승계 `role`과 effect `type` 같은 열거 입력도 모르는 값이면 실패다. `OccurrenceAt` 재조회는 ID·버전·시각·날짜를 모두 비교한다.
+  - tzdb는 이름이 있는지로 판정하던 방식을 버렸다. 이제 러너가 쓴 시간대마다 Go의 찾는 순서로 실제 출처를 정하고, 그 출처의 버전(`tzdata.zi`, GOROOT `update.bash` `DATA=`)을 읽는다. 출처가 섞이거나, 버전을 모르거나, 2025b보다 오래되면 실패한다.
+  - server-go-plan 2절의 "`time/tzdata` 임포트로 버전 고정"은 틀린 내용이라 고쳤다. 운영 tzdb 선택은 7절 아래에 G8 결정 대기로 적었다(권장: Go 내장본 지정).
+- 일회성 규칙에 끝 날짜가 있으면 거부한다(SPEC.md 3.2 규칙 검사, 5.7):
+  - `plan`에 새 섹션 `invalidRules`를 더했다. 경우는 일회성 + 끝 날짜, 같은 날 끝 날짜, 두 번째 버전만 해당, 끝 날짜 < 시작 날짜 네 가지다. `reference.py`가 `check_rule`로 거부를 확인하고 만든다.
+  - 세 러너(Kotlin, Android, Go)가 이 섹션을 판정한다.
+  - 새 Android `ScheduleVersion`이 일회성 + 끝 날짜를 받던 것을 고쳤다(core:logic `AlarmPlan.kt`만).
+  - 옛 Kotlin은 원래 거부한다(`Schedule.kt:58-59`).
+- 변이 확인(로컬, Go):
+  - `OccurrenceAt`가 돌려주는 버전 +1이나 시각 +1초
+  - fixture 복사본: 빈 `plan.invalid`, 빈 `revision.prune`, 승계 `role` `OWNER`, effect `type` `SNOOZED`, `invalidRules`에 유효한 규칙
+  - `ZONEINFO`: 일부 시간대만 있는 디렉터리(출처 섞임), `tzdata.zi` 없는 디렉터리, `# version 2024a`
+  - 모두 실패로 잡혔다.
+- 2차 반려 수정(tzdb 판정): 이름이 있는지가 아니라 실제로 읽힌 데이터로 판정한다(`conformance_tzdb_test.go`).
+  - Go 1.27.5 `LoadLocation`과 같은 순서·읽기·`LoadLocationFromTZData`로 첫 출처를 정한다. 그 앞에 Go가 건너뛸 꼴(깨진 TZif, 압축 항목 등)로 이름을 가진 출처가 있으면 실패한다.
+  - 정한 출처의 데이터와 도메인이 쓰는 위치를 1900~2100년 구간 목록으로 비교한다.
+  - 내장본은 `VERSION`이 같은 GOROOT의 zoneinfo.zip으로 대조한다(`cmd/dist` `mktzdata`가 그 zip을 넣는다).
+  - 디렉터리의 버전 줄은 `tzdata.zi`가 쓰인 시간대와 `America/Coyhaique`를 담을 때만 믿고, 2025b 이상이라는 출처는 `America/Coyhaique`를 실제로 읽을 수 있어야 한다.
+  - 자체 시험 `tzdbcheck_test.go`: 깨뜨린 출처 13가지는 실패, 정상 4가지는 통과한다.
+  - 실제 `ZONEINFO`로 리뷰 재현 디렉터리, 잘린 TZif, 버전 줄만, 섞인 출처, 압축 zip을 돌려 러너가 실패하는 것을 확인했다(로컬).
+  - server-go-plan에 더한 것: 3.2절 6에 시간대 이름 차이(`SystemV/*`, `EST`·`HST`·`MST`·`ROC`)의 양방향 읽기·편집 비교 시험, 4.2절 4에 리허설에서 저장된 `alarm_versions.zone_id`·`users.display_zone_id`를 Go 목록과 대조하고 처리 방침을 정한 뒤 전환하는 항목.
+
+## Go G2 2단계: 서버 행동과 wire 형식(2026-12-21, 브랜치 `server-go-g2`)
+
+- `internal/domain`에 SPEC.md 4.2·5.2~5.4·6.3을 새로 썼다(동결 Kotlin은 동작 확인용으로만 읽음):
+  - 멤버 투영 `ProjectMember`, 게이트 `RemoteSkip`·`OwnAllowed`, 본인 행동 수락 `AcceptOwnAction`
+  - participation 동의·scope, GROUP 전파 `FanOutGroupAction`, 응답 공개 `ViewResponse`·`ViewGroup`
+  - wire 봉투·본문(`ALARM_UPSERT`·`STOP_OCCURRENCE`·`SYNC_FETCH_HINT`) 인코딩과 엄격 디코딩, FCM data·크기, hint 강등 `ForRecipient`, `Priority`, `DecodeActionRequest`(`actionId`는 소문자 UUID, `Actions.kt:201`)
+- 매니페스트의 임시 skip을 지웠다. 적용: memberReducer `serverView`, snoozeGate, consent `policy`·`fanOut`·`visibility`·`groupView`, consentMatrix, protocol `golden`·`oversize`·`sizeBoundary`·`decimal`·`priority`·`actionRequests`·`instants`. 건너뜀은 기기 쪽 섹션뿐이고 이유는 매니페스트에 있다.
+- 러너가 fixture 값에 더해 보는 것:
+  - effectId를 러너 자체 UUIDv5로 다시 계산한다.
+  - 수락이 아닌 본인 행동은 상태·게이트가 그대로이고, 입력 게이트를 바꾸지 않는다.
+  - FCM 크기를 러너 방식으로도 잰다.
+  - 행동 요청을 필드마다 비교한다.
+  - 행동 요청·decimal의 목록이 비면 실패한다.
+- 변이 확인(로컬):
+  - 도메인 변이 76개는 모두 fixture 러너나 단위 시험이 잡았다.
+  - fixture 러너만으로는 잡히지 않은 변이가 있다. 같은 결과를 내는 사례만 있거나 경계 사례가 없어서다.
+    - SPEC 규칙 7개: 30일·5분 경계, TERMINAL·REVISION 순서, 본인 스누즈의 remote 수, PERSONAL·CONSENT 순서, 전파 없음 순서, TTL 만료 상한, 대상 정렬.
+      SPEC 문장대로 `rules_test.go`에 단위 시험으로 적었다. 옛 Kotlin도 같다(`ActionGate.kt:82,92-93,100,172-182`, `Consent.kt:97-99`).
+    - 후보 중복 거부도 `rules_test.go`가 확인한다. 다만 이것은 SPEC에 없고, Go가 덧붙인 일관성 검사다. 옛 Kotlin은 보지 않는다(README 알려진 차이 11).
+    - hint가 떼는 필드 2개와 서버 디코더의 엄격성(모르는 필드, 중복 키, 뒤에 붙은 데이터, 채널 불일치, `actionId`)은 `protocol_test.go`에 적었다.
+  - fixture 복사본 결함 28가지도 모두 실패로 잡혔다: 빈 섹션, 모르는 키·열거값·매개변수·섹션, 표기 오류, 라벨 불일치, 기대값 변경.
+- 1단계 남은 이슈 두 가지:
+  - tzdb 러너는 디렉터리의 파일을 Go `readFile`처럼 10 MiB까지만 읽는다. Go 1.27.5로 확인했다(정확히 10 MiB는 쓰고, 1바이트 더 크면 다음 출처를 씀).
+  - `TestTzdbCheck`는 `CI`가 설정되면 건너뛰지 않고 실패하고, CI `server-go` 잡에 `-v` 단계를 더했다.
+- 문서: `server-go/README.md`에 2단계, fixture가 가르지 못하는 규칙, 알려진 차이 10·11(이스케이프, 입력 일관성 검사), G4 메모를 적었다.
+- 리뷰 승인 뒤 문서 정정:
+  - README 알려진 차이 11을 바로잡았다. Kotlin도 participation의 `snoozeMinutes`와 GROUP scope 동의를 검사한다(`Consent.kt:40,42-43`). Kotlin이 보지 않는 것은 후보 중복과 `OwnState`·게이트의 음수·SNOOZED인데 `snoozeUntil` 없음이다.
+  - README 차이 12를 더했다. Go participation은 GROUP scope 동의 위반을 받아들이지만, 판정 결과는 같다.
+  - server-go-plan §3.2 8에 행동 요청 경로 전체 비교(G4)를, §4.2 5에 SNOOZED·`own_snooze_until IS NULL` 행 수 대조를 더했다.
+
 ## 새 Android 앱 R2 1부: 편집·저장·예약(2026-12-21, 브랜치 `android-r2`, native-migration-plan 2.4 R2)
 
 - 범위: R2를 둘로 나눠 1부(편집·저장·예약)에서 리뷰를 받는다. 2부는 울림 FGS·울림 화면·스누즈·해제, Direct Boot 사본, 복구 수신기(부팅·시간 변경·권한), 주기 대사, 권한 안내·제한 알림, 디버그 울림 기록.

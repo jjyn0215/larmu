@@ -13,6 +13,7 @@ import datetime as dt
 import hashlib
 import json
 import pathlib
+import re
 import sys
 import uuid
 from zoneinfo import ZoneInfo
@@ -22,14 +23,43 @@ UTC = dt.timezone.utc
 OCC_NS = uuid.uuid5(uuid.NAMESPACE_URL, "urn:letsalarm:occurrence:v1")
 EFFECT_NS = uuid.uuid5(uuid.NAMESPACE_URL, "urn:letsalarm:effect:v1")
 DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+# SPEC.md 3.2 query limits: refused, never truncated. The window is elapsed time (366 × 24 h), not calendar days,
+# compared in integer nanoseconds (SPEC.md 2.3 full precision).
+MAX_PLAN_WINDOW_NS = 366 * 86_400 * 10**9
+MAX_NEXT_COUNT = 100
+# SPEC.md 4.2: eventIds remembered, by first sighting (the oldest forgotten first).
+EVENT_MEMORY = 64
 
 
 def utc_text(t: dt.datetime) -> str:
     return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+EPOCH = dt.datetime(1970, 1, 1, tzinfo=UTC)
+INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})")
+
+
+def instant_ns(s: str) -> int:
+    """SPEC.md 2.3: an RFC 3339 instant as integer nanoseconds since the epoch, every fraction digit kept.
+
+    datetime holds microseconds and fromisoformat drops digits 7..9 without a word, so the fraction is read here."""
+    m = INSTANT.fullmatch(s)
+    if not m:
+        raise ValueError(f"not an RFC 3339 instant: {s}")
+    whole = dt.datetime.fromisoformat(s[:19] + ("+00:00" if m[2] == "Z" else m[2]))
+    return (whole - EPOCH) // dt.timedelta(seconds=1) * 10**9 + int((m[1] or "").ljust(9, "0"))
+
+
+def ns_of(t: dt.datetime) -> int:
+    return (t - EPOCH) // dt.timedelta(microseconds=1) * 1000
+
+
 def parse_utc(s: str) -> dt.datetime:
-    return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(UTC)
+    """An instant as datetime; refuses one that datetime cannot hold exactly instead of truncating it."""
+    ns = instant_ns(s)
+    if ns % 1000 != 0:
+        raise ValueError(f"{s} needs nanoseconds; compare with instant_ns")
+    return EPOCH + dt.timedelta(microseconds=ns // 1000)
 
 
 def resolve(date: dt.date, hhmm: str, zone: str) -> dt.datetime:
@@ -45,32 +75,67 @@ def occurrence_id(alarm_id: str, version: int, planned: dt.datetime) -> str:
     return str(uuid.uuid5(OCC_NS, occurrence_name(alarm_id, version, planned)))
 
 
+class QueryRefused(ValueError):
+    """A query outside the SPEC.md 3.2 limits (kept apart from a malformed input so plan.json "invalid" tests only the limits)."""
+
+
+class RuleRefused(ValueError):
+    """A schedule version no implementation may build (SPEC.md 3.2 규칙, 5.7 유효한 규칙): plan.json "invalidRules"."""
+
+
+def check_rule(v):
+    """SPEC.md 3.2/5.7: a one-time version (no weekdays) has no endDate, and an endDate is not before startDate."""
+    if v.get("endDate") is None:
+        return
+    if not v["weekdays"]:
+        raise RuleRefused(f"version {v['version']}: a one-time rule has no endDate ({v['endDate']})")
+    if dt.date.fromisoformat(v["endDate"]) < dt.date.fromisoformat(v["startDate"]):
+        raise RuleRefused(f"version {v['version']}: endDate {v['endDate']} is before startDate {v['startDate']}")
+
+
+def check_query(q):
+    """SPEC.md 3.2 limits: a plan window of 0..366 days (from <= until), a next count of 0..100; QueryRefused otherwise."""
+    if q["kind"] == "plan":
+        lo, hi = instant_ns(q["from"]), instant_ns(q["until"])
+        if lo > hi or hi - lo > MAX_PLAN_WINDOW_NS:
+            raise QueryRefused(f"plan window {q['from']} .. {q['until']} is not 0..366 days")
+    elif q["kind"] == "next":
+        if not 0 <= q["count"] <= MAX_NEXT_COUNT:
+            raise QueryRefused(f"next count {q['count']} is not 0..{MAX_NEXT_COUNT}")
+    else:
+        raise ValueError(f"unknown query kind {q['kind']}")
+
+
 def plan(case):
+    for v in case["versions"]:
+        check_rule(v)
+    check_query(case["query"])
     versions = sorted(case["versions"], key=lambda v: int(v["version"]))
-    deleted = parse_utc(case["deletedAt"]) if case.get("deletedAt") else None
+    # Instants are integers here and the epoch is 0, so presence is "is not None", never truthiness.
+    deleted = instant_ns(case["deletedAt"]) if case.get("deletedAt") is not None else None
     q = case["query"]
     out = []
     for i, v in enumerate(versions):
-        lower = parse_utc(v["effectiveAt"])
-        uppers = [parse_utc(versions[i + 1]["effectiveAt"])] if i + 1 < len(versions) else []
-        if deleted:
+        lower = instant_ns(v["effectiveAt"])
+        uppers = [instant_ns(versions[i + 1]["effectiveAt"])] if i + 1 < len(versions) else []
+        if deleted is not None:
             uppers.append(deleted)
         upper = min(uppers) if uppers else None
         if not v["enabled"]:
             continue
         start = dt.date.fromisoformat(v["startDate"])
-        end = dt.date.fromisoformat(v["endDate"]) if v.get("endDate") else None
+        end = dt.date.fromisoformat(v["endDate"]) if v.get("endDate") is not None else None
         one_time = not v["weekdays"]
         if one_time:
-            end = start
+            end = start  # check_rule refused an endDate here
         days = {DAYS.index(d) for d in v["weekdays"]}
         found = []
         d = start
-        limit = end or (start + dt.timedelta(days=4000))
+        limit = end if end is not None else start + dt.timedelta(days=4000)
         while d <= limit:
             if one_time or d.weekday() in days:
                 at = resolve(d, v["localTime"], v["zoneId"])
-                if at > lower and (upper is None or at <= upper):
+                if ns_of(at) > lower and (upper is None or ns_of(at) <= upper):
                     if found and found[-1][0] == at:
                         found[-1] = (at, d)
                     else:
@@ -80,11 +145,11 @@ def plan(case):
             out.append({"scheduleVersion": int(v["version"]), "plannedAt": at, "localDate": d.isoformat()})
     out.sort(key=lambda o: o["plannedAt"])
     if q["kind"] == "plan":
-        lo, hi = parse_utc(q["from"]), parse_utc(q["until"])
-        out = [o for o in out if lo <= o["plannedAt"] < hi]
+        lo, hi = instant_ns(q["from"]), instant_ns(q["until"])
+        out = [o for o in out if lo <= ns_of(o["plannedAt"]) < hi]
     else:
-        after = parse_utc(q["after"])
-        out = [o for o in out if o["plannedAt"] > after][: q["count"]]
+        after = instant_ns(q["after"])
+        out = [o for o in out if ns_of(o["plannedAt"]) > after][: q["count"]]
     result = []
     for o in out:
         entry = {
@@ -185,6 +250,10 @@ PLAN_CASES = [
      "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-01")],
      "deletedAt": "2026-10-12T22:00:00Z",
      "query": {"kind": "plan", "from": "2026-10-12T00:00:00Z", "until": "2026-10-20T00:00:00Z"}},
+    {"name": "deleted-at-epoch-zero", "note": "deletedAt 1970-01-01T00:00:00Z is instant 0 and still a bound: the only occurrence (1970-01-02 07:00 KST) lies after it, so none",
+     "alarmId": A1, "versions": [v(1, "1969-12-31T00:00:00Z", "07:00", [], "Asia/Seoul", "1970-01-02")],
+     "deletedAt": "1970-01-01T00:00:00Z",
+     "query": {"kind": "plan", "from": "1969-12-31T00:00:00Z", "until": "1970-01-31T00:00:00Z"}},
     {"name": "next-two-across-versions", "note": "Android keeps the next two armed; crosses the v1->v2 boundary",
      "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-01"),
                                  v(2, "2026-10-13T12:00:00Z", "09:00", ["SAT", "SUN"], "Asia/Seoul", "2026-10-01")],
@@ -195,6 +264,55 @@ PLAN_CASES = [
     {"name": "apia-skipped-day", "note": "Pacific/Apia skipped 2011-12-30: one occurrence per instant, later date kept",
      "alarmId": A3, "versions": [v(1, "2011-12-01T00:00:00Z", "07:00", EVERY, "Pacific/Apia", "2011-12-29", "2012-01-01")],
      "query": {"kind": "plan", "from": "2011-12-01T00:00:00Z", "until": "2012-02-01T00:00:00Z"}},
+    # SPEC.md 3.2 limits, the values that pass (the refused ones are PLAN_INVALID).
+    {"name": "window-exactly-366-days", "note": "until - from = 366 x 24 h passes; the occurrence lies past the 365th day, so nothing was cut short",
+     "alarmId": A1, "versions": [v(1, "2026-12-01T00:00:00Z", "23:00", [], "Asia/Seoul", "2028-01-01")],
+     "query": {"kind": "plan", "from": "2027-01-01T00:00:00Z", "until": "2028-01-02T00:00:00Z"}},
+    {"name": "window-empty", "note": "from = until is a window of 0: nothing, not even an occurrence at that instant",
+     "alarmId": A1, "versions": [v(1, "2026-12-01T00:00:00Z", "23:00", [], "Asia/Seoul", "2028-01-01")],
+     "query": {"kind": "plan", "from": "2028-01-01T14:00:00Z", "until": "2028-01-01T14:00:00Z"}},
+    {"name": "next-count-zero", "note": "count 0 is allowed and finds nothing",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-12", "2026-10-14")],
+     "query": {"kind": "next", "after": "2026-10-01T00:00:00Z", "count": 0}},
+    {"name": "next-count-100", "note": "count 100 is allowed; the rule ends after three days, so three",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-12", "2026-10-14")],
+     "query": {"kind": "next", "after": "2026-10-01T00:00:00Z", "count": 100}},
+]
+
+# SPEC.md 3.2 limits: queries every implementation refuses (plan.json "invalid").
+PLAN_INVALID = [
+    {"name": "window-366-days-and-1ms", "note": "one millisecond over 366 x 24 h",
+     "alarmId": A1, "versions": [v(1, "2026-12-01T00:00:00Z", "23:00", [], "Asia/Seoul", "2028-01-01")],
+     "query": {"kind": "plan", "from": "2027-01-01T00:00:00Z", "until": "2028-01-02T00:00:00.001Z"}},
+    {"name": "window-366-days-and-1ns", "note": "one nanosecond over 366 x 24 h: the window is compared at full precision",
+     "alarmId": A1, "versions": [v(1, "2026-12-01T00:00:00Z", "23:00", [], "Asia/Seoul", "2028-01-01")],
+     "query": {"kind": "plan", "from": "2027-01-01T00:00:00Z", "until": "2028-01-02T00:00:00.000000001Z"}},
+    {"name": "window-reversed", "note": "until one millisecond before from",
+     "alarmId": A1, "versions": [v(1, "2026-12-01T00:00:00Z", "23:00", [], "Asia/Seoul", "2028-01-01")],
+     "query": {"kind": "plan", "from": "2027-01-01T00:00:00.001Z", "until": "2027-01-01T00:00:00Z"}},
+    {"name": "window-reversed-1ns", "note": "until one nanosecond before from",
+     "alarmId": A1, "versions": [v(1, "2026-12-01T00:00:00Z", "23:00", [], "Asia/Seoul", "2028-01-01")],
+     "query": {"kind": "plan", "from": "2027-01-01T00:00:00.000000001Z", "until": "2027-01-01T00:00:00Z"}},
+    {"name": "next-count-101", "note": "one over the largest count",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-12", "2026-10-14")],
+     "query": {"kind": "next", "after": "2026-10-01T00:00:00Z", "count": 101}},
+    {"name": "next-count-negative", "note": "a negative count",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-12", "2026-10-14")],
+     "query": {"kind": "next", "after": "2026-10-01T00:00:00Z", "count": -1}},
+]
+
+
+# SPEC.md 3.2 규칙: versions every implementation refuses to build (plan.json "invalidRules", no query: building is refused).
+PLAN_INVALID_RULES = [
+    {"name": "one-time-with-end-date", "note": "a one-time rule (no weekdays) with an endDate after its startDate",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", [], "Asia/Seoul", "2026-10-12", "2026-10-14")]},
+    {"name": "one-time-with-end-date-same-day", "note": "a one-time rule whose endDate is its startDate is refused too: one-time has no endDate at all",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", [], "Asia/Seoul", "2026-10-12", "2026-10-12")]},
+    {"name": "later-version-one-time-with-end-date", "note": "version 1 is valid, version 2 is one-time with an endDate: every version is checked",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", WEEKDAYS, "Asia/Seoul", "2026-10-12"),
+                                 v(2, "2026-10-05T00:00:00Z", "07:00", [], "Asia/Seoul", "2026-10-12", "2026-10-13")]},
+    {"name": "end-date-before-start-date", "note": "a repeating rule whose endDate is the day before its startDate",
+     "alarmId": A1, "versions": [v(1, "2026-10-01T00:00:00Z", "07:00", EVERY, "Asia/Seoul", "2026-10-14", "2026-10-13")]},
 ]
 
 
@@ -249,15 +367,49 @@ def occurrence_fixture():
         "cases": cases, "invalid": invalid, "effects": effects})
 
 
+# Hand-derived plannedAt lists the generator must reproduce (not written to plan.json): the deletion bound, where a slip in
+# this reference would otherwise only rewrite the expected values.
+PLAN_HAND = {
+    "delete-tombstone": ["2026-10-12T22:00:00Z"],  # 10-13 07:00 KST is before the 07:02 deletion, the next days after it
+    "deleted-exactly-at-occurrence": ["2026-10-12T22:00:00Z"],  # the upper bound is closed
+    "deleted-at-epoch-zero": [],  # 1970-01-02 07:00 KST = 1970-01-01T22:00Z, after the deletion at instant 0
+}
+
+
 def plan_fixture():
     cases = []
     for c in PLAN_CASES:
         c = dict(c)
         c.setdefault("deletedAt", None)
         c["expected"] = plan(c)
+        if c["name"] in PLAN_HAND and [e["plannedAt"] for e in c["expected"]] != PLAN_HAND[c["name"]]:
+            raise SystemExit(f"plan case {c['name']}: {[e['plannedAt'] for e in c['expected']]} is not the hand-derived {PLAN_HAND[c['name']]}")
         cases.append(c)
+    if missing := set(PLAN_HAND) - {c["name"] for c in PLAN_CASES}:
+        raise SystemExit(f"PLAN_HAND names no case: {sorted(missing)}")
+    invalid = []
+    for c in PLAN_INVALID:
+        c = dict(c)
+        c.setdefault("deletedAt", None)
+        try:
+            plan(c)
+        except QueryRefused:
+            invalid.append(c)
+        else:
+            raise SystemExit(f"plan invalid case {c['name']} was not refused")
+    invalid_rules = []
+    for c in PLAN_INVALID_RULES:
+        c = dict(c)
+        c.setdefault("deletedAt", None)
+        try:
+            for x in c["versions"]:
+                check_rule(x)
+        except RuleRefused:
+            invalid_rules.append(c)
+        else:
+            raise SystemExit(f"plan invalidRules case {c['name']} was not refused")
     write("plan.json", {"description": "PRD 6.3 occurrence planning across schedule versions. Expected values from tools/reference.py (zoneinfo).",
-                        "cases": cases})
+                        "cases": cases, "invalid": invalid, "invalidRules": invalid_rules})
 
 
 def check_wall_time():
@@ -487,7 +639,7 @@ def server_view(planned, own, applied, now):
         source = "GROUP_APPLIED"
     else:
         source = None
-    if source:
+    if source is not None:
         return "DISMISSED", source
     if now >= planned + dt.timedelta(minutes=60):  # occurrence expiry (SPEC.md 2.6)
         return "EXPIRED", None
@@ -513,17 +665,17 @@ def server_state_scenario(planned, sc):
     """Replays serverState events: seen eventIds first, then membership epoch, revision guard, terminal rule. Returns mismatches."""
     expiry = planned + dt.timedelta(minutes=60)
     epoch = sc.get("membershipEpoch")
-    seen, own, learned, bad = set(), {"kind": "NONE"}, None, []
+    seen, own, learned, bad = [], {"kind": "NONE"}, None, []
     for i, step in enumerate(sc["steps"]):
         if "check" in step:
             c = step["check"]
             now = parse_utc(c["at"])
             kind = own.get("kind", "NONE")
             until = parse_utc(own["snoozeUntil"]) if kind == "SNOOZED" else None
-            status = "DISMISSED" if kind == "DISMISSED" else "EXPIRED" if now >= expiry else "SNOOZED" if until else "SCHEDULED"
+            status = "DISMISSED" if kind == "DISMISSED" else "EXPIRED" if now >= expiry else "SNOOZED" if until is not None else "SCHEDULED"
             ring = planned if status == "SCHEDULED" else until if status == "SNOOZED" and learned < until < expiry else None
             got = {"status": status, "ownKind": kind, "dismissSource": "SELF" if kind == "DISMISSED" else None,
-                   "nextRingAt": utc_text(ring) if ring else None}
+                   "nextRingAt": utc_text(ring) if ring is not None else None}
             for k, v in c.items():
                 if k == "at":
                     continue
@@ -534,9 +686,11 @@ def server_state_scenario(planned, sc):
             continue
         assert step["event"] == "serverState"
         if step["eventId"] in seen:
-            outcome = ("DUPLICATE", None)
+            outcome = ("DUPLICATE", None)  # a replay does not move it in the memory
         else:
-            seen.add(step["eventId"])
+            seen.append(step["eventId"])
+            if len(seen) > EVENT_MEMORY:
+                seen.pop(0)
             state = step["state"]
             current = int(own.get("revision", "0"))
             incoming = int(state.get("revision", "0"))

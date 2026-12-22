@@ -1,0 +1,50 @@
+{
+ "runner": "go-server",
+ "description": "The Go server's runner (server-go/internal/domain conformance_test.go, CI server-go job). Judges internal/domain, the server's own alarm logic (ADR 0031, docs/server-go-plan.md G2); applies what the server does (SPEC.md 7.4 server column) and skips what only a device does. Format: shared/fixtures/SPEC.md 7.2.",
+ "suites": {
+  "consent": {
+   "apply": ["policy", "fanOut", "visibility", "groupView"],
+   "skip": {"localConsent": "device: the device's copy of its own participation and its unsent revokes"}
+  },
+  "consentMatrix": "apply",
+  "draft": {"skip": "device: a pending draft and its answers (the server's edit CAS is revision edits)"},
+  "memberReducer": {
+   "apply": ["serverView"],
+   "skip": {
+    "scenarios": "device: the device's event replay (ring and miss marks, action journal, effect records)",
+    "revokedRedelivery": "device: a revoked effect arriving again at the device"
+   }
+  },
+  "merge": {"skip": "device: the 409 3-way merge happens on the device"},
+  "occurrenceId": "apply",
+  "plan": "apply",
+  "protocol": {
+   "apply": ["golden", "oversize", "sizeBoundary", "decimal", "priority", "actionRequests", "instants"],
+   "skip": {
+    "forwardCompat": "device: the receiving client's lenient decode (the server reads only its own messages and client requests, strictly)",
+    "validator": "device: the receiving device's envelope check",
+    "leftGroup": "device: the receiving device's envelope check"
+   }
+  },
+  "reconcile": {"skip": "device: the server does not ring and has no device ledger"},
+  "reconsent": {"skip": "device: every section is the device's CAS; the server's side is consent policy and the black-box comparison (SPEC.md 5.5)"},
+  "recovery": {"skip": "device: the server does not ring"},
+  "revision": {
+   "apply": ["guard", "epochs", "prune", "edits", "receipts"],
+   "skip": {"alarmSequences": "device: the device's copy of an alarm"}
+  },
+  "sha1": "apply",
+  "snoozeGate": "apply",
+  "sound": {
+   "apply": ["constants", "ids"],
+   "skip": {
+    "resolve": "device: which sound plays where (the server only stores the id)",
+    "resourcePath": "device: the desktop 0.1.x JVM resource path"
+   }
+  },
+  "stringEscaping": "apply",
+  "succession": "apply",
+  "sunTimes": {"skip": "device: the editor dial draws the sun (the server has no sun times)"},
+  "wallTimeToUtc": "apply"
+ }
+}

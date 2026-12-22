@@ -21,7 +21,10 @@ val wallTimeToUtc = SuiteRunner(mapOf("cases" to { _, value, section ->
     }
 }))
 
-/** SPEC.md 3.2: the plan, its order, and each occurrence found again by (version, moment) but not by the next version. */
+/**
+ * SPEC.md 3.2: the plan, its order, and each occurrence found again by (version, moment) but not by the next version; `invalid`
+ * queries (outside the 366-day window or the 0..100 count) are refused, and so are the `invalidRules` versions (규칙 검사).
+ */
 val plan = SuiteRunner(mapOf("cases" to { _, value, section ->
     section.each(value) { c ->
         val alarm = AlarmPlan(c.str("alarmId"), c.req("versions").arr.map { scheduleVersion(it.obj) }, c.instantOrNull("deletedAt"))
@@ -54,18 +57,51 @@ val plan = SuiteRunner(mapOf("cases" to { _, value, section ->
             eq("[$i] not under the next version", null, alarm.find(o.scheduleVersion + 1, o.plannedAt))
         }
     }
+}, "invalid" to { _, value, section ->
+    section.each(value) { c ->
+        c.forEachKey(setOf("name", "note", "alarmId", "versions", "deletedAt", "query")) { _, _ -> }
+        // The inputs are read first: a value this runner cannot read is the fixture's error, not the refusal.
+        val alarm = AlarmPlan(c.str("alarmId"), c.req("versions").arr.map { scheduleVersion(it.obj) }, c.instantOrNull("deletedAt"))
+        val query = c.req("query").obj
+        when (val kind = query.str("kind")) {
+            "plan" -> {
+                query.forEachKey(setOf("kind", "from", "until")) { _, _ -> }
+                val from = query.instant("from"); val until = query.instant("until")
+                refusesInput("plan window") { alarm.between(from, until) }
+            }
+            "next" -> {
+                query.forEachKey(setOf("kind", "after", "count")) { _, _ -> }
+                val after = query.instant("after"); val count = query.int("count")
+                refusesInput("next count") { alarm.next(after, count) }
+            }
+            else -> error("unknown query kind \"$kind\"")
+        }
+    }
+}, "invalidRules" to { _, value, section ->
+    section.each(value) { c ->
+        c.forEachKey(setOf("name", "note", "alarmId", "versions", "deletedAt")) { _, _ -> }
+        // The fixture's values are read first; building the versions and the plan from them is what must be refused.
+        val alarmId = c.str("alarmId"); val deletedAt = c.instantOrNull("deletedAt")
+        val builds = c.req("versions").arr.map { scheduleVersionFields(it.obj) }
+        refusesInput("schedule versions") { AlarmPlan(alarmId, builds.map { it() }, deletedAt) }
+    }
 }))
 
-fun scheduleVersion(v: JsonObject, zone: ZoneId? = null, startDate: java.time.LocalDate? = null): ScheduleVersion = ScheduleVersion(
-    version = v.long("version"),
-    effectiveAt = v.instant("effectiveAt"),
-    localTime = v.time("localTime"),
-    weekdays = v.req("weekdays").weekdayNames(),
-    zone = zone ?: v.zone("zoneId"),
-    startDate = startDate ?: v.date("startDate"),
-    endDate = v.dateOrNull("endDate"),
-    enabled = v.bool("enabled"),
-)
+fun scheduleVersion(v: JsonObject, zone: ZoneId? = null, startDate: java.time.LocalDate? = null): ScheduleVersion =
+    scheduleVersionFields(v, zone, startDate)()
+
+/** Reads a version's fields now; the returned function builds the [ScheduleVersion], whose checks may refuse it. */
+fun scheduleVersionFields(v: JsonObject, zone: ZoneId? = null, startDate: java.time.LocalDate? = null): () -> ScheduleVersion {
+    val version = v.long("version")
+    val effectiveAt = v.instant("effectiveAt")
+    val localTime = v.time("localTime")
+    val weekdays = v.req("weekdays").weekdayNames()
+    val z = zone ?: v.zone("zoneId")
+    val start = startDate ?: v.date("startDate")
+    val endDate = v.dateOrNull("endDate")
+    val enabled = v.bool("enabled")
+    return { ScheduleVersion(version, effectiveAt, localTime, weekdays, z, start, endDate, enabled) }
+}
 
 /** SPEC.md 3.3. */
 val occurrenceId = SuiteRunner(

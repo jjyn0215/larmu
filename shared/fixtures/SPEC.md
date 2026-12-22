@@ -101,6 +101,9 @@ Python `zoneinfo`의 `fold=0`, java.time `ZonedDateTime.of`, JS Temporal `disamb
 | 오프라인 행동 기록 창 / 시계 앞섬 허용 | 30일 / 5분 | snoozeGate |
 | 미리 예약 수 | 다음 2회차 | reconcile |
 | 장기 미접속 | 30일 이상 | succession |
+| 계획 질의 한도 | `plan` 창 0~366일(`until − from`, 366 × 24시간), `next` 개수 0~100 | plan |
+| eventId 기억 | 처음 본 순서로 가장 최근 64개 | memberReducer |
+| 알람 제목 | 1~80 code point | revision(`edits`) |
 | 계획 알고리즘 버전 | 1 | protocol, occurrenceId |
 | 회차 ID namespace | `c55fd2f2-1569-5362-b84e-8ace7f38f41b` = uuid5(NAMESPACE_URL, `urn:letsalarm:occurrence:v1`) | occurrenceId |
 | effect ID namespace | `a61a50bd-9854-51e1-857a-376681c7f649` = uuid5(NAMESPACE_URL, `urn:letsalarm:effect:v1`) | occurrenceId, consent |
@@ -119,11 +122,16 @@ Python `zoneinfo`의 `fold=0`, java.time `ZonedDateTime.of`, JS Temporal `disamb
 - 버전: `version`(64비트, 양수), `effectiveAt`, `localTime`, `weekdays`(이름 배열, `[]`=일회성), `zoneId`, `startDate`, `endDate`(null=끝 없음, 그날 포함), `enabled`.
   버전은 `version` 순이고 `effectiveAt`도 그 순서로 커져야 한다.
 - **버전 창**: 버전 k는 `effectiveAt_k < plannedAt ≤ min(effectiveAt_(k+1), deletedAt)`인 회차를 갖는다(아래 끝은 열림, 위 끝은 닫힘. 마지막 버전의 위 끝은 `deletedAt` 또는 없음).
-  첫 버전의 수락 순간과 같은 회차는 생기지 않는다(`created-exactly-at-occurrence`). 후속 버전의 수락 순간과 같은 회차는 이전 버전의 것이다(이전 버전의 위 끝이 닫혀 있다, `edit-exactly-at-occurrence`). `deletedAt`과 같은 회차도 남는다(`deleted-exactly-at-occurrence`).
+  첫 버전의 수락 순간과 같은 회차는 생기지 않는다(`created-exactly-at-occurrence`). 후속 버전의 수락 순간과 같은 회차는 이전 버전의 것이다(이전 버전의 위 끝이 닫혀 있다, `edit-exactly-at-occurrence`). `deletedAt`과 같은 회차도 남는다(`deleted-exactly-at-occurrence`). `deletedAt`이 epoch(`1970-01-01T00:00:00Z`, instant 0)여도 경계다(`deleted-at-epoch-zero`).
   알람 단위 `lastTriggeredDate`는 없다. 당일 수정으로 더 늦은 시각이 되면 그날 새 회차가 생긴다.
 - **날짜**: `enabled=false`면 없음. 일회성은 `startDate` 하루, 반복은 `startDate ≤ d ≤ endDate`이고 알람 시간대의 날짜 `d`의 요일이 `weekdays`에 있는 날. `plannedAt = 벽시계(d, localTime, zoneId)`(2.4).
 - **같은 순간**: 한 버전에서 두 날짜가 같은 instant가 되면 회차 하나만 두고 `localDate`는 늦은 날짜다(Apia).
 - **질의**: `{"kind": "plan", "from", "until"}` → `from ≤ plannedAt < until`. `{"kind": "next", "after", "count"}` → `plannedAt > after`인 처음 `count`개. 둘 다 `plannedAt` 오름차순이고 버전 경계를 넘는다.
+- **질의 한도**(2026-12-21 결정, 옛 구현 값): `plan`은 `from ≤ until`이고 `until − from ≤ 366일`이어야 한다. 366일은 달력이 아니라 경과 시간(366 × 24시간)이다. `next`의 `count`는 0~100이다.
+  벗어난 질의는 오류로 거부해야 하고, 한도까지 잘라 돌려주면 안 된다. 경계값 0일·366일, 0개·100개는 받는다(`window-exactly-366-days`, `window-empty`, `next-count-zero`, `next-count-100`).
+- **`invalid[]`**: 케이스와 같은 입력(`name`, `note`, `alarmId`, `versions`, `deletedAt`, `query`, `expected` 없음)으로, 질의를 거부해야 한다(366일 + 1ms·1ns, 1ms·1ns 뒤집힌 창, 101개, 음수). 창은 전체 정밀도(2.3)로 재므로 1ns 넘침도 거부한다.
+- **규칙 검사**: 일회성 버전(`weekdays` `[]`)은 `endDate`가 없어야 하고(`startDate`와 같은 날이어도 거부), `endDate`가 있으면 `startDate` 이후(같은 날 포함)여야 한다(5.7 유효한 규칙과 같다). 벗어난 버전이 하나라도 있으면 그 버전 목록으로 계획을 만드는 것(타임라인 생성)을 거부해야 한다.
+- **`invalidRules[]`**: `name`, `note`, `alarmId`, `versions`, `deletedAt`(질의·`expected` 없음). 규칙 검사에 걸리는 버전 목록이라 계획을 만들 수 없어야 한다(일회성 + 끝 날짜, 같은 날 끝 날짜, 두 번째 버전만 일회성 + 끝 날짜, 끝 날짜 < 시작 날짜).
 - **기대값**: `expected[]`는 순서까지 같아야 한다. 항목은 `id`(3.3), `scheduleVersion`, `plannedAt`, `localDate`(알람 시간대 날짜), `display`(질의에 `display`가 있을 때 시간대 → 그 시간대 벽시계 `YYYY-MM-DDTHH:MM`).
 - **검증**: 러너는 나온 회차마다 `(scheduleVersion, plannedAt)`로 다시 확인해 같은 회차를 얻고, `scheduleVersion + 1`로는 아무것도 얻지 못해야 한다(서버가 위조·낡은 회차를 거르는 연산).
 
@@ -196,8 +204,10 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 **확정 반영**: revision guard(5.1, 지금 값이 0이면 없음으로 본다)가 APPLIED가 아니면 그 결과(DUPLICATE/STALE). 확정이 DISMISSED인데 새 값이 DISMISSED가 아니면 REJECTED `TERMINAL`.
 그 밖에는 값을 받고, `lastActionId`와 같은 일지 항목이 있으면 그 항목까지(순번 이하)의 대기 중 항목을 ACCEPTED로 바꾼다. 확정 값의 인과 위치는 그 일지 항목이고, 없으면 도착 순간이다. 그 뒤의 로컬 행동은 더 새롭다.
 
-**eventId 기록**: `serverState`·`effect`·`effectRevoked`는 eventId를 가장 먼저 본다. 이미 본 eventId면 다른 검사 없이 DUPLICATE이고, 처음 보는 eventId는 결과(APPLIED·DUPLICATE·STALE·REJECTED)와 상관없이 본 것으로 기록한 뒤 나머지 규칙(epoch, revision guard, 끝난 상태, 수신 검사)을 적용한다.
+**eventId 기록**: `serverState`·`effect`·`effectRevoked`는 eventId를 가장 먼저 본다. 이미 본 eventId면 다른 검사 없이 DUPLICATE이고, 처음 보는 eventId는 결과(APPLIED·DUPLICATE·STALE·REJECTED)와 상관없이 본 것으로 기록한 뒤 나머지 규칙(epoch, revision guard, 끝난 상태, 수신 검사)을 적용한다(`epoch-rejected-event-stays-seen`: epoch로 거부된 eventId가 맞는 epoch로 다시 와도 DUPLICATE).
 그래서 확정이 DISMISSED인데 revision이 더 높은 SNOOZED가 오면 처음은 REJECTED `TERMINAL`, 같은 이벤트가 다시 오면 DUPLICATE이고, 확정 상태는 그대로다(`server-state-terminal-records-event`).
+기억은 (회차, 사용자)마다 처음 본 eventId 가장 최근 **64개**다(2026-12-21 결정, 옛 구현 값). 65번째 새 eventId가 오면 가장 먼저 본 것을 잊는다. 이미 기억하는 eventId가 다시 와서 DUPLICATE가 되어도 순서는 바뀌지 않는다.
+잊은 eventId가 다시 오면 처음 보는 것으로 다루고 나머지 규칙이 판정한다(`event-memory-keeps-64`: revision guard가 STALE로 버린다).
 
 **거부의 흔적**: 위 eventId 기록에 더해 `effect` 거부는 기록(적용 안 됨, 이유, 그 effect의 `snoozeCount`·`remoteSnoozeCount`)도 남기므로, 거부된 원격 스누즈도 `remoteSnoozeCount`·`totalSnoozeCount`를 올린다(`remote-snooze-only-while-ringing-same-cycle`). 철회 때문에 거부된 effect(`REVOKED`)도 같다. 그 밖의 REJECTED는 상태를 바꾸지 않는다.
 
@@ -268,6 +278,8 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 - `edit`(`baseRevision`, `title`, `localTime`, `acceptedAt`): 삭제됐으면 `GONE`, `baseRevision ≠ revision` → `CONFLICT`(`currentRevision`). 그 밖 `ACCEPTED`, revision + 1.
   규칙이 바뀌면 새 버전(`scheduleVersion + 1`, `effectiveAt = max(acceptedAt, 이전 effectiveAt + 1ms)`: 로컬 시계가 뒤로 가도 단조 증가, `newScheduleVersion` true), 제목만 바뀌면 버전과 회차 ID 유지.
 - `delete`(`baseRevision`, `acceptedAt`): `GONE`/`CONFLICT` 검사 뒤 `ACCEPTED`, revision + 1, `deletedAt = acceptedAt`.
+- **제목 한도**(2026-12-21 결정, 옛 구현 값): 알람 제목은 1~80 code point(유니코드 스칼라 값의 수)여야 한다. 서로게이트 쌍으로 쓰는 BMP 밖 문자(이모지)도 하나이고, 결합 문자는 앞 글자와 따로 하나씩 센다(보이는 글자 수가 아니다). 앞뒤 공백을 잘라 내지 않는다.
+  알람을 만들거나 편집할 때 벗어나면 오류로 거부한다. fixture의 `edit`는 `expect: "ERROR"`이고 상태는 그대로다(80자·81자, 빈 제목, 이모지 80개·81개, 결합 문자로 81 code point). 그 밖의 검사(`GONE`, `CONFLICT`)와의 순서는 정하지 않는다(fixture는 섞지 않는다).
 
 ### 5.2 snoozeGate (PRD 3.1, 7.1)
 
@@ -375,7 +387,7 @@ UUIDv5의 바탕이라 자체 SHA-1을 구현한 구현만 적용한다. 플랫�
 - 필드마다 mine 바뀜 = mine ≠ base, latest 바뀜 = latest ≠ base, 충돌 = 둘 다 바뀌고 mine ≠ latest. 기본 값: 충돌이면 latest 값, 아니면 바뀐 쪽의 값(한쪽만 바뀌면 그 쪽, 양쪽이 같은 값으로 바꾸면 그 값: `same-change-on-both-sides-is-no-conflict`에서 07:00 → 07:30), 아무도 안 바꾸면 base 값.
 - `resolve(choices)`: 고른 필드는 그 쪽(`BASE`/`MINE`/`LATEST`)의 값, 나머지는 기본 값. 결과가 유효한 규칙이 아니면 null.
   유효한 규칙은 다음을 모두 만족하는 것이다(이 목록이 전부다): `weekdays`가 0~127, 일회성(`weekdays` 0)이면 끝 날짜 없음, 끝 날짜 ≥ 시작 날짜, `time`이 분 단위(초·소수 초 0), `zone`이 정규 IANA 이름(첫 글자가 영문자, `UTC±`·`GMT±`·`UT±` 오프셋 꼴 아님, 시간대 DB가 알고 그 DB의 ID가 입력과 글자까지 같음).
-  제목 길이는 여기서 보지 않는다(8절 입력 한도).
+  제목 길이는 여기서 보지 않는다(제목 한도는 5.1 `edits`. 웹 병합은 내용 검사에서 제목 길이도 본다).
 - `expected`: `merged` = `resolve({})`, `valid`(생략=true) = merged가 null 아님, `conflicts`·`mineOnly`(mine만 바뀜)·`latestOnly`(필드 순서),
   `needsChoice`(생략=conflicts) = 유효하면 conflicts, 아니면 mine ≠ latest인 모든 필드(한쪽 변경 포함). 자동 병합은 이 이상 하지 않는다.
 - 렌더: `"<title>|<HH:MM>|<weekdays 비트셋>|<zone>|<startDate>|<endDate|null>|<true|false>"`, 결과 없음은 JSON null.
@@ -481,6 +493,7 @@ fixture를 런타임에 JSON으로 읽기만 하는 러너는 해당 없음으�
 | Kotlin(`shared/conformance`, 동결 도메인 판정) | `shared/conformance/fixture-manifest.json`(모든 스위트 적용, 동결 도메인의 결함이 드러나는 memberReducer `revokedRedelivery`·protocol `leftGroup`만 skip, 고치지 않음) | `:shared` commonTest(JVM·Android 호스트), `:server` `SharedConformanceTest` |
 | 웹 merge(`web/src/schedules/merge.test.ts`) | 없음(8절) | `pnpm -C web test` |
 | 새 Android(`android/core/logic`, R1) | `android/core/logic/fixture-manifest.json`(섹션 분할, 7.4 단말 열) | `android/gradlew -p android :core:logic:test`(CI `android-next` 잡) |
+| Go 서버(`server-go/internal/domain`, G2) | `server-go/internal/domain/fixture-manifest.json`(섹션 분할, 7.4 서버 열) | `cd server-go && go test -run TestFixtureConformance ./internal/domain`(CI `server-go` 잡: 시스템 tzdb와 Go 내장 tzdb로 두 번) |
 
 새 러너 위치는 native-migration-plan 3.3절(Go `server-go/internal/domain`, Android `android/core/logic`, Swift `apple/LarmuKit`, 데스크톱 TS).
 
@@ -508,7 +521,6 @@ fixture를 런타임에 JSON으로 읽기만 하는 러너는 해당 없음으�
 | 항목 | 지금 | 정할 것 |
 |---|---|---|
 | tzdata 버전 | fixture는 tzdata 2025b의 규칙(2026~2028 미래 전이 포함)을 가정한다. 러너는 환경 tzdb를 쓴다 | fixture가 가정하는 최소 버전과 서버 이미지·단말 tzdb가 다를 때의 처리(PRD 6.3.8 "확정 UTC fallback") |
-| fixture에 없는 입력 한도 | 옛 구현(동결 Kotlin)에만 있다: 계획 창 366일, `next` 개수 0~100, eventId 기억 64개, 제목 1~80 code point(웹 병합도 제목 길이를 본다). 시간대 ID와 분 단위 시각은 5.7 병합 유효성으로 규칙이 됐다 | **Go G2 전에 결정**: 규칙으로 올릴지(그러면 fixture 추가), 구현 자유로 둘지 |
 | instant 정밀도 | `protocol` `instants`가 마이크로초 입력 → 9자리 표기를 고정한다. PostgreSQL은 마이크로초 | 나노초까지 필요한지, 마이크로초로 충분한지 |
 | wire 이스케이프 | `"`·`\`·줄바꿈·비ASCII만 fixture가 고정한다 | 다른 제어 문자, `/`, U+2028/2029 표기 |
 | 같은 순간에 여러 조건이 걸릴 때의 이유 | 4.2·5.2·5.3·6.3의 검사 순서를 규칙으로 적었지만 조합마다 fixture가 있지는 않다 | 이유 코드가 API·로그 밖으로 보이는 곳만 고정할지 |

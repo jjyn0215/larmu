@@ -1,7 +1,9 @@
 package app.larmu.core.logic.plan
 
+import app.larmu.core.logic.AlarmRules
 import app.larmu.core.logic.time.WallClock
 import java.time.DayOfWeek
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -23,7 +25,8 @@ data class ScheduleVersion(
 ) {
     init {
         require(version > 0) { "version must be positive: $version" }
-        require(endDate == null || weekdays.isEmpty() || endDate >= startDate) { "endDate before startDate" }
+        require(weekdays.isNotEmpty() || endDate == null) { "a one-time version has no endDate" }
+        require(endDate == null || endDate >= startDate) { "endDate before startDate" }
     }
 
     val oneTime: Boolean get() = weekdays.isEmpty()
@@ -55,8 +58,17 @@ class AlarmPlan(alarmId: String, versions: List<ScheduleVersion>, val deletedAt:
         }
     }
 
-    /** `from ≤ plannedAt < until`, ascending, across versions. */
-    fun between(from: Instant, until: Instant): List<Occurrence> = versions.indices.flatMap { k ->
+    /**
+     * `from ≤ plannedAt < until`, ascending, across versions. The window is 0..366 days ([AlarmRules.MAX_PLAN_WINDOW]); a
+     * longer or reversed one is refused, never cut short (SPEC.md 3.2).
+     */
+    fun between(from: Instant, until: Instant): List<Occurrence> {
+        require(!from.isAfter(until)) { "plan window reversed: $from after $until" }
+        require(Duration.between(from, until) <= AlarmRules.MAX_PLAN_WINDOW) { "plan window over ${AlarmRules.MAX_PLAN_WINDOW}: $from .. $until" }
+        return planBetween(from, until)
+    }
+
+    private fun planBetween(from: Instant, until: Instant): List<Occurrence> = versions.indices.flatMap { k ->
         val v = versions[k]
         val upper = upper(k)
         occurrences(v, firstDate(v, maxOf(from, v.effectiveAt)))
@@ -65,9 +77,9 @@ class AlarmPlan(alarmId: String, versions: List<ScheduleVersion>, val deletedAt:
             .toList()
     }.sortedBy { it.plannedAt }
 
-    /** The first [count] occurrences with `plannedAt > after`, ascending, across versions. */
+    /** The first [count] occurrences with `plannedAt > after`, ascending, across versions; [count] is 0..100 (SPEC.md 3.2). */
     fun next(after: Instant, count: Int): List<Occurrence> {
-        require(count >= 0) { "count must not be negative: $count" }
+        require(count in 0..AlarmRules.MAX_NEXT_COUNT) { "count must be 0..${AlarmRules.MAX_NEXT_COUNT}: $count" }
         val found = mutableListOf<Occurrence>()
         for (k in versions.indices) {
             if (found.size >= count) break
