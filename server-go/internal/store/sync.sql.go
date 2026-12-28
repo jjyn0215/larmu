@@ -71,6 +71,31 @@ func (q *Queries) EffectStatuses(ctx context.Context, ids []uuid.UUID) ([]Effect
 	return items, nil
 }
 
+const groupsOfUser = `-- name: GroupsOfUser :many
+SELECT group_id FROM memberships WHERE user_id = $1 AND removed_at IS NULL
+`
+
+// Sync.kt groupsOf: the groups the user is a member of now (the stream follows their shards).
+func (q *Queries) GroupsOfUser(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, groupsOfUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var group_id uuid.UUID
+		if err := rows.Scan(&group_id); err != nil {
+			return nil, err
+		}
+		items = append(items, group_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertEffectApplication = `-- name: InsertEffectApplication :exec
 INSERT INTO effect_applications (effect_id, device_id, consent_epoch, result, applied_at) VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT DO NOTHING
@@ -190,6 +215,88 @@ func (q *Queries) SnapshotAlarms(ctx context.Context, arg SnapshotAlarmsParams) 
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const streamRevokedReason = `-- name: StreamRevokedReason :many
+SELECT revoked_reason::text AS reason FROM sessions WHERE id = $1 AND revoked_reason IS NOT NULL
+`
+
+// Sync.kt revokedReason: the reason kept on this revoked session, if any.
+func (q *Queries) StreamRevokedReason(ctx context.Context, id uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, streamRevokedReason, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var reason string
+		if err := rows.Scan(&reason); err != nil {
+			return nil, err
+		}
+		items = append(items, reason)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const streamRotated = `-- name: StreamRotated :many
+SELECT 1::int AS rotated FROM sessions WHERE id = $1 AND rotated_to IS NOT NULL
+`
+
+// Sync.kt rotated: this session's token was traded for a new one (/sessions/refresh), not ended.
+func (q *Queries) StreamRotated(ctx context.Context, id uuid.UUID) ([]int32, error) {
+	rows, err := q.db.Query(ctx, streamRotated, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var rotated int32
+		if err := rows.Scan(&rotated); err != nil {
+			return nil, err
+		}
+		items = append(items, rotated)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const streamSessionValid = `-- name: StreamSessionValid :many
+SELECT 1::int AS valid FROM sessions s JOIN devices d ON d.id = s.device_id JOIN users u ON u.id = s.user_id
+WHERE s.id = $1 AND s.revoked_at IS NULL AND s.expires_at > $2 AND d.revoked_at IS NULL AND d.session_epoch = s.session_epoch
+  AND u.account_epoch = s.account_epoch AND u.deletion_status = 'ACTIVE'
+`
+
+type StreamSessionValidParams struct {
+	ID        uuid.UUID
+	ExpiresAt time.Time
+}
+
+// Sync.kt sessionStillValid: the stream's session still valid (epochs, revocation, deletion), re-checked on every wake.
+func (q *Queries) StreamSessionValid(ctx context.Context, arg StreamSessionValidParams) ([]int32, error) {
+	rows, err := q.db.Query(ctx, streamSessionValid, arg.ID, arg.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var valid int32
+		if err := rows.Scan(&valid); err != nil {
+			return nil, err
+		}
+		items = append(items, valid)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -416,4 +523,16 @@ func (q *Queries) UserEventFloor(ctx context.Context, id uuid.UUID) (int64, erro
 	var event_floor int64
 	err := row.Scan(&event_floor)
 	return event_floor, err
+}
+
+const userShard = `-- name: UserShard :one
+SELECT (hashtext($1::text) & 63)::int AS shard
+`
+
+// Sync.kt userShard: the SSE shard of a user, the NOTIFY trigger's hashtext(user_id::text) & 63.
+func (q *Queries) UserShard(ctx context.Context, dollar_1 string) (int32, error) {
+	row := q.db.QueryRow(ctx, userShard, dollar_1)
+	var shard int32
+	err := row.Scan(&shard)
+	return shard, err
 }

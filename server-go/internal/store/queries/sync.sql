@@ -67,3 +67,25 @@ ON CONFLICT (device_id, occurrence_id) DO UPDATE SET status = EXCLUDED.status, s
     stopped_at = EXCLUDED.stopped_at, reason = EXCLUDED.reason, applied_revision = EXCLUDED.applied_revision,
     execution_seq = EXCLUDED.execution_seq, ringing_cycle_id = EXCLUDED.ringing_cycle_id, reported_at = EXCLUDED.reported_at
 WHERE device_executions.execution_seq < EXCLUDED.execution_seq;
+
+-- Sync.kt userShard: the SSE shard of a user, the NOTIFY trigger's hashtext(user_id::text) & 63.
+-- name: UserShard :one
+SELECT (hashtext($1::text) & 63)::int AS shard;
+
+-- Sync.kt groupsOf: the groups the user is a member of now (the stream follows their shards).
+-- name: GroupsOfUser :many
+SELECT group_id FROM memberships WHERE user_id = $1 AND removed_at IS NULL;
+
+-- Sync.kt sessionStillValid: the stream's session still valid (epochs, revocation, deletion), re-checked on every wake.
+-- name: StreamSessionValid :many
+SELECT 1::int AS valid FROM sessions s JOIN devices d ON d.id = s.device_id JOIN users u ON u.id = s.user_id
+WHERE s.id = $1 AND s.revoked_at IS NULL AND s.expires_at > $2 AND d.revoked_at IS NULL AND d.session_epoch = s.session_epoch
+  AND u.account_epoch = s.account_epoch AND u.deletion_status = 'ACTIVE';
+
+-- Sync.kt revokedReason: the reason kept on this revoked session, if any.
+-- name: StreamRevokedReason :many
+SELECT revoked_reason::text AS reason FROM sessions WHERE id = $1 AND revoked_reason IS NOT NULL;
+
+-- Sync.kt rotated: this session's token was traded for a new one (/sessions/refresh), not ended.
+-- name: StreamRotated :many
+SELECT 1::int AS rotated FROM sessions WHERE id = $1 AND rotated_to IS NOT NULL;

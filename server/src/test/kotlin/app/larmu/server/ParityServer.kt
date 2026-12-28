@@ -2,11 +2,16 @@ package app.larmu.server
 
 import app.larmu.server.db.Db
 import app.larmu.server.service.ReceiptSeal
+import app.larmu.server.worker.Listener
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
@@ -34,6 +39,10 @@ import kotlin.system.exitProcess
  *  POST /_test/stop                  ends the API server and its pool (the database goes to the other implementation)
  *  POST /_test/plaintexts {jdbcUrl}  every ciphertext of that database opened with this server's keys and formats
  *  POST /_test/seal-receipt {userId, idemKey, body}  that receipt body sealed by this server → {"needsSeal", "sealed"}
+ *  POST /_test/listener {drop}       the LISTEN connection ignores notifications while drop is true (Listener.dropNotifications)
+ *
+ * Every reset also starts the production [Listener] on that database (with a no-op outbox callback: no delivery worker), so
+ * the event streams wake as with WORKER_ENABLED; reset answers once it listens.
  */
 object ParityServer {
     private class ParityClock : Clock {
@@ -46,6 +55,8 @@ object ParityServer {
     private lateinit var masterKey: ByteArray
     private var server: EmbeddedServer<*, *>? = null
     private var db: Db? = null
+    private var listener: Listener? = null
+    private var listening: CoroutineScope? = null
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -61,6 +72,13 @@ object ParityServer {
         control.createContext("/_test/stop") { ex -> handle(ex) { stop(); null } }
         control.createContext("/_test/plaintexts") { ex -> handle(ex) { plaintexts(field(it, "jdbcUrl")) } }
         control.createContext("/_test/seal-receipt") { ex -> handle(ex) { sealReceipt(it) } }
+        control.createContext("/_test/listener") { ex ->
+            handle(ex) { req ->
+                val drop = requireNotNull(req["drop"]) { "drop is required" }.jsonPrimitive.content.toBooleanStrict()
+                checkNotNull(listener) { "no server" }.dropNotifications = drop
+                null
+            }
+        }
         control.start()
         val tmp = File(addrFile.path + ".tmp")
         tmp.writeText("127.0.0.1:${control.address.port}")
@@ -102,7 +120,18 @@ object ParityServer {
         val config = configFor(field(req, "jdbcUrl"))
         val opened = Db.open(config, migrate = false)
         db = opened
-        val api = Api(buildApp(config, opened, clock))
+        val app = buildApp(config, opened, clock)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val l = Listener(config.jdbcUrl, config.dbUser, config.dbPassword, {}, app.hub)
+        listening = scope
+        listener = l
+        l.start(scope)
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (!l.connected) {
+            check(System.nanoTime() < deadline) { "LISTEN did not connect in 10 s" }
+            Thread.sleep(10)
+        }
+        val api = Api(app)
         val started = embeddedServer(Netty, port = 0, host = "127.0.0.1") { module(api) }.start(wait = false)
         server = started
         val port = runBlocking { started.engine.resolvedConnectors().first().port }
@@ -112,6 +141,9 @@ object ParityServer {
     private fun stop() {
         server?.stop(100, 2_000)
         server = null
+        listening?.cancel()
+        listening = null
+        listener = null
         db?.close()
         db = null
     }

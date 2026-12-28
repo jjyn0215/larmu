@@ -1575,3 +1575,14 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 단위 시험: `TestRequireReplayable`, `TestKotlinTake`, `TestKeptVersions`, `TestDeliverable`, `TestPayloadFor`, 도메인 `TestGroupActionReaches`.
 - 변이(로컬 Go끼리, 모두 실패): 닫는 이벤트 숨김, 적용된 명령 숨김(처음엔 안 잡혀 carol의 명령 적용 단계를 더함), 명령 만료 경계, 적용 revision 상한 없앰, 도달 한도 21, 늦은 보고 경계, 만료 뒤 도달, 삭제 표지 창, ACK `reason` 자르지 않음, ACK 라우트 CSRF 검사, 대문자 파생 ID 이름.
 - README: 범위, G5 1단계 시나리오, 웹 계약 골든 수, 알려진 차이 17(`SystemV/*` 알람의 울림 보고는 Go `ignored`)·19(스냅숏의 순서), 계획서 3.3 결과.
+
+## Go G5 2단계: 이벤트 스트림과 LISTEN 깨우기(2026-12-28, 브랜치 `server-go-g5`)
+
+- `internal/hub`: `Events.kt` SyncHub(사용자·그룹·기기 힌트 샤드 64개씩, 그룹 샤드 Java `UUID.hashCode() & 63`, 연결 때 모두 깨우기), 스트림 한도(전체 200·사용자마다 3, Kotlin의 전체 한도 때 사용자 수가 줄어드는 버그는 따르지 않음), `Worker.kt` Listener(풀 밖 전용 연결, 채널 네 개, 1초→30초 백오프, 연결할 때마다 outbox 콜백과 모두 깨우기, 알림 버리기 갈고리). `notifyGroup`도 같은 샤드 함수를 쓴다.
+- 라우트 `GET /events`(`internal/server/events.go`, `Routes.kt:599-670`): 세션 → 시작 커서(헤더 먼저) → 보존 로그 → 한도 → 응답(`Cache-Control` 두 번, `X-Accel-Buffering: no`, `retry: 15000`), 깨어날 때마다 세션·그룹 다시 읽기와 로그 끝까지, 힌트, 15초 heartbeat, `session-revoked`(refresh로 바꾼 토큰은 조용히 닫음). 서비스는 `internal/service/stream.go`와 `sync.sql`의 스트림 쿼리 다섯 개.
+- 배선: `WORKER_ENABLED`면 main이 LISTEN을 띄우고 준비 상태가 그 연결을 본다(알려진 차이 6을 맞춤). SIGTERM 때 열린 스트림을 끝낸다(`RegisterOnShutdown`). `responseWriter`에 `FlushError`를 더해 쓰기 실패를 스트림이 안다.
+- 시험 서버: Go `hooks.go`와 Kotlin `ParityServer.kt`(동결 모듈의 시험 소스, S5) 모두 reset마다 그 DB에 LISTEN을 띄우고 연결된 뒤 답한다. `POST /_test/listener {"drop"}`. `testdb.ApplySQL`로 SQL 직접 적용을 하니스와 `cmd/server` 시험이 같이 쓴다.
+- 비교 시험: 스트림을 프레임 단위로 읽는 `S.Open`·`Stream.Next/Quiet/End`(`parity/stream_test.go`, heartbeat는 세기만). 시나리오(`parity/g5p2_test.go`) `events-stream`·`events-sessions`·`events-limit`(교차), `events-notify-loss`(K·G). 기대 프레임은 같은 기기의 `GET /sync` 응답에서 만들어 단언한다. 거부 코드는 `g5p2Refusals`.
+- Go만 보는 시험: `internal/hub`(샤드 값은 OpenJDK 17로 잼), `TestListener`(실제 PostgreSQL, 끊김 뒤 다시 연결과 준비 상태), `TestServeWorkerStreams`(실제 `serve`).
+- 변이(로컬, 12개 모두 실패): 깨울 때 세션을 다시 보지 않음, heartbeat 때 읽지 않음, 버리기 무시, 커서를 헤더보다 먼저, 사용자마다 4개, 사유 없는 끝에 프레임 없음, 종료 갈고리 없음, 준비 상태가 LISTEN을 안 봄, 기기 힌트 버림, 그룹 샤드 접기 없음, 연결 때 깨우기 없음, 한도를 floor보다 먼저.
+- README: 구성 표(`internal/hub`), 비교 시험 LISTEN 갈고리, G5 2단계 절, 알려진 차이 6(맞춤)·20(한도 계수)·21(종료·끊김·응답 뒤 오류·구독 시점), G2~G7 항목에 G5 1단계 리뷰의 남은 이슈 둘(`GroupActionReaches` 500, 전달 ACK의 잠금 시점). 계획서 3.2 머리말.

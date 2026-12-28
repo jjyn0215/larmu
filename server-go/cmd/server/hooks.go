@@ -26,6 +26,7 @@ import (
 	"larmu.app/server/internal/crypto"
 	"larmu.app/server/internal/db"
 	"larmu.app/server/internal/domain"
+	"larmu.app/server/internal/hub"
 	"larmu.app/server/internal/server"
 	"larmu.app/server/internal/service"
 )
@@ -49,6 +50,7 @@ func testHooks(getenv func(string) string) func(context.Context, *slog.Logger, *
 		mux.HandleFunc("POST /_test/stop", h.stopHandler)
 		mux.HandleFunc("POST /_test/plaintexts", h.plaintexts)
 		mux.HandleFunc("POST /_test/seal-receipt", h.sealReceipt)
+		mux.HandleFunc("POST /_test/listener", h.setListener)
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			return err
@@ -75,9 +77,11 @@ type hooks struct {
 	log   *slog.Logger
 	clock *clock.Fixed
 
-	mu   sync.Mutex
-	srv  *http.Server
-	pool *pgxpool.Pool
+	mu       sync.Mutex
+	srv      *http.Server
+	pool     *pgxpool.Pool
+	listener *hub.Listener
+	unlisten context.CancelFunc
 }
 
 type resetRequest struct {
@@ -118,17 +122,37 @@ func (h *hooks) reset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app := buildApp(&cfg, pool, h.clock, verifier, h.log)
-	handler := server.Handler(server.Deps{Log: h.log, PingDB: func(ctx context.Context) error { return db.Ping(ctx, pool) }, App: app})
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	// The LISTEN connection, as with WORKER_ENABLED, so the event streams wake; the server answers once it listens.
+	listener, err := newListener(&cfg, app, h.log)
 	if err != nil {
 		pool.Close()
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	lctx, unlisten := context.WithCancel(context.Background())
+	go listener.Run(lctx)
+	for deadline := time.Now().Add(10 * time.Second); !listener.Connected(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			unlisten()
+			pool.Close()
+			http.Error(w, "LISTEN did not connect in 10 s", http.StatusInternalServerError)
+			return
+		}
+	}
+	handler := server.Handler(server.Deps{Log: h.log, PingDB: func(ctx context.Context) error { return db.Ping(ctx, pool) },
+		Ready: listener.Connected, App: app})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		unlisten()
+		pool.Close()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	srv.RegisterOnShutdown(app.Hub.Shutdown)
 	go func() { _ = srv.Serve(ln) }()
 	h.mu.Lock()
-	h.srv, h.pool = srv, pool
+	h.srv, h.pool, h.listener, h.unlisten = srv, pool, listener, unlisten
 	h.mu.Unlock()
 	writeHookJSON(w, map[string]string{"baseUrl": "http://" + ln.Addr().String()})
 }
@@ -155,16 +179,41 @@ func (h *hooks) stopHandler(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// stop ends the scenario's API server and closes its pool, so the database can be handed to the other implementation.
+// setListener is POST /_test/listener {drop}: the LISTEN connection ignores what arrives while drop is true (Worker.kt
+// dropNotifications, PRD 9.1 NOTIFY 유실).
+func (h *hooks) setListener(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Drop *bool `json:"drop"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Drop == nil {
+		http.Error(w, "drop is required", http.StatusBadRequest)
+		return
+	}
+	h.mu.Lock()
+	l := h.listener
+	h.mu.Unlock()
+	if l == nil {
+		http.Error(w, "no server", http.StatusConflict)
+		return
+	}
+	l.DropNotifications(*req.Drop)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// stop ends the scenario's API server, its LISTEN connection and its pool, so the database can be handed to the other
+// implementation.
 func (h *hooks) stop() {
 	h.mu.Lock()
-	srv, pool := h.srv, h.pool
-	h.srv, h.pool = nil, nil
+	srv, pool, unlisten := h.srv, h.pool, h.unlisten
+	h.srv, h.pool, h.listener, h.unlisten = nil, nil, nil, nil
 	h.mu.Unlock()
 	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = srv.Shutdown(ctx)
 		cancel()
+	}
+	if unlisten != nil {
+		unlisten()
 	}
 	if pool != nil {
 		pool.Close()

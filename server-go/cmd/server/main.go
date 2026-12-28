@@ -26,6 +26,7 @@ import (
 	"larmu.app/server/internal/clock"
 	"larmu.app/server/internal/config"
 	"larmu.app/server/internal/db"
+	"larmu.app/server/internal/hub"
 	"larmu.app/server/internal/redact"
 	"larmu.app/server/internal/server"
 	"larmu.app/server/internal/service"
@@ -74,7 +75,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		return hooks(ctx, log, cfg) // the parity build (-tags testhooks): per-scenario servers behind a control port
 	}
 	if cfg.WorkerEnabled {
-		log.Warn("WORKER_ENABLED: the delivery worker, LISTEN and housekeeping are not in this build yet (server-go G5/G6)")
+		log.Warn("WORKER_ENABLED: the delivery worker and housekeeping are not in this build yet (server-go G5/G6); LISTEN is")
 	}
 
 	verifier, err := newVerifier(cfg, clock.System{}, log, getenv)
@@ -97,9 +98,21 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	log.Info("database schema", "version", db.ExpectedSchemaVersion)
 
 	app := buildApp(cfg, pool, clock.System{}, verifier, log)
+	// Application.kt main: LISTEN (with the worker and housekeeping) runs only with WORKER_ENABLED, and readiness then
+	// waits for it (ServerRuntime.ready).
+	ready := func() bool { return true }
+	if cfg.WorkerEnabled {
+		listener, err := newListener(cfg, app, log)
+		if err != nil {
+			return err
+		}
+		go listener.Run(ctx)
+		ready = listener.Connected
+	}
 	handler := server.Handler(server.Deps{
 		Log:    log,
 		PingDB: func(ctx context.Context) error { return db.Ping(ctx, pool) },
+		Ready:  ready,
 		App:    app,
 	})
 	srv := &http.Server{
@@ -110,6 +123,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		// No read/write timeout: the event stream and the QR sign-in long-poll stay open (G5/G6).
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
+	srv.RegisterOnShutdown(app.Hub.Shutdown) // open event streams end, so Shutdown does not wait out their clients
 	ln, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -134,6 +148,16 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 // buildApp wires the service over the pool, clock source and ID-token verifier.
 func buildApp(cfg *config.Config, pool *pgxpool.Pool, src clock.Source, verifier auth.Verifier, log *slog.Logger) *service.App {
 	return service.NewApp(cfg, pool, src, verifier, log)
+}
+
+// newListener is the LISTEN connection on the database the pool uses (same URL, user and TLS); the delivery worker's
+// reconciliation arrives with the worker (G5).
+func newListener(cfg *config.Config, app *service.App, log *slog.Logger) (*hub.Listener, error) {
+	pc, err := db.PoolConfig(cfg.JDBCURL, cfg.DBUser, cfg.DBPassword(), 1)
+	if err != nil {
+		return nil, errors.New("database configuration: " + redact.Error(err))
+	}
+	return &hub.Listener{Config: pc.ConnConfig, Hub: app.Hub, Log: log}, nil
 }
 
 // newVerifier picks the ID-token verifier (Application.kt buildApp, FirebaseSupport.app). Firebase mode reads the

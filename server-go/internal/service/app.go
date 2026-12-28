@@ -17,6 +17,7 @@ import (
 	"larmu.app/server/internal/clock"
 	"larmu.app/server/internal/config"
 	"larmu.app/server/internal/crypto"
+	"larmu.app/server/internal/hub"
 	"larmu.app/server/internal/ratelimit"
 	"larmu.app/server/internal/store"
 )
@@ -31,6 +32,8 @@ type App struct {
 	Limiter  *ratelimit.Limiter
 	Plans    PlanTable
 	Log      *slog.Logger
+	// Hub wakes the event streams (Events.kt SyncHub); the LISTEN connection feeds it (hub.Listener).
+	Hub *hub.Hub
 	// NewID makes row IDs (UUID version 4, as java.util.UUID.randomUUID).
 	NewID func() uuid.UUID
 	// previews keeps succession preview answers (Groups.kt previews); a fresh App starts with none.
@@ -41,7 +44,7 @@ type App struct {
 func NewApp(cfg *config.Config, pool *pgxpool.Pool, src clock.Source, verifier auth.Verifier, log *slog.Logger) *App {
 	c := clock.NewServer(src)
 	return &App{Cfg: cfg, Pool: pool, Clock: c, Keys: cfg.Keys, Verifier: verifier, Limiter: ratelimit.New(c), Plans: DefaultPlans(),
-		Log: log, NewID: uuid.New}
+		Log: log, Hub: hub.New(), NewID: uuid.New}
 }
 
 // maxAttempts is Db.kt's retry of serialization failures and deadlocks (40001, 40P01): three attempts in all.

@@ -27,7 +27,7 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 
 | 위치 | 내용 | Kotlin 기준 |
 |---|---|---|
-| `cmd/server` | 기동 순서(설정 → 풀 → 스키마 확인 → HTTP), SIGTERM 정상 종료 10초, `healthcheck` | `Application.kt` main |
+| `cmd/server` | 기동 순서(설정 → 풀 → 스키마 확인 → HTTP), `WORKER_ENABLED`면 LISTEN 연결과 그것을 보는 준비 상태, SIGTERM 정상 종료 10초(열린 이벤트 스트림은 바로 끝냄), `healthcheck` | `Application.kt` main·`ServerRuntime` |
 | `internal/config` | 같은 환경 변수·기본값·검사, 비밀은 어떤 출력에도 안 나옴 | `Config.kt` |
 | `internal/crypto` | HMAC-SHA256, 24자 참조, 용도별 하위 키 9개 | `Crypto.kt`, `Config.kt` Keys |
 | `internal/db` | `JDBC_URL` → pgx 변환, 풀 16(최소 1, READ COMMITTED), Flyway 기록 읽기 전용 확인(기대 V13) | `db/Db.kt` |
@@ -37,6 +37,7 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 | `internal/store` | sqlc가 만든 쿼리 코드(`queries/*.sql`이 원본, 스키마는 Flyway SQL 그대로) | Exposed 문장 |
 | `internal/api` | wire DTO(요청은 엄격 디코더, 64비트는 10진 문자열) | shared `protocol/Api.kt` |
 | `internal/auth` | ID 토큰 검증기: `disabled`, `dev-insecure`(운영 거부), `firebase`(표준 라이브러리로 직접 씀, ADR 0036: 형식·내용·서명, Google 공개키 캐시, 서비스 계정 액세스 토큰, Identity Toolkit `accounts:lookup`) | `auth/Identity.kt`, Firebase Admin Java SDK 9.11.0 |
+| `internal/hub` | 이벤트 스트림 깨우기: 사용자·그룹·기기 힌트 샤드 64개씩(그룹 샤드는 Java `UUID.hashCode() & 63`), 스트림 한도(전체 200, 사용자마다 3), 풀 밖의 LISTEN 전용 연결(`alarm_outbox`·`alarm_sync`·`alarm_group`·`alarm_user`, 끊기면 1초부터 두 배씩 30초까지 기다려 다시 연결, 연결할 때마다 outbox 확인과 모든 스트림 깨우기) | `service/Events.kt` SyncHub, `worker/Worker.kt` Listener |
 | `internal/clock`, `internal/ratelimit` | 밀리초로 자른 서버 시계, 메모리 안의 슬라이딩 창 속도 제한 | `Core.kt` ServerClock·RateLimiter |
 | `parity` | Kotlin 서버와 같은 시나리오를 돌려 비교하는 틀(`-tags parity`) | 계획서 3.2 |
 | `internal/redact` | 로그용 오류 표기(형식·SQLSTATE·코드 위치만, 메시지 없음) | `Http.kt` redacted |
@@ -143,7 +144,8 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
   - 판정 자체는 합성 입력으로 시험한다(`known_test.go`: 거부 코드·상태, 선언한 행·다른 테이블, 대조와 다른 응답, 다른 요청·교환, 보낸 값 대신 대조 값이나 다른 값을 응답·저장, 대조 값을 지키지 않는 대조 실행).
   - 지금은 알려진 차이 17의 Kotlin만 받는 시간대 이름 13개(`zone-known/SystemV/*`). Go만 받던 `EST`·`HST`·`MST`·`ROC`는 2026-12-28 사용자 결정으로 Go도 쓰기에서 거부하므로 알려진 차이가 아니고, 엄격한 교차 시나리오 `zones-refused-until-s10`(가입과 환경설정에서 두 서버 모두 400 `INVALID_REQUEST`, 아무것도 쓰지 않음)이 본다. Kotlin이 저장한 이름을 Go가 읽고, 로그인하고, 다른 시간대로 다시 가입하는 경로는 엄격한 교차 시나리오로 따로 본다(`zone-stored-by-kotlin`은 K·KG만 돌고 기록이 같아야 한다). 두 실행이 같은 서버로 시작하므로 비교만으로는 그 서버가 잘못 저장한 것을 잡지 못한다. 그래서 단계마다 응답의 `displayZoneId`와 DB의 `users.display_zone_id`가 보낸 이름과 같은지 직접 단언한다(`S.Stored`). 다시 가입해도 기존 계정의 시간대는 그대로다(`Accounts.kt:191-198`). 알람 쪽 시간대 이름은 G4 1단계 시나리오(아래).
 - **CI**: `parity` 잡(JDK 17·Gradle·Go). `:server:parityClasspath` 뒤 `go test -tags parity`. 첫 실행(2026-12-22, Gradle 캐시 없음) 잡 전체 3분 15초: Gradle 2분, `go test` 51초(빌드·컨테이너 포함, 시나리오 32초). Gradle 캐시가 있으면 잡 전체 1분 22초~1분 51초(같은 날 이후 실행들). 가장 긴 잡(shared UI·Android)과 병렬이라 전체 시간은 늘지 않는다. 시나리오가 늘면 시나리오당 실행 수(2 또는 4, 알려진 차이는 4) × 1초 남짓씩 는다. 기록과 두 서버 로그는 아티팩트 `parity`(시험이 만든 값만 있음).
-- **아직 없는 것**: 워커 한 번 비우기·정기 작업·보낸 푸시 기록 갈고리(계획서 3.2 3)는 워커가 생기는 G5에서 더한다. 지금 푸시는 `delivery_outbox` 행으로만 비교한다.
+- **LISTEN**(G5 2단계): 두 시험 서버 모두 reset마다 운영과 같은 LISTEN 연결을 그 DB에 띄우고, 연결된 뒤에 답한다(Kotlin은 운영 `Listener`에 빈 outbox 콜백, Go는 `hub.Listener`). `POST /_test/listener {"drop":true|false}`는 그 연결이 받은 알림을 버리게 한다(Kotlin `dropNotifications`, PRD 9.1 NOTIFY 유실).
+- **아직 없는 것**: 워커 한 번 비우기·정기 작업·보낸 푸시 기록 갈고리(계획서 3.2 3)는 전달 워커가 생기는 G5 3단계에서 더한다. 지금 푸시는 `delivery_outbox` 행으로만 비교한다.
 
 G3 2단계 시나리오(`parity/g3p2_test.go`, 모두 교차):
 
@@ -203,6 +205,20 @@ G5 1단계 시나리오(`parity/g5_test.go`, 모두 교차). G4의 `apply-states
 - 변이(로컬 Go끼리, 11개 모두 실패): 닫는 이벤트 숨김, 적용된 명령 숨김, 명령 만료 경계, 적용 revision 상한 없앰, 도달 한도 21, 늦은 보고 경계, 만료 뒤 도달, 삭제 표지 창, ACK `reason` 자르지 않음, ACK 라우트의 CSRF 검사, 정규화의 대문자 파생 ID 이름(`TestRenderRecomputesOccurrenceAndEffectIDs`).
 - 정규화(G5): 클라이언트가 대문자로 보낸 다시 계산한 ID(회차 ID)도 `upper(<uuid5:occurrence(…)>)`로 이름을 붙인다.
 
+G5 2단계: 이벤트 스트림 `GET /events`(`Routes.kt:599-670` streamEvents)와 LISTEN 깨우기(`Worker.kt:284-330` Listener, `Events.kt:277-295` SyncHub).
+
+- **검사 순서**: 세션(401) → 시작 커서(`Last-Event-ID` 헤더가 있으면 그것, 없으면 `cursor`, 둘 다 없으면 0, 정규 10진수가 아니면 400 `INVALID_CURSOR`, 헤더가 있으면 `cursor`는 읽지도 않음) → 보존 로그(410 `FULL_SYNC_REQUIRED`, 복원 전 세대면 `SERVER_RESTORED`) → 한도(전체 200·사용자마다 3, 429 `SSE_LIMIT`와 감사 행) → 응답.
+- **응답**: `text/event-stream; charset=UTF-8`, `X-Accel-Buffering: no`, `Cache-Control: no-store`가 두 번(모든 응답의 것에 `Routes.kt:611`이 하나 더함). 첫 프레임 `retry: 15000`. 그 뒤 깨어날 때마다 같은 순서로 한다. 세션 다시 확인(세션·기기 epoch·계정 epoch·삭제 상태, `Sync.kt:161-166`) → 지금 그룹을 다시 읽어 그 샤드를 따름 → 로그를 100개씩 끝까지(`id: <eventSeq>`, `event: envelope`, `data:`는 `GET /sync`의 그 이벤트와 같은 JSON 글자) → 깨운 그룹 샤드가 지금 그룹이면 `event: group {"kind":"GROUP_STATUS"}` → 기기 힌트면 `event: user {"kind":"DEVICES"}` → 15초 동안 깨우기가 없었으면 `: heartbeat`. 세션이 끝났으면 `event: session-revoked`(`{"reason":…}` 또는 `{}`)를 쓰고 닫는다. refresh로 바꾼 토큰(`rotated_to`, 사유 없음)은 프레임 없이 닫는다(U14).
+- **NOTIFY 유실**: 깨우기는 힌트일 뿐이다. heartbeat 때도 로그를 읽으므로 알림을 잃어도 이벤트는 15초 안에 온다. 기기·그룹 힌트는 저장되지 않아 잃으면 그만이다.
+- **샤드 계산**: 사용자 샤드는 트리거와 같은 `hashtext(user_id::text) & 63`을 DB에 묻는다. 그룹 샤드는 Java `UUID.hashCode() & 63`이고, 알림(`notifyGroup`)과 구독이 같은 함수(`hub.GroupShardOf`)를 쓴다(JDK 17로 잰 값, `TestGroupShardOf`).
+- **비교 시험 틀**: `S.Open`이 스트림을 열어 상태·헤더·첫 프레임을 기록하고, `Stream.Next(label, n)`가 heartbeat를 뺀 다음 n개 프레임을 기다려(25초 한도) 따로 기록한다. heartbeat는 벽시계에 따라 수가 달라 세기만 한다. `Quiet`은 정해진 시간 동안 프레임이 없어야 하고, `End`는 서버가 닫을 때까지 읽는다. 깨우기는 비동기라 단계마다 그 단계가 가져올 프레임을 다 받은 뒤 다음 단계로 간다. 기대 프레임은 같은 기기의 `GET /sync` 응답에서 만들어 글자까지 단언한다.
+- **시나리오**(`parity/g5p2_test.go`): 샤드는 64개를 나눠 쓰므로, 스트림이 열린 동안 그룹은 하나만 쓰고 다른 사용자의 기기는 바꾸지 않는다(다른 사용자와 샤드가 겹치면 그 힌트가 섞인다).
+  - `events-stream`(교차): 거부 10가지, 처음부터 재생(`GET /sync`와 같은 프레임), 본인 쓰기, 기기 이름 바꾸기(이벤트 뒤 기기 힌트), bob의 공유 바꾸기(그룹 힌트), `Last-Event-ID`로 이어 받기(`cursor=x`를 함께 보내 헤더가 이김을 확인), `cursor`로 이어 받기, floor(410 두 가지, 정규 꼴 검사가 먼저), 복원 세대.
+  - `events-sessions`(교차): 휴대폰 스트림 옆에서 데스크톱 스트림 셋. refresh한 토큰은 다음 깨우기에 프레임 없이 닫힘, 같은 설치로 다시 로그인하면 `{}`, 기기 지우기는 `DEVICE_REMOVED`, 휴대폰 로그아웃은 `SIGNED_OUT`. 휴대폰 스트림은 바뀔 때마다 기기 힌트를 받는다.
+  - `events-limit`(교차): 사용자마다 3개, 네 번째는 다른 기기여도 429. 세션·커서·floor 검사가 한도보다 먼저. 다른 사용자는 연다.
+  - `events-notify-loss`(K와 G만, 실행마다 15초 남짓): 알림을 버리는 동안 쓴 이벤트는 다음 heartbeat에 함께 온다(5초보다 늦게, heartbeat와 함께), 기기 힌트는 오지 않는다. 다시 들으면 다음 바꾸기가 바로 온다.
+- **Go만 보는 시험**: `internal/hub`(샤드 값, 따르기 바꾸기와 깨우기 모음, 남은 신호, 한도, 종료), `TestListener`(실제 PostgreSQL: 채널마다 샤드, 숫자 아닌 payload 무시, `& 63`, 버리기, `pg_terminate_backend` 뒤 다시 연결과 모두 깨우기, 그동안 준비 상태 503), `TestServeWorkerStreams`(실제 `serve`: `WORKER_ENABLED`면 LISTEN이 붙은 뒤 준비, 쓰기가 NOTIFY로 5초 안에 스트림에 옴, 연결을 끊으면 503 뒤 복구, SIGTERM이 열린 스트림을 기다리지 않음).
+
 ## 웹 계약 골든 (계획서 3.3, G4 4단계)
 
 Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응답을 `<Schema>[.<case>].json`으로 쓰고, `pnpm -C web test:contract`가 웹의 zod 스키마로 읽는다(빠진 필드, 틀린 타입, 웹 스키마가 모르는 필드는 실패). Go 쪽은 같은 단계를 비교 시험 시나리오 `web-contract`(`parity/g4p4_test.go`)로 옮겼다.
@@ -234,7 +250,7 @@ Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응�
 3. Kotlin 응답에는 `Date` 헤더가 없고 Go에는 있다(본문·상태 같음).
 4. `Content-Type`의 charset이 UTF-8이 아닌 본문: Ktor는 그 charset으로 읽고 Go는 UTF-8로 읽는다.
 5. 잘못된 퍼센트 인코딩 경로(`/%zz`)는 Go 표준 서버가 핸들러 전에 평문 400으로 답한다(Kotlin 응답은 확인 안 함).
-6. 준비 상태: Kotlin은 워커가 켜져 있으면 LISTEN 연결까지 보는데, G1에는 워커가 없어 DB만 본다(기동 때 경고 로그). G5에서 맞춘다.
+6. (G5 2단계에서 맞춤) 준비 상태: 두 서버 모두 `WORKER_ENABLED`면 DB와 LISTEN 연결을 함께 보고, 끄면 DB만 본다(`ServerRuntime.ready`). Go에는 아직 전달 워커와 정기 작업이 없어 `WORKER_ENABLED`면 기동 때 그 사실을 경고 로그로 남긴다(G5 3단계·G6).
 7. Ktor가 해석하지 못하는 `Content-Type`(`/`가 없는 `bogus`, `;;`, `/`, `a/b/c`)에 Kotlin은 400 `INVALID_REQUEST`를 내고, Go는 `Content-Type`을 보지 않고 본문을 처리한다(2026-12-21 Kotlin 이미지 실측, `POST /api/v1/account/enroll`). 머리글이 없거나 `text/plain`이거나 모르는 charset(`charset=bogus`)이면 둘 다 본문을 처리한다.
 8. 준비 상태의 DB 확인은 Go가 4초에서 끊는다(Compose healthcheck 제한 5초 아래, `internal/server`). Kotlin에는 따로 제한이 없어 Hikari `connectionTimeout`(기본 30초)까지 기다릴 수 있고, 그동안 healthcheck는 5초에 시간 초과로 실패한다.
 9. `SUCCESSION_INACTIVE_DAYS`는 Go가 1..106751(약 292년, `time.Duration`의 한계)만 받고 그 밖은 기동을 거부한다. 일수를 Duration으로 바꾸기 전에 검사하므로 큰 음수(`-1000000000`)가 넘쳐 양수로 통과하는 일도 없다. Kotlin(`Int.days`, `Config.kt:89`, 양수 검사 `:50`)은 1..2147483647을 받는다. 운영 값은 기본 30.
@@ -284,6 +300,12 @@ Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응�
     - 회차 행동(G4 3단계 뒷부분): `SystemV/*` 알람의 회차는 Kotlin이 계획해 찾고 행동을 받는다. Go는 그 알람을 계획할 수 없어 회차를 찾지 못하고 404다(`resolve`가 그 알람을 건너뜀, 이미 기록된 회차도 그 알람의 일정으로 확인하므로 404). 서버를 바꾼 뒤 그 알람의 울림에 답하지 못하는 것이라, 처리 방침은 위와 같이 리허설 대조 뒤 정한다.
 18. 시각·날짜 표기(kotlinx-datetime 0.6.2, 2026-12-23 JVM 실측): 가져오기의 `effectiveAt`(instant)과 일정의 `startDate`·`endDate`(날짜)를 kotlinx는 Go보다 넓게 받는다. instant: 소문자 `t`·`z`, 시만 있는 오프셋(`+09`), 초가 있는 오프셋(`+09:00:00`), 부호 있는 연도(`-0001`, `+10000`). 날짜: `0000-01-01`, `-0001-01-01`, `+10000-01-01`. Go(`api.InstantIn`·`api.LocalDate`, SPEC.md 2.3 표기)는 400이다. 그 밖의 거부(초 없음, `+0900`, 소수 10자리, 쉼표 소수, `24:00`, `:60`, 없는 날짜, 부호 없는 5자리 연도 등)는 같고, 오프셋 한도 ±18:00은 Go도 kotlinx처럼 둔다(`+18:01` 거부). 클라이언트는 정규 표기만 보낸다. **사용자 결정으로 수용(2026-12-28)**: Go 동작을 그대로 두고, 비표준 시각·날짜 표기는 400이다. 계획·ring-plan의 `from`·`to` 쿼리(`Routes.kt:213` `instantParam`, 400 `INVALID_FROM`·`INVALID_TO`)도 같다.
 19. `GET /today`의 같은 시각: Kotlin은 참여 알람을 DB가 돌려준 순서(`id IN (…)`, `ORDER BY` 없음)로 펼친 뒤 `plannedAt`으로만 안정 정렬한다(`Alarms.kt:614-619`). Go도 같은 방식이다(`id = ANY(…)`, `ORDER BY` 없음). 그래서 같은 시각의 회차 순서는 두 서버 모두 DB 행 순서이고, 같다는 보장은 없다(작은 표는 둘 다 물리 순서). `/plan`·`/ring-plan`은 알람 ID로 다시 정렬하므로 순서가 정해진다(`Plans.kt:59-61`). 비교 시험 `plans`는 가져오기로 넣은 세 알람(같은 시각)의 순서가 두 서버에서 같은지 본다. 기록(`GET /history/me`)과 그룹 회차 조회도 같다: 기록은 회차를 `id IN (…)`(Go `id = ANY(…)`)으로 읽어 `plannedAt` 내림차순으로 안정 정렬하고(`Alarms.kt:705`), 그룹 회차 조회는 그룹 알람을 `ORDER BY` 없이 읽어 펼친 뒤 `plannedAt`으로 안정 정렬한다(`Alarms.kt:676-678`, `Core.kt:339`). 그래서 같은 시각의 두 회차 순서는 두 서버 모두 DB 행 순서다(G4 3단계 뒷부분 시나리오에서는 같았다). 스냅숏(G5)도 같다: 멤버십(그룹 목록)·알람·삭제 표지를 `ORDER BY` 없이 읽는다(`Sync.kt:118-140`, Go도 `ORDER BY` 없음).
+20. 이벤트 스트림 한도(`GET /events`, G5 2단계): Kotlin은 전체 한도(200)에 걸리면 사용자 수를 올리지 않고(`||` 단락) 내리기만 한다(`Routes.kt:606-607`). 그래서 전체 한도에 걸릴 때마다 그 사용자의 수가 하나씩 줄어, 나중에 그 사용자가 3개를 넘게 열 수 있다. Go는 올린 수만 내린다(`hub.Open`, `TestOpenLimits`). 전체 200은 비교 시험으로 만들지 않았다.
+21. 이벤트 스트림과 종료·끊김(G5 2단계):
+    - 종료: Go는 SIGTERM 때 열린 스트림을 바로 끝낸다(`http.Server.RegisterOnShutdown`, `TestServeWorkerStreams`). Kotlin은 Netty `stop(1_000, 10_000)`이 10초까지 기다린 뒤 끊는다(`Application.kt` main). 클라이언트는 어느 쪽이든 다시 연결한다.
+    - 클라이언트가 떠나면 Go는 요청 context로 바로 알고 슬롯(사용자마다 3)을 돌려준다. Kotlin은 다음 쓰기(늦어도 15초 heartbeat)에서 알아챈다고 본다. 재지 않았다. 그래서 비교 시험은 닫은 뒤의 슬롯 반환을 시험하지 않는다.
+    - 응답을 시작한 뒤의 오류(예: 스트림 도중 `event_floor`가 커서보다 커져 `page`가 410을 던짐): Go는 연결을 닫고 `*httpx.Error`라 로그를 남기지 않는다(DB 오류는 ERROR 로그). Kotlin의 로그와 연결 처리는 재지 않았다. 스트림 도중 floor를 올리는 것은 G6의 동기화 세대 명령뿐이다.
+    - 구독 시점: Kotlin은 응답을 시작한 뒤 코루틴으로 사용자·기기 샤드를 구독해(`SharedFlow`, 재생 없음) 그 사이의 깨우기를 놓칠 수 있다. Go는 응답 전에 구독한다. 첫 반복이 로그를 읽으므로 이벤트는 어느 쪽도 놓치지 않고, 그 사이의 기기 힌트만 Kotlin이 놓칠 수 있다. 그룹 샤드는 두 서버 모두 첫 세션 확인 뒤에 따른다.
 
 ## 도메인과 fixture 러너 (G2)
 
@@ -343,4 +365,6 @@ G1에는 해당 DTO·마이그레이션이 없어 지금은 동작에 영향이 
 - (S10 뒤 정리 후보, G4 2단계 리뷰) `requireManager`는 멤버십을 잠그지 않고 읽은 뒤 그룹 행을 잠근다(`Groups.kt:120-126`과 같음). 그래서 그 사이에 강등된 Admin의 고치기·초대가 끝날 수 있다. Kotlin과 같게 두었고, Kotlin을 지운 뒤 그룹 행을 먼저 잠그고 멤버십을 다시 읽는 순서로 바꿀지 정한다.
 - (계정 삭제·복원을 옮길 때, G4 2단계 리뷰) Go `endMembership`에는 Kotlin의 `journaled` 인자가 없다(늘 기록한다). 복원 때 기록을 다시 쓰지 않는 `departAccount(journaled = false)`와 `handOverOnRestore`를 옮기는 단계에서 더한다.
 - (G4 3단계에서 맞춤, 알려진 차이 17의 읽기 경로) 읽기 경로의 시간대: Kotlin `prefs`(`Alarms.kt:476-485`)는 계획·today·ring-plan·그룹 회차 조회의 `displayZoneId` 쿼리 값에도, 쿼리가 없을 때 쓰는 계정의 저장 값에도 `Zones.requireIana`를 적용한다(400 `INVALID_REQUEST`). 그래서 Go의 그 읽기 경로도 `EST`·`HST`·`MST`·`ROC`를 400으로 거부해야 Kotlin과 같다(알려진 차이 17의 결정과 같은 집합, `writableZone`을 쓰면 됨). `SystemV/*`는 Kotlin이 받고 Go는 거부하는 알려진 차이로 남는다. G4 1단계 재리뷰의 남은 이슈.
+- (G5 1단계 리뷰, 정상 데이터에서는 생기지 않음) `GroupActionReaches`(`internal/domain/fanout.go`): 저장된 데이터가 어긋나 있으면(본인 상태·게이트의 음수 값, SNOOZED인데 `snoozeUntil` 없음 등, 알려진 차이 11) Go는 `ErrInvalidInput`을 돌려 그 요청이 500이 된다. Kotlin은 생성자 검사가 없어 그대로 계산해 boolean을 돌려준다.
+- (G5 1단계 리뷰, 결과는 같음) 전달 ACK(`POST /sync/acks`의 `acks`): Go는 `INSERT … ON CONFLICT DO UPDATE` 한 문장이고, Kotlin은 `insertIgnore` 다음 `update`다. 남는 행과 응답은 같고, 행을 잠그는 시점만 다르다.
 - protocol `golden`의 "DTO↔도메인 왕복"(SPEC.md 6.3, Kotlin 권장)은 Go에 따로 DTO 층이 없어 해당하지 않는다. 도메인 타입이 바로 wire를 읽고 쓴다.

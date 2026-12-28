@@ -69,18 +69,7 @@ func newHarness(t *testing.T) *harness {
 	h.exec(t, "postgres", "CREATE DATABASE parity_template")
 	if os.Getenv("PARITY_MIGRATE") == "sql" {
 		// Local runs without the Flyway image: the same SQL in version order and a hand-written history (CI uses Flyway).
-		for _, v := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12", "13"} {
-			files, _ := filepath.Glob(filepath.Join(testdb.MigrationsDir(t), "V"+v+"__*.sql"))
-			if len(files) != 1 {
-				t.Fatalf("migration V%s: %v", v, files)
-			}
-			sql, err := os.ReadFile(files[0])
-			if err != nil {
-				t.Fatal(err)
-			}
-			h.exec(t, "parity_template", string(sql))
-		}
-		pg.WriteHistory(t, "parity_template", testdb.Released()...)
+		pg.ApplySQL(t, "parity_template")
 	} else {
 		pg.Migrate(t, "parity_template")
 	}
