@@ -304,7 +304,8 @@ Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응�
 21. 이벤트 스트림과 종료·끊김(G5 2단계):
     - 종료: Go는 SIGTERM 때 열린 스트림을 바로 끝낸다(`http.Server.RegisterOnShutdown`, `TestServeWorkerStreams`). Kotlin은 Netty `stop(1_000, 10_000)`이 10초까지 기다린 뒤 끊는다(`Application.kt` main). 클라이언트는 어느 쪽이든 다시 연결한다.
     - 클라이언트가 떠나면 Go는 요청 context로 바로 알고 슬롯(사용자마다 3)을 돌려준다. Kotlin은 다음 쓰기(늦어도 15초 heartbeat)에서 알아챈다고 본다. 재지 않았다. 그래서 비교 시험은 닫은 뒤의 슬롯 반환을 시험하지 않는다.
-    - 응답을 시작한 뒤의 오류(예: 스트림 도중 `event_floor`가 커서보다 커져 `page`가 410을 던짐): Go는 연결을 닫고 `*httpx.Error`라 로그를 남기지 않는다(DB 오류는 ERROR 로그). Kotlin의 로그와 연결 처리는 재지 않았다. 스트림 도중 floor를 올리는 것은 G6의 동기화 세대 명령뿐이다.
+    - 응답을 시작한 뒤의 오류(예: 스트림 도중 `event_floor`가 커서보다 커져 `page`가 410을 던짐): Go는 연결을 닫고 `*httpx.Error`라 로그를 남기지 않는다(DB 오류는 ERROR 로그). Kotlin은 ERROR 로그를 남긴다(CI #113 비교 시험의 Kotlin 로그로 확인): Ktor의 `200 OK: GET - /api/v1/events`와 `ApiException: FULL_SYNC_REQUIRED`, 이어 `unhandled ... JobCancellationException`. Kotlin이 그 뒤 연결을 어떻게 닫는지는 재지 않았다. 스트림 도중 floor를 올리는 것은 G6의 동기화 세대 명령뿐이다.
+    - 종료 때의 로그: Kotlin은 서버를 멈출 때 아직 돌던 스트림마다 `unhandled ... JobCancellationException` ERROR를 남긴다(같은 로그, 시나리오 사이 서버를 멈출 때). 비교 시험은 클라이언트 쪽에서 스트림을 닫은 뒤 서버를 멈추므로, 이 줄은 위 항목의 추정(Kotlin은 다음 쓰기에서야 알아챔)과 맞는다. Go는 남기지 않는다(`go.log`에 ERROR 0줄). 배포 때 Kotlin 로그의 ERROR는 이 때문일 수 있다.
     - 구독 시점: Kotlin은 응답을 시작한 뒤 코루틴으로 사용자·기기 샤드를 구독해(`SharedFlow`, 재생 없음) 그 사이의 깨우기를 놓칠 수 있다. Go는 응답 전에 구독한다. 첫 반복이 로그를 읽으므로 이벤트는 어느 쪽도 놓치지 않고, 그 사이의 기기 힌트만 Kotlin이 놓칠 수 있다. 그룹 샤드는 두 서버 모두 첫 세션 확인 뒤에 따른다.
 
 ## 도메인과 fixture 러너 (G2)
