@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -16,6 +17,12 @@ import (
 // heartbeatEvery is how long a stream waits for a wake before it reads again and writes a heartbeat (Routes.kt
 // withTimeoutOrNull(15.seconds)): the wait is real time, never the server clock, and it is what recovers a lost NOTIFY.
 var heartbeatEvery = 15 * time.Second
+
+// frameWriteTimeout bounds each write of the stream (a frame, a flush). Kotlin's Netty engine has Ktor's default
+// responseWriteTimeoutSeconds = 10 (NettyApplicationEngine.kt:79), a WriteTimeoutHandler(10) in every connection's pipeline
+// (NettyChannelInitializer.kt:282): a write that does not complete in 10 s closes the connection. So a client that stopped
+// reading, its TCP window full, gives its stream slot back after at most 10 s of a blocked write, in both (review G5 2).
+var frameWriteTimeout = 10 * time.Second
 
 // eventRoutes is the event stream (Routes.kt:599-670 streamEvents, PRD 6.2 실시간 SSE).
 func (rs *routes) eventRoutes(rt *httpx.Router) {
@@ -194,13 +201,24 @@ type frames struct {
 }
 
 func (f *frames) write(s string) {
-	if f.err == nil {
+	if f.deadline(); f.err == nil {
 		_, f.err = io.WriteString(f.w, s)
 	}
 }
 
 func (f *frames) flush() {
-	if f.err == nil {
+	if f.deadline(); f.err == nil {
 		f.err = f.rc.Flush()
+	}
+}
+
+// deadline gives the next write frameWriteTimeout from now; a connection without deadlines (none here: HTTP/1.1 over TCP)
+// keeps none.
+func (f *frames) deadline() {
+	if f.err != nil {
+		return
+	}
+	if err := f.rc.SetWriteDeadline(time.Now().Add(frameWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		f.err = err
 	}
 }

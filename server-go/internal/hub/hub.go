@@ -5,6 +5,7 @@ package hub
 
 import (
 	"encoding/binary"
+	"math/bits"
 	"sync"
 
 	"github.com/google/uuid"
@@ -66,12 +67,14 @@ func GroupShardOf(id uuid.UUID) int {
 }
 
 // Subscription is one stream's view of the hub: the shards it follows and the wakes not yet taken. Wakes conflate like the
-// stream's unlimited channel drained at once (Routes.kt: receive, then tryReceive until empty).
+// stream's unlimited channel drained at once (Routes.kt: receive, then tryReceive until empty). The stream only asks which
+// kinds and shards woke it, so the pending wakes are a set (one bit per kind and shard): a stream that does not take them
+// holds at most 3 × 64, not one per NOTIFY (Kotlin's Channel.UNLIMITED grows with them).
 type Subscription struct {
 	h       *Hub
 	signal  chan struct{}
 	mu      sync.Mutex
-	pending []Wake
+	pending [kinds]uint64
 	follows map[Wake]bool
 }
 
@@ -116,12 +119,17 @@ func (s *Subscription) Close() {
 // C is signalled when wakes are pending.
 func (s *Subscription) C() <-chan struct{} { return s.signal }
 
-// Take returns the pending wakes and clears them.
+// Take returns the pending wakes, each kind and shard once (by kind, then shard), and clears them.
 func (s *Subscription) Take() []Wake {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := s.pending
-	s.pending = nil
+	var out []Wake
+	for k := Kind(0); k < kinds; k++ {
+		for set := s.pending[k]; set != 0; set &= set - 1 {
+			out = append(out, Wake{k, bits.TrailingZeros64(set)})
+		}
+		s.pending[k] = 0
+	}
 	select {
 	case <-s.signal:
 	default:
@@ -131,7 +139,7 @@ func (s *Subscription) Take() []Wake {
 
 func (s *Subscription) wake(w Wake) {
 	s.mu.Lock()
-	s.pending = append(s.pending, w)
+	s.pending[w.Kind] |= 1 << w.Shard
 	s.mu.Unlock()
 	select {
 	case s.signal <- struct{}{}:

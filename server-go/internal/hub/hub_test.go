@@ -49,11 +49,11 @@ func TestFollowAndWake(t *testing.T) {
 	if w := pending(s); w != nil {
 		t.Fatalf("woken by shards it does not follow: %v", w)
 	}
+	h.Wake(Group, 2)
 	h.Wake(User, 5+64) // masked like the triggers' & 63
-	h.Wake(Group, 2)
-	h.Wake(Group, 2)
+	h.Wake(Group, 2)   // the same kind and shard again: one wake
 	got := pending(s)
-	want := []Wake{{User, 5}, {Group, 2}, {Group, 2}}
+	want := []Wake{{User, 5}, {Group, 2}} // by kind, then shard
 	if len(got) != len(want) {
 		t.Fatalf("wakes %v, want %v", got, want)
 	}
@@ -111,15 +111,56 @@ func TestSignalWithoutWakes(t *testing.T) {
 	h := New()
 	s := h.Subscribe()
 	s.Follow(User, 1)
-	s.mu.Lock()
-	s.pending = append(s.pending, Wake{User, 1})
-	s.mu.Unlock()
+	s.wake(Wake{User, 1})
+	<-s.signal // the signal is consumed elsewhere; Take still has the wake
 	if w := s.Take(); len(w) != 1 {
 		t.Fatalf("Take %v", w)
 	}
 	s.signal <- struct{}{} // the wake's signal, sent after the Take
 	if w := pending(s); len(w) != 0 {
 		t.Fatalf("a stale signal brought %v", w)
+	}
+}
+
+// TestPendingBounded: wakes a stream does not take conflate per kind and shard, so however many NOTIFYs arrive the pending
+// set is at most every kind × every shard (review G5 2: the slice grew with each one).
+func TestPendingBounded(t *testing.T) {
+	h := New()
+	s := h.Subscribe()
+	s.Follow(User, 0, 63)
+	s.Follow(Group, 9)
+	s.Follow(UserHint, 1)
+	for n := 0; n < 10000; n++ {
+		h.Wake(User, n)
+		h.Wake(Group, 9)
+		h.Wake(UserHint, 1)
+	}
+	got := s.Take()
+	want := []Wake{{User, 0}, {User, 63}, {Group, 9}, {UserHint, 1}}
+	if len(got) != len(want) {
+		t.Fatalf("wakes %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("wakes %v, want %v", got, want)
+		}
+	}
+	all := h.Subscribe()
+	for k := Kind(0); k < kinds; k++ {
+		shards := make([]int, Shards)
+		for i := range shards {
+			shards[i] = i
+		}
+		all.Follow(k, shards...)
+	}
+	for n := 0; n < 3; n++ {
+		h.WakeAll()
+	}
+	if w := all.Take(); len(w) != int(kinds)*Shards {
+		t.Fatalf("%d wakes after three WakeAll, want %d", len(w), int(kinds)*Shards)
+	}
+	if w := all.Take(); len(w) != 0 {
+		t.Fatalf("Take left %v", w)
 	}
 }
 

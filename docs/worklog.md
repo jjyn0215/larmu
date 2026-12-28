@@ -1587,3 +1587,7 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 변이(로컬, 12개 모두 실패): 깨울 때 세션을 다시 보지 않음, heartbeat 때 읽지 않음, 버리기 무시, 커서를 헤더보다 먼저, 사용자마다 4개, 사유 없는 끝에 프레임 없음, 종료 갈고리 없음, 준비 상태가 LISTEN을 안 봄, 기기 힌트 버림, 그룹 샤드 접기 없음, 연결 때 깨우기 없음, 한도를 floor보다 먼저.
 - README: 구성 표(`internal/hub`), 비교 시험 LISTEN 갈고리, G5 2단계 절, 알려진 차이 6(맞춤)·20(한도 계수)·21(종료·끊김·응답 뒤 오류·구독 시점), G2~G7 항목에 G5 1단계 리뷰의 남은 이슈 둘(`GroupActionReaches` 500, 전달 ACK의 잠금 시점). 계획서 3.2 머리말.
 - CI #113 비교 시험 로그 확인: 새 스트림 시나리오 4개는 K·G·KG·GK 기록이 바이트까지 같다. Kotlin은 응답을 시작한 뒤 `page`가 410을 던질 때와 서버를 멈출 때 열린 스트림마다 ERROR 로그를 남기고 Go는 남기지 않는다. README 알려진 차이 21에 실측으로 적었다.
+
+## Go G5 3단계: 전달 워커와 시험 푸시 송신기(2026-12-28, 브랜치 `server-go-g5`)
+
+- G5 2단계 리뷰 남은 이슈 두 건: 스트림이 가져가지 않은 깨우기를 종류·샤드마다 한 비트로 모은다(`Subscription.pending`, 크기는 3×64로 묶임, `TestPendingBounded`). 이벤트 스트림의 쓰기와 flush마다 10초 기한을 둔다(`frameWriteTimeout`). Kotlin도 Ktor Netty 기본 `responseWriteTimeoutSeconds = 10`(`WriteTimeoutHandler`)이라 동작을 맞추는 것이다. 읽지 않는 클라이언트 셋이 사용자 슬롯을 잡았다가 기한 뒤 돌려주는 것을 `TestStalledStreamsGiveSlotsBack`(net.Pipe)으로 확인했고, 기한을 빼면 실패한다. README 알려진 차이 21에 적었다.
