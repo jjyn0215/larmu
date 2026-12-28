@@ -118,10 +118,15 @@ sealed interface ActOutcome {
  *   after a pass that asked for everything. The boot it was scheduled in is written down ([LedgerStore.sentinelBoot]), and a
  *   refusal clears that: a sentinel that never stood this boot, or that JobScheduler does not tell of, proves nothing.
  * - Its alarm clock came and the trigger was not recorded: an alarm clock comes on time (an inexact alarm may come late), at
- *   its moment or, asked closer, [FUTURITY] after it was asked. Within [NEAR] past that, a trigger of the same moment come to
- *   this process tells that this one is on its way to it too ([momentsHere]: AlarmManager hands every alarm of a moment over
- *   at once, and the process gets them one at a time); without one (a new process, after the one that took the trigger
- *   ended before recording it) its PendingIntent proves nothing.
+ *   its moment or, asked closer, [FUTURITY] after AlarmManager took the request ([Reservation.firesBy]), and AlarmManager may
+ *   hold it [SLACK] more: until then nothing is known, and the pass says when to look again ([ReconcileReport.recheckAt]).
+ *   Then, until [NEAR] past its moment, triggers of the same moment coming to this process tell that this one is on its way
+ *   to it too ([momentsHere]: AlarmManager hands every alarm of a moment over at once, and the process gets them one at a
+ *   time), until [SLACK] after the last of them came or was handled here; without that (a new process before any of them,
+ *   or the rest of a moment come and this one not: it went with a process that ended before recording it) its PendingIntent
+ *   proves nothing. Asked anew while still on its way, its trigger comes all the same (sent with the extras it had) and rings
+ *   once; only the alarm asked anew is spare. A late or resumed ring is not asked over a PendingIntent that is there once a
+ *   trigger asked now could no longer ring it (`TOO_LATE`).
  * - It is of another trigger than the plan wants (kind, moment; a late or resumed ring is due from when it was asked, so its
  *   moment is kept). Within [NEAR] of the recorded trigger, either side, this waits unless both alarms are proven gone: that
  *   trigger is about to come or being delivered.
@@ -178,11 +183,13 @@ class AlarmEngine @Inject constructor(
     private var sentinelRead = false
 
     /**
-     * The moments of the triggers this process has received ([onTrigger]), for its passes: AlarmManager hands every alarm due at
-     * a moment over at once and the process gets them one at a time, each held until the one before is handed to the alarm
-     * core, so the rest of a moment received here are on their way here. A new process knows of none.
+     * The moments of the triggers this process has received ([onTrigger]), each with when one of it last came or was handled
+     * here, for its passes: AlarmManager hands every alarm due at a moment over at once and the process gets them one at a
+     * time, each once the receiver of the one before is done, so while they keep coming the rest of that moment are on their
+     * way here. Once none has come or been handled for [SLACK] they are not: a process started for the triggers of a moment
+     * after the one before ended taking one of them gets the rest of it, not that one. A new process knows of none.
      */
-    private val momentsHere: MutableSet<Instant> = ConcurrentHashMap.newKeySet()
+    private val momentsHere = ConcurrentHashMap<Instant, Instant>()
 
     /** What the sentinel job tells the first pass of a process. */
     private enum class Sentinel {
@@ -230,13 +237,27 @@ class AlarmEngine @Inject constructor(
      * Anything else rings nothing: the reconcile that follows does what the state calls for.
      *
      * Only this occurrence's alarm is read: the full reconcile runs after it ([Reconciles]), so a burst of triggers is not held
-     * back behind one reconcile each. Its moment is noted first ([momentsHere]): the rest of that moment are on their way here.
+     * back behind one reconcile each. Its moment is noted first and once it is handled ([momentsHere]): the rest of that
+     * moment are on their way here.
      */
     suspend fun onTrigger(trigger: DeliveredTrigger): TriggerOutcome {
-        // Before the lock: a pass running meanwhile knows the rest of this moment is on its way here.
-        trigger.at?.let(momentsHere::add)
-        return mutex.withLock { handle(trigger) }
+        // Before the lock: a pass running meanwhile knows the rest of this moment is on its way here. Again once handled: the
+        // next of it comes then.
+        trigger.at?.let(::hadHere)
+        try {
+            return mutex.withLock { handle(trigger) }
+        } finally {
+            trigger.at?.let(::hadHere)
+        }
     }
+
+    /** A trigger of [moment] came to this process or was handled here now ([momentsHere]). */
+    private fun hadHere(moment: Instant) {
+        momentsHere.merge(moment, clock.instant()) { before, now -> maxOf(before, now) }
+    }
+
+    /** Whether triggers of [moment] are still coming to this process at [now]: one came or was handled here at most [SLACK] before. */
+    private fun comingHere(moment: Instant, now: Instant): Boolean = momentsHere[moment]?.plus(SLACK)?.isBefore(now) == false
 
     private suspend fun handle(trigger: DeliveredTrigger): TriggerOutcome {
         val now = clock.instant()
@@ -662,16 +683,16 @@ class AlarmEngine @Inject constructor(
          * it may be still to come or on its way. An alarm clock comes on time, by [firesBy] at the latest: its moment or, asked
          * closer than [FUTURITY], that long after AlarmManager took the request ([Reservation.registeredAt] is read once the
          * call returned, so not before). AlarmManager lets it go then, and its PendingIntent may outlive it. Until [SLACK] after
-         * that it may still hold it (its own delay): nothing is known yet. Then, until [NEAR] past its moment, a trigger of the
-         * same moment come to this process tells that it is on its way here ([momentsHere]); without one, its PendingIntent
-         * still there, its trigger went to a process that ended before recording it, and the PendingIntent proves nothing
-         * (`TRIGGER_CAME`; `TRIGGER_PAST` beyond [NEAR]). One whose PendingIntent is gone may have gone before it came
+         * that it may still hold it (its own delay): nothing is known yet. Then, until [NEAR] past its moment, triggers of the
+         * same moment still coming to this process tell that it is on its way here ([comingHere]); without that, its
+         * PendingIntent still there, its trigger went to a process that ended before recording it, and the PendingIntent proves
+         * nothing (`TRIGGER_CAME`; `TRIGGER_PAST` beyond [NEAR]). One whose PendingIntent is gone may have gone before it came
          * (`PENDING_INTENT_GONE`: the inexact alarm beside it may still come).
          */
         private fun alarmClockCame(record: Reservation): String? = when {
             now.isBefore(record.firesBy().plus(SLACK)) -> null
             record.triggerAt.isBefore(now.minus(NEAR)) -> "TRIGGER_PAST"
-            record.triggerAt in momentsHere -> null
+            comingHere(record.triggerAt, now) -> null
             !os.isArmed(OsAlarm.ALARM_CLOCK, record.occurrenceId) -> null
             else -> "TRIGGER_CAME"
         }
@@ -838,15 +859,16 @@ class AlarmEngine @Inject constructor(
         /**
          * [record] stays as this pass leaves it, its moment come and its trigger not recorded, while an alarm of it may still
          * come: looked at again once the first judgment of it may turn ([ReconcileReport.recheckAt]). Of an alarm clock,
-         * [SLACK] past the latest it comes ([alarmClockCame]) and [NEAR] past its moment (`TRIGGER_PAST`); of either, [NEAR]
-         * past the latest it comes ([near], [inexactGone]). So a trigger that went to a process which ended before recording it
-         * is asked anew by this process (while it lives), not only by the next trigger or start. One still to come runs a pass
-         * with its own trigger.
+         * [SLACK] past the latest it comes and past the last trigger of its moment here ([alarmClockCame]), and [NEAR] past its
+         * moment (`TRIGGER_PAST`); of either, [NEAR] past the latest it comes ([near], [inexactGone]). So a trigger that went to
+         * a process which ended before recording it is asked anew by this process (while it lives), not only by the next
+         * trigger or start. One still to come runs a pass with its own trigger.
          */
         private fun doubt(record: Reservation) {
             if (record.api == ReservationApi.FAILED || record.deliveredAt != null || record.triggerAt.isAfter(now)) return
             val turns = listOfNotNull(
                 record.firesBy().plus(SLACK).takeIf { record.api.alarmClock },
+                momentsHere[record.triggerAt]?.plus(SLACK)?.takeIf { record.api.alarmClock },
                 record.triggerAt.plus(NEAR).takeIf { record.api.alarmClock },
                 record.firesBy().plus(NEAR),
             )

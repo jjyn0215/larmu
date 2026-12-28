@@ -304,8 +304,9 @@ class RingTriggerTest {
     }
 
     /**
-     * A trigger of the same moment come to this process tells that the rest of that moment are on their way here (AlarmManager
-     * hands them over at once, one at a time): a pass of it asks nothing for them. A new process knows of none.
+     * Triggers of the same moment coming to this process tell that the rest of that moment are on their way here (AlarmManager
+     * hands them over at once, and they come one at a time): a pass of it asks nothing for them while they keep coming, until
+     * [AlarmEngine.SLACK] after the last came or was handled, and looks again then. A new process knows of none.
      */
     @Test
     fun aTriggerOfTheSameMomentHereTellsTheRestOfItIsOnItsWay() = runTest {
@@ -314,17 +315,75 @@ class RingTriggerTest {
         clock.now = tue0700.plusMillis(100)
         os.deliver(a)
         os.deliver(b)
+        // The broadcasts are held back (the receivers of other apps before them): a's reaches the alarm core 07:00:08.
+        clock.now = tue0700.plusSeconds(8)
         assertTrue(trigger(a, tue0700) is TriggerOutcome.Start)
-        // b's trigger is held back behind slow passes: ten seconds on, a pass of this process leaves it as it is.
-        clock.now = tue0700.plusSeconds(10)
+        // Past the seconds AlarmManager may hold b's alarm clock, but b's trigger comes after a's: a pass of this process
+        // leaves it as it is, and looks again once nothing of 07:00 has come for SLACK.
+        clock.now = tue0700.plusSeconds(12)
         val calls = os.calls.size
-        engine.reconcileAll("TRIGGER")
+        assertEquals(tue0700.plusSeconds(8).plus(AlarmEngine.SLACK).plusMillis(1), engine.reconcileAll("TRIGGER").recheckAt)
         assertFalse(os.calls.drop(calls).contains("alarm clock $b"))
         // The process ends before b's trigger reaches the alarm core: the next one knows of no trigger of 07:00 and asks the late ring.
         nextProcess()
-        clock.now = tue0700.plusSeconds(12)
+        clock.now = tue0700.plusSeconds(13)
         engine.reconcileAll("APP_START")
         assertEquals(TriggerKind.LATE to clock.now, os.armed[b])
+    }
+
+    /**
+     * The rest of a moment came here and one did not: its trigger went with the process before, which ended before recording
+     * it. Once nothing of that moment has come or been handled here for [AlarmEngine.SLACK], the recheck asks its late ring,
+     * not a minute on (a late or resumed ring may have seconds left: the model test found one missed so).
+     */
+    @Test
+    fun aTriggerThatWentWithTheProcessBeforeIsAskedOnceTheRestOfItsMomentCame() = runTest {
+        val a = id(create(), tue0700)
+        val b = id(create(), tue0700)
+        clock.now = tue0700.plusMillis(100)
+        os.deliver(a)
+        os.deliver(b)
+        val ending = AlarmEngine(repository, EndsAtTheRing(ledger), os, clock, NoLog, ReservationBudget.DEFAULT, ActiveRings())
+        assertTrue(runCatching { ending.onTrigger(DeliveredTrigger(a, tue0700)) }.exceptionOrNull() is ProcessEnded)
+        // The process started for the rest of 07:00 gets b's trigger.
+        nextProcess()
+        clock.now = tue0700.plusSeconds(2)
+        assertTrue(trigger(b, tue0700) is TriggerOutcome.Start)
+        clock.now = tue0700.plusSeconds(6)
+        val calls = os.calls.size
+        val recheck = tue0700.plusSeconds(2).plus(AlarmEngine.SLACK).plusMillis(1)
+        assertEquals(recheck, engine.reconcileAll("TRIGGER").recheckAt)
+        assertFalse(os.calls.drop(calls).contains("alarm clock $a"))
+        clock.now = recheck
+        engine.reconcileAll("RECHECK")
+        assertEquals(TriggerKind.LATE to clock.now, os.armed[a])
+        os.deliver(a)
+        assertTrue(trigger(a, clock.now) is TriggerOutcome.Start)
+        assertEquals(1, started(a).size)
+    }
+
+    /**
+     * A trigger held back longer than [AlarmEngine.SLACK] behind the one before it is asked anew as a late ring: its own
+     * trigger comes all the same (sent with the extras it had) and rings, and the one asked anew finds that ring under way.
+     */
+    @Test
+    fun aTriggerHeldBackLongerIsAskedAnewAndRingsOnce() = runTest {
+        val a = id(create(), tue0700)
+        val b = id(create(), tue0700)
+        clock.now = tue0700.plusMillis(100)
+        os.deliver(a)
+        os.deliver(b)
+        assertTrue(trigger(a, tue0700) is TriggerOutcome.Start)
+        clock.now = tue0700.plusSeconds(6)
+        engine.reconcileAll("TRIGGER")
+        val asked = clock.now
+        assertEquals(TriggerKind.LATE to asked, os.armed[b])
+        clock.now = tue0700.plusSeconds(7)
+        assertTrue(trigger(b, tue0700) is TriggerOutcome.Start)
+        clock.now = asked.plus(AlarmEngine.FUTURITY)
+        os.deliver(b)
+        assertTrue(trigger(b, asked) is TriggerOutcome.AlreadyRinging)
+        assertEquals(1, started(b).size)
     }
 
     /**
