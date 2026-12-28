@@ -1498,7 +1498,7 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   - 맞춘 값: `limit`은 Kotlin `toIntOrNull`(BMP 10진 숫자 전부, 부호, 앞자리 0)로 1..100, 커서는 `parseUuid`(36자, 대소문자 무관, 그 밖 404). DELETE 영수증은 빈 본문과 쿼리까지 포함한 URI에 묶인다. 요청 시각은 pgJDBC처럼 마이크로초 반올림으로 저장(`storedInstant`). `notifyGroup` 샤드는 `java.util.UUID.hashCode`(JDK 실측값 시험).
   - 엄격 JSON: 같은 이름의 멤버가 둘이면 값이 객체여도 마지막 하나만 남긴다(`httpx.lastWins`, kotlinx와 같음). README "G2~G7에서 다룰 항목"의 중복 키 항목을 닫았다.
   - 시각·날짜 DTO: kotlinx-datetime 0.6.2를 JVM에서 재서 거부 범위를 표로 시험했다(`api/alarms_test.go`). kotlinx만 받는 표기는 README 알려진 차이 18로 적었고, 오프셋 한도 ±18:00은 Go도 둔다.
-- 비교 시험 시나리오 15개(`parity/g4_test.go`): alarms, alarm-list, alarm-limits, imports, participation, group-alarms, bindings, apply-states(모두 교차), 시간대 이름 알람 쪽 6개(`alarm-zones/*`, `alarm-zone-stored-by-*`, `alarm-zone-rename/*`). 그룹·멤버십, 기기 보고(`device_alarm_acks`), 전달 기록 상태, 한도 채우기용 알람은 G4 1단계 라우트가 쓰지 않아 시험이 DB에 직접 쓴다. 목록 순서가 무작위 ID에 기대지 않게, 목록에 나오는 무작위 ID 알람은 하나로 두고 나머지는 고정 ID로 가져온다.
+- 비교 시험 시나리오 16개(`parity/g4_test.go`): alarms, alarm-list, alarm-limits, imports, participation, group-alarms, bindings, apply-states(모두 교차), 시간대 이름 알람 쪽 6개(`alarm-zones/*`, `alarm-zone-stored-by-*`, `alarm-zone-rename/*`). 그룹·멤버십, 기기 보고(`device_alarm_acks`), 전달 기록 상태, 한도 채우기용 알람은 G4 1단계 라우트가 쓰지 않아 시험이 DB에 직접 쓴다. 목록 순서가 무작위 ID에 기대지 않게, 목록에 나오는 무작위 ID 알람은 하나로 두고 나머지는 고정 ID로 가져온다.
   - Go끼리 비교가 처음에 잡은 것: `InsertParticipation`의 `CASE … THEN $15 END`에서 매개변수 형이 엇갈려(42P08) 알람을 만들 수 없었다. `$15::timestamptz`로 고쳤다(서비스에 DB 단위 시험이 없어 비교 시험이 처음 잡음).
   - 시나리오를 고친 것: 영수증은 쿼리까지 묶이므로 다른 쿼리로 재생하면 409다(Kotlin `request.uri`도 같음). 재생은 원래 쿼리로 보내고, 다른 쿼리는 409로 단언한다.
   - Go끼리 비교로는 보이지 않는 값(가져오기가 유지한 ID, 마이크로초 반올림, 버전마다 저장된 시간대)은 `S.Stored`와 응답으로 직접 단언한다.
@@ -1506,3 +1506,10 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - README: 알려진 차이 17에 알람 쪽 결과(제목만 바꾸는 편집도 일정을 다시 보내므로 `SystemV/*` 알람은 Go에서 이름 바꾸기도 400), 새 차이 18, G4 1단계 시나리오 목록.
 - CI #96(첫 push)의 Kotlin 비교: 다른 시나리오는 모두 Kotlin과 글자까지 같았고, `alarm-zone-stored-by-go`만 실패했다. Kotlin은 알람을 읽을 때 시간대를 검사해(`Core.kt:279-283`), Go가 `EST`로 저장한 알람이 있으면 그 사용자의 알람 조회·목록·편집·삭제가 400이다. 실제 차이라 Go만 도는 시나리오와 구현마다 고정한 `alarm-zone-unreadable/*`로 바꾸고 README 17에 롤백 위험과 권장안(Kotlin을 지울 때까지 Go도 Go만 받는 네 이름을 거부)을 적었다(결정 필요). 그 시나리오에서 목록에 무작위 ID 알람이 둘이라 순서가 실행마다 달라진 것도 고정 ID로 고쳤다.
 - 남은 것: 그룹·초대·멤버는 G4 2단계. 회차 행동(429/400 순서), 회차·effect ID의 v5 정규화 후보, 계획·today·ring-plan·기록, 라벨의 CLDR 맞춤은 G4 3단계. 계약 골든은 4단계.
+- 1단계 반려 수정(2026-12-28): 엄격 디코더가 중복 멤버의 앞 값을 한 번도 디코딩하지 않아, Kotlin이 400을 내는 본문(`"scope":"BOGUS","scope":"PERSONAL"`, 모르는 키가 든 앞 `schedule`, 앞 `localTime` `99:99`, 앞 `weekdays` 99999999999)을 Go가 받았다. kotlinx는 중복 멤버를 나올 때마다 디코딩하고 바꾸므로 앞 값의 serializer도 돈다. `DecodeStrict`가 이제 본문을 그대로 버릴 값(`reflect.New`)에 한 번 디코딩해 모든 값의 Unmarshaler와 Int 범위를 돌린 뒤 `lastWins` 사본을 읽는다(encoding/json은 중복 객체·목록 원소를 앞 값에 합치므로 결과는 버린다). 주석도 동작대로 고쳤다.
+  - 시험: `TestDecodeStrictDecodesEveryOccurrence`(enum·중첩 객체·중첩 시각·Int 범위·목록 원소 7가지와 마지막 값 대조), `TestAlarmCreateRepeatedMembers`(리뷰의 4가지와 없는 날짜, `title` null), 비교 시나리오 `repeated-members`(Kotlin과 대조: 거부 9가지, 디코딩 뒤 규칙은 마지막 값만 본다는 대조 4가지를 DB 값으로 단언).
+  - 버릴 값 디코딩을 빼는 변이: 단위 시험 12건과 시나리오의 거부 7건이 실패했다(`title` null과 `"01"`은 원래 모양 검사가 잡음). 되돌렸다.
+  - Go 타입의 Unmarshaler는 enum·`HH:mm`·날짜·instant·decimal뿐이고 모두 kotlinx serializer가 보는 범위라, 디코딩 뒤 규칙(요일 0..127, 시간대, 스누즈 길이)을 앞 값에 적용해 잘못 거부하는 일은 없다(시나리오의 대조 4가지가 Kotlin과 확인).
+  - README 17 보충: Go가 `EST`로 만든 그룹 알람이 있으면 Kotlin에서 그룹 멤버 전원의 알람 목록이 400, 기기 목록은 참여한 멤버만 400(`alarm-zone-unreadable-group/*`, 만든 Admin은 참여하지 않으면 200).
+  - `apply-state-gaps`(교차): 앞 세션 보고 무시(같은 설치에서 다시 로그인), 연결을 끈 기기 OFF, 참여하지 않은 그룹 알람과 앞 멤버십 기간 OFF. 상태를 기기마다 단언하고, 판정 4곳(세션 epoch, 연결, 참여 없음, 멤버십 epoch)을 하나씩 뺀 변이가 모두 실패했다.
+  - worklog의 시나리오 수를 16으로 바로잡았다(이 수정으로 20개).

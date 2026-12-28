@@ -106,3 +106,29 @@ func TestScheduleRuleDefaults(t *testing.T) {
 		}
 	}
 }
+
+// The review's cases on the real request: every occurrence of a repeated member is decoded (Kotlin answers 400, parity
+// scenario repeated-members), the last valid one is kept whole.
+func TestAlarmCreateRepeatedMembers(t *testing.T) {
+	const daily = `{"localTime":"07:30","weekdays":127,"zoneId":"Asia/Seoul","startDate":"2026-12-22"}`
+	for name, body := range map[string]string{
+		"scope":     `{"scope":"BOGUS","scope":"PERSONAL","title":"Wake","schedule":` + daily + `}`,
+		"schedule":  `{"scope":"PERSONAL","title":"Wake","schedule":{"bad":1},"schedule":` + daily + `}`,
+		"localTime": `{"scope":"PERSONAL","title":"Wake","schedule":{"localTime":"99:99","localTime":"07:00","weekdays":127,"zoneId":"Asia/Seoul","startDate":"2026-12-22"}}`,
+		"weekdays":  `{"scope":"PERSONAL","title":"Wake","schedule":{"localTime":"07:30","weekdays":99999999999,"weekdays":127,"zoneId":"Asia/Seoul","startDate":"2026-12-22"}}`,
+		"startDate": `{"scope":"PERSONAL","title":"Wake","schedule":{"localTime":"07:30","weekdays":127,"zoneId":"Asia/Seoul","startDate":"2026-02-30","startDate":"2026-12-22"}}`,
+		"title":     `{"scope":"PERSONAL","title":null,"title":"Wake","schedule":` + daily + `}`,
+	} {
+		if err := httpx.DecodeStrict([]byte(body), &AlarmCreate{}); !errors.Is(err, httpx.ErrInvalidRequest) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	var v AlarmCreate
+	if err := httpx.DecodeStrict([]byte(`{"scope":"GROUP","scope":"PERSONAL","title":"First","title":"Last","schedule":`+
+		`{"localTime":"06:00","weekdays":1,"zoneId":"UTC","startDate":"2026-12-22","endDate":"2027-01-01","enabled":false},"schedule":`+daily+`}`), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Scope != "PERSONAL" || v.Title != "Last" || v.Schedule.Weekdays != 127 || v.Schedule.EndDate != nil || !v.Schedule.Enabled {
+		t.Errorf("v = %+v", v)
+	}
+}

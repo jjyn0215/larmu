@@ -31,9 +31,14 @@ func invalidAt(path, reason string) error { return &decodeError{path, reason} }
 //   - member names match exactly (encoding/json alone would also take "IdToken" for "idToken"); an unknown name is refused;
 //   - a member without a default must be present, and null is refused unless the member is nullable;
 //   - list elements and map values are non-null unless their type is a pointer;
-//   - nothing but whitespace may follow the value; a repeated name is taken, each occurrence checked, the last one kept
-//     whole (kotlinx decodes the member again and replaces it; encoding/json alone would merge a repeated object, map or
-//     list element into the earlier one, so the value is decoded from a copy that keeps only the last occurrences).
+//   - nothing but whitespace may follow the value;
+//   - a repeated name is taken and the last occurrence kept whole, but every occurrence must be a valid value of the
+//     member's type: kotlinx decodes the member again each time and replaces it, so an earlier occurrence runs its
+//     serializer too (an unknown enum name, a bad time, an Int out of range or a broken nested object is refused even when
+//     a valid one follows). Here each occurrence's shape is checked first, then the body is decoded once as written, which
+//     calls every occurrence's Unmarshaler and range check (into a value thrown away: encoding/json would merge a repeated
+//     object, map or list element into the earlier one), and then decoded for v from a copy that keeps only the last
+//     occurrence of each name.
 //
 // The Go field declares the Kotlin member:
 //
@@ -44,7 +49,7 @@ func invalidAt(path, reason string) error { return &decodeError{path, reason} }
 //
 // A member with a default keeps the value already in v when it is absent, so a type with defaults implements
 // json.Unmarshaler by filling them into an alias value and calling DecodeStrict on it; DecodeStrict leaves the inside of
-// any json.Unmarshaler to that method. Kotlin Int is int32 here (its range is part of the rule), Long is int64, and a
+// any json.Unmarshaler to that method, which it calls for every occurrence of a repeated member (see above). Kotlin Int is int32 here (its range is part of the rule), Long is int64, and a
 // Long with DecimalLongSerializer is DecimalLong (checked here with its path); `json:",string"` is refused (a panic: a
 // programming error), since encoding/json reads it loosely.
 //
@@ -67,13 +72,22 @@ func DecodeStrict(data []byte, v any) error {
 	if err := checkValue(dec, tok, rv.Type().Elem(), "$"); err != nil {
 		return err
 	}
+	// Every occurrence of a repeated member, decoded as kotlinx decodes it (the result is thrown away).
+	if err := decodeInto(data, reflect.New(rv.Type().Elem()).Interface()); err != nil {
+		return err
+	}
 	last, err := lastWins(data)
 	if err != nil {
 		return invalidAt("$", "not one JSON value")
 	}
-	full := json.NewDecoder(bytes.NewReader(last))
-	full.DisallowUnknownFields()
-	if err := full.Decode(v); err != nil {
+	return decodeInto(last, v)
+}
+
+// decodeInto decodes data into v with encoding/json (the shape is checked already), so Unmarshalers and number ranges run.
+func decodeInto(data []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
 		var de *decodeError
 		if errors.As(err, &de) {
 			return de

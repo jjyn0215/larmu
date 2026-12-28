@@ -26,6 +26,8 @@ var g4Part1 = []scenario{
 	{name: "group-alarms", cross: true, run: groupAlarmsScenario},
 	{name: "bindings", cross: true, run: bindingsScenario},
 	{name: "apply-states", cross: true, run: applyStatesScenario},
+	{name: "apply-state-gaps", cross: true, run: applyStateGapsScenario},
+	{name: "repeated-members", run: repeatedMembersScenario},
 	// README 알려진 차이 17 for alarms: each side pinned on its own (first), the zones it takes and those it refuses.
 	{name: "alarm-zones/kotlin", first: "K", run: alarmZones(onlyKotlinZones, onlyGoZones)},
 	{name: "alarm-zones/go", first: "G", run: alarmZones(onlyGoZones, onlyKotlinZones)},
@@ -37,6 +39,9 @@ var g4Part1 = []scenario{
 	{name: "alarm-zone-stored-by-go", first: "G", run: alarmZoneStored("EST")},
 	{name: "alarm-zone-unreadable/kotlin", first: "K", run: alarmZoneUnreadable(400)},
 	{name: "alarm-zone-unreadable/go", first: "G", run: alarmZoneUnreadable(200)},
+	// A group alarm in EST reaches every member's list there, and the device list of those who take part.
+	{name: "alarm-zone-unreadable-group/kotlin", first: "K", run: alarmZoneUnreadableGroup(400)},
+	{name: "alarm-zone-unreadable-group/go", first: "G", run: alarmZoneUnreadableGroup(200)},
 	// A title-only edit sends the schedule again: an alarm whose stored zone this side refuses cannot be renamed here.
 	{name: "alarm-zone-rename/kotlin", first: "K", run: alarmZoneRename(200)},
 	{name: "alarm-zone-rename/go", first: "G", run: alarmZoneRename(400)},
@@ -170,6 +175,20 @@ var g4Refusals = map[string]string{
 	"devices with an alarm in EST":                 "INVALID_REQUEST",
 	"move the alarm in EST":                        "INVALID_REQUEST",
 	"delete the alarm in EST":                      "INVALID_REQUEST",
+	"create with a bogus scope repeated":           "INVALID_REQUEST",
+	"create with a bad schedule repeated":          "INVALID_REQUEST",
+	"create with a bad local time repeated":        "INVALID_REQUEST",
+	"create with weekdays out of range repeated":   "INVALID_REQUEST",
+	"create with a bad start date repeated":        "INVALID_REQUEST",
+	"create with a null title repeated":            "INVALID_REQUEST",
+	"edit with a bad base revision repeated":       "INVALID_REQUEST",
+	"participation with a bogus scope repeated":    "INVALID_REQUEST",
+	"import with a bad effective time repeated":    "INVALID_REQUEST",
+	"bob gets the group alarm in EST":              "INVALID_REQUEST",
+	"alice's list with a group alarm in EST":       "INVALID_REQUEST",
+	"bob's list with a group alarm in EST":         "INVALID_REQUEST",
+	"carol's list with a group alarm in EST":       "INVALID_REQUEST",
+	"bob's devices with a group alarm in EST":      "INVALID_REQUEST",
 }
 
 func init() {
@@ -763,6 +782,121 @@ func applyStatesScenario(s *S) {
 	s.Do("the devices with their counts after the edit", 200, get("/devices", a.auth))
 }
 
+// applyStateGapsScenario: what drops a device's report or makes its state OFF (applystatus.go, ApplyStatus.kt): an APPLIED
+// report of the current revision counts only in the device's session epoch (signing in again on the installation starts a
+// new one), not on a device whose binding is off, and not for a user who does not take part (a group alarm not opted in, or
+// opted in in an earlier membership period). Each state is asserted, not only compared.
+func applyStateGapsScenario(s *S) {
+	a := signUp(s, "alice", "Alice")
+	s.Advance(time.Second)
+	b := signUp(s, "bob", "Bob")
+	s.Advance(time.Second)
+	c := signUp(s, "carol", "Carol")
+	seedGroup(s)
+	s.Advance(time.Second)
+	second := s.Do("sign in a second android", 201, post("/devices", deviceBody("dev:alice", "inst-alice-02", "ANDROID", `,"alarmEnabled":true`))).Field("device.deviceId")
+	applied := func(device, alarm string) {
+		s.Exec(`INSERT INTO device_alarm_acks (device_id, alarm_id, session_epoch, status, revision, applied_revision, at)
+			SELECT id, $2::uuid, session_epoch, 'APPLIED', 1, 1, '2026-12-22T00:00:30Z' FROM devices WHERE id = $1::uuid`, device, alarm)
+	}
+	states := func(label, alarm string, auth [2]string, want map[string]string) {
+		r := s.Do(label, 200, get("/alarms/"+alarm+"/devices", auth))
+		var list struct {
+			Devices []struct{ DeviceID, ApplyState string }
+		}
+		if err := json.Unmarshal([]byte(r.Body), &list); err != nil {
+			s.t.Errorf("%s: %s %s: %v", s.mode, s.current().name, label, err)
+		}
+		got := map[string]string{}
+		for _, d := range list.Devices {
+			got[d.DeviceID] = d.ApplyState
+		}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			s.t.Errorf("%s: %s %s: the states are %v, want %v", s.mode, s.current().name, label, got, want)
+		}
+	}
+	s.Advance(time.Second)
+	mine := s.Do("create", 201, post("/alarms", personal("Wake", daily), a.auth, key("gap-key-0001"))).Field("definition.alarmId")
+	applied(a.device, mine)
+	applied(second, mine)
+	states("both applied", mine, a.auth, map[string]string{a.device: "APPLIED", second: "APPLIED"})
+	s.Advance(time.Second)
+	s.Do("bind the second android off", 200, put("/devices/"+second+"/alarm-bindings/"+mine, `{"enabled":false,"baseRevision":"0"}`, a.auth, key("gap-key-0002")))
+	states("applied but bound off", mine, a.auth, map[string]string{a.device: "APPLIED", second: "OFF"})
+	s.Switch()
+	s.Advance(time.Second)
+	again := s.Do("sign in again on the first android", 201, post("/devices", deviceBody("dev:alice", "inst-alice-01", "ANDROID",
+		`,"alarmEnabled":true,"pushToken":"push-token-alice-000001"`)))
+	states("applied in the session before", mine, bearer(again.Field("session.sessionToken")), map[string]string{a.device: "UNKNOWN", second: "OFF"})
+
+	s.Advance(time.Second)
+	group := s.Do("carol creates a group alarm", 201, post("/alarms", groupAlarm("Family", daily), c.auth, key("gap-key-0003"))).Field("definition.alarmId")
+	applied(b.device, group)
+	states("applied but not taking part", group, b.auth, map[string]string{b.device: "OFF"})
+	s.Advance(time.Second)
+	s.Do("bob opts in", 200, put("/alarms/"+group+"/participation", selfOnly(true, 5, "0", ""), b.auth, key("gap-key-0004")))
+	states("applied and taking part", group, b.auth, map[string]string{b.device: "APPLIED"})
+	s.Exec(`UPDATE memberships SET membership_epoch = 2 WHERE user_id = (SELECT id FROM users WHERE auth_subject = 'bob')`)
+	states("applied but opted in in the period before", group, b.auth, map[string]string{b.device: "OFF"})
+	s.Do("bob's devices with their counts in a new period", 200, get("/devices", b.auth))
+}
+
+// repeatedMembersScenario: a member repeated in a body (G4 part 1 review). kotlinx decodes every occurrence and keeps the
+// last, so an earlier one that is no valid value of its type (an enum name, HH:mm, a date, an instant, an Int, a decimal
+// string, a nested object's members) is refused even when a valid one follows; what is checked after decoding (weekdays
+// 0..127, the zone, the snooze length) sees the last one only. The last is kept whole, nothing of an earlier one merged in.
+func repeatedMembersScenario(s *S) {
+	a := signUp(s, "alice", "Alice")
+	create := func(label string, want int, body, k string) Resp {
+		return s.expect(label, want, post("/alarms", body, a.auth, key(k)))
+	}
+	sched := func(members string) string {
+		return `{"scope":"PERSONAL","title":"Wake","schedule":{` + members + `}}`
+	}
+	create("create with a bogus scope repeated", 400, `{"scope":"BOGUS","scope":"PERSONAL","title":"Wake","schedule":`+daily+`}`, "rep-key-0001")
+	create("create with a bad schedule repeated", 400, `{"scope":"PERSONAL","title":"Wake","schedule":{"bad":1},"schedule":`+daily+`}`, "rep-key-0001")
+	create("create with a bad local time repeated", 400, sched(`"localTime":"99:99","localTime":"07:00","weekdays":127,"zoneId":"Asia/Seoul","startDate":"2026-12-22"`), "rep-key-0001")
+	create("create with weekdays out of range repeated", 400, sched(`"localTime":"07:30","weekdays":99999999999,"weekdays":127,"zoneId":"Asia/Seoul","startDate":"2026-12-22"`), "rep-key-0001")
+	create("create with a bad start date repeated", 400, sched(`"localTime":"07:30","weekdays":127,"zoneId":"Asia/Seoul","startDate":"2026-02-30","startDate":"2026-12-22"`), "rep-key-0001")
+	create("create with a null title repeated", 400, `{"scope":"PERSONAL","title":null,"title":"Wake","schedule":`+daily+`}`, "rep-key-0001")
+
+	alarm := func(id string) (title, schedule string) {
+		return s.Stored(`SELECT title FROM alarms WHERE id = $1::uuid`, id),
+			s.Stored(`SELECT local_time || ' ' || weekdays || ' ' || zone_id || ' ' || start_date || ' ' || coalesce(end_date::text, '-') || ' ' || enabled
+				FROM alarm_versions WHERE alarm_id = $1::uuid`, id)
+	}
+	check := func(id, wantTitle, wantSchedule string) {
+		if title, schedule := alarm(id); title != wantTitle || schedule != wantSchedule {
+			s.t.Errorf("%s: %s kept %q %q, want %q %q", s.mode, s.current().name, title, schedule, wantTitle, wantSchedule)
+		}
+	}
+	const kept = "07:30 127 Asia/Seoul 2026-12-22 - true"
+	s.Advance(time.Second)
+	id := create("create with the title repeated", 201, `{"scope":"GROUP","scope":"PERSONAL","title":"First","title":"Last","schedule":`+daily+`}`, "rep-key-0002").Field("definition.alarmId")
+	check(id, "Last", kept)
+	s.Advance(time.Second)
+	id = create("create with the schedule repeated", 201, `{"scope":"PERSONAL","title":"Whole","schedule":`+
+		rule("06:00", 1, "UTC", "2026-12-23", `,"endDate":"2027-01-01","enabled":false`)+`,"schedule":`+daily+`}`, "rep-key-0003").Field("definition.alarmId")
+	check(id, "Whole", kept)
+	s.Advance(time.Second)
+	id = create("create with weekdays 128 then 127", 201, sched(`"localTime":"07:30","weekdays":128,"weekdays":127,"zoneId":"Nowhere/Else","zoneId":"Asia/Seoul","startDate":"2026-12-22"`), "rep-key-0004").Field("definition.alarmId")
+	check(id, "Wake", kept)
+
+	s.expect("edit with a bad base revision repeated", 400, patch("/alarms/"+id, `{"title":"Wake","schedule":`+daily+`,"baseRevision":"01","baseRevision":"1"}`, a.auth, key("rep-key-0005")))
+	s.expect("participation with a bogus scope repeated", 400, put("/alarms/"+id+"/participation", `{"optedIn":true,"snoozeMinutes":5,`+
+		`"dismissScope":"EVERYONE","dismissScope":"SELF_DEVICES","snoozeScope":"SELF_DEVICES","allowRemoteDismiss":false,"allowRemoteSnooze":false,"baseRevision":"1"}`,
+		a.auth, key("rep-key-0005")))
+	s.Advance(time.Second)
+	s.Do("participation with snooze 7 then 10", 200, put("/alarms/"+id+"/participation", `{"optedIn":true,"snoozeMinutes":7,"snoozeMinutes":10,`+
+		`"dismissScope":"SELF_DEVICES","snoozeScope":"SELF_DEVICES","allowRemoteDismiss":false,"allowRemoteSnooze":false,"baseRevision":"1"}`, a.auth, key("rep-key-0006")))
+	if got := s.Stored(`SELECT snooze_minutes FROM participations WHERE alarm_id = $1::uuid`, id); got != "10" {
+		s.t.Errorf("%s: %s kept the snooze length %s, want 10", s.mode, s.current().name, got)
+	}
+	s.expect("import with a bad effective time repeated", 400, post("/imports", importBody(importID,
+		`{"localAlarmId":"`+lowID(1)+`","title":"Imported","scheduleVersion":"1","effectiveAt":"nope","effectiveAt":"2026-12-21T00:00:00Z","schedule":`+daily+`}`),
+		a.auth, key("rep-key-0007")))
+}
+
 // alarmZones: this side takes the zones of takes (and keeps each as sent) and refuses those of refuses with 400.
 func alarmZones(takes, refuses []string) func(*S) {
 	return func(s *S) {
@@ -824,6 +958,32 @@ func alarmZoneUnreadable(want int) func(*S) {
 		} else {
 			s.expect("delete the alarm in EST", want, del("/alarms/"+id+"?baseRevision=1", a.auth, key("zone-key-0004")))
 		}
+	}
+}
+
+// alarmZoneUnreadableGroup: a group alarm whose version holds EST (written directly), made by carol (an Admin: making a group
+// alarm is not taking part in it), bob taking part and alice not; want is this side's status for what loads it. Every
+// member's list holds the alarm, the device list counts only the alarms its user takes part in.
+func alarmZoneUnreadableGroup(want int) func(*S) {
+	return func(s *S) {
+		a := signUp(s, "alice", "Alice")
+		s.Advance(time.Second)
+		b := signUp(s, "bob", "Bob")
+		s.Advance(time.Second)
+		c := signUp(s, "carol", "Carol")
+		seedGroup(s)
+		s.Advance(time.Second)
+		id := s.Do("carol creates a group alarm", 201, post("/alarms", groupAlarm("Family", daily), c.auth, key("zone-key-0001"))).Field("definition.alarmId")
+		s.Advance(time.Second)
+		s.Do("bob opts in", 200, put("/alarms/"+id+"/participation", selfOnly(true, 5, "0", ""), b.auth, key("zone-key-0002")))
+		s.Exec(`UPDATE alarm_versions SET zone_id = 'EST' WHERE alarm_id = $1::uuid`, id)
+		s.expect("bob gets the group alarm in EST", want, get("/alarms/"+id, b.auth))
+		s.expect("alice's list with a group alarm in EST", want, get("/alarms", a.auth))
+		s.expect("bob's list with a group alarm in EST", want, get("/alarms", b.auth))
+		s.expect("carol's list with a group alarm in EST", want, get("/alarms", c.auth))
+		s.expect("bob's devices with a group alarm in EST", want, get("/devices", b.auth))
+		s.Do("alice's devices with a group alarm in EST", 200, get("/devices", a.auth))
+		s.Do("carol's devices with a group alarm in EST", 200, get("/devices", c.auth))
 	}
 }
 

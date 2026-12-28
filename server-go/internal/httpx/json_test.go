@@ -298,3 +298,75 @@ func TestErrorBody(t *testing.T) {
 		t.Errorf("ErrorBody = %s", b)
 	}
 }
+
+// Types for the repeated-member rule: an enum and a time by their text, an Int, and a nested value with a default.
+type repLevel string
+
+func (l *repLevel) UnmarshalText(b []byte) error {
+	if s := string(b); s == "LOW" || s == "HIGH" {
+		*l = repLevel(s)
+		return nil
+	}
+	return errors.New("unknown level")
+}
+
+type repClock string
+
+func (c *repClock) UnmarshalText(b []byte) error {
+	if s := string(b); s == "07:00" || s == "08:00" {
+		*c = repClock(s)
+		return nil
+	}
+	return errors.New("not a time")
+}
+
+type repInner struct {
+	At    repClock `json:"at"`
+	Count int32    `json:"count"`
+	On    bool     `json:"on" strict:"optional"`
+}
+
+func (i *repInner) UnmarshalJSON(b []byte) error {
+	type plain repInner
+	v := plain{On: true}
+	if err := DecodeStrict(b, &v); err != nil {
+		return err
+	}
+	*i = repInner(v)
+	return nil
+}
+
+type repOuter struct {
+	Level  repLevel   `json:"level"`
+	Inner  repInner   `json:"inner"`
+	Count  int32      `json:"count"`
+	Levels []repLevel `json:"levels" strict:"optional"`
+}
+
+// kotlinx decodes a repeated member every time it occurs, so an earlier occurrence that is no valid value of its type is
+// refused even when a valid one follows; the last valid one is kept whole (G4 part 1 review).
+func TestDecodeStrictDecodesEveryOccurrence(t *testing.T) {
+	const inner = `{"at":"07:00","count":1}`
+	refuse := map[string]string{
+		"an unknown enum name first":   `{"level":"BOGUS","level":"LOW","inner":` + inner + `,"count":1}`,
+		"a broken nested value first":  `{"level":"LOW","inner":{"bad":1},"inner":` + inner + `,"count":1}`,
+		"a bad time first, nested":     `{"level":"LOW","inner":{"at":"99:99","at":"07:00","count":1},"count":1}`,
+		"an Int out of range first":    `{"level":"LOW","inner":` + inner + `,"count":99999999999,"count":1}`,
+		"an Int out of range, nested":  `{"level":"LOW","inner":{"at":"07:00","count":2147483648,"count":1},"count":1}`,
+		"a bad list element first":     `{"level":"LOW","inner":` + inner + `,"count":1,"levels":["BOGUS"],"levels":["LOW"]}`,
+		"a bad nested value, repeated": `{"level":"LOW","inner":{"at":"99:99","count":1},"inner":` + inner + `,"count":1}`,
+	}
+	for name, body := range refuse {
+		if err := DecodeStrict([]byte(body), &repOuter{}); !errors.Is(err, ErrInvalidRequest) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	var v repOuter
+	if err := DecodeStrict([]byte(`{"level":"HIGH","level":"LOW","inner":{"at":"08:00","count":2,"on":false},"inner":`+inner+
+		`,"count":2147483647,"count":1,"levels":["HIGH","LOW"],"levels":["LOW"]}`), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Level != "LOW" || v.Inner != (repInner{At: "07:00", Count: 1, On: true}) || v.Count != 1 || len(v.Levels) != 1 || v.Levels[0] != "LOW" {
+		t.Errorf("v = %+v", v)
+	}
+}
