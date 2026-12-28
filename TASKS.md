@@ -5,11 +5,8 @@
 
 ## 결정 대기
 
-- **알람 수가 Android OS 예약 한도(앱당 500)를 넘을 때(새 Android R2)**: 무료 한도(개인 100, 그룹 10×50)와 알람당 2회차면 500을 넘을 수 있다. 지금 구현은 먼저 선 예약이 자리를 지키고, 늦게 저장한 더 이른 알람은 "예약 실패"가 된다. 권장: 가까운 회차 우선(전체에서 가장 이른 N개만 미리 걸기)을 PRD 6.3.2 부하 시험과 함께 별도 작업으로 정한다. R2 2부 전에 묻는다. 함께 정할 것: 한도에서 스누즈·늦은 울림이 쓸 자리를 남길지(지금은 울린 알람이 비운 자리를 가장 이른 실패 회차가 가져가 스누즈가 안 설 수 있음, API 33+는 다음 대사까지 없음).
 
 - **운영 서버 tzdb(Go G8 때 결정)**: Go는 시스템 tzdb를 먼저 쓰므로 `time/tzdata` 임포트로는 고정되지 않는다(계획서 정정, G2). 지금 이미지는 distroless의 Debian tzdata. 권장안은 Go 내장본 지정(`docs/server-go-plan.md` 7절 아래).
-- **Go 알람 시간대 이름 EST·HST·MST·ROC(G4, README 17)**: Go는 받아 저장하지만 Kotlin은 읽을 때 거부해서, Go로 전환한 뒤 Kotlin으로 되돌리면 그 사용자(그룹 알람이면 멤버 전원)의 알람 목록이 400이 된다. 권장: Kotlin 삭제(S10) 전까지 Go도 알람·계정에서 이 네 이름을 거부.
-- **Go 시각·날짜 표기(G4, README 18)**: kotlinx는 소문자 t·z, `+09`, `+09:00:00`, 부호 있는 연도, `0000-01-01`을 받고 Go는 400. 권장: Go 동작 수용(클라이언트는 정규 표기만 보냄).
 - **운영 Firebase 자격 증명 형식(Go G8 리허설 때 확인)**: Go 서버는 service_account JSON이 아니면 기동을 거부한다. VM env에서 type 필드만 확인(값 출력 금지). 사용자 결정 2026-12-23. 기기 이름 Unicode 판 차이(Go 17.0, JDK 13.0)는 Go 동작 수용(같은 날 결정).
 
 ### 그 밖
@@ -19,6 +16,7 @@
 - 데스크톱 작은 수정(트레이 메뉴 언어, RSS 약 615MB 측정; 제목 표시줄은 직접 그리기로 결정, 넓은 배치 W1에서) — 기본은 웹 v4 뒤 데스크톱 넓은 배치와 함께.
 
 ## 진행 중
+- **결정(2026-12-28 사용자)**: (1) Android 예약 한도 500은 가까운 회차 우선 + 여유분(가장 이른 회차부터 상한까지만 OS에 걸고 스누즈·늦은 울림 자리를 남김), R2 2부에서 PRD 6.3.2 부하 시험과 함께. (2) Go 알람·계정 시간대 EST·HST·MST·ROC는 Kotlin 삭제(S10) 전까지 Go도 거부(G4, README 17). (3) 시각·날짜 비표준 표기는 Go 동작(400) 수용(README 18).
 - **멈춤:** 커밋 전 훅 리뷰(`precommit` 브랜치, CI 초록, 미병합). 데스크톱 넓은 배치 W0은 ADR 0032로 취소.
 - **스택 변경: 확정(2026-12-21 사용자 결정, ADR 0031·0032, PRD 개정 17).** Android 새로 작성(`android/`), iOS·macOS SwiftUI, 서버 Go(`server-go/`, 스키마·`/api/v1` 유지), 알람 로직은 구현마다 따로 두고 `shared/fixtures` 러너로 판정, 리눅스·윈도우는 Electron + 웹 v4(PoC 먼저, Android·Go 뒤).
   계획 결정(native D1~D12, server S1~S10)은 모두 권장안. 문서: `docs/native-migration-plan.md`, `docs/server-go-plan.md`, `docs/desktop-platform-review.md`(브랜치 `native-plan`). fixture SPEC 병합(`4af96739`, 미정 목록은 SPEC.md 8절). Android R0·R1 병합(R1: `core:logic` 새 구현 + fixture 러너, SPEC 모호 항목 확정). **Go G1 병합(`fa5bfdcc`, 4차 리뷰 승인). 다음: Android R2, SPEC 입력 한도 규칙 병합(`9f0a11d9`, 2026-12-21 사용자 결정). Go G2 병합(`5b4ded4f`). Android R2 1부 병합(`8811028d`, 8차 리뷰 승인, ADR 0035, PRD 개정 18). Go G3 병합(`a2bbeac9`, 가입·세션·기기·프로필, Firebase 검증기 ADR 0036, 비교 시험 틀). 다음: R2 2부(울림·복구, 500 한도 정책 답 받은 뒤), Go G4(G3 남은 이슈: README #16 `token_uri` 문장, `TestFirebaseSignature` 단독 실행 panic).**
