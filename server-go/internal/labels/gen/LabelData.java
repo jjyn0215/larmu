@@ -397,6 +397,9 @@ public class LabelData {
     static final String[] SHIPPED_UI = {"ko", "en", "ja", "zh-Hans", "zh-Hant", "es", "de", "fr"};
     static final String[] ZONES = {"Asia/Seoul", "UTC", "America/New_York", "Europe/Berlin", "Asia/Kolkata", "Australia/Sydney"};
 
+    /** Locale-only golden lines after the labelled ones. */
+    static final int LOCALE_LINES = 20_000;
+
     static String pick(Random r, String[] a) { return a[r.nextInt(a.length)]; }
 
     static <T> T pick(Random r, List<T> a) { return a.get(r.nextInt(a.size())); }
@@ -416,6 +419,12 @@ public class LabelData {
         return b.toString();
     }
 
+    static String digits(Random r, int n) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < n; i++) b.append((char) ('0' + r.nextInt(10)));
+        return b.toString();
+    }
+
     static String alnum(Random r, int n) {
         String cs = "abcdefghijklmnopqrstuvwxyz0123456789";
         StringBuilder b = new StringBuilder();
@@ -430,6 +439,23 @@ public class LabelData {
             case 3 -> pick(r, new String[] {"TW", "HK", "MO", "CN", "SG", "001", "150", "419", "NO", "US", "GB", "KR", "JP", "ES", "ME"});
             default -> String.format("%03d", r.nextInt(1000));
         };
+    }
+
+    /** One to five subtags of random shapes: singletons (letters, x, digits), alphanumerics of 1-8, digits, letters. */
+    static String subtags(Random r) {
+        StringBuilder b = new StringBuilder();
+        for (int n = 1 + r.nextInt(5); n > 0; n--) {
+            b.append('-').append(switch (r.nextInt(8)) {
+                case 0 -> String.valueOf((char) ('0' + r.nextInt(10)));
+                case 1 -> pick(r, new String[] {"u", "a", "t", "x", "X", "U"});
+                case 2 -> alpha(r, 1);
+                case 3 -> pick(r, new String[] {"rg", "gbzzzz", "lvariant", "ca", "japanese", "1901", "posix"});
+                case 4 -> digits(r, 1 + r.nextInt(4));
+                case 5 -> alpha(r, 2 + r.nextInt(7));
+                default -> alnum(r, 1 + r.nextInt(8));
+            });
+        }
+        return b.toString();
     }
 
     static String tag(Random r, boolean format, List<String> langList, List<String> scriptList, List<String> regionList) {
@@ -469,6 +495,9 @@ public class LabelData {
                 }
                 if (r.nextInt(100) < 10) b.append('-').append(pick(r, new String[] {"x-foo", "x-lvariant-NY", "x-lvariant-JP", "x-lvariant-TH",
                     "x-lvariant-POSIX", "x-lvariant-ab", "x-lvariant-ny", "x-foo-lvariant-bar", "x-a", "X-LVARIANT-NY", "x-lvariant-abc-de"}));
+                // Subtags of any shape in any order, digit singletons among them (the JDK takes only letters as singletons:
+                // review of G4 part 3a), so the golden's locale lines catch a parser that reads past where the JDK stops.
+                if (r.nextInt(100) < 15) b.append(subtags(r));
             }
             String t = b.toString();
             if (t.length() < 2 || t.length() > 35 || !SHAPE.matcher(t).matches()) continue;
@@ -540,6 +569,9 @@ public class LabelData {
             if (k >= plainCases) g.append(locLine(cases.get(k))).append('\n');
             g.append(labelLine(cases.get(k))).append('\n');
         }
+        // The locale alone (no label) of the next LOCALE_LINES generated pairs: the Go port of forLanguageTag, Locale.Builder
+        // and findRegionOverride checked on far more tags than the labels are.
+        for (int k = golden; k < golden + LOCALE_LINES; k++) g.append(locLine(cases.get(k))).append('\n');
         String table = goTable();
         if (args[0].equals("write")) {
             Files.createDirectories(dir.resolve("testdata"));

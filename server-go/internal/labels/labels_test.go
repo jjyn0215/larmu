@@ -13,7 +13,8 @@ import (
 // TestGolden: every label and locale in testdata/labels.golden, which gen/LabelData.java writes from the Kotlin code
 // (Alarms.kt Labels) on a JDK 17: each of the JDK's locales alone, the shipped UI languages over generated format
 // locales, and generated pairs built to hit legacy tags, extlangs, CLDR aliases, unknown languages and scripts,
-// numeric regions, variants, private use and "rg" overrides.
+// numeric regions, variants, private use, "rg" overrides and subtags of any shape (digit singletons among them); then the
+// locale alone of 20,000 more generated pairs.
 func TestGolden(t *testing.T) {
 	f, err := os.Open("testdata/labels.golden")
 	if err != nil {
@@ -84,8 +85,26 @@ func TestGolden(t *testing.T) {
 	if err := sc.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if locales < 1000 || labels < 2500 {
+	if locales < 20000 || labels < 2500 {
 		t.Fatalf("golden too small: %d locales, %d labels", locales, labels)
+	}
+}
+
+// A format locale with a digit singleton labels as the tag before it (the JDK stops there): tl keeps its CLDR alias to fil
+// and the rg override after the digit is not read (review of G4 part 3a: 471 labels of 300,000 differed, and this one was
+// a 500 here).
+func TestNumericSingletonLabels(t *testing.T) {
+	seoul, err := time.LoadLocation("Asia/Seoul")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 24, 3, 5, 0, 0, time.UTC)
+	for _, c := range [][2]string{{"tl-1-abc", "tl"}, {"sh-1-abc", "sh"}, {"en-1-ab-u-rg-gbzzzz-x-lvariant-ab", "en"}, {"en-US-1-x-u-rg-gbzzzz", "en-US"}} {
+		got, err := Label(at, seoul, c[0], false, nil)
+		want, err2 := Label(at, seoul, c[1], false, nil)
+		if err != nil || err2 != nil || got != want {
+			t.Errorf("%s: %q %v, want %q (%s) %v", c[0], got, err, want, c[1], err2)
+		}
 	}
 }
 
@@ -138,6 +157,17 @@ func TestForLanguageTag(t *testing.T) {
 		{"en-u-rg-krzzzz-u-rg-uszzzz", locale{lang: "en", ext: true, rg: "krzzzz"}},
 		{"en-u-ca-gregory-rg", locale{lang: "en", ext: true}},
 		{"en-u-rg-gbzzzz-abc", locale{lang: "en", ext: true, rg: "gbzzzz-abc"}},
+		// A digit is no extension singleton on the JDK (isExtensionSingleton takes letters only): the parse stops at it.
+		{"en-1-abc", locale{lang: "en"}},
+		{"tl-1-abc", locale{lang: "tl"}},
+		{"sh-1-abc", locale{lang: "sh"}},
+		{"en-1-ab-u-rg-gbzzzz-x-lvariant-ab", locale{lang: "en"}},
+		{"en-US-1-abc-u-rg-gbzzzz", locale{lang: "en", region: "US"}},
+		{"EN-9-XYZ-x-lvariant-NY", locale{lang: "en"}},
+		{"en-1", locale{lang: "en"}},
+		{"en-a-bc-1-de", locale{lang: "en", ext: true}},
+		{"en-u-rg-gbzzzz-1-ab", locale{lang: "en", ext: true, rg: "gbzzzz"}},
+		{"en-x-1-ab", locale{lang: "en", ext: true}},
 	} {
 		if got := forLanguageTag(c.tag); got != c.want {
 			t.Errorf("forLanguageTag(%q) = %+v, want %+v", c.tag, got, c.want)

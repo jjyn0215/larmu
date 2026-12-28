@@ -208,8 +208,9 @@ func isVariant(s string) bool {
 	return isAlnum(s, 5, 8) || len(s) == 4 && s[0] >= '0' && s[0] <= '9' && isAlnum(s, 4, 4)
 }
 
-// isSingleton: one alphanumeric other than x.
-func isSingleton(s string) bool { return len(s) == 1 && isAlnum(s, 1, 1) && lower(s[0]) != 'x' }
+// isSingleton is LanguageTag.isExtensionSingleton on JDK 17: one letter other than x. BCP 47 also allows a digit, but the
+// JDK takes letters only, so a digit stops the parse there (en-1-abc is en).
+func isSingleton(s string) bool { return len(s) == 1 && isAlpha(s, 1, 1) && lower(s[0]) != 'x' }
 
 func isAlpha(s string, min, max int) bool {
 	if len(s) < min || len(s) > max {

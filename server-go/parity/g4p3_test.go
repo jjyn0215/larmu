@@ -214,7 +214,8 @@ func plansScenario(s *S) {
 }
 
 // labelLocales are format locales for the labels: shipped and other languages, scripts, regions, legacy and withdrawn
-// codes, an extlang, a capitalised und, Unicode extensions (rg overrides the region of the patterns), and CLDR aliases.
+// codes, an extlang, a capitalised und, Unicode extensions (rg overrides the region of the patterns), CLDR aliases and
+// digit singletons.
 var labelLocales = []string{
 	"ko-KR", "en-US", "en-GB", "en-IN", "ja-JP", "zh-Hant-TW", "zh-Hans-CN", "zh-HK", "zh-TW", "de-DE", "de-CH", "fr-FR", "fr-CA",
 	"es-ES", "es-419", "es-MX", "pt-BR", "pt-PT", "it-IT", "nl-NL", "sv-SE", "fi-FI", "da-DK", "pl-PL", "cs-CZ", "ru-RU", "uk-UA",
@@ -222,6 +223,8 @@ var labelLocales = []string{
 	"el-GR", "nb-NO", "nn-NO", "no-NO", "no-bok", "sr-Latn-RS", "sr-Cyrl-RS", "UND-KR", "zh-cmn-Hans-CN", "zh-yue-HK",
 	"en-US-u-rg-gbzzzz", "de-CH-u-rg-atzzzz", "ja-JP-u-ca-japanese", "th-TH-u-nu-thai", "tl-PH", "fil-PH", "sw-Arab", "art-lojban",
 	"en-x-private", "xx-YY",
+	// A digit is no singleton on the JDK: the tag ends before it (tl keeps its alias to fil, the rg after it is not read).
+	"tl-1-abc", "sh-1-abc", "en-1-ab-u-rg-gbzzzz-x-lvariant-ab",
 }
 
 // planLabelsScenario: one day of alarms at 00:05, 06:45, 07:30 (three), 12:00 and 13:15 in Seoul, labelled in every
