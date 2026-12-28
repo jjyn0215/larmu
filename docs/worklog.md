@@ -1555,3 +1555,7 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 단위 시험: `TestJavaUUIDCompare`, `TestStartOfDay`(산티아고 DST 날의 자정 없음 포함, JDK로 확인), `TestOffsetPage`.
 - 변이(로컬 Go끼리): 서비스 14개(속도 제한과 `actionId` 순서 뒤집기, 웹 반복·시계·`NOT_STARTED` 없앰, 기록된 회차 접근 검사 없앰, `NOT_PARTICIPATING` 없앰, 울린 기기 무시, 있는 effect 다시 셈, 기록 30일 없앰, 나간 멤버에게 제목, 공유 없이 보낸 사람 이름, 모든 행 공유, 아무 기간의 참여자, 그날 지운 알람 빼기)와 정규화 2개가 모두 실패했다. 웹 `NOT_STARTED`는 처음에 잡히지 않아 웹 회차 전 끄기 경우를 더했다.
 - README: 범위, 정규화, 3단계 뒷부분 시나리오 목록, 알려진 차이 17(`SystemV/*` 알람의 회차 행동은 Go 404, 그룹 회차 조회는 Go 400)·19(기록과 그룹 회차 조회의 같은 시각 순서), "G2~G7에서 다룰 항목"의 행동 요청과 v5 항목. 계획서 3.2 8에 결과.
+
+## Go G4 4단계: 웹 계약 골든(2026-12-28, 브랜치 `server-go-g4`)
+
+- 3b 리뷰 남은 이슈(먼저 따로 커밋): 웹 행동의 시계 검사(`service/actions.go`)가 `absDuration(clientAt.Sub(now)) > 5분`이라, 약 292년보다 먼 과거의 `clientActionAt`에서 `time.Time.Sub`가 가장 작은 Duration으로 포화하고 그 절댓값이 음수로 남아 통과했다(기록되지 않은 회차면 Kotlin 422 `CLIENT_TIME_RANGE`, Go 404). 시각끼리 비교하는 `outsideWebClock`(`clientAt.Before(now-5분) || clientAt.After(now+5분)`)으로 바꿨다. 단위 시험 `TestOutsideWebClock`(경계 ±5분·±1ns, 292년·293년, 1년, 9999년), 비교 시나리오 `actions`에 웹의 1년·9999년(기록 안 된 회차와 기록된 회차, 422 `CLIENT_TIME_RANGE`)과 앱의 1년(기록 안 된 회차 404, 기록된 회차 422)을 더했다. 옛 꼴로 되돌리면 단위 시험(1734년·1년)과 시나리오(웹 1년이 404)가 실패했다.

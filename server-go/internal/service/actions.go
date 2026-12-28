@@ -375,7 +375,7 @@ func (a *App) Act(ctx context.Context, q *store.Queries, p Principal, occurrence
 	now := a.Now()
 	web := p.Kind == Web
 	clientAt := req.ClientActionAt.Time
-	if web && absDuration(clientAt.Sub(now)) > webActionClock {
+	if web && outsideWebClock(clientAt, now) {
 		return api.ActionResponse{}, httpx.Policy("CLIENT_TIME_RANGE")
 	}
 	alarm, o, err := a.resolve(ctx, q, p.UserID, occurrenceID, clientAt)
@@ -511,11 +511,11 @@ func (a *App) Act(ctx context.Context, q *store.Queries, p Principal, occurrence
 		FanOut: summary}, nil
 }
 
-func absDuration(d time.Duration) time.Duration {
-	if d < 0 {
-		return -d
-	}
-	return d
+// outsideWebClock is Actions.kt's web clock rule, |clientActionAt - now| > WEB_ACTION_CLOCK_WINDOW, compared as instants:
+// time.Time.Sub saturates at about 292 years, and the absolute value of the most negative Duration is itself, so a
+// difference would let a clientActionAt that far in the past through.
+func outsideWebClock(clientAt, now time.Time) bool {
+	return clientAt.Before(now.Add(-webActionClock)) || clientAt.After(now.Add(webActionClock))
 }
 
 // kindAfter is the own kind an accepted action of type t leaves.

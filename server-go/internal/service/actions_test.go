@@ -74,3 +74,33 @@ func TestOffsetPage(t *testing.T) {
 		}
 	}
 }
+
+// outsideWebClock refuses a web action more than 5 minutes off the server's clock either way, however far (the reviewed
+// overflow: a Duration difference saturated and its absolute value stayed negative for a clientActionAt 292 years back).
+func TestOutsideWebClock(t *testing.T) {
+	now := time.Date(2026, 12, 23, 22, 31, 0, 0, time.UTC)
+	for _, c := range []struct {
+		at   time.Time
+		want bool
+	}{
+		{now, false},
+		{now.Add(-5 * time.Minute), false},
+		{now.Add(5 * time.Minute), false},
+		{now.Add(-5*time.Minute - time.Nanosecond), true},
+		{now.Add(5*time.Minute + time.Nanosecond), true},
+		{now.Add(-6 * time.Minute), true},
+		{now.Add(6 * time.Minute), true},
+		{time.Date(1735, 1, 1, 0, 0, 0, 0, time.UTC), true}, // 292 years back: the difference still fits a Duration
+		{time.Date(1734, 1, 1, 0, 0, 0, 0, time.UTC), true}, // 293 years back: it saturates
+		{time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC), true},
+		{time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC), true},
+	} {
+		if got := outsideWebClock(c.at, now); got != c.want {
+			t.Errorf("outsideWebClock(%s) = %v, want %v", c.at.Format(time.RFC3339Nano), got, c.want)
+		}
+	}
+	// The old form let the far past through.
+	if d := time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC).Sub(now); d >= 0 || -d >= 0 {
+		t.Fatalf("expected the saturated difference %v to stay negative when negated", d)
+	}
+}
