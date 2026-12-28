@@ -562,3 +562,35 @@ redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext=true` 디
 
 **울림 시작 로그와 FGS·화면 상태까지 본 것이다. 실제 소리·진동, 5초 SLI는 확인하지 않았다(redroid에 소리 출력·진동 HAL 없음).** 지난 cycle 답의 거절은 redroid에서 돌리지 않았다(알림 버튼 수신기는 내보내지 않아 adb로 옛 cycle을 보낼 수 없음). 단위 시험으로만 확인했다.
 
+이 수정의 CI #107(코드 `902bcbe7`, 문서 `c47db401`, 원격 `d2ab4b0d`): 18개 잡 모두 초록, 다시 돌린 잡 없음(https://github.com/jjyn0215/larmu/actions/runs/52274421107). `android (new app)`의 `:core:alarm`·`:feature:ringing`·`:feature:today`·`:app` 시험은 실행됐다(`:core:data`는 캐시).
+
+### R2 2부 2단계 앞부분 2차 리뷰 수정(ADR 0038 결정 6·9), 2026-12-28
+
+바뀐 것:
+- 시각이 지난 알람 시계는 PendingIntent만으로 서 있다고 보지 않는다. 시각(가깝게 요청했으면 요청 5초 뒤)이 지났는데 트리거 기록이 없고 PendingIntent만 남았으면 `TRIGGER_CAME`이다. 1분 안이어도 늦은 울림을 묻는다.
+- 예외: 이 프로세스에 같은 시각의 트리거가 이미 왔으면(`momentsHere`, 잠금을 기다리기 전에 적음) 그 시각의 나머지는 오는 중으로 보고 1분까지 둔다.
+- 다시 요청한 알람 시계는 요청 시각(`registeredAt`)을 새로 적는다.
+- 알림 버튼의 cycle을 식별(data `larmu://action/<동작>/<회차>/<cycle>`)에 넣었다. 끝난 울림의 버튼은 취소한다. 옛 앱 버튼(cycle은 extra)도 읽는다.
+
+LXC(자동):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm:testDebugUnitTest` | 157 통과: 엔진 76, Robolectric 19, `ReservationBudgetTest` 20, `RingTriggerTest` 22, `RingControllerTest` 11, `RingPolicyTest` 5, `RingPlayerTest` 2, 새 `RingingNotificationsTest` 2 |
+| 새 시험 | 롤백 뒤 07:00:03(새 프로세스) 대사 → 늦은 울림을 묻고 한 번 울림(리뷰어 시나리오). 같은 시각 트리거가 이 프로세스에 왔으면 10초 뒤 대사도 나머지를 묻지 않고, 새 프로세스면 묻는다. 대사가 도는 중 온 트리거를 그 대사가 앎. 지금 요청한 늦은 울림은 3초 뒤 대사가 다시 묻지 않고, 온 뒤 기록이 없으면 8초 뒤 대사가 다시 묻는다. 07:00 2초 전 다시 요청한 알람 시계는 07:00:01 대사가 다시 묻지 않음. 예산이 1분 안 예약으로 찬 채 잃은 트리거의 늦은 울림 → 거절 없이 대기, 07:01 트리거 대사가 물음. 알림 빌더가 만든 버튼 PendingIntent가 cycle마다 다르고 지난 것의 data가 덮이지 않음, 끝난 울림의 버튼은 취소 |
+| 바꾼 시험 | `aDueOccurrenceRingsLateWithinTenMinutesThenIsMissed`: 늦은 울림이 60초 동안 AlarmManager에 남아 있다고 가정하던 확인을 3초(요청 5초 안)로 옮겼다. 알람 시계는 그 사이에 오므로, 60초 뒤에 기록이 없으면 이제 다시 묻는다 |
+| `:app` | 11 통과: `RingingFlowTest` 3(알림이 가진 버튼을 실제로 누름, 새 시험 "지난 cycle의 버튼 → 취소돼 있고, 그 식별의 답은 거절, 지금 울림은 계속"), `MainActivityTest` 6, `AlarmReceiverTest` 2. `:feature:ringing` 5 통과 |
+| 변이 | 13개를 하나씩 넣었고 모두 1건 이상 실패했다: 시각 기록 안 함 6 / 잠금 안에서 기록 1 / 증거 무시 6 / `FUTURITY` 0 3 / 요청 시각 안 고침 1 / `TRIGGER_CAME` 없음 4 / PendingIntent 없는 것도 `TRIGGER_CAME` 2 / 1분 넘은 것만 봄 1 / `alarmClockGone`에서 빠짐 1 / URI에 cycle 없음 3 / 수신기가 extra만 읽음 1 / 취소 안 함 2 / 취소 무동작 2. "잠금 안에서 기록"과 "`alarmClockGone`에서 빠짐"은 잡을 시험이 없어 보여서, 변이를 돌리기 전에 시험을 더했다(대사 중 온 트리거, 잃은 트리거와 예산). 끝난 뒤 소스를 해시로 대조했다 |
+
+redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext=true` 디버그 APK `1a8a3eaa`, 알림 권한 허용):
+
+| 항목 | 결과 |
+|---|---|
+| 같은 시각 100개, 차가운 프로세스(알람 600개, 울리기 전 홈으로 보내고 `am kill`) | 첫 대사: 예약 400, 대기 800, 2.5초. 20:03 트리거 100개가 새 프로세스 하나로 +0.24~+5.73초에 왔다(5초를 넘긴 것은 같은 시각 증거로 지킴). 회차마다 한 번 울림. 늦은 울림·재개 요청 0, `REARM` 0, `TRIGGER_NO_RING` 0. 대사 세 번(+3.3·+5.6·+7.8초), `KEPT_DUE` 77, 다음 회차 채움 100. 트리거 → 울림 시작 중앙값 8 ms, 최대 1.9초 |
+| 알림 버튼 식별 | 울림 중 `dumpsys activity intents`: `larmu://action/SNOOZE/<회차>/<cycle 1>`, `.../DISMISS/<회차>/<cycle 1>` |
+| 알림의 스누즈를 실제로 누름(알림창, `uiautomator`) | 수신기가 data에서 cycle 1을 읽음(`RING_ACTION cycleId=cycle 1 applied`). 스누즈 예약 섬. cycle 1 버튼 PendingIntent 둘 다 사라짐(취소) |
+| 5분 뒤 다시 울림 | 새 cycle 2, 버튼은 cycle 2 식별 둘만 있음. 알림의 `STOP`을 누르자 cycle 2 해제, 버튼 PendingIntent 0 |
+| 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, deviceidle 비활성, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+**울림 시작 로그와 알림·PendingIntent 상태까지 본 것이다. 실제 소리·진동은 확인하지 않았다.** 롤백(울림을 적는 중 프로세스가 끝남) 뒤 1분 안 대사는 redroid에서 재현하지 않았다(그 몇 밀리초에 프로세스를 끝낼 방법이 없음). 단위 시험으로만 확인했다. 지난 cycle 식별의 답이 거절되는 것도 단위·Robolectric 흐름 시험으로만 확인했다(수신기를 내보내지 않아 adb로 보낼 수 없음). 기기에서는 그 버튼이 취소돼 있는 것까지 봤다.
+
