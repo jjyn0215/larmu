@@ -453,6 +453,41 @@ func (q *Queries) GateRemoteSnoozeCount(ctx context.Context, arg GateRemoteSnooz
 	return items, nil
 }
 
+const gatesOf = `-- name: GatesOf :many
+SELECT occurrence_id, user_id, action_revision, snooze_count, remote_snooze_count FROM member_action_gates WHERE user_id = $1 AND occurrence_id = ANY($2::uuid[])
+`
+
+type GatesOfParams struct {
+	UserID        uuid.UUID
+	OccurrenceIds []uuid.UUID
+}
+
+func (q *Queries) GatesOf(ctx context.Context, arg GatesOfParams) ([]MemberActionGate, error) {
+	rows, err := q.db.Query(ctx, gatesOf, arg.UserID, arg.OccurrenceIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MemberActionGate
+	for rows.Next() {
+		var i MemberActionGate
+		if err := rows.Scan(
+			&i.OccurrenceID,
+			&i.UserID,
+			&i.ActionRevision,
+			&i.SnoozeCount,
+			&i.RemoteSnoozeCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const groupByID = `-- name: GroupByID :one
 SELECT id, name, revision, archived_at, created_at, updated_at, color, owner_changed_at, owner_change_reason, previous_owner_id FROM groups WHERE id = $1
 `
@@ -514,6 +549,60 @@ func (q *Queries) GroupOwner(ctx context.Context, groupID uuid.UUID) ([]uuid.UUI
 			return nil, err
 		}
 		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const heldEffects = `-- name: HeldEffects :many
+SELECT id, origin_action_id, actor_id, visible_actor_id, target_user_id, occurrence_id, alarm_id, type, target_consent_epoch, target_action_revision, membership_epoch, snooze_until, snooze_count, remote_snooze_count, ringing_cycle_id, expires_at, effect_revision, status, created_at, updated_at FROM remote_effects
+WHERE target_user_id = $1 AND occurrence_id = ANY($2::uuid[]) AND status IN ('PENDING', 'APPLIED')
+  AND expires_at > $3::timestamptz
+`
+
+type HeldEffectsParams struct {
+	TargetUserID  uuid.UUID
+	OccurrenceIds []uuid.UUID
+	Now           time.Time
+}
+
+// Group commands to the user the server holds valid now (Alarms.kt remoteStops, before the consent and epoch filter).
+func (q *Queries) HeldEffects(ctx context.Context, arg HeldEffectsParams) ([]RemoteEffect, error) {
+	rows, err := q.db.Query(ctx, heldEffects, arg.TargetUserID, arg.OccurrenceIds, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RemoteEffect
+	for rows.Next() {
+		var i RemoteEffect
+		if err := rows.Scan(
+			&i.ID,
+			&i.OriginActionID,
+			&i.ActorID,
+			&i.VisibleActorID,
+			&i.TargetUserID,
+			&i.OccurrenceID,
+			&i.AlarmID,
+			&i.Type,
+			&i.TargetConsentEpoch,
+			&i.TargetActionRevision,
+			&i.MembershipEpoch,
+			&i.SnoozeUntil,
+			&i.SnoozeCount,
+			&i.RemoteSnoozeCount,
+			&i.RingingCycleID,
+			&i.ExpiresAt,
+			&i.EffectRevision,
+			&i.Status,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -757,6 +846,46 @@ func (q *Queries) MarkAlarmDeleted(ctx context.Context, arg MarkAlarmDeletedPara
 	return err
 }
 
+const memberStatesOf = `-- name: MemberStatesOf :many
+SELECT occurrence_id, user_id, own_kind, own_snooze_until, own_snooze_count, revision, action_at, last_action_id, received_at, membership_epoch FROM member_states WHERE user_id = $1 AND occurrence_id = ANY($2::uuid[])
+`
+
+type MemberStatesOfParams struct {
+	UserID        uuid.UUID
+	OccurrenceIds []uuid.UUID
+}
+
+func (q *Queries) MemberStatesOf(ctx context.Context, arg MemberStatesOfParams) ([]MemberState, error) {
+	rows, err := q.db.Query(ctx, memberStatesOf, arg.UserID, arg.OccurrenceIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MemberState
+	for rows.Next() {
+		var i MemberState
+		if err := rows.Scan(
+			&i.OccurrenceID,
+			&i.UserID,
+			&i.OwnKind,
+			&i.OwnSnoozeUntil,
+			&i.OwnSnoozeCount,
+			&i.Revision,
+			&i.ActionAt,
+			&i.LastActionID,
+			&i.ReceivedAt,
+			&i.MembershipEpoch,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const notifyGroup = `-- name: NotifyGroup :exec
 SELECT pg_notify('alarm_group', $1::text)
 `
@@ -799,6 +928,52 @@ func (q *Queries) OpenOwnStates(ctx context.Context, arg OpenOwnStatesParams) ([
 			&i.LastActionID,
 			&i.ReceivedAt,
 			&i.MembershipEpoch,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const optedInParticipationsOfAlarms = `-- name: OptedInParticipationsOfAlarms :many
+SELECT alarm_id, user_id, opted_in, revision, membership_epoch, snooze_minutes, dismiss_scope, snooze_scope, allow_remote_dismiss, allow_remote_snooze, dismiss_consent_epoch, snooze_consent_epoch, consent_changed_at, updated_at, opted_in_at, sound FROM participations WHERE user_id = $1 AND alarm_id = ANY($2::uuid[]) AND opted_in = true
+`
+
+type OptedInParticipationsOfAlarmsParams struct {
+	UserID   uuid.UUID
+	AlarmIds []uuid.UUID
+}
+
+func (q *Queries) OptedInParticipationsOfAlarms(ctx context.Context, arg OptedInParticipationsOfAlarmsParams) ([]Participation, error) {
+	rows, err := q.db.Query(ctx, optedInParticipationsOfAlarms, arg.UserID, arg.AlarmIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Participation
+	for rows.Next() {
+		var i Participation
+		if err := rows.Scan(
+			&i.AlarmID,
+			&i.UserID,
+			&i.OptedIn,
+			&i.Revision,
+			&i.MembershipEpoch,
+			&i.SnoozeMinutes,
+			&i.DismissScope,
+			&i.SnoozeScope,
+			&i.AllowRemoteDismiss,
+			&i.AllowRemoteSnooze,
+			&i.DismissConsentEpoch,
+			&i.SnoozeConsentEpoch,
+			&i.ConsentChangedAt,
+			&i.UpdatedAt,
+			&i.OptedInAt,
+			&i.Sound,
 		); err != nil {
 			return nil, err
 		}
@@ -1004,6 +1179,37 @@ func (q *Queries) ReadableAlarms(ctx context.Context, arg ReadableAlarmsParams) 
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const recordedOccurrences = `-- name: RecordedOccurrences :many
+SELECT occurrence_id FROM member_states
+WHERE user_id = $1 AND occurrence_id = ANY($2::uuid[]) AND own_kind <> 'NONE'
+`
+
+type RecordedOccurrencesParams struct {
+	UserID        uuid.UUID
+	OccurrenceIds []uuid.UUID
+}
+
+// Occurrences the user's own state records (a device's dismiss or snooze, not the NONE rows of a fan-out).
+func (q *Queries) RecordedOccurrences(ctx context.Context, arg RecordedOccurrencesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, recordedOccurrences, arg.UserID, arg.OccurrenceIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var occurrence_id uuid.UUID
+		if err := rows.Scan(&occurrence_id); err != nil {
+			return nil, err
+		}
+		items = append(items, occurrence_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1230,6 +1436,54 @@ func (q *Queries) VersionsOfAlarms(ctx context.Context, alarmIds []uuid.UUID) ([
 			&i.StartDate,
 			&i.EndDate,
 			&i.Enabled,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const viewerAlarms = `-- name: ViewerAlarms :many
+SELECT id, scope, owner_user_id, group_id, title, revision, schedule_version, effective_at, deleted_at, created_by, created_at, updated_at, updated_by FROM alarms
+WHERE (owner_user_id = $1 OR group_id = ANY($2::uuid[]))
+  AND (deleted_at IS NULL OR deleted_at > $3::timestamptz)
+`
+
+type ViewerAlarmsParams struct {
+	UserID       *uuid.UUID
+	GroupIds     []uuid.UUID
+	DeletedAfter *time.Time
+}
+
+// Input of the server-computed schedules (Plans.kt viewerAlarms): personal alarms and those of the given groups, alive or,
+// with deleted_after, deleted after it.
+func (q *Queries) ViewerAlarms(ctx context.Context, arg ViewerAlarmsParams) ([]Alarm, error) {
+	rows, err := q.db.Query(ctx, viewerAlarms, arg.UserID, arg.GroupIds, arg.DeletedAfter)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Alarm
+	for rows.Next() {
+		var i Alarm
+		if err := rows.Scan(
+			&i.ID,
+			&i.Scope,
+			&i.OwnerUserID,
+			&i.GroupID,
+			&i.Title,
+			&i.Revision,
+			&i.ScheduleVersion,
+			&i.EffectiveAt,
+			&i.DeletedAt,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.UpdatedBy,
 		); err != nil {
 			return nil, err
 		}

@@ -152,3 +152,30 @@ SELECT * FROM alarms WHERE id = ANY(sqlc.arg(alarm_ids)::uuid[]) AND deleted_at 
 -- Non-durable hint that a group's shared member status changed (Events.kt notifyGroup); the shard is the Java UUID hash & 63.
 -- name: NotifyGroup :exec
 SELECT pg_notify('alarm_group', sqlc.arg(shard)::text);
+
+-- Input of the server-computed schedules (Plans.kt viewerAlarms): personal alarms and those of the given groups, alive or,
+-- with deleted_after, deleted after it.
+-- name: ViewerAlarms :many
+SELECT * FROM alarms
+WHERE (owner_user_id = sqlc.arg(user_id) OR group_id = ANY(sqlc.arg(group_ids)::uuid[]))
+  AND (deleted_at IS NULL OR deleted_at > sqlc.narg(deleted_after)::timestamptz);
+
+-- name: OptedInParticipationsOfAlarms :many
+SELECT * FROM participations WHERE user_id = $1 AND alarm_id = ANY(sqlc.arg(alarm_ids)::uuid[]) AND opted_in = true;
+
+-- name: MemberStatesOf :many
+SELECT * FROM member_states WHERE user_id = $1 AND occurrence_id = ANY(sqlc.arg(occurrence_ids)::uuid[]);
+
+-- Occurrences the user's own state records (a device's dismiss or snooze, not the NONE rows of a fan-out).
+-- name: RecordedOccurrences :many
+SELECT occurrence_id FROM member_states
+WHERE user_id = $1 AND occurrence_id = ANY(sqlc.arg(occurrence_ids)::uuid[]) AND own_kind <> 'NONE';
+
+-- name: GatesOf :many
+SELECT * FROM member_action_gates WHERE user_id = $1 AND occurrence_id = ANY(sqlc.arg(occurrence_ids)::uuid[]);
+
+-- Group commands to the user the server holds valid now (Alarms.kt remoteStops, before the consent and epoch filter).
+-- name: HeldEffects :many
+SELECT * FROM remote_effects
+WHERE target_user_id = $1 AND occurrence_id = ANY(sqlc.arg(occurrence_ids)::uuid[]) AND status IN ('PENDING', 'APPLIED')
+  AND expires_at > sqlc.arg(now)::timestamptz;

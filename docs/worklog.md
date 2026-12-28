@@ -1530,3 +1530,16 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 단위 시험: `TestValidGroupName`, `TestValidColor`, `TestOrbIndex`, `TestCompareUTF16`.
 - 변이(로컬, 상태 코드로 보이는 것): 미리보기 보관 없애기(`group-delete`의 Pair: 보관된 `ARCHIVE` 답으로 204), 보관 나가기 거부 없애기, 초대 실패를 세지 않기, 멤버 한도 없애기, 자기 역할 바꾸기 허용이 모두 실패했다. 되돌렸다.
 - README: 맨 위 범위, 정규화, G4 2단계 시나리오 목록, "G2~G7에서 다룰 항목"에 3단계 읽기 경로 시간대(`prefs`의 `requireIana`, G4 1단계 재리뷰 남은 이슈).
+
+## Go G4 3단계 앞부분: 계획·today·ring-plan과 라벨(2026-12-28, 브랜치 `server-go-g4`)
+
+- 범위: G4 3단계 중 계획 읽기(`GET /alarms/{id}/plan`, `/plan`, `/ring-plan`, `/today`), 그 라벨, 읽기 경로의 시간대, 회차·effect ID의 v5 정규화. 회차 행동(429·400 판정 순서), 기록, 그룹 회차 조회는 뒷부분에서 한다.
+- 라우트(`internal/server/plans.go`)는 `Routes.kt:450-473`의 순서(주체 → 경로 ID → `from` → `to`, 트랜잭션 안에서 렌더링 값)를 따른다. `from`·`to`는 `api.InstantIn`으로 읽고 400 `INVALID_FROM`·`INVALID_TO`(`instantParam`, 알려진 차이 18). ring-plan은 Kotlin처럼 REPEATABLE READ 읽기 전용 트랜잭션 하나에서 읽는다(`App.SnapshotReadTx`).
+- 서비스(`internal/service/plans.go`)는 `Alarms.kt` `prefs`·`plan`·`schedulePlan`·`ringPlan`·`ringableOccurrences`·`remoteStops`·`today`와 `Plans.kt` `viewerAlarms`·`viewerOccurrences`·`capByInstant`를 함수마다 따랐다. `prefs`는 `Alarms.kt:477-486`의 순서(사용자 행 → 시간대 `writableZone` → 형식 로캘 → 시간 주기(대문자로) → UI 언어)이고, `plan`·`ringPlan`의 인자라 알람 확인보다 먼저다. 한도는 `Core.kt` Limits(31일·2,000개, 7일·200개). 저장된 일정을 도메인이 거부하면(Kotlin만 받는 `SystemV/*`) 400 `INVALID_REQUEST`다.
+- 라벨(`internal/labels`, README '라벨'): JDK 17에서 Kotlin `Labels` 코드를 그대로 돌려 CLDR 자료를 표로 뽑는 생성기 `gen/LabelData.java`, JDK `Locale.forLanguageTag`·`Locale.Builder`·`findRegionOverride`를 옮긴 `langtag.go`, 표 찾기와 꼴 쓰기. 생성기는 표로 다시 만든 라벨을 Kotlin 코드의 라벨과 20만 건 대조한 뒤 `cldr.go`(언어 223, 레코드 286)와 golden 약 5천 줄을 쓴다. 도중에 고친 것: `DateTimeTextProvider` 캐시가 로캘마다 남아 메모리가 넘쳐 주기적으로 비움, CLDR 별칭 변이형(`zh-xiang` 등)과 parentLocales가 root로 보내는 문자(`sat-Deva` 등)를 표에 더함.
+- CI: `labels` 잡(Temurin 17에서 `LabelData.java check`, 로컬 2분 45초).
+- 정규화: 실행에 나온 알람 ID × schedule version × 초 단위 시각으로 회차 ID를, 행동 ID × 사용자 ID × `DISMISS`·`SNOOZE`로 effect ID를 다시 계산한다. 행 정렬에도 그 이름을 쓴다(그래서 트랜스크립트를 읽은 뒤 한 번 먼저 계산). 후보의 이름표는 실제로 쓰일 때만 만든다(전에는 미리 만들어 `plan-caps` 한 시나리오가 34초, 지금 5초). 자체 시험 `TestRenderRecomputesOccurrenceAndEffectIDs`: 후보 계산이나 정렬 키를 빼는 변이 4개가 모두 실패했다.
+- 비교 시나리오(`parity/g4p3_test.go`): 교차 `plans`, `plan-labels`(형식 로캘 61개와 UI 언어 조합 11개), `group-plans`(참여·나가기·다시 가입), `ring-plan`(가져온 알람과 늦게 등록한 브라우저의 지난 회차 빠짐, 지운 알람의 앞 회차 유지, 브라우저 울림 꺼짐 403), `plan-caps`(29개·65개 알람이 한 시각: 174/200, 1950/2000에서 잘리고 `to`가 다음 시각), 구현마다 고정 `plan-zones/kotlin`(200)·`/go`(400). 결과 목록과 `truncated`·`to`는 단언도 한다(Go끼리 돌릴 때도 내용이 틀리면 실패). 로컬은 Go끼리 전체 비교 시험 통과.
+- 단위 시험: `TestCapByInstant`(한 시각이 혼자 상한을 넘는 경우 포함), `TestRingable`, `TestWindow`, 라벨 `TestGolden`·`TestFormat`·`TestForLanguageTag`(파서 21건은 JDK 출력과 대조).
+- 변이(로컬): 지난 회차 거르기 없애기, 브라우저 등록 시각 무시, ring-plan에서 지운 알람 빼기, ring-plan 창 31일, 시간 주기 대문자로 안 바꾸기, 렌더링 시간대 검사 없애기, 상한에서 뒤로 물리지 않기, ring-plan 상한 2,000, 기본 창 시작을 지금으로가 모두 시험에 걸렸다. 되돌렸다.
+- README: 범위, '라벨' 절, 알려진 차이 17(읽기 경로: 네 이름은 두 서버 모두 400, `SystemV/*`는 Kotlin 200·Go 400)·18(`from`·`to`)·19(today의 같은 시각 순서는 두 서버 모두 DB 행 순서), "G2~G7에서 다룰 항목"(v5 정규화·읽기 경로 시간대 맞춤, G4 2단계 리뷰의 남은 이슈 둘: `requireManager` 잠금 순서, `endMembership`의 `journaled`).

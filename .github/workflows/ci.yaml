@@ -258,6 +258,24 @@ jobs:
           path: ${{ runner.temp }}/parity/
           retention-days: 7
 
+  labels:
+    # The Go server's label data (server-go/internal/labels: cldr.go and testdata/labels.golden) regenerated on JDK 17 from its
+    # CLDR locale data with the Kotlin server's Labels code (Alarms.kt), byte for byte: a JDK whose data differs, or a hand
+    # edit, fails. About five minutes on its own, so not in the parity job.
+    name: server-go label data (JDK 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: java -version
+      - run: >-
+          java -Xmx4g --add-opens java.base/java.time.format=ALL-UNNAMED --add-exports java.base/sun.util.cldr=ALL-UNNAMED
+          server-go/internal/labels/gen/LabelData.java check server-go/internal/labels
+
   e2e:
     # Browser tests of the web (web/e2e, Playwright) on the runner's Google Chrome (playwright.config.ts `channel: 'chrome'`, no
     # download), sharded by test (--fully-parallel: responsive.spec.ts alone holds half the tests; one worker per shard, as
