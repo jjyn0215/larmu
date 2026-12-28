@@ -263,8 +263,27 @@ func occurrenceRun(t *testing.T, wrong string, reverse bool) Observation {
 					`{"occurrenceId":"` + o2 + `","plannedAt":"2026-03-03T22:00:00Z"}]}`},
 			{Label: "act", Method: "POST", Path: "/api/v1/occurrences/" + o1 + "/actions", ReqBody: `{"actionId":"` + action + `"}`, Status: 200},
 		},
-		Tables: map[string][]string{"member_states": rows, "remote_effects": {`{"id":"` + effect + `","target_user_id":"` + user + `"}`}},
+		Tables: map[string][]string{"member_states": rows, "remote_effects": {`{"id":"` + effect + `","target_user_id":"` + user + `"}`},
+			"action_receipts": {`{"request_hash":"` + sha256Hex("POST /api/v1/occurrences/"+o1+"/actions\n"+`{"actionId":"`+action+`"}`) + `"}`},
+			"audit_events":    {`{"target_type":"occurrence","target_ref":"` + auditRef(o2) + `"}`}},
 	}
+}
+
+// auditRef is an audit reference as the servers write it: the audit key's HMAC, its first 24 hex digits.
+func auditRef(s string) string {
+	for _, k := range DeriveSubKeys([]byte("0123456789abcdef0123456789abcdef")) {
+		if k.Label == "audit-ref" {
+			m := hmac.New(sha256.New, k.Key)
+			m.Write([]byte(s))
+			return hex.EncodeToString(m.Sum(nil))[:24]
+		}
+	}
+	panic("no audit-ref key")
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
 
 // Occurrence and effect IDs (uuid5 over names made of the run's random ids, SPEC.md 3.3) are recomputed: two runs with
@@ -277,6 +296,10 @@ func TestRenderRecomputesOccurrenceAndEffectIDs(t *testing.T) {
 		`"occurrenceId":"<uuid5:occurrence(uuid4#1|2|2026-03-02T22:00:00Z)>"`,
 		`"occurrenceId":"<uuid5:occurrence(uuid4#1|2|2026-03-03T22:00:00Z)>"`,
 		`{"id":"<uuid5:effect(uuid4#3|uuid4#2|SNOOZE)>","target_user_id":"uuid4#2"}`,
+		// A receipt's request hash over the action's path: the occurrence ID in its input is named too.
+		`{"request_hash":"<sha256(POST /api/v1/occurrences/<uuid5:occurrence(uuid4#1|2|2026-03-02T22:00:00Z)>/actions`,
+		// An audit row's reference to an occurrence (only the table shows the ID, so it is taken from the rows).
+		`"target_ref":"<ref:audit-ref(<uuid5:occurrence(uuid4#1|2|2026-03-03T22:00:00Z)>)>"`,
 	} {
 		if !strings.Contains(good, want) {
 			t.Fatalf("%s missing:\n%s", want, good)

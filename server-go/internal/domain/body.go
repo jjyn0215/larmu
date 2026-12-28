@@ -1,7 +1,7 @@
 package domain
 
-// Message bodies in PRD 7.3 order (SPEC.md 6.3: the field order of reference.py upsert_payload, stop_envelope and the hint).
-// The other PRD 7.3 types arrive with the routes that send them (G4, G5).
+// Message bodies in PRD 7.3 order (SPEC.md 6.3: the field order of reference.py upsert_payload, stop_envelope and the hint;
+// the rest that of the Kotlin classes in Messages.kt). The other PRD 7.3 types arrive with the routes that send them (G5).
 
 import (
 	"bytes"
@@ -111,12 +111,34 @@ type RemoteEffectRevoked struct {
 	EffectIDs    []string
 }
 
-// StopOccurrence is the STOP_OCCURRENCE body.
+// StopOccurrence is the STOP_OCCURRENCE body: SELF carries the confirmed own State, GROUP_REMOTE the Effect.
 type StopOccurrence struct {
 	AlarmID             string
 	OccurrenceID        string
 	MemberStateRevision int64
+	State               *OwnStateWire
 	Effect              *EffectWire
+}
+
+// SnoozeOccurrence is the SNOOZE_OCCURRENCE body: the target's gate counts after the snooze; SELF carries the confirmed own
+// State, GROUP_REMOTE the Effect and the ringing cycle it snoozes.
+type SnoozeOccurrence struct {
+	AlarmID             string
+	OccurrenceID        string
+	MemberStateRevision int64
+	ActionRevision      int64
+	SnoozeUntil         time.Time
+	SnoozeCount         int
+	RemoteSnoozeCount   int
+	RingingCycleID      *string
+	State               *OwnStateWire
+	Effect              *EffectWire
+}
+
+// MemberStateChanged is the MEMBER_STATE_CHANGED body: the recipient's confirmed own state of one occurrence.
+type MemberStateChanged struct {
+	AlarmID string
+	State   OwnStateWire
 }
 
 // SharingChanged is the SHARING_CHANGED body: the recipient's own sharing toggle in one group (Messages.kt SharingChanged).
@@ -149,6 +171,8 @@ func (ParticipationChanged) bodyType() MessageType { return MsgParticipationChan
 func (ConsentChanged) bodyType() MessageType       { return MsgConsentChanged }
 func (RemoteEffectRevoked) bodyType() MessageType  { return MsgRemoteEffectRevoked }
 func (StopOccurrence) bodyType() MessageType       { return MsgStopOccurrence }
+func (SnoozeOccurrence) bodyType() MessageType     { return MsgSnoozeOccurrence }
+func (MemberStateChanged) bodyType() MessageType   { return MsgMemberStateChanged }
 func (FetchHint) bodyType() MessageType            { return MsgSyncFetchHint }
 func (SharingChanged) bodyType() MessageType       { return MsgSharingChanged }
 
@@ -166,18 +190,7 @@ func EncodeBody(body Body) []byte {
 		if bd := x.Binding; bd != nil {
 			w.object("binding", func(o *wireObject) { writeBinding(o, *bd) })
 		}
-		w.objects("ownStates", len(x.OwnStates), func(i int, o *wireObject) {
-			s := x.OwnStates[i]
-			o.str("occurrenceId", s.OccurrenceID)
-			o.str("kind", string(s.Kind))
-			o.instantOpt("snoozeUntil", s.SnoozeUntil)
-			o.int("ownSnoozeCount", s.OwnSnoozeCount)
-			o.int("remoteSnoozeCount", s.RemoteSnoozeCount)
-			o.dec("revision", s.Revision)
-			o.instantOpt("actionAt", s.ActionAt)
-			o.strOpt("lastActionId", s.LastActionID)
-			o.end()
-		})
+		w.objects("ownStates", len(x.OwnStates), func(i int, o *wireObject) { writeOwnState(o, x.OwnStates[i]) })
 		w.objects("effects", len(x.Effects), func(i int, o *wireObject) { writeEffect(o, x.Effects[i]) })
 	case AlarmDelete:
 		w.str("alarmId", x.AlarmID)
@@ -198,9 +211,20 @@ func EncodeBody(body Body) []byte {
 		w.str("alarmId", x.AlarmID)
 		w.str("occurrenceId", x.OccurrenceID)
 		w.dec("memberStateRevision", x.MemberStateRevision)
-		if x.Effect != nil {
-			w.object("effect", func(o *wireObject) { writeEffect(o, *x.Effect) })
-		}
+		writeStateAndEffect(w, x.State, x.Effect)
+	case SnoozeOccurrence:
+		w.str("alarmId", x.AlarmID)
+		w.str("occurrenceId", x.OccurrenceID)
+		w.dec("memberStateRevision", x.MemberStateRevision)
+		w.dec("actionRevision", x.ActionRevision)
+		w.instant("snoozeUntil", x.SnoozeUntil)
+		w.int("snoozeCount", x.SnoozeCount)
+		w.int("remoteSnoozeCount", x.RemoteSnoozeCount)
+		w.strOpt("ringingCycleId", x.RingingCycleID)
+		writeStateAndEffect(w, x.State, x.Effect)
+	case MemberStateChanged:
+		w.str("alarmId", x.AlarmID)
+		w.object("state", func(o *wireObject) { writeOwnState(o, x.State) })
 	case SessionRevoked:
 		w.dec("revokedSessionEpoch", x.RevokedSessionEpoch)
 		w.strOpt("reason", x.Reason)
@@ -216,6 +240,28 @@ func EncodeBody(body Body) []byte {
 	}
 	w.end()
 	return b.Bytes()
+}
+
+// writeOwnState is OwnStateDto: the optional members left out when nil.
+func writeOwnState(o *wireObject, s OwnStateWire) {
+	o.str("occurrenceId", s.OccurrenceID)
+	o.str("kind", string(s.Kind))
+	o.instantOpt("snoozeUntil", s.SnoozeUntil)
+	o.int("ownSnoozeCount", s.OwnSnoozeCount)
+	o.int("remoteSnoozeCount", s.RemoteSnoozeCount)
+	o.dec("revision", s.Revision)
+	o.instantOpt("actionAt", s.ActionAt)
+	o.strOpt("lastActionId", s.LastActionID)
+	o.end()
+}
+
+func writeStateAndEffect(w *wireObject, state *OwnStateWire, effect *EffectWire) {
+	if state != nil {
+		w.object("state", func(o *wireObject) { writeOwnState(o, *state) })
+	}
+	if effect != nil {
+		w.object("effect", func(o *wireObject) { writeEffect(o, *effect) })
+	}
 }
 
 func writeDefinition(d *wireObject, def DefinitionWire) {
@@ -305,12 +351,7 @@ func DecodeBody(payload string) (Body, error) {
 			u.Binding = &binding
 		}
 		for _, s := range o.objects("ownStates") {
-			u.OwnStates = append(u.OwnStates, OwnStateWire{OccurrenceID: s.str("occurrenceId"), OwnState: OwnState{
-				Kind: OwnKind(s.str("kind")), SnoozeUntil: s.instantOpt("snoozeUntil"), OwnSnoozeCount: s.int("ownSnoozeCount"),
-				RemoteSnoozeCount: s.int("remoteSnoozeCount"), Revision: s.dec("revision"), ActionAt: s.instantOpt("actionAt"),
-				LastActionID: s.strOpt("lastActionId"),
-			}})
-			s.done()
+			u.OwnStates = append(u.OwnStates, readOwnState(s))
 		}
 		for _, e := range o.objects("effects") {
 			u.Effects = append(u.Effects, readEffect(e))
@@ -338,11 +379,20 @@ func DecodeBody(payload string) (Body, error) {
 		body = RemoteEffectRevoked{OccurrenceID: o.str("occurrenceId"), EffectIDs: o.strs("effectIds")}
 	case MsgStopOccurrence:
 		s := StopOccurrence{AlarmID: o.str("alarmId"), OccurrenceID: o.str("occurrenceId"), MemberStateRevision: o.dec("memberStateRevision")}
-		if e, ok := o.object("effect", false); ok {
-			effect := readEffect(e)
-			s.Effect = &effect
-		}
+		s.State, s.Effect = readStateAndEffect(o)
 		body = s
+	case MsgSnoozeOccurrence:
+		s := SnoozeOccurrence{AlarmID: o.str("alarmId"), OccurrenceID: o.str("occurrenceId"), MemberStateRevision: o.dec("memberStateRevision"),
+			ActionRevision: o.dec("actionRevision"), SnoozeUntil: o.instant("snoozeUntil"), SnoozeCount: o.int("snoozeCount"),
+			RemoteSnoozeCount: o.int("remoteSnoozeCount"), RingingCycleID: o.strOpt("ringingCycleId")}
+		s.State, s.Effect = readStateAndEffect(o)
+		body = s
+	case MsgMemberStateChanged:
+		c := MemberStateChanged{AlarmID: o.str("alarmId")}
+		if st, ok := o.object("state", true); ok {
+			c.State = readOwnState(st)
+		}
+		body = c
 	case MsgSharingChanged:
 		body = SharingChanged{GroupID: o.str("groupId"), ShareResponse: o.boolean("shareResponse"), ShareRevision: o.dec("shareRevision")}
 	case MsgSyncFetchHint:
@@ -384,6 +434,30 @@ func readParticipation(p *wireFields) ParticipationWire {
 	}, OptedInAt: p.instantOpt("optedInAt"), Sound: p.strOpt("sound")}
 	p.done()
 	return part
+}
+
+func readOwnState(s *wireFields) OwnStateWire {
+	st := OwnStateWire{OccurrenceID: s.str("occurrenceId"), OwnState: OwnState{
+		Kind: OwnKind(s.str("kind")), SnoozeUntil: s.instantOpt("snoozeUntil"), OwnSnoozeCount: s.int("ownSnoozeCount"),
+		RemoteSnoozeCount: s.int("remoteSnoozeCount"), Revision: s.dec("revision"), ActionAt: s.instantOpt("actionAt"),
+		LastActionID: s.strOpt("lastActionId"),
+	}}
+	s.done()
+	return st
+}
+
+func readStateAndEffect(o *wireFields) (*OwnStateWire, *EffectWire) {
+	var state *OwnStateWire
+	var effect *EffectWire
+	if st, ok := o.object("state", false); ok {
+		s := readOwnState(st)
+		state = &s
+	}
+	if e, ok := o.object("effect", false); ok {
+		ef := readEffect(e)
+		effect = &ef
+	}
+	return state, effect
 }
 
 func readBinding(bd *wireFields) BindingWire {

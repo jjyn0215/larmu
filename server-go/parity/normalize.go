@@ -159,6 +159,16 @@ func (n *Normalizer) scan(text string) {
 	}
 }
 
+// addDerivedIDs takes text's recomputed name-based IDs (occurrences, effects) as sources, so what the servers derive from
+// them (an audit reference) is recomputed by the next derive.
+func (n *Normalizer) addDerivedIDs(text string) {
+	for _, m := range token.FindAllString(text, -1) {
+		if d, ok := n.derived[m]; ok && uuidShape.MatchString(m) && strings.HasPrefix(d.fn, "uuid5:") {
+			n.AddSource(m)
+		}
+	}
+}
+
 // mask is text with named values renamed and unnamed random values blanked: the sort key of rows whose order is the
 // database's (and so random ids') choice.
 func (n *Normalizer) mask(text string) string {
@@ -189,6 +199,13 @@ func (n *Normalizer) label(text string) string {
 	return token.ReplaceAllStringFunc(text, func(m string) string {
 		if a, ok := n.named(m); ok {
 			return a
+		}
+		// A name-based ID inside an input (an occurrence's action path in a receipt's request hash). Only IDs: their names
+		// hold no derived values, so this never recurses further.
+		if uuidShape.MatchString(m) {
+			if d, ok := n.derivedName(m); ok {
+				return d
+			}
 		}
 		return m
 	})
@@ -384,6 +401,10 @@ func (n *Normalizer) Render(o Observation) string {
 		n.scan(e.text())
 	}
 	n.derive()
+	// The name-based IDs the run holds are inputs too (an audit row's target is an occurrence ID, Actions.kt act).
+	for _, e := range o.Exchanges {
+		n.addDerivedIDs(e.text())
+	}
 	tables := make([]string, 0, len(o.Tables))
 	for t := range o.Tables {
 		tables = append(tables, t)
@@ -395,6 +416,7 @@ func (n *Normalizer) Render(o Observation) string {
 		sort.SliceStable(rows, func(i, j int) bool { return n.mask(rows[i]) < n.mask(rows[j]) })
 		for _, r := range rows {
 			n.scan(r)
+			n.addDerivedIDs(r)
 		}
 		// Once the new ids have names, order again by the names (ties of the first order are now told apart).
 		sort.SliceStable(rows, func(i, j int) bool { return n.mask(rows[i]) < n.mask(rows[j]) })

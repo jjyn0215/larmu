@@ -174,6 +174,7 @@
    - → 웹 시각 창 → 회차 조회 → 웹 시작 전·만료 → 참여 확인(403 `NOT_PARTICIPATING`) → 게이트 잠금 → 웹의 같은 `actionId` 반복 → 수락 판정
 
    Go `DecodeActionRequest`는 `actionId`를 디코드할 때 본다. 그대로 쓰면, 속도 제한에 걸리면서 `actionId`도 잘못된 요청에 Kotlin은 429, Go는 400을 낸다. G4에서 순서를 Kotlin에 맞추거나, 차이를 목록에 올려 사용자 확인을 받는다.
+   결과(G4 3단계 뒷부분, 2026-12-28): 순서를 Kotlin에 맞췄다. 라우트는 `api.OccurrenceActionRequest`를 엄격 디코딩하고 `actionId` 검사는 속도 제한 뒤에 한다(`service.Act`). 그래서 두 경우 모두 429로 같다. 엄격 교차 시나리오 `actions`(잘못된 `actionId`로 60번 채운 뒤 61번째 잘못된 `actionId`가 429, 1분 뒤 다시 400, 웹 GROUP은 속도 제한 전 403)와 `group-actions`가 위 조합과 비교 대상을 본다. 같은 Idempotency-Key의 재생(같은 답)과 다른 본문(409)도 `actions`가 본다.
    시나리오는 다음을 조합한다:
    - 잘못된 `actionId`(대문자, UUID 아님), 속도 제한 초과, 낡은 Idempotency-Key 재생
    - 웹·Android 세션, SELF·GROUP
