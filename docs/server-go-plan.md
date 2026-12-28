@@ -190,6 +190,7 @@
 - 지금: `WebContractTest`가 실제 라우트 응답을 `server/build/web-contract/<Schema>[.<case>].json`으로 쓰고, `pnpm -C web test:contract`가 zod 스키마로 대조한다(골든이 소스보다 오래되면 실패) [사실].
 - Go: 같은 시나리오를 `server-go`의 계약 시험으로 옮겨 **같은 경로·이름**으로 골든을 쓴다(경로는 설정으로 바꿀 수 있게). CI에서 Kotlin 골든과 Go 골든을 3.2절 정규화로 비교하고, 웹 `test:contract`는 Go 골든으로도 돈다.
 - Kotlin 삭제 뒤에는 Go 골든만 남는다. AGENTS.md의 "`:server:test` 바로 뒤 `test:contract`" 줄은 Go 계약 시험으로 바뀐다.
+- 결과(G4 4단계, 2026-12-28): 비교 시험 시나리오 `web-contract`(`server-go/parity/g4p4_test.go`)가 `WebContractTest`의 단계를 Go에 있는 라우트로 두 서버에 보낸다. 비교 시험의 판정이 Kotlin·Go 골든의 대조이고, Go 실행이 같은 이름으로 `PARITY_WEB_CONTRACT_DIR`에 골든과 manifest(`"server":"go"`, 아직 라우트가 없는 스키마의 `pending`)를 쓴다. 웹 `test:contract`는 `LARMU_WEB_CONTRACT_DIR`로 그것을 읽고, Go manifest이면 없는 스키마가 `pending`과 정확히 같아야 한다(CI `parity` 잡). 아직 없는 골든은 QR 로그인·권리(G6)와 동기화(G5)의 것이고, 그 단계에서 목록에서 지운다(`server-go/README.md` '웹 계약 골든').
 
 ### 3.4 웹 e2e
 

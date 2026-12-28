@@ -1,7 +1,7 @@
 # server-go
 
 Larmu API 서버의 Go 재작성(ADR [0031](../docs/adr/0031-native-apps-with-per-platform-logic.md), [server-go-plan](../docs/server-go-plan.md)).
-병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태), **G4 2단계**(그룹·초대·멤버·역할·승계·공유), **G4 3단계**(계획·today·ring-plan과 그 라벨(아래 '라벨'), 회차 행동·기록·그룹 회차 조회)이다. 계약 골든은 G4 4단계, 나머지 라우트·워커는 G5~G6.
+병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태), **G4 2단계**(그룹·초대·멤버·역할·승계·공유), **G4 3단계**(계획·today·ring-plan과 그 라벨(아래 '라벨'), 회차 행동·기록·그룹 회차 조회), **G4 4단계**(웹 계약 골든, 아래 '웹 계약 골든')이다. 나머지 라우트·워커는 G5~G6.
 
 ## 명령
 
@@ -191,6 +191,18 @@ G4 3단계 뒷부분 시나리오(`parity/g4p3b_test.go`, 모두 교차). 기기
 - `group-occurrences`: `GET /groups/{id}/occurrences`. 검사 순서(경로 ID → 날짜 → 커서 → `limit` → 시간대(prefs) → 멤버십 404). 보는 사람의 행과 공유하는 참여자의 행만 보이고 나머지는 `hiddenCount`, `respondedAt`(본인 행동과 적용된 명령 중 늦은 것)과 `publicUpdatedAt`, 날짜는 보는 사람의 시간대(뉴욕에서 보면 다른 날), 쪽 나누기, 브라우저도 읽음. 새 멤버십 기간의 멤버는 앞 기간 참여가 세지 않음(`+0`). 그날 시작 뒤 지운 알람은 그날 회차가 남고, 지운 뒤의 날에는 없다. 나간 멤버 404.
 - `ring-plan-states`: 기록된 지난 회차 유지(`Alarms.kt` `ringableOccurrences`). 07:30 뒤에 가져온 알람은 그때 울릴 몫이 아니어서 ring-plan에 없고, 오프라인 끄기로 기록되면 들어온다. 스누즈한 회차는 그 상태로 남는다. 07:30 뒤에 울리기로 등록한 브라우저는 기록된 두 회차만 받는다. 지운 뒤의 시각에 놓인 회차(지운 알람의 그날 07:00)에 대한 오프라인 행동은 404, 울리기로 등록하지 않은 브라우저의 ring-plan은 403. 서버를 바꾼 뒤에도 같은 ring-plan이다.
 - 변이(로컬 Go끼리, 14개 모두 실패): `actionId` 검사를 속도 제한보다 먼저, 웹 반복 처리 없앰, 웹 시계 창 없앰, 웹 `NOT_STARTED` 없앰, 기록된 회차의 접근 검사 없앰, `NOT_PARTICIPATING` 없앰, 울린 기기 무시, 이미 있는 effect를 다시 셈, 기록 30일 없앰, 나간 멤버에게 제목 보임, 공유 없이 보낸 사람 이름(SQL), 모든 행 공유, 아무 기간의 참여자, 그날 지운 알람 빼기(SQL). 정규화 변이 2개(경로 안 파생 ID 이름 바꾸기 없앰, 해시 입력에 파생 ID 쓰기 없앰)도 실패했다.
+
+## 웹 계약 골든 (계획서 3.3, G4 4단계)
+
+Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응답을 `<Schema>[.<case>].json`으로 쓰고, `pnpm -C web test:contract`가 웹의 zod 스키마로 읽는다(빠진 필드, 틀린 타입, 웹 스키마가 모르는 필드는 실패). Go 쪽은 같은 단계를 비교 시험 시나리오 `web-contract`(`parity/g4p4_test.go`)로 옮겼다.
+
+- **K·G 대조**: 시나리오가 두 서버에 같은 단계를 보내므로, 비교 시험의 판정(정규화한 기록이 글자까지 같음, 3.2)이 곧 Kotlin 골든과 Go 골든의 대조다. 단계마다 기대 상태와 거부 코드(Kotlin 기준)를 적어 둔다.
+- **Go 골든 쓰기**: G 실행이 그 응답 본문을 `PARITY_WEB_CONTRACT_DIR`(없으면 쓰지 않음)에 `WebContractTest`와 같은 이름으로 쓰고, 마지막에 `manifest.json`(파일 목록, 시각, `"server":"go"`, `pending`)을 쓴다.
+- **웹 검사**: `LARMU_WEB_CONTRACT_DIR=<그 폴더> pnpm -C web test:contract`. Go manifest이면 골든이 없는 스키마가 `pending`과 정확히 같아야 하고, 소스 신선도는 `server-go/{cmd,internal,parity,go.mod}`로 본다(`web/src/api/contract.golden.test.ts`). `ApiStatus.json`은 서버 응답이 아니라 공용 Kotlin `ApiStatus.of` 표라 Go는 쓰지 않는다.
+- **아직 없는 골든**(`contractNotYet`, 라우트가 생기는 단계에서 지운다): QR 로그인(`PairingCreated`, `PairingStatus`·`.approved`, `WebSessionResponse.pairing`, `ApiError.pairingExpired`, G6), 동기화(`SyncPage`, `ApiError.webAck`, G5), 권리(`ApiError.reauthRequired`, `AccountData`, `JobAccepted`·`.deletion`, `JobStatus`·`.pending`·`.ready`·`.deletion`, G6), `ApiStatus`. 시나리오는 쓴 골든과 이 목록을 합치면 `WebContractTest`의 골든 65개(`ApiStatus` 포함)와 정확히 같은지 본다(둘 다이거나 둘 다 아니면 실패). 그래서 지금 Go 골든은 49개이고, 스키마 단위로는 `AccountData`·`ApiStatus`·`JobAccepted`·`JobStatus`·`PairingCreated`·`PairingStatus`·`SyncPage`가 `pending`이다.
+- **`WebContractTest`와 다른 점**: 플랜 한도(Kotlin 시험은 FREE에 웹 세션 2·울림 1, 비교 시험 서버는 운영 표라 ann을 DB에서 PAID(3·3)로 두고, 두 번째 울림 거부는 FREE로 내려서, 교체는 네 번째 브라우저로), 휴대폰의 울림 보고(G5 라우트)는 `device_executions` 행, 날짜(시작 2026-12-22, 매일 서울 07:30), 알람 ID(목록·계획·ring-plan이 알람 ID 순이라 ann의 무작위 ID 알람은 하나만: `AlarmDto.personal`은 cat이 만든 것, ann의 개인 알람은 고정 ID로 가져온 것이고 목록보다 먼저 가져오며 웹 스누즈도 그것), resync는 빈 본문.
+- **확인**: 로컬 Go끼리와 웹 검사 통과(51개, `ApiStatus` 건너뜀). 웹 검사는 `pending`에서 하나 빼기·하나 더하기, `server` 빼기, 오래된 시각, 모르는 필드, 골든 하나 지우기에서 실패하고, 시나리오는 골든 하나를 쓰지 않으면 실패한다.
+- **CI**: `parity` 잡에서 비교 시험 뒤 같은 잡에서 웹 검사(`./.github/actions/web`).
 
 ## 라벨 (G4 3단계)
 

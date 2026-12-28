@@ -233,7 +233,8 @@ jobs:
     # sources, classpath from :server:parityClasspath) and the Go server (-tags testhooks) through the same scenarios on fresh
     # copies of one Flyway-migrated database, and for a scenario that switches servers in the middle in both orders (the
     # rollback gate, key derivation and ciphertexts both ways). The renderings and both servers' logs are the artifact (only
-    # values the test made up).
+    # values the test made up). The scenario web-contract (WebContractTest's steps over the Go routes) also writes the Go
+    # server's web contract goldens, which the web's zod schemas then read (docs/server-go-plan.md 3.3).
     name: server parity (Kotlin vs Go)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -247,10 +248,15 @@ jobs:
       - run: ./gradlew -PenableAndroid=false -PenableIos=false :server:parityClasspath
       - name: parity
         working-directory: server-go
-        run: go test -tags parity -count=1 -v -run '^TestParity$' ./parity
+        run: go test -tags parity -count=1 -v -run '^(TestParity|TestContractGoldensAreWebContractTests)$' ./parity
         env:
           PARITY_KOTLIN: required
           PARITY_OUT: ${{ runner.temp }}/parity
+          PARITY_WEB_CONTRACT_DIR: ${{ runner.temp }}/web-contract-go
+      - uses: ./.github/actions/web
+      - run: pnpm -C web test:contract
+        env:
+          LARMU_WEB_CONTRACT_DIR: ${{ runner.temp }}/web-contract-go
       - if: always()
         uses: actions/upload-artifact@v7
         with:
