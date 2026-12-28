@@ -479,3 +479,50 @@ LXC(자동):
 감시 작업 변이는 처음에 살아남았다. 강제종료 시험에서 "다음 알람 시계" 증거가 대신 잡아서였다. 다른 앱의 더 이른 알람 시계를 넣어 감시 작업만이 증거인 상태로 시험을 고쳤다. 첫 변이 실행 하나는 시험 JVM이 SIGSEGV로 죽어 판정되지 않아 다시 돌렸다(충돌 기록 파일은 지웠다).
 
 redroid·에뮬레이터·실기기: **이번 수정은 돌리지 않았다.** 단위 시험(Robolectric)과 CI로 확인했다.
+
+이 커밋의 CI #102(코드 `99599f54`, 문서 `e9378016`, 원격 `9d8528ed`): 18개 잡 모두 초록(https://github.com/jjyn0215/larmu/actions/runs/52250463058). 첫 시도에서 `shared UI components, editor, start` 잡이 시험 전 단계인 CJK 글꼴 내려받기에서 503으로 실패해 그 잡만 다시 돌렸다. `android (new app)`의 `:core:alarm`·`:app` 시험은 실행됐다.
+
+### R2 2부 2단계 앞부분(울림: 회차 상태로 판정, 울림 기록 먼저, 묶음 대사, ADR 0038), 2026-12-28
+
+바뀐 것: 트리거는 `AlarmEngine.onTrigger`가 그 회차 하나만 읽어 판정하고, 울림(`RingStarted`)과 지난 예약의 전달(`markDue`)을 먼저 적는다. 전체 대사는 1초 묶음(`Reconciles`). 울림 FGS·제한 알림·fail-open·소리·알림 버튼·울림 화면(`:feature:ringing`)·앱 안 전환.
+
+LXC(자동):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm:testDebugUnitTest` | 140 통과: 엔진 76, Robolectric 19, `ReservationBudgetTest` 19, 새 `RingTriggerTest` 13, `RingControllerTest` 8, `RingPolicyTest` 5. 전체 실행은 순서 수정 전(139)이고, 수정 뒤에는 `RingTriggerTest`·`RingControllerTest`만 다시 돌렸다 |
+| `RingTriggerTest` | 제때 트리거 → 울림, 울림과 전달 기록. 시각 전 트리거 → 울리지 않음. 스누즈 중 07:00 트리거 → 울리지 않음(`REGISTER_SNOOZE`), 스누즈 끝 → 새 울림. 끈 알람·모르는 회차 → 울리지 않음. extras가 대체된 트리거 → 전달 기록, 재부팅 뒤 재개(같은 cycle, 울림 한 번). 쌍의 다른 쪽 → `AlreadyRinging`. 끊긴 울림 → 마감까지 재개, 울리는 프로세스에서는 묻지 않음, 마감 뒤 놓침. 재개된 울림의 순서. 답(지난 cycle 거절, 해제 뒤 다음 회차). 시간 초과 → 놓침. 스누즈 3회 뒤 거절. 같은 시각 100개 → 회차마다 한 번(1분 넘게 붙잡힌 하나는 늦은 울림이 요청되지만 그 트리거는 `AlreadyRinging`) |
+| `RingControllerTest` | 트리거 셋 → 울림 셋, 대사는 묶여 한 번. 스누즈 → 울림 끝, 스누즈 예약 즉시. 한도로 거절된 스누즈 → 울림 유지. 10분 → 놓침 기록. 정확 권한·FGS 없음 → 제한. FGS 전경 실패 → 제한으로. 원장 실패 → fail-open 한 번(회차당), 여기서만 끔 |
+| `RingPolicyTest` | FGS 유형(API 29·33·34·36), 소리 순서(번들 → 시스템, `system_default` → 번들 기본, 모르는 id), 램프(dB 선형), 진동(소리만은 들리지 않을 때만, 통화 중 짧은 패턴), 번들 소리 7개와 매니페스트 램프 |
+| `:app:testDebugUnitTest` | 10 통과. 새 `RingingFlowTest` 2: 수신기 → 울림 기록 → `AlarmRingingService` 전경(알림 ID·채널 `alarm_ringing_v1`·제목·잠금 화면 일반 이름·전체 화면 알림·버튼 `Again in 5 min`·`Stop`) → 버튼 방송으로 해제 → 서비스 중지·원장에 해제. 정확 권한 없음 → 서비스 없이 `alarm_limited_v1` 제한 알림, 버튼으로 해제하면 알림이 사라짐. `MainActivityTest`에 앱 안 전환 1 |
+| `:feature:ringing:testDebugUnitTest`(새로) | 5 통과: 두 버튼과 화면 낭독 문구(`Again in 5 min, 3 left`), 함께 울림은 하나씩(`Up next …`), 잠금 화면은 `Alarm`·`Unlock to see details`만, 스누즈를 다 쓰면 `No snoozes left`, fail-open은 일반 이름과 `Stop`만 |
+| 계약 생성물 | `android-res.mjs --check` 최신, `android-res.test.mjs` 10 통과, `strings.mjs --check` 통과(새 채널 이름이 계약 이름과 겹치지 않음) |
+| 시험이 찾은 것 | Room은 DB가 닫히면 `CancellationException`(`JobCancellationException`)을 던진다. 컨트롤러가 이를 우리 취소로 보고 다시 던져 fail-open이 빠졌다. 우리 코루틴이 취소된 때만 다시 던지게 고쳤다(`failedUnlessCancelled`, `Reconciles`도 같음) |
+| 변이 | 10개를 하나씩 넣었고 모두 1건 이상 실패했다: 상태 대신 스누즈 중에도 울림 1 / `RingStarted`를 적지 않음 9 / `markDue` 뺌 1 / `RINGING_HERE` 뺌 3 / `AlreadyRinging` 뺌 2 / 남의 `CancellationException`을 다시 던짐 2 / 한도 거절에도 울림을 멈춤 1 / 묶음 지연 뺌 1 / 시작 순서 정렬 뺌 1. 끝난 뒤 소스를 해시로 대조했다 |
+
+변이에서 바뀐 것은 둘이다.
+- 재개를 "온 트리거"로 보지 않는 가드(`cameAlready`의 RESUME)가 살아남았다. 재개의 시각은 늘 지금이라 가드가 없어도 결과가 같아서였고, 중복이라 지웠다.
+- 묶음 지연 변이도 처음에 살아남았다. 시험이 트리거 셋을 대사 루프가 돌기 전에 모두 넣어서였다. 첫 트리거 뒤 루프를 돌린 다음 나머지를 넣도록 고쳤다.
+  그러자 지연이 없는 변이에서 시험 스레드(`runBlocking`)와 대사(시험 스케줄러)가 엔진 뮤텍스를 두고 서로 기다려 시험이 멈췄다. 시험 본문에 20초 제한을 두어 멈추지 않고 실패하게 했다.
+
+redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext=true` 디버그 APK `app.larmu.next.debug`, 알림 권한 허용):
+
+| 항목 | 결과 |
+|---|---|
+| 같은 시각 100개(2부 1단계와 같은 시나리오: `LOAD same=100 count=500 step=2`, 알람 600개) | 첫 대사: 예약 400, 대기 800, 2.6초. 17:52 트리거 100개가 17:52:00.004~03.759 사이에 모두 왔고 회차마다 한 번 울렸다(`RING_STARTED` 100, 회차 100). 늦은 울림·재개 요청 0, `TRIGGER_NO_RING` 0, 거절 0. 트리거 → 울림 시작 중앙값 10 ms, 최대 1.77초(대사 뒤에 기다린 것). 그사이 대사 두 번(1.77초·1.38초), 첫 대사에서 아직 오지 않은 53개는 `KEPT_DUE`. 1단계에서는 66개가 1분 넘게 늦었다 |
+| 이어서 2분마다 하나(17:54~18:12) | 10개 모두 정시 2~8 ms 뒤 울림. 트리거마다 대사 한 번(1.2~1.3초), 계획 회차는 늘 400(`Pending alarms per uid` 우리 UID 400) |
+| 울림 FGS | `AlarmRingingService` 전경, 유형 `0x402`(`systemExempted\|mediaPlayback`), 알림 ID `0x4C52`, 채널 `alarm_ringing_v1`, 버튼 2, `vis=PRIVATE`와 공개 버전, 제목은 앞 울림 이름, 본문 `N more ringing` |
+| 소리 | 백그라운드(화면에 런처)에서는 오디오 포커스가 30번 모두 거절돼(`AUDIO_FOCUS_DENIED`) 3초 뒤 포커스 없이 번들 소리(`larmu_wind_chimes`, 램프 20초)를 재생했다: 정시 + 3.1초. 울림 화면이 앞에 있을 때는 첫 시도에 포커스를 받았다. 진동은 redroid에 진동 HAL이 없어 요청 로그(`VIBRATION ALARM`)까지만 봤다 |
+| 10분 시간 초과 | 105개가 마감에 놓침으로 기록(`recorded=true`), 묶음 대사 여러 번(약 2초 간격) |
+| 울리는 중 `am force-stop` → 앱 열기 | 감시 작업이 사라져(`sentinel=GONE`) 계획 400을 다시 묻고(`REARM SENTINEL_GONE`), 마감 전 울림 5개는 재개로 물었다(`ARMED RESUME` 5). 그 트리거로 같은 울림이 다시 울렸다(`resumed=true`). 앱 안 전환으로 울림 화면이 열렸다(`RING_SCREEN_ENTRY`, `topResumedActivity=AlarmActivity`) |
+| 울림 화면 | `Up next 18:04 Load 105`, 이름, 큰 시각, `Monday, December 28`, `Again in 5 min`(낭독 `Again in 5 min, 3 left`), `Stop`. 스누즈 → 5분 뒤 알람 시계(`ARMED SNOOZE`), 다음 울림이 앞으로. `Stop` → 해제 |
+| 스누즈 끝 | 18:18:30.104에 트리거, 새 울림(새 cycle, `resumed=false`) |
+| 알림 버튼 | 알림을 펼쳐 `STOP` → 그 회차만 해제(`RING_ACTION DISMISS applied`), 알림은 다음 울림으로 |
+| 찾은 것 | 재개된 울림이 트리거가 온 순서로 보여 늦게 시작한 울림이 앞에 왔다. 시작 시각 순으로 고쳤다(`ddeb65a2`). redroid에서는 다시 돌리지 않았고 단위 시험으로 확인했다 |
+| 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, deviceidle 비활성, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지. 시험 중 LXC의 adb 서버가 한 번 내려가 있어 다시 연결했다(원인 모름, 다른 프로세스는 건드리지 않음) |
+
+**예약과 트리거, 울림 시작 로그, FGS·알림 상태까지 본 것이다. 소리가 실제로 들리는지, 진동, 5초 SLI는 확인하지 않았다(redroid에 소리 출력·진동 HAL 없음).**
+
+매트릭스 A에서 이번에 남은 것:
+- 에이전트: 잠금 화면 위 울림 화면(`wm dismiss-keyguard` 전후), 화면 꺼짐 뒤 전체 화면 알림, DND·음량 0에서 소리만 → 진동 대체 로그, 알림 권한 거부 상태 울림, 강제 idle 뒤 울림. 부팅·Direct Boot·시간대는 2단계 뒷부분 뒤에 한다.
+- 사용자 실기기(4대): 실제 소리·진동, 정시부터 5초 안(백그라운드 포커스 거절 때 3초 지연이 실기기에서도 나는지 포함), 암호 잠금 위 울림 화면과 전원 버튼 뒤 진동 재개, 무음·DND, 삼성 절전, 밤새 둔 뒤 울림. 2단계 뒷부분(DE 사본·복구)까지 마친 APK로 한 번에 하는 것을 권한다.

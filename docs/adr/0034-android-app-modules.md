@@ -1,6 +1,6 @@
 # 0034. 새 Android 앱의 빌드와 모듈 경계
 
-- 상태: 채택
+- 상태: 채택, 일부 대체됨(→ [0038](0038-android-ringing.md): 울림 Activity는 `:feature:ringing`)
 - 날짜: 2026-12-21(R0)
 - 관련: [0031](0031-native-apps-with-per-platform-logic.md)(네이티브 앱, 플랫폼별 로직), [0003](0003-module-boundaries.md)(옛 앱·서버 경계, 동결 모듈에 계속 적용), [0016](0016-android-ringing-policy.md), [0027](0027-android-release-apk.md), [0033](0033-ui-contract-platform-outputs.md)
 
