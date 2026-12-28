@@ -1513,3 +1513,9 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   - README 17 보충: Go가 `EST`로 만든 그룹 알람이 있으면 Kotlin에서 그룹 멤버 전원의 알람 목록이 400, 기기 목록은 참여한 멤버만 400(`alarm-zone-unreadable-group/*`, 만든 Admin은 참여하지 않으면 200).
   - `apply-state-gaps`(교차): 앞 세션 보고 무시(같은 설치에서 다시 로그인), 연결을 끈 기기 OFF, 참여하지 않은 그룹 알람과 앞 멤버십 기간 OFF. 상태를 기기마다 단언하고, 판정 4곳(세션 epoch, 연결, 참여 없음, 멤버십 epoch)을 하나씩 뺀 변이가 모두 실패했다.
   - worklog의 시나리오 수를 16으로 바로잡았다(이 수정으로 20개).
+- 사용자 결정 반영(2026-12-28, 1단계 반려 수정과 다른 커밋):
+  - README 17: Kotlin을 지울 때(계획서 6절, S10)까지 Go도 `EST`·`HST`·`MST`·`ROC`를 모든 쓰기에서 거부한다. 알람 만들기·고치기·가져오기는 `toRule`, 계정 가입·환경설정의 `displayZoneId`는 `writableZone`에서 Kotlin이 쓰기에서 거부할 때와 같은 400 `INVALID_REQUEST`다(`internal/service/zones.go`, `TestZonesRefusedUntilS10`: 집합이 정확히 네 이름이고 `LoadZone`은 여전히 받는지도 본다). 도메인 `LoadZone`과 읽기는 그대로다.
+  - 비교 시험: 구현마다 고정했던 네 이름은 엄격 교차로 바꿨다. 계정은 `zone-known/EST` 등 4개와 `zone-stored-by-go`를 지우고 `zones-refused-until-s10`(가입 4건 거부 뒤 계정 0개, 환경설정 4건 거부 뒤 시간대·revision 그대로)을, 알람은 `alarm-zone-stored-by-go`를 지우고 `alarm-zones-refused-until-s10`(만들기·고치기·가져오기 12건 거부 뒤 버전 그대로)을 넣었다. `alarm-zones/*`는 `SystemV/*`만 구현마다 고정한다. `alarm-zone-unreadable/*`·`-group/*`는 이제 어느 서버도 쓰지 않는 값을 DB에 넣어 거부 이유를 고정하는 시나리오로 남겼다.
+  - 변이: `toRule`의 거부를 빼면 단위 시험 4건과 `alarm-zones-refused-until-s10`, `writableZone`의 거부를 빼면 단위 시험 4건과 `zones-refused-until-s10`이 실패했다. 되돌렸다.
+  - README 18: 사용자 결정으로 수용. 비표준 시각·날짜 표기는 400 그대로다.
+  - 계획서: 3.2 6에 결정, 4.2 4에 쓰기 목록(네 이름 제외)과 저장 값 보고, 6절 표에 S10에서 풀 항목(집합과 두 사용처 삭제, 두 시나리오를 "받음"으로)을 적었다. README 17에도 푸는 방법을 적었다.

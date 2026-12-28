@@ -44,8 +44,8 @@ func (a *App) UpdatePreferences(ctx context.Context, q *store.Queries, p Princip
 		}
 	}
 	if req.DisplayZoneID != nil {
-		if _, err := domain.LoadZone(*req.DisplayZoneID); err != nil {
-			return api.ProfileDto{}, httpx.ErrInvalidRequest // Zones.requireIana
+		if err := writableZone(*req.DisplayZoneID); err != nil {
+			return api.ProfileDto{}, err
 		}
 	}
 	u, err := q.UserByIDForUpdate(ctx, p.UserID)

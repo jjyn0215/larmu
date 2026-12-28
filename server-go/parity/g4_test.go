@@ -28,15 +28,17 @@ var g4Part1 = []scenario{
 	{name: "apply-states", cross: true, run: applyStatesScenario},
 	{name: "apply-state-gaps", cross: true, run: applyStateGapsScenario},
 	{name: "repeated-members", run: repeatedMembersScenario},
-	// README 알려진 차이 17 for alarms: each side pinned on its own (first), the zones it takes and those it refuses.
-	{name: "alarm-zones/kotlin", first: "K", run: alarmZones(onlyKotlinZones, onlyGoZones)},
-	{name: "alarm-zones/go", first: "G", run: alarmZones(onlyGoZones, onlyKotlinZones)},
+	// README 알려진 차이 17 for alarms: the SystemV/* names only Kotlin takes, each side pinned on its own (first).
+	{name: "alarm-zones/kotlin", first: "K", run: alarmZones(onlyKotlinZones, nil)},
+	{name: "alarm-zones/go", first: "G", run: alarmZones(nil, onlyKotlinZones)},
+	// The four names Go's tzdb list has and java.time lacks: both refuse them on every alarm write until S10 (user decision
+	// 2026-12-28), strictly.
+	{name: "alarm-zones-refused-until-s10", cross: true, run: alarmZonesUntilS10},
 	// What Kotlin stored Go reads, moves to a zone both take and deletes, strictly.
 	{name: "alarm-zone-stored-by-kotlin", cross: true, first: "K", run: alarmZoneStored("SystemV/EST5")},
-	// Not the other way (CI #96): Kotlin reads an alarm's zone into a ScheduleRule at load, so one alarm in a zone only Go
-	// takes makes its reads, its edits, its deletion, the user's whole list and their device list 400 there. Go's side alone,
-	// and Kotlin's pinned on a planted zone.
-	{name: "alarm-zone-stored-by-go", first: "G", run: alarmZoneStored("EST")},
+	// Why Go refuses the four (CI #96): Kotlin reads an alarm's zone into a ScheduleRule at load, so one alarm in such a zone
+	// makes its reads, its edits, its deletion, the user's whole list and their device list 400 there. No server writes one
+	// now; each side pinned on a planted zone.
 	{name: "alarm-zone-unreadable/kotlin", first: "K", run: alarmZoneUnreadable(400)},
 	{name: "alarm-zone-unreadable/go", first: "G", run: alarmZoneUnreadable(200)},
 	// A group alarm in EST reaches every member's list there, and the device list of those who take part.
@@ -913,6 +915,29 @@ func alarmZones(takes, refuses []string) func(*S) {
 				key(fmt.Sprintf("zone-key-%04d", 100+i))))
 		}
 	}
+}
+
+// alarmZonesUntilS10: both servers refuse the four names on every alarm write (create, edit, import) with 400
+// INVALID_REQUEST at the rule's zone check, and write nothing.
+func alarmZonesUntilS10(s *S) {
+	a := signUp(s, "alice", "Alice")
+	s.Advance(time.Second)
+	id := s.Do("create", 201, post("/alarms", personal("Zone", daily), a.auth, key("s10-key-0001"))).Field("definition.alarmId")
+	versions := func() string {
+		return s.Stored(`SELECT count(*) || ' ' || string_agg(zone_id, ',') FROM alarm_versions`)
+	}
+	s.Switch()
+	for i, z := range refusedUntilS10 {
+		in := rule("07:30", 127, z, "2026-12-22", "")
+		s.Refuse("create in "+z, 400, "INVALID_REQUEST", post("/alarms", personal("Zone", in), a.auth, key(fmt.Sprintf("s10-key-%04d", 10+i))))
+		s.Refuse("edit to "+z, 400, "INVALID_REQUEST", patch("/alarms/"+id, alarmEdit("Zone", in, "1"), a.auth, key(fmt.Sprintf("s10-key-%04d", 20+i))))
+		s.Refuse("import in "+z, 400, "INVALID_REQUEST", post("/imports", importBody(importID, importItem(lowID(1), "Zone", "1", "2026-12-21T00:00:00Z", in, "")),
+			a.auth, key(fmt.Sprintf("s10-key-%04d", 30+i))))
+	}
+	if got := versions(); got != "1 Asia/Seoul" {
+		s.t.Errorf("%s: %s: the versions are %q after the refusals", s.mode, s.current().name, got)
+	}
+	s.Do("get it", 200, get("/alarms/"+id, a.auth))
 }
 
 // alarmZoneStored: the first side stores an alarm in zone; the other reads it, moves it to a zone both take and deletes it.

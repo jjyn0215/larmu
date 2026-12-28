@@ -161,7 +161,7 @@ func (a alarmRecord) domainAlarm() (domain.Alarm, error) {
 }
 
 // toRule is Core.kt ScheduleRuleDto.toRule: WeekdaySet(0..127) and ScheduleRule's requires, all IllegalArgumentException
-// there (400 INVALID_REQUEST).
+// there (400 INVALID_REQUEST). The zone must also not be one of zonesRefusedUntilS10, which java.time refuses there.
 func toRule(s api.ScheduleRuleDto) (domain.ScheduleRule, error) {
 	if s.Weekdays < 0 || s.Weekdays > int32(domain.EveryDay) {
 		return domain.ScheduleRule{}, httpx.ErrInvalidRequest
@@ -174,6 +174,9 @@ func toRule(s api.ScheduleRuleDto) (domain.ScheduleRule, error) {
 	}
 	if err := r.Validate(); err != nil {
 		return domain.ScheduleRule{}, invalidRequest(err)
+	}
+	if zonesRefusedUntilS10[r.Zone] {
+		return domain.ScheduleRule{}, httpx.ErrInvalidRequest // ScheduleRule's zone require there (until S10)
 	}
 	return r, nil
 }

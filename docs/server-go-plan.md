@@ -166,6 +166,7 @@
 6. **시간대 이름 차이**(G2에서 확인, `server-go/README.md` 시간대 이름): Go `LoadZone`은 tzdb 정식 이름 목록만 받고, Kotlin `Zones.requireIana`(`Schedule.kt:30-34`)는 Java tzdb가 아는 이름을 받는다. 그래서 `SystemV/*` 13개는 Kotlin만, `EST`·`HST`·`MST`·`ROC`는 Go만 받는다.
    비교 시험에 두 방향을 모두 넣는다. 한쪽만 받는 이름마다 (가) 그 이름으로 알람을 만들고 편집하는 요청, `displayZoneId` 설정 요청, (나) 다른 서버가 저장한 그 이름을 DB에 둔 채 읽는 경로(알람 목록, 동기화 스냅샷, 계획, 프로필)와 그 알람을 편집하는 요청이다.
    결과 차이는 "의도한 차이 없음" 원칙(5)에 따라 차이 목록에 올려 사용자 확인을 받는다. 확인 전에는 어느 쪽에도 맞추지 않는다.
+   결정(2026-12-28): `EST`·`HST`·`MST`·`ROC`는 Kotlin을 지울 때(6절, S10)까지 Go도 모든 쓰기(알람 만들기·고치기·가져오기, `displayZoneId`)에서 Kotlin과 같은 400 `INVALID_REQUEST`로 거부한다. Kotlin은 알람을 읽을 때 시간대를 검사하므로, Go가 저장하면 롤백 뒤 그 사용자들의 알람 조회·목록·기기 목록이 400이 되기 때문이다(`server-go/README.md` 알려진 차이 17). 그래서 이 네 이름은 엄격 교차 시나리오로 비교하고, `SystemV/*`만 알려진 차이로 남는다(4.2 4에서 처리 방침).
 8. **행동 요청 경로 전체**(`POST /api/v1/occurrences/{id}/actions`, G4에서 확인): 검사 순서, 상태 코드, 오류 `code`를 Kotlin과 비교한다.
    Kotlin 순서는 다음과 같다(`Routes.kt:482-489`, `Actions.kt:197-201` 이후):
    - 인증 → 행위자 확인(`requireActionActor`) → 본문 읽기와 엄격 디코드 → 경로 ID → scope 확인(`requireActionScope`, 웹 GROUP 403)
@@ -213,7 +214,7 @@
 1. CI: Go 단위·fixture·비교 시험·계약 골든·실서버 스모크 초록, amd64·arm64 이미지.
 2. 운영 데이터 리허설: VM에서 최신 백업 덤프를 **우리 postgres 컨테이너 안의 별도 데이터베이스**(예: `alarm_rehearsal`)로 복원하고, Go 이미지를 일회성 컨테이너(`docker compose run --rm`, 푸시 끔, 워커 끔)로 그 DB에 붙여 읽기 경로(프로필, 알람 목록, 동기화 스냅샷, 계획)를 Kotlin 응답과 비교한다. 끝나면 DB를 지운다. 운영 데이터를 VM 밖으로 옮기지 않는다(7절 S6).
 3. 메모리 실측: 리허설과 CI 부하 시험에서 RSS·GC를 재고 `mem_limit`을 정한다.
-4. **저장된 시간대 이름 대조**: 리허설 DB에서 보존된 모든 `alarm_versions.zone_id`와 `users.display_zone_id`(둘 다 Kotlin `Zones.requireIana`를 거쳐 저장됨, `Accounts.kt:187,222`)의 서로 다른 값을 뽑아 Go 허용 목록(`server-go/internal/domain/zonenames.go`)과 대조한다.
+4. **저장된 시간대 이름 대조**: 리허설 DB에서 보존된 모든 `alarm_versions.zone_id`와 `users.display_zone_id`(둘 다 Kotlin `Zones.requireIana`를 거쳐 저장됨, `Accounts.kt:187,222`)의 서로 다른 값을 뽑아 Go 허용 목록(`server-go/internal/domain/zonenames.go`)과 대조한다. Go가 쓰기에서 받는 목록은 S10까지 여기서 `EST`·`HST`·`MST`·`ROC`를 뺀 것이다(3.2 6 결정). 이 네 이름은 Kotlin도 거부하므로 저장된 값에 없어야 하고, 있으면 그 값도 보고한다.
    목록에 없는 값(예: `SystemV/*`)이 있으면 처리 방침(예: 읽기는 그대로 두고 편집만 거부, 같은 시간대의 정식 이름으로 바꾸는 마이그레이션, Go 목록에 예외로 추가)을 사용자와 정한 뒤 전환한다. 없으면 그 결과(값 수, 대조한 목록의 tzdb 버전)를 기록한다.
 5. **스누즈 끝이 없는 SNOOZED 본인 상태 대조**: 리허설 DB에서 `SELECT count(*) FROM member_states WHERE own_kind = 'SNOOZED' AND own_snooze_until IS NULL`의 행 수를 센다.
    DB는 이 조합을 막지 않는다(`V2__core.sql:196-197`). Go 도메인은 이런 본인 상태를 입력 오류로 거부한다(`OwnState.check`). 그래서 전파 후보 중 하나라도 이 상태면 그 행동의 전파 전체가 오류가 된다. 그 사용자 행의 투영(그룹 현황·기록)과 본인 행동 수락도 오류가 된다.
@@ -274,6 +275,7 @@
 |---|---|---|
 | Kotlin `server/` | G8 전환 + 관찰 기간(S8) 동안 롤백 없음 | 마지막 커밋에 태그(`server-kotlin-final`), 폴더·CI 잡(서버 테스트, 이미지 빌드)·`deploy/server.Dockerfile`·`server-runtime.Dockerfile` 삭제, compose의 이미지를 Go로 고정, `server-go/` → `server/` 이름 변경 |
 | `server/` 시험 갈고리(Kotlin) | Kotlin 서버와 함께 | — |
+| Go의 시간대 이름 쓰기 거부(`EST`·`HST`·`MST`·`ROC`, 3.2 6 결정) | Kotlin 서버와 함께(S10) | `server-go/internal/service/zones.go`의 `zonesRefusedUntilS10`과 두 사용처(`toRule`, `writableZone`)를 지운다. 비교 시나리오 `zones-refused-until-s10`·`alarm-zones-refused-until-s10`은 Go 단독 시험에서 "받음"으로 바꾼다(README 알려진 차이 17) |
 | 비교 시험의 Kotlin 실행 | Kotlin 서버와 함께 | Go 단독 블랙박스 시험으로 남김 |
 | `shared`(domain·protocol) | Kotlin 서버 삭제 **그리고** 옛 `androidApp`·`desktopApp`·`shared/*` 삭제(native-migration-plan 6절) | 그때 함께 삭제. Kotlin 서버가 먼저 없어져도 옛 앱이 쓰는 동안은 남는다 |
 | `shared/conformance` | `shared`와 같음 | 같음 |
