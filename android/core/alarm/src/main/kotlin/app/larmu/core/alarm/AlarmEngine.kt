@@ -265,23 +265,19 @@ class AlarmEngine @Inject constructor(
             arms.sortWith(compareBy({ it.at }, { it.id }))
             pairUntil = (arms.firstOrNull { it.at.isAfter(now.plus(NEAR)) }?.at ?: now).plus(PAIR_AHEAD)
             val (asked, beyond) = withinBudget(arms)
-            // A deferred occurrence whose trigger is about to come or being delivered keeps what it has.
-            val keptDue = beyond.filter { arm -> held[arm.id]?.let { it.standing() && it.near() } == true }
-            keptDue.forEach {
-                val record = held.getValue(it.id)
-                log.event("KEPT_DUE", "cause" to cause, "occurrenceId" to it.id, "why" to "DEFERRED")
-                stands(it.id, record.api)
-            }
-            beyond.filter { it !in keptDue }.mapTo(deferred) { it.id }
-            // What nothing wants and what is deferred go first, then the rings under way, then the planned occurrences nearest first.
-            val wanted = (asked + keptDue).mapTo(mutableSetOf()) { it.id }
+            beyond.mapTo(deferred) { it.id }
+            // What nothing wants and what is deferred go first, then what stands or came, the rings under way, and the planned
+            // occurrences nearest first.
+            val wanted = asked.mapTo(mutableSetOf()) { it.id }
             val deferredIds = deferred.toSet()
             held.values.filter { it.occurrenceId !in wanted }.forEach {
                 os.disarm(it.occurrenceId)
-                ledger.dropReservation(it.occurrenceId)
                 if (it.occurrenceId in deferredIds) {
-                    log.event("DEFERRED_DISARMED", "cause" to cause, "occurrenceId" to it.occurrenceId)
+                    // Still planned: a delivery it records stays, so the ring it was for is never asked again.
+                    if (it.deliveredAt == null) ledger.dropReservation(it.occurrenceId)
+                    log.event("DEFERRED_DISARMED", "cause" to cause, "occurrenceId" to it.occurrenceId, "delivered" to (it.deliveredAt != null))
                 } else {
+                    ledger.dropReservation(it.occurrenceId)
                     disarmed += it.occurrenceId
                     log.event("DISARMED", "cause" to cause, "occurrenceId" to it.occurrenceId)
                 }
@@ -300,36 +296,51 @@ class AlarmEngine @Inject constructor(
         }
 
         /**
-         * Splits [arms] (nearest first) into those asked, in the order they are asked, and those beyond the budget (ADR 0037):
-         * the rings under way first, then the planned occurrences nearest first while they fit both [ReservationBudget.planned]
-         * and what the rings left of [ReservationBudget.total]. The first planned occurrence that does not fit ends them, so
-         * every deferred occurrence is later than every planned one asked.
+         * Splits [arms] (nearest first) into those asked, in the order they are asked, and those beyond the budget (ADR 0037).
+         *
+         * First what stands or came whatever the budget, counted before anything is chosen: an occurrence whose trigger came
+         * (nothing is asked, and its record keeps the delivery) and one whose alarm is about to come or being delivered
+         * (cancelling could lose it, asking again puts it 5 seconds out). Then the rings under way, within
+         * [ReservationBudget.total]. Then the planned occurrences a moment at a time, nearest first, while a moment's all fit
+         * both [ReservationBudget.planned] and what is left of the total; the first moment that does not fit ends them. So a
+         * deferred occurrence is later than every planned one asked, and a planned trigger still to come before it runs the pass
+         * that asks it. Only the earliest moment has none before it: it takes what is left of the total, beyond the planned
+         * budget, and what does not fit even so is asked by the pass of its first trigger, late.
          */
         private fun withinBudget(arms: List<Arm>): Pair<List<Arm>, List<Arm>> {
             val asked = mutableListOf<Arm>()
             val beyond = mutableListOf<Arm>()
             var used = 0
             var plannedUsed = 0
-            var plannedFull = false
-            val (underWay, planned) = arms.partition { it.kind != TriggerKind.PLANNED }
+            fun admit(arm: Arm, cost: Int) {
+                asked += arm
+                used += cost
+                if (arm.kind == TriggerKind.PLANNED) plannedUsed += cost
+            }
+            val (fixed, chosen) = arms.partition { cameAlready(it) || held[it.id]?.let { record -> record.standing() && record.near() } == true }
+            fixed.forEach { admit(it, cost(it)) }
+            val (underWay, planned) = chosen.partition { it.kind != TriggerKind.PLANNED }
             for (arm in underWay) {
                 val cost = cost(arm)
-                if (used + cost <= budget.total) {
-                    asked += arm
-                    used += cost
-                } else {
-                    beyond += arm
-                }
+                if (used + cost <= budget.total) admit(arm, cost) else beyond += arm
             }
-            for (arm in planned) {
-                val cost = cost(arm)
-                if (!plannedFull && plannedUsed + cost <= budget.planned && used + cost <= budget.total) {
-                    asked += arm
-                    used += cost
-                    plannedUsed += cost
-                } else {
-                    plannedFull = true
-                    beyond += arm
+            // The earliest planned trigger still to come, of those standing or of those to choose.
+            val earliest = (fixed.filter { it.kind == TriggerKind.PLANNED && !cameAlready(it) } + planned).minOfOrNull { it.at }
+            var ended = false
+            for (moment in planned.groupBy { it.at }.values) {
+                val costs = moment.map { it to cost(it) }
+                val all = costs.sumOf { it.second }
+                when {
+                    ended -> beyond += moment
+                    plannedUsed + all <= budget.planned && used + all <= budget.total -> costs.forEach { (arm, cost) -> admit(arm, cost) }
+                    moment.first().at == earliest -> {
+                        ended = true
+                        costs.forEach { (arm, cost) -> if (used + cost <= budget.total) admit(arm, cost) else beyond += arm }
+                    }
+                    else -> {
+                        ended = true
+                        beyond += moment
+                    }
                 }
             }
             return asked to beyond

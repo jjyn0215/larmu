@@ -120,15 +120,14 @@ class ReservationBudgetTest {
         val c = alarmAt(LocalTime.of(8, 0))
         val d = alarmAt(LocalTime.of(9, 0))
         val e = alarmAt(LocalTime.of(10, 0))
+        val f = alarmAt(LocalTime.of(11, 0))
         engine.reconcileAll("TEST")
-        // 07:00 rings twice; the pass of the trigger fills the four planned places again.
+        // 07:00 rings twice; the pass of the trigger fills the four planned places again (Wednesday 07:00 takes two: it waits).
         clock.now = tue(7).plusSeconds(1)
         listOf(a, b).forEach { os.deliver(id(it, tue(7))) }
         listOf(a, b).forEach { ledger.markDelivered(id(it, tue(7)), tue(7), clock.now) }
         engine.reconcileAll("TRIGGER")
-        // Wednesday 07:00 of a and of b are as near: the one with the lower ID comes first.
-        val firstWednesday = minOf(id(a, wed(7)), id(b, wed(7)))
-        assertEquals(setOf(id(c, tue(8)), id(d, tue(9)), id(e, tue(10)), firstWednesday), os.alarmClocks.keys)
+        assertEquals(setOf(id(c, tue(8)), id(d, tue(9)), id(e, tue(10)), id(f, tue(11))), os.alarmClocks.keys)
         // Both are snoozed. Kept where they stood, the planned places would leave room for one snooze: AlarmManager would
         // refuse the other. The snoozes come first, and the farthest planned occurrence gives its place.
         clock.now = tue(7).plusSeconds(30)
@@ -140,7 +139,7 @@ class ReservationBudgetTest {
         assertEquals(setOf(id(a, tue(7)), id(b, tue(7)), id(c, tue(8)), id(d, tue(9)), id(e, tue(10))), os.alarmClocks.keys)
         assertEquals(0, os.refusals)
         assertEquals(emptyList<String>(), report.failed)
-        assertTrue(firstWednesday in report.deferred)
+        assertTrue(id(f, tue(11)) in report.deferred)
     }
 
     @Test
@@ -152,13 +151,119 @@ class ReservationBudgetTest {
         clock.now = tue(6, 50).plusSeconds(20)
         os.deliver(id(early, tue(6, 50)))
         rang(id(early, tue(6, 50)), tue(6, 50), clock.now, snoozeMinutes = 10)
-        // With room for one alarm only, the snooze takes it and 07:00 is deferred, but its trigger is 30 seconds away:
-        // cancelling it now could lose it while it is being delivered. It keeps its alarm.
+        // With room for one alarm only. 07:00's trigger is 30 seconds away: cancelling it now could lose it while it is being
+        // delivered. It keeps its alarm and its place, counted first, and the snooze waits.
         clock.now = tue(6, 59).plusSeconds(30)
-        val report = engine(ReservationBudget(total = 1, planned = 1)).reconcileAll("TEST")
+        val engine = engine(ReservationBudget(total = 1, planned = 1))
+        val report = engine.reconcileAll("TEST")
         assertEquals(TriggerKind.PLANNED to tue(7), os.alarmClocks[id(seven, tue(7))])
         assertFalse(id(seven, tue(7)) in report.deferred)
-        assertTrue(id(early, tue(6, 50)) in os.alarmClocks)
+        assertTrue(id(early, tue(6, 50)) in report.deferred)
+        assertEquals(1, os.alarmClocks.size)
+        // The pass of 07:00's trigger asks the snooze, 19 seconds before it is due.
+        clock.now = tue(7).plusSeconds(1)
+        os.deliver(id(seven, tue(7)))
+        engine.reconcileAll("TRIGGER", delivered = DeliveredTrigger(id(seven, tue(7)), tue(7)))
+        assertEquals(TriggerKind.SNOOZE to tue(7).plusSeconds(20), os.alarmClocks[id(early, tue(6, 50))])
+    }
+
+    @Test
+    fun alarmsAboutToComeAreCountedBeforeTheRingsUnderWayAreChosen() = runTest {
+        val early = List(2) { alarmAt(LocalTime.of(6, 58)) }
+        val seven = List(3) { alarmAt(LocalTime.of(7, 0)) }
+        engine(ReservationBudget(total = 10, planned = 10)).reconcileAll("TEST")
+        // 06:58 rings twice and both are snoozed for five minutes: due 07:03:10.
+        clock.now = tue(6, 58).plusSeconds(10)
+        early.forEach {
+            os.deliver(id(it, tue(6, 58)))
+            rang(id(it, tue(6, 58)), tue(6, 58), clock.now, snoozeMinutes = 5)
+        }
+        // 30 seconds before 07:00 with room for four (AlarmManager's limit too): the three alarms of 07:00 are about to come
+        // and keep their places, counted first. One snooze fits; the other waits instead of being refused.
+        clock.now = tue(6, 59).plusSeconds(30)
+        os.cap = 4
+        val engine = engine(ReservationBudget(total = 4, planned = 3))
+        val report = engine.reconcileAll("SNOOZE")
+        assertEquals(0, os.refusals)
+        assertEquals(emptyList<String>(), report.failed)
+        assertEquals(4, os.alarmClocks.size + os.inexacts.size)
+        seven.forEach { assertEquals(TriggerKind.PLANNED to tue(7), os.alarmClocks[id(it, tue(7))]) }
+        val snoozes = early.map { id(it, tue(6, 58)) }
+        assertEquals(1, snoozes.count { it in os.alarmClocks })
+        val waiting = snoozes.single { it !in os.alarmClocks }
+        assertTrue(waiting in report.deferred)
+        // Waiting, it keeps the record of its delivery.
+        val record = ledger.reservations().single { it.occurrenceId == waiting }
+        assertEquals(tue(6, 58), record.triggerAt)
+        assertTrue(record.deliveredAt != null)
+        // 07:00 comes: the pass of its trigger asks the snooze.
+        clock.now = tue(7).plusSeconds(1)
+        seven.forEach {
+            os.deliver(id(it, tue(7)))
+            ledger.markDelivered(id(it, tue(7)), tue(7), clock.now)
+        }
+        engine.reconcileAll("TRIGGER")
+        assertEquals(TriggerKind.SNOOZE to tue(7, 3).plusSeconds(10), os.alarmClocks[waiting])
+        assertEquals(0, os.refusals)
+    }
+
+    @Test
+    fun anOccurrenceWhoseTriggerCameIsNeverDeferredAndKeepsItsDelivery() = runTest {
+        val seven = alarmAt(LocalTime.of(7, 0))
+        val five = alarmAt(LocalTime.of(7, 5))
+        engine(ReservationBudget(total = 10, planned = 10)).reconcileAll("TEST")
+        clock.now = tue(7, 5).plusSeconds(1)
+        listOf(id(seven, tue(7)) to tue(7), id(five, tue(7, 5)) to tue(7, 5)).forEach { (occurrenceId, at) ->
+            os.deliver(occurrenceId)
+            ledger.markDelivered(occurrenceId, at, clock.now)
+        }
+        engine(ReservationBudget(total = 10, planned = 10)).reconcileAll("TRIGGER")
+        // The clock goes back to 06:50, and two alarms are saved for 07:01 with room for one.
+        clock.now = tue(6, 50)
+        val ones = List(2) { alarmAt(LocalTime.of(7, 1)) }
+        val report = engine(ReservationBudget(total = 1, planned = 1)).reconcileAll("TIME_SET")
+        assertFalse(id(seven, tue(7)) in report.deferred)
+        assertFalse(id(five, tue(7, 5)) in report.deferred)
+        assertEquals(1, ones.count { id(it, tue(7, 1)) in os.alarmClocks })
+        // With room again, 07:00 and 07:05 are not asked again: their records still tell of the deliveries.
+        engine(ReservationBudget(total = 10, planned = 10)).reconcileAll("APP_START")
+        assertFalse(id(seven, tue(7)) in os.alarmClocks)
+        assertFalse(id(five, tue(7, 5)) in os.alarmClocks)
+        assertTrue(ledger.reservations().single { it.occurrenceId == id(five, tue(7, 5)) }.deliveredAt != null)
+    }
+
+    @Test
+    fun aMomentIsAskedWholeOrWaitsWhole() = runTest {
+        // Planned room for two: 07:00 takes one, and 08:00 has three. Asking one of them would leave the others to the pass of
+        // the first 08:00 trigger, late. All three wait for the pass of 07:00.
+        val seven = alarmAt(LocalTime.of(7, 0))
+        val eights = List(3) { alarmAt(LocalTime.of(8, 0)) }.map { id(it, tue(8)) }
+        val engine = engine(ReservationBudget(total = 3, planned = 2))
+        val report = engine.reconcileAll("TEST")
+        assertEquals(setOf(id(seven, tue(7))), os.alarmClocks.keys)
+        assertEquals(eights.toSet(), report.deferred.take(3).toSet())
+        // 07:00 came, so 08:00 is the earliest planned moment still to come: it takes what the total leaves, all three.
+        clock.now = tue(7).plusSeconds(1)
+        os.deliver(id(seven, tue(7)))
+        engine.reconcileAll("TRIGGER", delivered = DeliveredTrigger(id(seven, tue(7)), tue(7)))
+        assertEquals(eights.toSet(), os.alarmClocks.keys)
+    }
+
+    @Test
+    fun theEarliestMomentTakesWhatIsLeftOfTheTotalAndWhatDoesNotFitComesLate() = runTest {
+        // Four at 07:00, planned room for two: no planned trigger comes before 07:00 to ask the rest, so the moment takes what
+        // the total leaves (three). The fourth is asked by the pass of the first 07:00 trigger, as a late ring.
+        val sevens = List(4) { alarmAt(LocalTime.of(7, 0)) }.map { id(it, tue(7)) }
+        val engine = engine(ReservationBudget(total = 3, planned = 2))
+        val report = engine.reconcileAll("TEST")
+        assertEquals(3, sevens.count { it in os.alarmClocks })
+        val fourth = sevens.single { it !in os.alarmClocks }
+        assertTrue(fourth in report.deferred)
+        clock.now = tue(7).plusSeconds(1)
+        val first = sevens.first { it in os.alarmClocks }
+        sevens.filter { it in os.alarmClocks }.forEach { os.deliver(it) }
+        engine.reconcileAll("TRIGGER", delivered = DeliveredTrigger(first, tue(7)))
+        assertEquals(TriggerKind.LATE, os.alarmClocks[fourth]?.first)
     }
 
     @Test
@@ -282,11 +387,11 @@ class ReservationBudgetTest {
             assertTrue(os.alarmClocks.values.count { it.first == TriggerKind.PLANNED } <= budget.planned)
             assertEquals(0, os.refusals)
             assertEquals(emptyList<String>(), report.failed)
-            // Nearest first: every planned occurrence asked is due no later than every one deferred.
+            // Nearest first, a moment at a time: every planned occurrence asked is due before every one deferred.
             val moments = repository.allForReconcile().flatMap { alarm -> alarm.plan().next(clock.instant(), 2) }.associate { it.id to it.plannedAt }
             val lastAsked = os.alarmClocks.filterValues { it.first == TriggerKind.PLANNED }.keys.maxOf { moments.getValue(it) }
             val firstDeferred = report.deferred.minOfOrNull { moments.getValue(it) }
-            if (firstDeferred != null) assertFalse("asked $lastAsked, deferred $firstDeferred", lastAsked.isAfter(firstDeferred))
+            if (firstDeferred != null) assertTrue("asked $lastAsked, deferred $firstDeferred", lastAsked.isBefore(firstDeferred))
         }
 
         var report = pass("APP_START")
