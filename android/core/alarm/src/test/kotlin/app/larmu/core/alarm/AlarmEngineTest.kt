@@ -1114,7 +1114,9 @@ class AlarmEngineTest {
         val record = ledger.reservations().single { it.occurrenceId == tue }
         assertEquals(TriggerKind.LATE to clock.now, record.kind to record.triggerAt)
         assertEquals(ReservationApi.ALARM_CLOCK, record.api)
-        assertEquals(ReconcileReport(armed = listOf(tue, wed), failed = listOf(thu)), report)
+        // The late ring is looked at again once it would have come.
+        val recheck = clock.now.plus(AlarmEngine.FUTURITY).plus(AlarmEngine.SLACK).plusMillis(1)
+        assertEquals(ReconcileReport(armed = listOf(tue, wed), failed = listOf(thu), recheckAt = recheck), report)
         assertEquals(TriggerKind.PLANNED to wed0700, os.inexacts[wed])
     }
 
@@ -1424,20 +1426,35 @@ class AlarmEngineTest {
         assertEquals(TriggerKind.LATE to clock.now, os.armed[late])
     }
 
+    /**
+     * An inexact late ring is asked with no window (its moment is now), so AlarmManager lets it go FUTURITY after it took it
+     * unless it holds it back: Doze and the standby buckets by the app's allow-while-idle deliveries of late, which a request
+     * asked again meets the same way, so asking again does not push it back. Within a minute of that it is left as it is (one
+     * on its way is not delivered twice); after it, its PendingIntent proves nothing (the process that took it may have ended
+     * before recording it), and it is asked again (ADR 0038 decision 10).
+     */
     @Test
-    fun anInexactLateRingIsNotPushedBackWhileItMayStillCome() = runTest {
+    fun anInexactLateRingIsLeftAMinuteAndThenAskedAgain() = runTest {
         val alarm = create()
         val late = id(alarm, 1, tue0700)
         os.exact = false
         os.reboot()
         clock.now = tue0700.plusSeconds(300)
+        val asked = clock.now
         nextProcess().reconcileAll("BOOT")
-        assertEquals(TriggerKind.LATE to clock.now, os.armed[late])
-        // Inexact alarms may come late (Doze lets an app's allow-while-idle alarm through once in minutes).
-        clock.now = clock.now.plusSeconds(120)
+        assertEquals(TriggerKind.LATE to asked, os.armed[late])
+        clock.now = asked.plusSeconds(50)
         val calls = os.calls.size
-        assertEquals(ReconcileReport(inexact = true), nextProcess().reconcileAll("APP_START"))
+        val doubt = asked.plus(AlarmEngine.FUTURITY).plus(AlarmEngine.NEAR).plusMillis(1)
+        assertEquals(ReconcileReport(inexact = true, recheckAt = doubt), nextProcess().reconcileAll("APP_START"))
         assertEquals(calls, os.calls.size)
+        // The process that took it ended before recording it; the PendingIntent outlives the alarm.
+        os.deliver(late)
+        clock.now = doubt
+        assertEquals(listOf(late), nextProcess().reconcileAll("RECHECK").armed)
+        assertEquals(listOf(inexact(late)), os.calls.drop(calls))
+        // Asked again as the same late ring, from when it was first asked.
+        assertEquals(TriggerKind.LATE to asked, os.armed[late])
     }
 
     @Test

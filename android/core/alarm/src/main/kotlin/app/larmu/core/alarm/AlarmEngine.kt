@@ -42,6 +42,11 @@ data class ReconcileReport(
     val inexact: Boolean = false,
     /** Planned occurrences beyond [ReservationBudget.planned]: in the plan, not in AlarmManager, asked once nearer (no failure). */
     val deferred: List<String> = emptyList(),
+    /**
+     * When to look again ([Rechecks]): the pass left a reservation whose moment came as it was, its trigger not recorded,
+     * while an alarm of it may still come; this is when that doubt ends. Null: no such doubt.
+     */
+    val recheckAt: Instant? = null,
 )
 
 /** A trigger the receiver is handling: its occurrence and the moment it was asked for (null: the trigger does not tell). */
@@ -165,6 +170,7 @@ class AlarmEngine @Inject constructor(
     private val log: EngineLog,
     private val budget: ReservationBudget = ReservationBudget.DEFAULT,
     private val rings: ActiveRings = ActiveRings(),
+    private val rechecks: Rechecks = Rechecks.NONE,
 ) {
     private val mutex = Mutex()
 
@@ -209,6 +215,7 @@ class AlarmEngine @Inject constructor(
             log.event("SENTINEL_ARMED", "cause" to cause, "ok" to ok)
         }
         if (sentinel != Sentinel.UNKNOWN) sentinelRead = true
+        report.recheckAt?.let(rechecks::at)
         report
     }
 
@@ -348,14 +355,15 @@ class AlarmEngine @Inject constructor(
         val NEAR: Duration = Duration.ofMinutes(1)
 
         /**
-         * How far after it was asked AlarmManager puts a trigger asked closer than that (AOSP `min_futurity`): an alarm clock
-         * asked so close may not have come before then.
+         * How far after it takes a request AlarmManager puts a trigger asked closer than that (AOSP `min_futurity`, counted from
+         * when its service reads the request): an alarm clock asked so close may not have come before then.
          */
         val FUTURITY: Duration = Duration.ofSeconds(5)
 
         /**
-         * How far a trigger must be ahead of the reading of the next alarm clock for its absence there to prove it gone: one
-         * this close might have been let go to the receiver as it was read.
+         * How far AlarmManager's own timing may stray from what the alarm core reckons with: an alarm clock may still be held
+         * this long after the latest moment it comes ([Reservation.firesBy]), and a trigger must be this far ahead of a reading
+         * of the next alarm clock for its absence there to prove it gone (one this close might have been let go as it was read).
          */
         val SLACK: Duration = Duration.ofSeconds(5)
 
@@ -366,7 +374,19 @@ class AlarmEngine @Inject constructor(
         val PAIR_AHEAD: Duration = Duration.ofHours(2)
     }
 
-    private class Arm(val id: String, val alarmId: String, val key: OccurrenceKey, val kind: TriggerKind, val at: Instant, val until: Instant?)
+    /**
+     * An occurrence to ask for: [kind] at [at] (a late or resumed ring: due from then). [dueAt] tells, for a late or resumed
+     * ring, whether a trigger handled at a moment would still ring it (the plan's decision then), null for the others.
+     */
+    private class Arm(
+        val id: String,
+        val alarmId: String,
+        val key: OccurrenceKey,
+        val kind: TriggerKind,
+        val at: Instant,
+        val until: Instant?,
+        val dueAt: ((Instant) -> Boolean)? = null,
+    )
 
     private inner class Pass(
         private val cause: String,
@@ -396,28 +416,35 @@ class AlarmEngine @Inject constructor(
          */
         private val ringingHere = mutableSetOf<String>()
 
+        /** The earliest end of a doubt this pass left as it was ([doubt]); null: none. */
+        private var recheckAt: Instant? = null
+
         suspend fun run(): ReconcileReport {
             held = ledger.reservations().associateBy { it.occurrenceId }
             val arms = mutableListOf<Arm>()
             for (alarm in alarms.allForReconcile()) {
                 val entries = ledger.entries(alarm.id)
                 val byKey = entries.associateBy { OccurrenceKey(it.scheduleVersion, it.plannedAt) }
-                Reconciler.reconcile(alarm.id, alarm.plan(), entries.map { it.toLedgerOccurrence() }, now).forEach { (key, decision) ->
+                val plan = alarm.plan()
+                val occurrences = entries.map { it.toLedgerOccurrence() }
+                Reconciler.reconcile(alarm.id, plan, occurrences, now).forEach { (key, decision) ->
                     val id = OccurrenceIds.occurrenceId(alarm.id, key.version, key.plannedAt)
                     val entry = byKey[key]
-                    fun arm(kind: TriggerKind) {
-                        arms += Arm(id, alarm.id, key, kind, checkNotNull(decision.at) { "${decision.action} without a moment" }, decision.until)
+                    fun arm(kind: TriggerKind, dueAt: ((Instant) -> Boolean)? = null) {
+                        arms += Arm(id, alarm.id, key, kind, checkNotNull(decision.at) { "${decision.action} without a moment" }, decision.until, dueAt)
                     }
+                    // Whether a trigger handled at a moment would still ring it: the plan's decision then, on this ledger.
+                    fun dueAt(action: ReconcileAction): (Instant) -> Boolean = { at -> Reconciler.reconcile(alarm.id, plan, occurrences, at)[key]?.action == action }
                     when (decision.action) {
                         ReconcileAction.REGISTER -> arm(TriggerKind.PLANNED)
                         ReconcileAction.REGISTER_SNOOZE -> arm(TriggerKind.SNOOZE)
-                        ReconcileAction.LATE_RING -> arm(TriggerKind.LATE)
+                        ReconcileAction.LATE_RING -> arm(TriggerKind.LATE, dueAt(ReconcileAction.LATE_RING))
                         ReconcileAction.RESUME_RING -> if (entry != null && rings.isActive(id, currentCycle(entry))) {
                             // It rings here: nothing to ask (the ring's own timer ends it), and its reservation stays as it is.
                             ringingHere += id
                             log.event("RINGING_HERE", "cause" to cause, "occurrenceId" to id)
                         } else {
-                            arm(TriggerKind.RESUME)
+                            arm(TriggerKind.RESUME, dueAt(ReconcileAction.RESUME_RING))
                         }
                         ReconcileAction.CANCEL -> {
                             os.disarm(id)
@@ -469,10 +496,10 @@ class AlarmEngine @Inject constructor(
             val inexact = stays.values.any { !it.alarmClock }
             log.event(
                 "RECONCILED", "cause" to cause, "armed" to armed.size, "disarmed" to disarmed.size, "failed" to failed.size, "deferred" to deferred.size,
-                "exact" to exact, "inexact" to inexact, "sentinel" to sentinel.name,
+                "exact" to exact, "inexact" to inexact, "sentinel" to sentinel.name, "recheckAt" to recheckAt?.toString(),
                 "tookMs" to (System.nanoTime() - started) / 1_000_000,
             )
-            return ReconcileReport(armed, disarmed, failed, inexact, deferred)
+            return ReconcileReport(armed, disarmed, failed, inexact, deferred, recheckAt)
         }
 
         /**
@@ -607,8 +634,11 @@ class AlarmEngine @Inject constructor(
         /** Asked for in this boot and its trigger not come yet. */
         private fun Reservation.standing(): Boolean = boot != null && bootCount == boot && deliveredAt == null
 
-        /** Within [NEAR] of now, either side: its trigger may be about to come or being delivered. */
-        private fun Reservation.near(): Boolean = !triggerAt.isBefore(now.minus(NEAR)) && !triggerAt.isAfter(now.plus(NEAR))
+        /**
+         * Its trigger may be about to come or being delivered: from [NEAR] before its moment to [NEAR] after the latest moment
+         * AlarmManager lets it come ([firesBy]: its moment, or [FUTURITY] after it took a request asked closer than that).
+         */
+        private fun Reservation.near(): Boolean = !now.isBefore(triggerAt.minus(NEAR)) && !now.isAfter(firesBy().plus(NEAR))
 
         /** The next alarm clock of any app (null: none) and when it was read; read when an alarm clock of ours first needs it. */
         private val nextAlarmClock: Pair<Instant?, Instant> by lazy { os.nextAlarmClock() to clock.instant() }
@@ -629,23 +659,33 @@ class AlarmEngine @Inject constructor(
 
         /**
          * Why the alarm clock of [record] (its trigger not recorded) is known to have come and not to be on its way here; null:
-         * it may be still to come or on its way. An alarm clock comes on time: at its moment or, asked closer than [FUTURITY],
-         * that long after it was asked ([Reservation.registeredAt]); AlarmManager lets it go then, and its PendingIntent may
-         * outlive it. Until [NEAR] past its moment a trigger of the same moment come to this process tells that it is on its
-         * way here ([momentsHere]); without one, its PendingIntent still there, its trigger went to a process that ended before
-         * recording it, and the PendingIntent proves nothing (`TRIGGER_CAME`). One whose PendingIntent is gone may have gone
-         * before it came (`PENDING_INTENT_GONE`: the inexact alarm beside it may still come).
+         * it may be still to come or on its way. An alarm clock comes on time, by [firesBy] at the latest: its moment or, asked
+         * closer than [FUTURITY], that long after AlarmManager took the request ([Reservation.registeredAt] is read once the
+         * call returned, so not before). AlarmManager lets it go then, and its PendingIntent may outlive it. Until [SLACK] after
+         * that it may still hold it (its own delay): nothing is known yet. Then, until [NEAR] past its moment, a trigger of the
+         * same moment come to this process tells that it is on its way here ([momentsHere]); without one, its PendingIntent
+         * still there, its trigger went to a process that ended before recording it, and the PendingIntent proves nothing
+         * (`TRIGGER_CAME`; `TRIGGER_PAST` beyond [NEAR]). One whose PendingIntent is gone may have gone before it came
+         * (`PENDING_INTENT_GONE`: the inexact alarm beside it may still come).
          */
         private fun alarmClockCame(record: Reservation): String? = when {
+            now.isBefore(record.firesBy().plus(SLACK)) -> null
             record.triggerAt.isBefore(now.minus(NEAR)) -> "TRIGGER_PAST"
-            now.isBefore(maxOf(record.triggerAt, record.registeredAt.plus(FUTURITY))) -> null
             record.triggerAt in momentsHere -> null
             !os.isArmed(OsAlarm.ALARM_CLOCK, record.occurrenceId) -> null
             else -> "TRIGGER_CAME"
         }
 
-        /** Whether AlarmManager is known not to hold an inexact alarm of [record]: it tells of none, or the PendingIntent is gone. */
-        private fun inexactGone(record: Reservation): Boolean = !record.api.inexact || !os.isArmed(OsAlarm.INEXACT, record.occurrenceId)
+        /**
+         * Whether AlarmManager is known not to hold an inexact alarm of [record]: it tells of none, or the PendingIntent is gone,
+         * or it is of a late or resumed ring and [NEAR] past [firesBy]. Such a one was asked at or after its moment, which
+         * leaves it no window (AOSP: none under 10 seconds ahead), so it is let go then unless held back (Doze, standby): one
+         * held back is held back as long when asked again, and one that came to a process that ended before recording it is
+         * not lost. An inexact alarm asked ahead may come up to an hour late (its window): only its PendingIntent tells.
+         */
+        private fun inexactGone(record: Reservation): Boolean =
+            !record.api.inexact || !os.isArmed(OsAlarm.INEXACT, record.occurrenceId) ||
+                ((record.kind == TriggerKind.LATE || record.kind == TriggerKind.RESUME) && now.isAfter(record.firesBy().plus(NEAR)))
 
         /**
          * The alarms of [record] AlarmManager may still hold once it took nothing for the trigger the occurrence was asked anew
@@ -680,6 +720,7 @@ class AlarmEngine @Inject constructor(
                 // About to come with what stands, and no room left to ask what is missing beside it: kept as it is.
                 log.event("KEPT_DUE", "cause" to cause, "occurrenceId" to arm.id, "why" to "BUDGET")
                 stands(arm.id, it)
+                existing?.let(::doubt)
                 return
             }
             // The record that may tell of alarms AlarmManager holds: of this boot, its trigger not come.
@@ -690,11 +731,21 @@ class AlarmEngine @Inject constructor(
                 // or deliver it twice.
                 log.event("KEPT_DUE", "cause" to cause, "occurrenceId" to arm.id, "why" to why)
                 stands(arm.id, record.api)
+                doubt(record)
+                return
+            }
+            // A late or resumed ring that a trigger asked now could reach only once it is due no longer: it would ring nothing,
+            // and asked over a PendingIntent that is there it could only take the place of an alarm that may still come in time.
+            val tooLate by lazy { arm.dueAt?.invoke(this@AlarmEngine.clock.instant().plus(FUTURITY).plus(SLACK)) == false }
+            fun overOneThere(alarm: OsAlarm) = arm.dueAt != null && os.isArmed(alarm, arm.id) && tooLate
+            // The record is of this very trigger: each of its alarms is judged by itself, and none is cancelled.
+            val told = record?.takeIf { why == null }
+            if (told == null && OsAlarm.entries.any(::overOneThere)) {
+                log.event("KEPT_DUE", "cause" to cause, "occurrenceId" to arm.id, "why" to "TOO_LATE", "anew" to why)
+                if (record != null) stands(arm.id, record.api)
                 return
             }
             if (why != null) log.event("REARM", "cause" to cause, "occurrenceId" to arm.id, "why" to why)
-            // The record is of this very trigger: each of its alarms is judged by itself, and none is cancelled.
-            val told = record?.takeIf { why == null }
             val at = told?.triggerAt ?: arm.at
             var clock = false
             var inexact = false
@@ -705,7 +756,7 @@ class AlarmEngine @Inject constructor(
                     val gone = alarmClockGone(told)
                     clock = told.api.alarmClock && gone == null
                     // One the record does not tell of may be held all the same (it was asked before the permission went).
-                    askClock = !clock && (gone != null || !told.near())
+                    askClock = !clock && (gone != null || !told.near()) && !overOneThere(OsAlarm.ALARM_CLOCK)
                     val what = if (askClock) "REARM" else "KEPT_DUE"
                     if (!clock) log.event(what, "cause" to cause, "occurrenceId" to arm.id, "alarm" to OsAlarm.ALARM_CLOCK.name, "why" to (gone ?: "NOT_ON_RECORD"))
                 } else if (told.api.alarmClock) {
@@ -715,12 +766,16 @@ class AlarmEngine @Inject constructor(
             }
             val set = mutableListOf<String>()
             var inLedger = false
+            /** When AlarmManager last took a request of this pass for the occurrence: read once the call returned. */
+            var askedAt: Instant? = null
             suspend fun ask(alarm: OsAlarm): Boolean {
                 // Before the OS is asked: a later change of the rule finds the occurrence and cancels it.
                 if (!inLedger) ledger.ensure(arm.id, arm.alarmId, arm.key.version, arm.key.plannedAt, now)
                 inLedger = true
                 val asked = os.arm(alarm, arm.id, arm.alarmId, arm.kind, at)
                 if (asked == Asked.SET) {
+                    // Not before AlarmManager read the request: a trigger asked closer than FUTURITY comes that long after it.
+                    askedAt = this@AlarmEngine.clock.instant()
                     set += alarm.name
                 } else {
                     log.event("ALARM_NOT_SET", "cause" to cause, "occurrenceId" to arm.id, "alarm" to alarm.name, "asked" to asked.name)
@@ -731,11 +786,20 @@ class AlarmEngine @Inject constructor(
             // The inexact alarm: instead of an alarm clock that does not stand, and beside it where the pair is kept.
             val paired = revocable && !arm.at.isAfter(pairUntil)
             if (!inexact && (!clock || paired)) {
-                if (told != null) {
-                    val gone = if (told.api.inexact) "PENDING_INTENT_GONE" else "NOT_ON_RECORD"
-                    log.event("REARM", "cause" to cause, "occurrenceId" to arm.id, "alarm" to OsAlarm.INEXACT.name, "why" to gone)
+                if (told != null && overOneThere(OsAlarm.INEXACT)) {
+                    log.event("KEPT_DUE", "cause" to cause, "occurrenceId" to arm.id, "alarm" to OsAlarm.INEXACT.name, "why" to "TOO_LATE")
+                } else {
+                    if (told != null) {
+                        val gone = when {
+                            !told.api.inexact -> "NOT_ON_RECORD"
+                            !os.isArmed(OsAlarm.INEXACT, arm.id) -> "PENDING_INTENT_GONE"
+                            // A late or resumed ring's, NEAR past the latest it comes (inexactGone).
+                            else -> "TRIGGER_PAST"
+                        }
+                        log.event("REARM", "cause" to cause, "occurrenceId" to arm.id, "alarm" to OsAlarm.INEXACT.name, "why" to gone)
+                    }
+                    inexact = ask(OsAlarm.INEXACT)
                 }
-                inexact = ask(OsAlarm.INEXACT)
             }
             val api = ReservationApi.of(alarmClock = clock, inexact = inexact)
             if (told == null && api != ReservationApi.FAILED) {
@@ -747,16 +811,17 @@ class AlarmEngine @Inject constructor(
                 // AlarmManager took nothing for the new trigger. It refuses before it removes anything: what it held for the
                 // record's trigger is as it was and comes telling that trigger. So the record stays, and nothing is cancelled.
                 val kept = stillHeld(record, why)
-                if (kept != record.api) ledger.putReservation(record.copy(api = kept))
+                val left = if (kept != record.api) record.copy(api = kept).also { ledger.putReservation(it) } else record
                 log.event("KEPT_REFUSED", "cause" to cause, "occurrenceId" to arm.id, "why" to why, "api" to kept.name)
                 stands(arm.id, kept)
+                doubt(left)
                 return
             }
-            if (told == null) {
-                ledger.putReservation(Reservation(arm.id, arm.alarmId, arm.kind, arm.at, arm.until, api, boot, now))
-            } else if (api != told.api || set.isNotEmpty()) {
-                // Asked again: an alarm clock asked this close to its moment comes [FUTURITY] after now ([alarmClockCame]).
-                ledger.putReservation(told.copy(api = api, registeredAt = if (set.isNotEmpty()) now else told.registeredAt))
+            val written = when {
+                told == null -> Reservation(arm.id, arm.alarmId, arm.kind, arm.at, arm.until, api, boot, askedAt ?: now).also { ledger.putReservation(it) }
+                // Asked again: an alarm clock asked this close to its moment comes FUTURITY after AlarmManager took it (firesBy).
+                api != told.api || set.isNotEmpty() -> told.copy(api = api, registeredAt = askedAt ?: told.registeredAt).also { ledger.putReservation(it) }
+                else -> told
             }
             if (set.isNotEmpty()) {
                 armed += arm.id
@@ -767,6 +832,27 @@ class AlarmEngine @Inject constructor(
             }
             if (api == ReservationApi.FAILED) log.event("ARM_FAILED", "cause" to cause, "occurrenceId" to arm.id, "kind" to arm.kind.name)
             stands(arm.id, api)
+            doubt(written)
+        }
+
+        /**
+         * [record] stays as this pass leaves it, its moment come and its trigger not recorded, while an alarm of it may still
+         * come: looked at again once the first judgment of it may turn ([ReconcileReport.recheckAt]). Of an alarm clock,
+         * [SLACK] past the latest it comes ([alarmClockCame]) and [NEAR] past its moment (`TRIGGER_PAST`); of either, [NEAR]
+         * past the latest it comes ([near], [inexactGone]). So a trigger that went to a process which ended before recording it
+         * is asked anew by this process (while it lives), not only by the next trigger or start. One still to come runs a pass
+         * with its own trigger.
+         */
+        private fun doubt(record: Reservation) {
+            if (record.api == ReservationApi.FAILED || record.deliveredAt != null || record.triggerAt.isAfter(now)) return
+            val turns = listOfNotNull(
+                record.firesBy().plus(SLACK).takeIf { record.api.alarmClock },
+                record.triggerAt.plus(NEAR).takeIf { record.api.alarmClock },
+                record.firesBy().plus(NEAR),
+            )
+            // Just after each: the judgments compare with the moment itself on one side or the other.
+            val next = turns.map { it.plusMillis(1) }.filter { it.isAfter(now) }.minOrNull() ?: return
+            if (recheckAt?.isAfter(next) != false) recheckAt = next
         }
 
         /** What stays of [occurrenceId] after this pass: the alarms its record tells of, or that there is none (예약 실패). */
@@ -784,3 +870,12 @@ class AlarmEngine @Inject constructor(
         }
     }
 }
+
+/**
+ * The latest moment AlarmManager lets an alarm clock of this reservation come, should it hold one: its moment, or
+ * [AlarmEngine.FUTURITY] after AlarmManager took the request when that was asked closer (AOSP `min_futurity`, counted from
+ * when its service read the request: [Reservation.registeredAt] is read after the call returned, so not before). Wall-clock
+ * time, as AlarmManager keeps an RTC alarm's: a clock put back since lets it come when the clock reaches its moment again, one
+ * put forward past it lets it come at once.
+ */
+internal fun Reservation.firesBy(): Instant = maxOf(triggerAt, registeredAt.plus(AlarmEngine.FUTURITY))

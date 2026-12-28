@@ -206,11 +206,12 @@ class RingTriggerTest {
 
     /**
      * The reviewer's case (2-2a second review): the alarm clock of 07:00 came and its transaction rolled back, the PendingIntent
-     * outliving the alarm. Opened at once, well within a minute: the PendingIntent proves nothing once 07:00 came, and nothing of
-     * 07:00 comes to the new process, so the late ring is asked.
+     * outliving the alarm. Opened at once, within the seconds AlarmManager may still hold it ([AlarmEngine.SLACK]): left as it
+     * is, and looked at again once that is over ([ReconcileReport.recheckAt]). Then the PendingIntent proves nothing, nothing
+     * of 07:00 came to the new process, and the late ring is asked.
      */
     @Test
-    fun aRingRolledBackIsAskedAsALateRingByAPassRightAfterItsMoment() = runTest {
+    fun aRingRolledBackIsAskedAsALateRingByTheRecheckRightAfterItsMoment() = runTest {
         val alarm = create()
         val tue = id(alarm, tue0700)
         clock.now = tue0700.plusSeconds(1)
@@ -220,11 +221,86 @@ class RingTriggerTest {
         assertTrue(runCatching { ending.onTrigger(DeliveredTrigger(tue, tue0700)) }.exceptionOrNull() is ProcessEnded)
         nextProcess()
         clock.now = tue0700.plusSeconds(3)
-        engine.reconcileAll("APP_START")
+        val calls = os.calls.size
+        val recheck = tue0700.plus(AlarmEngine.SLACK).plusMillis(1)
+        assertEquals(recheck, engine.reconcileAll("APP_START").recheckAt)
+        assertFalse(os.calls.drop(calls).contains("alarm clock $tue"))
+        clock.now = recheck
+        engine.reconcileAll("RECHECK")
         assertEquals(TriggerKind.LATE to clock.now, os.armed[tue])
         os.deliver(tue)
         assertTrue(trigger(tue, clock.now) is TriggerOutcome.Start)
         assertEquals(1, started(tue).size)
+    }
+
+    /**
+     * The reviewer's case (2-2a third review): AlarmManager counts [AlarmEngine.FUTURITY] from when it takes a request, not
+     * from when the pass that asks began. The late ring of 07:00 asked by a pass that began 07:09:50 and reached AlarmManager
+     * 07:09:53 comes 07:09:58. A pass at 07:09:56 leaves it as it is (asked again it would come after 07:10:01, past the late
+     * ring window), and it rings.
+     */
+    @Test
+    fun aLateRingIsGivenItsTimeFromWhenAlarmManagerTookIt() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        // The alarm clock of 07:00 came, and the process ended before recording it.
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        nextProcess()
+        val began = tue0700.plusSeconds(590)
+        clock.now = began
+        // The pass reaches AlarmManager three seconds after it began (hundreds of alarms read before it, a slow disk).
+        os.onArm = { clock.now = clock.now.plusSeconds(3) }
+        engine.reconcileAll("APP_START")
+        os.onArm = {}
+        val took = began.plusSeconds(3)
+        assertEquals(TriggerKind.LATE to began, os.armed[tue])
+        assertEquals(took, reservation(tue)?.registeredAt)
+        // 07:09:56: before it comes, by a new process too, nothing of it is asked or cancelled.
+        nextProcess()
+        clock.now = began.plusSeconds(6)
+        val calls = os.calls.size
+        val report = engine.reconcileAll("APP_START")
+        assertEquals(emptyList<String>(), os.calls.drop(calls).filter { it.endsWith(tue) })
+        assertEquals(TriggerKind.LATE to began, os.armed[tue])
+        assertEquals(took.plus(AlarmEngine.FUTURITY).plus(AlarmEngine.SLACK).plusMillis(1), report.recheckAt)
+        // 07:09:58: it comes, and rings.
+        clock.now = took.plus(AlarmEngine.FUTURITY)
+        os.deliver(tue)
+        assertTrue(trigger(tue, began) is TriggerOutcome.Start)
+        assertEquals(1, started(tue).size)
+    }
+
+    /**
+     * Near the end of the late ring window a late ring is not asked over a PendingIntent that is there once a trigger asked
+     * now could no longer ring it ([AlarmEngine.FUTURITY] and [AlarmEngine.SLACK] on): it could only take the place of an
+     * alarm that may still come in time.
+     */
+    @Test
+    fun aLateRingIsNotAskedOverOneThereOnceAnotherCouldNotRingInTime() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        nextProcess()
+        clock.now = tue0700.plusSeconds(575)
+        engine.reconcileAll("APP_START")
+        val asked = clock.now
+        assertEquals(TriggerKind.LATE to asked, os.armed[tue])
+        // 07:09:52: its moment came and nothing recorded it, its PendingIntent still there. Asked again now it would come
+        // 07:09:57 at the soonest and AlarmManager may hold it 5 seconds more: past 07:10. Left as it is.
+        os.deliver(tue)
+        nextProcess()
+        clock.now = tue0700.plusSeconds(592)
+        val calls = os.calls.size
+        engine.reconcileAll("APP_START")
+        assertEquals(emptyList<String>(), os.calls.drop(calls).filter { it.endsWith(tue) })
+        // With its PendingIntent gone, nothing can stand for it: it is asked again (due from when it was first asked), a last
+        // try that comes 07:09:57.
+        os.cancelPendingIntent(tue)
+        engine.reconcileAll("APP_START")
+        assertEquals(TriggerKind.LATE to asked, os.armed[tue])
+        assertEquals(clock.now, reservation(tue)?.registeredAt)
     }
 
     /**
@@ -278,7 +354,10 @@ class RingTriggerTest {
         assertEquals(1, started(a).size)
     }
 
-    /** An alarm clock asked closer than [AlarmEngine.FUTURITY] comes that long after it was asked: not asked again before then. */
+    /**
+     * An alarm clock asked closer than [AlarmEngine.FUTURITY] comes that long after AlarmManager took it, and may be held
+     * [AlarmEngine.SLACK] more: not asked again before then, and looked at again then.
+     */
     @Test
     fun aLateRingJustAskedIsNotAskedAgainBeforeItCanCome() = runTest {
         val alarm = create()
@@ -294,14 +373,19 @@ class RingTriggerTest {
         nextProcess()
         clock.now = asked.plusSeconds(3)
         val calls = os.calls.size
-        engine.reconcileAll("APP_START")
+        val bound = asked.plus(AlarmEngine.FUTURITY).plus(AlarmEngine.SLACK)
+        assertEquals(bound.plusMillis(1), engine.reconcileAll("APP_START").recheckAt)
         assertFalse(os.calls.drop(calls).contains("alarm clock $tue"))
         assertEquals(TriggerKind.LATE to asked, os.armed[tue])
-        // It came then, and the process that took it ended before recording it: the next pass asks it again.
+        // It came then, and the process that took it ended before recording it. While AlarmManager may still hold it, left.
         os.deliver(tue)
         nextProcess()
-        clock.now = asked.plusSeconds(8)
+        clock.now = bound.minusMillis(1)
         engine.reconcileAll("APP_START")
+        assertFalse(os.calls.drop(calls).contains("alarm clock $tue"))
+        // The recheck: asked again.
+        clock.now = bound.plusMillis(1)
+        engine.reconcileAll("RECHECK")
         assertEquals(TriggerKind.LATE to clock.now, os.armed[tue])
     }
 

@@ -66,7 +66,7 @@ class RingControllerTest {
      */
     private val scheduler = TestCoroutineScheduler()
     private val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(scheduler))
-    private val reconciles = Reconciles(Lazy { engine }, scope, log)
+    private val reconciles = Reconciles(Lazy { engine }, scope, log, clock)
     private val controller = RingController(Lazy { engine }, rings, ringer, reconciles, clock, log, scope)
 
     @After
@@ -265,6 +265,36 @@ class RingControllerTest {
         assertEquals(listOf(tue), ringer.stopped.map { it.occurrenceId })
         assertTrue(checkNotNull(ledger.entry(tue)).events.any { it is MemberEvent.RingTimedOut && it.cycleId == ring.cycleId })
         assertEquals(true, events.single { it.first == "RING_TIMED_OUT" && "recorded" in it.second }.second["recorded"])
+    }
+
+    /**
+     * A reconcile that left a doubt asks to be run again when it ends ([ReconcileReport.recheckAt]): the earliest moment asked
+     * for waits, a later one is left to the reconcile it runs, and that reconcile settles the doubt (ADR 0038 decision 10).
+     */
+    @Test
+    fun aReconcileThatLeftADoubtRunsAgainWhenItEnds() = test {
+        lateinit var again: Reconciles
+        val engine = AlarmEngine(repository, ledger, os, clock, log, ReservationBudget.DEFAULT, rings, Rechecks { again.at(it) })
+        again = Reconciles(Lazy { engine }, scope, log, clock)
+        val tue = id(create(), tue0700)
+        // The alarm clock of 07:00 came, and the process that took it ended before recording it: its PendingIntent outlives it.
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        clock.now = tue0700.plusSeconds(3)
+        val recheck = tue0700.plus(AlarmEngine.SLACK).plusMillis(1)
+        assertEquals(recheck, engine.reconcileAll("APP_START").recheckAt)
+        assertNull("nothing asked while AlarmManager may still hold it", os.armed[tue])
+        again.at(recheck.plusSeconds(30))
+        events.clear()
+        advance(Duration.between(tue0700.plusSeconds(3), recheck).toMillis() - 1)
+        settleBriefly()
+        assertEquals("not before its moment", emptyList<Any?>(), reconciled())
+        clock.now = recheck.plusMillis(Reconciles.QUIET_MS)
+        advance(1 + Reconciles.QUIET_MS)
+        settle { reconciled().isNotEmpty() }
+        repeat(20) { settleBriefly() }
+        assertEquals(listOf("RECHECK"), reconciled())
+        assertEquals(TriggerKind.LATE to clock.now, os.armed[tue])
     }
 
     @Test

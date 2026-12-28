@@ -96,9 +96,10 @@ class ReservationBudgetTest {
     }
 
     /**
-     * An alarm clock that came with its trigger recorded nowhere (the process that took it ended) stands no more, whatever its
-     * PendingIntent: its late ring is chosen within the budget as a ring under way, not kept beyond it. With the budget full of
-     * alarms about to come, it is asked by the pass of their triggers.
+     * An alarm clock that came with its trigger recorded nowhere (the process that took it ended) stands no more once AlarmManager
+     * would have let it go ([AlarmEngine.SLACK] after its moment), whatever its PendingIntent: its late ring is chosen within the
+     * budget as a ring under way, not kept beyond it. With the budget full of alarms about to come, it is asked by the pass of
+     * their triggers.
      */
     @Test
     fun aLateRingAfterALostTriggerKeepsWithinTheBudget() = runTest {
@@ -114,7 +115,7 @@ class ReservationBudgetTest {
         os.deliver(lost)
         // AlarmManager has room for two alarms more now, both of 07:01 about to come.
         os.cap = 2
-        clock.now = tue(7).plusSeconds(3)
+        clock.now = tue(7).plusSeconds(6)
         val next = engine(ReservationBudget(total = 2, planned = 2))
         val report = next.reconcileAll("APP_START")
         assertEquals(0, os.refusals)

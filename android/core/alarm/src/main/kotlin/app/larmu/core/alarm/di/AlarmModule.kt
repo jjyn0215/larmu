@@ -2,6 +2,8 @@ package app.larmu.core.alarm.di
 
 import app.larmu.core.alarm.AndroidOsAlarms
 import app.larmu.core.alarm.OsAlarms
+import app.larmu.core.alarm.Rechecks
+import app.larmu.core.alarm.Reconciles
 import app.larmu.core.alarm.ReservationBudget
 import app.larmu.core.alarm.ring.AndroidRinger
 import app.larmu.core.alarm.ring.Ringer
@@ -29,6 +31,10 @@ abstract class AlarmModule {
 
     @Binds
     abstract fun ringer(impl: AndroidRinger): Ringer
+
+    /** The reconciles a reconcile asks for once a doubt it left ends (ADR 0038 decision 10). */
+    @Binds
+    abstract fun rechecks(impl: Reconciles): Rechecks
 
     companion object {
         @Provides
