@@ -56,6 +56,7 @@ func Handler(d Deps) http.Handler {
 		api.groupRoutes(rt)
 		api.planRoutes(rt)
 		api.actionRoutes(rt)
+		api.syncRoutes(rt)
 	}
 	return rt
 }

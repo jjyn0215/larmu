@@ -1564,3 +1564,14 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 웹 `test:contract`(`web/src/api/contract.golden.test.ts`): Go manifest이면 골든 없는 스키마가 `pending`과 정확히 같아야 하고, 신선도는 `server-go/{cmd,internal,parity,go.mod}`로, `ApiStatus.json`이 없으면 그 검사를 건너뛴다. Kotlin 골든의 검사는 그대로다.
 - 확인(로컬): 시나리오 Go끼리 통과, 웹 검사 51개 통과(1개 건너뜀). 변이: `pending` 하나 빼기·더하기, `server` 빼기, 오래된 시각, 모르는 필드, 골든 하나 지우기에서 웹 검사가, 골든 하나 안 쓰기에서 시나리오가, 목록 순서 바꾸기에서 `TestContractGoldensAreWebContractTests`가 실패했다.
 - CI `parity` 잡: 비교 시험(`PARITY_WEB_CONTRACT_DIR`)과 목록 대조 시험 뒤 `./.github/actions/web`과 `LARMU_WEB_CONTRACT_DIR=… pnpm -C web test:contract`. AGENTS.md 검증 줄, README '웹 계약 골든', 계획서 3.3 결과.
+
+## Go G5 1단계: REST 동기화와 기기 보고(2026-12-28, 브랜치 `server-go-g5`)
+
+- 라우트(`internal/server/sync.go`): `GET /sync`(`Routes.kt:497-506`: 주체 → `cursor` 400 `INVALID_CURSOR` → `limit` 400 `INVALID_LIMIT`), `GET /sync/snapshot`, `POST /sync/acks`(`Routes.kt:508-513`: CSRF를 보지 않는 주체 → 알람을 울리는 기기 → 엄격 디코딩). `principal`에 CSRF를 빼는 `principalNoCSRF`를 더했다.
+- 서비스(`internal/service/sync.go`): `Sync.kt` `page`·`requireReplayable`·`snapshot`, `Events.kt` `deliverable`·`envelope`·`payloadFor`·`openOwnStates`·`validEffects`, `Actions.kt` `acks`·`recordExecution`·`groupReach`, `Revision.kt` `prune`을 함수마다 따랐다. 그룹 도달은 도메인 `GroupActionReaches`(`ActionGate.kt:239-240` `reaches`, 전파의 행위자 거부·대상 건너뜀 판정을 `actorRefusal`·`standingSkip`으로 떼어 함께 씀). sqlc `queries/sync.sql`(ACK·실행 기록 SQL은 Kotlin 문장 그대로).
+- 비교 시나리오(`parity/g5_test.go`, 모두 교차): `sync-pages`, `sync-membership`, `sync-snapshot`, `sync-acks`, `sync-executions`. G4의 `group-actions`(울림 보고·명령 적용), `apply-states`·`apply-state-gaps`(정의 ACK·적용 보고), `web-contract`(울림 보고)의 DB 쓰기를 이 라우트로 바꿨다(배달 outbox 상태만 3단계까지 DB). `apply-states`의 "알람보다 새 revision의 적용" 경우는 라우트가 알람 revision으로 자르므로 그 동작(적용 2 → 1)을 보는 경우로 바꿨다.
+- 웹 계약 골든: `SyncPage`·`ApiError.webAck`를 `web-contract`에 더하고 `contractNotYet`에서 지웠다(Go 골든 51개).
+- 정규화: 대문자로 보낸 다시 계산한 ID(회차 ID)에 `upper(<uuid5:…>)` 이름(`TestRenderRecomputesOccurrenceAndEffectIDs`).
+- 단위 시험: `TestRequireReplayable`, `TestKotlinTake`, `TestKeptVersions`, `TestDeliverable`, `TestPayloadFor`, 도메인 `TestGroupActionReaches`.
+- 변이(로컬 Go끼리, 모두 실패): 닫는 이벤트 숨김, 적용된 명령 숨김(처음엔 안 잡혀 carol의 명령 적용 단계를 더함), 명령 만료 경계, 적용 revision 상한 없앰, 도달 한도 21, 늦은 보고 경계, 만료 뒤 도달, 삭제 표지 창, ACK `reason` 자르지 않음, ACK 라우트 CSRF 검사, 대문자 파생 ID 이름.
+- README: 범위, G5 1단계 시나리오, 웹 계약 골든 수, 알려진 차이 17(`SystemV/*` 알람의 울림 보고는 Go `ignored`)·19(스냅숏의 순서), 계획서 3.3 결과.

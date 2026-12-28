@@ -75,6 +75,16 @@ const expectedUserHeader = "X-Expected-User"
 // principal authenticates the request (Routes.kt principal): Bearer for native sessions, else the cookie. A web session
 // on an unsafe method also needs its CSRF token and an allowed Origin. X-Expected-User is checked first of those.
 func (rs *routes) principal(r *http.Request) (service.Principal, error) {
+	return rs.authenticate(r, true)
+}
+
+// principalNoCSRF is principal(api, csrf = false): a web session's unsafe request is taken without its CSRF token and
+// Origin (POST /sync/acks, which refuses web sessions after authenticating them).
+func (rs *routes) principalNoCSRF(r *http.Request) (service.Principal, error) {
+	return rs.authenticate(r, false)
+}
+
+func (rs *routes) authenticate(r *http.Request, csrf bool) (service.Principal, error) {
 	if p, ok := httpx.CachedPrincipal(r.Context()).(service.Principal); ok {
 		return p, nil
 	}
@@ -90,7 +100,7 @@ func (rs *routes) principal(r *http.Request) (service.Principal, error) {
 	if expected, ok := firstHeader(r, expectedUserHeader); ok && expected != p.UserID.String() {
 		return service.Principal{}, httpx.Conflict("ACCOUNT_MISMATCH")
 	}
-	if p.Kind == service.Web && unsafeMethods[r.Method] {
+	if csrf && p.Kind == service.Web && unsafeMethods[r.Method] {
 		token, ok := firstHeader(r, "X-CSRF-Token")
 		if !ok || !crypto.ConstantTimeEquals(token, rs.app.CSRFToken(p.SessionID)) {
 			return service.Principal{}, httpx.Forbidden("CSRF_REQUIRED")

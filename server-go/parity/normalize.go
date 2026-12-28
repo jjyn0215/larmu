@@ -74,8 +74,8 @@ func DeriveSubKeys(master []byte) []SubKey {
 //	web-…           a browser's installation id (web- + 12 random bytes, base64url)
 //	UUID            row ids and request ids: a random one (version 4, RFC variant) is named uuid4#n; a version 5 one is
 //	                renamed only when recomputed (namespace and name of this run); any other stays as it is
-//	UPPER-CASE UUID a client's upper-case copy of a named id (Http.kt parseUuid takes either case): upper(uuid4#n); one
-//	                whose lower-case form has no name stays as it is
+//	UPPER-CASE UUID a client's upper-case copy of a named or recomputed id (Http.kt parseUuid takes either case):
+//	                upper(uuid4#n), upper(<uuid5:…>); one whose lower-case form has no name stays as it is
 //	hex run         a 64-character one is a SHA-256 or HMAC, a 24-character one an audit reference; others stay
 var token = regexp.MustCompile(`"token":"[A-Za-z0-9_-]{22}"|\\\\x[0-9a-f]*|sealed:v[0-9]+:[A-Za-z0-9+/=]*|las_[A-Za-z0-9_-]{43}|web-[A-Za-z0-9_-]{16}|` +
 	`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}|[0-9a-f]+`)
@@ -211,14 +211,19 @@ func (n *Normalizer) label(text string) string {
 	})
 }
 
-// named is m's name: its alias, or upper(alias) for the upper-case copy of a named id.
+// named is m's name: its alias, or upper(…) for the upper-case copy of a named or recomputed id (a client's upper-case
+// occurrence ID, G5 sync-executions).
 func (n *Normalizer) named(m string) (string, bool) {
 	if a, ok := n.alias[m]; ok {
 		return a, true
 	}
 	if upperShape.MatchString(m) {
-		if a, ok := n.alias[strings.ToLower(m)]; ok {
+		lower := strings.ToLower(m)
+		if a, ok := n.alias[lower]; ok {
 			return "upper(" + a + ")", true
+		}
+		if d, ok := n.derivedName(lower); ok {
+			return "upper(" + d + ")", true
 		}
 	}
 	return "", false

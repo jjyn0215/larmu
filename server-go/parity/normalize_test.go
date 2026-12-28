@@ -262,6 +262,7 @@ func occurrenceRun(t *testing.T, wrong string, reverse bool) Observation {
 				RespBody: `{"scheduleVersion":"2","occurrences":[{"occurrenceId":"` + o1 + `","plannedAt":"2026-03-02T22:00:00Z"},` +
 					`{"occurrenceId":"` + o2 + `","plannedAt":"2026-03-03T22:00:00Z"}]}`},
 			{Label: "act", Method: "POST", Path: "/api/v1/occurrences/" + o1 + "/actions", ReqBody: `{"actionId":"` + action + `"}`, Status: 200},
+			{Label: "report", Method: "POST", Path: "/api/v1/sync/acks", ReqBody: `{"executions":[{"occurrenceId":"` + strings.ToUpper(o2) + `"}]}`, Status: 200},
 		},
 		Tables: map[string][]string{"member_states": rows, "remote_effects": {`{"id":"` + effect + `","target_user_id":"` + user + `"}`},
 			"action_receipts": {`{"request_hash":"` + sha256Hex("POST /api/v1/occurrences/"+o1+"/actions\n"+`{"actionId":"`+action+`"}`) + `"}`},
@@ -300,6 +301,8 @@ func TestRenderRecomputesOccurrenceAndEffectIDs(t *testing.T) {
 		`{"request_hash":"<sha256(POST /api/v1/occurrences/<uuid5:occurrence(uuid4#1|2|2026-03-02T22:00:00Z)>/actions`,
 		// An audit row's reference to an occurrence (only the table shows the ID, so it is taken from the rows).
 		`"target_ref":"<ref:audit-ref(<uuid5:occurrence(uuid4#1|2|2026-03-03T22:00:00Z)>)>"`,
+		// A client's upper-case copy of one (an execution report the server ignores).
+		`{"executions":[{"occurrenceId":"upper(<uuid5:occurrence(uuid4#1|2|2026-03-03T22:00:00Z)>)"}]}`,
 	} {
 		if !strings.Contains(good, want) {
 			t.Fatalf("%s missing:\n%s", want, good)

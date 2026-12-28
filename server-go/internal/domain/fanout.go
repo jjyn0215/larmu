@@ -96,14 +96,8 @@ func FanOutGroupAction(alarmScope AlarmScope, plannedAt time.Time, actor FanOutA
 	switch {
 	case req.RequestedScope == SelfDevices:
 		out.NoFanOut = "SELF_SCOPE"
-	case alarmScope == PersonalAlarm:
-		out.NoFanOut = "PERSONAL_ALARM"
-	case !actor.MembershipActive || !ap.OptedIn:
-		out.NoFanOut = "ACTOR_NOT_PARTICIPATING"
-	case !ap.Allows(req.Type):
-		out.NoFanOut = "ACTOR_CONSENT_OFF"
-	case ap.ScopeOf(req.Type) != ConsentedGroup:
-		out.NoFanOut = "ACTOR_SCOPE_SELF"
+	case actorRefusal(alarmScope, actor, req.Type) != "":
+		out.NoFanOut = actorRefusal(alarmScope, actor, req.Type)
 	case receivedAt.Sub(req.ClientActionAt) > GroupPropagationWindow:
 		out.NoFanOut = "TOO_LATE"
 	case receivedAt.Before(plannedAt):
@@ -151,15 +145,8 @@ func FanOutGroupAction(alarmScope AlarmScope, plannedAt time.Time, actor FanOutA
 		if target == ap.UserID {
 			continue
 		}
-		switch {
-		case !c.MembershipActive || !c.Participation.OptedIn || CheckEpoch(c.CurrentMembershipEpoch, c.Participation.MembershipEpoch) != EpochMatch:
-			out.Skipped[target] = "NOT_PARTICIPATING"
-			continue
-		case !c.Participation.Allows(req.Type):
-			out.Skipped[target] = "CONSENT_OFF"
-			continue
-		case c.Own.Kind == OwnDismissed:
-			out.Skipped[target] = "TERMINAL"
+		if skip := standingSkip(c, req.Type); skip != "" {
+			out.Skipped[target] = skip
 			continue
 		}
 		id, err := EffectID(req.ActionID, target, req.Type)
@@ -206,4 +193,69 @@ func FanOutGroupAction(alarmScope AlarmScope, plannedAt time.Time, actor FanOutA
 		out.Effects = append(out.Effects, effect)
 	}
 	return out, nil
+}
+
+// actorRefusal is why the actor may not send a group action of type t on this alarm at all, "" when they may.
+func actorRefusal(alarmScope AlarmScope, actor FanOutActor, t ActionType) string {
+	ap := actor.Participation
+	switch {
+	case alarmScope == PersonalAlarm:
+		return "PERSONAL_ALARM"
+	case !actor.MembershipActive || !ap.OptedIn:
+		return "ACTOR_NOT_PARTICIPATING"
+	case !ap.Allows(t):
+		return "ACTOR_CONSENT_OFF"
+	case ap.ScopeOf(t) != ConsentedGroup:
+		return "ACTOR_SCOPE_SELF"
+	}
+	return ""
+}
+
+// standingSkip is why a target is skipped whatever the moment of the action (not an active participant with the group's
+// current epoch, no consent to the type, already dismissed), "" when it is not.
+func standingSkip(c FanOutCandidate, t ActionType) string {
+	p := c.Participation
+	switch {
+	case !c.MembershipActive || !p.OptedIn || CheckEpoch(c.CurrentMembershipEpoch, p.MembershipEpoch) != EpochMatch:
+		return "NOT_PARTICIPATING"
+	case !p.Allows(t):
+		return "CONSENT_OFF"
+	case c.Own.Kind == OwnDismissed:
+		return "TERMINAL"
+	}
+	return ""
+}
+
+// GroupActionReaches is whether a group action of type t by the actor on this occurrence would reach anyone else now: the
+// actor may send it (FanOutGroupAction's actor checks) and some other candidate passes the checks that do not depend on
+// the moment of the action. A snooze reaches a target only if it rings when the action comes, so true says "maybe"; false
+// says no one, whatever the moment, and an actor who may not send it learns only false (개정 10 보류 정확도, server only:
+// SPEC.md has no suite for it).
+func GroupActionReaches(alarmScope AlarmScope, actor FanOutActor, t ActionType, candidates []FanOutCandidate) (bool, error) {
+	if err := checkType(t); err != nil {
+		return false, err
+	}
+	if alarmScope != PersonalAlarm && alarmScope != GroupAlarm {
+		return false, invalidf("alarm scope %q is not PERSONAL or GROUP", alarmScope)
+	}
+	if err := actor.Participation.check(); err != nil {
+		return false, err
+	}
+	for _, c := range candidates {
+		if err := c.Participation.check(); err != nil {
+			return false, err
+		}
+		if err := c.Own.check(); err != nil {
+			return false, err
+		}
+	}
+	if actorRefusal(alarmScope, actor, t) != "" {
+		return false, nil
+	}
+	for _, c := range candidates {
+		if c.Participation.UserID != actor.Participation.UserID && standingSkip(c, t) == "" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
