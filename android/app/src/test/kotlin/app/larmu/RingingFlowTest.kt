@@ -20,6 +20,7 @@ import app.larmu.core.data.LedgerStore
 import app.larmu.core.data.MemberEvent
 import app.larmu.core.data.RoomAlarmRepository
 import app.larmu.core.data.RoomLedgerStore
+import app.larmu.core.data.TriggerKind
 import app.larmu.core.data.db.LarmuDatabase
 import app.larmu.core.data.di.DataModule
 import app.larmu.core.logic.ActionType
@@ -210,7 +211,8 @@ class RingingFlowTest {
         until { rings.rings.value.isEmpty() }
         assertTrue("the ring's buttons go with it", shadowOf(stop).isCanceled)
 
-        // The snooze ends: the same occurrence rings with a new cycle.
+        // The snooze ends: the same occurrence rings with a new cycle. Its reservation is the reconcile's, after the ring ended.
+        until { runBlocking { ledger.reservations().any { it.occurrenceId == occurrence && it.kind == TriggerKind.SNOOZE } } }
         val snoozed = runBlocking { ledger.reservations().single { it.occurrenceId == occurrence } }
         testClock.now = snoozed.triggerAt.plusSeconds(1)
         trigger(occurrence, snoozed.triggerAt)
