@@ -594,3 +594,24 @@ redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext=true` 디
 
 **울림 시작 로그와 알림·PendingIntent 상태까지 본 것이다. 실제 소리·진동은 확인하지 않았다.** 롤백(울림을 적는 중 프로세스가 끝남) 뒤 1분 안 대사는 redroid에서 재현하지 않았다(그 몇 밀리초에 프로세스를 끝낼 방법이 없음). 단위 시험으로만 확인했다. 지난 cycle 식별의 답이 거절되는 것도 단위·Robolectric 흐름 시험으로만 확인했다(수신기를 내보내지 않아 adb로 보낼 수 없음). 기기에서는 그 버튼이 취소돼 있는 것까지 봤다.
 
+
+### R2 2부 2단계 앞부분 3차 리뷰 수정(Hard problems 재설계, ADR 0038 결정 9·10), 2026-12-28
+
+바뀐 것(판정 전체를 원칙과 네 시각으로 다시 세움, ADR 0038 결정 10):
+- `registeredAt`은 AlarmManager가 요청을 받아 준(`SET`) 뒤 읽은 시각이다(받은 때 이후). 알람 시계가 가장 늦게 오는 때는 `firesBy` = max(트리거, `registeredAt` + 5초)다.
+- "왔다"(`TRIGGER_CAME`·`TRIGGER_PAST`)는 `firesBy` + `SLACK`(5초)부터 본다. 1분 창의 끝은 `firesBy` + 1분이다.
+- 같은 시각 증거(`momentsHere`)는 그 시각 트리거가 이 프로세스에 마지막으로 오거나 처리된 뒤 `SLACK`까지만 쓴다.
+- 늦은 울림·재개는 지금 물어도 제때 못 오면 PendingIntent가 있는 알람 위에 묻지 않는다(`TOO_LATE`). 그 부정확 알람은 `firesBy` + 1분 뒤 사라진 것으로 본다.
+- 대사가 의심을 남기면 판정이 바뀌는 때를 알리고(`recheckAt`), `Reconciles`가 프로세스 안에서 그때 다시 돈다.
+- 무작위 모델 시험 `ReservationModelTest`를 더했다.
+
+LXC(자동):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm:testDebugUnitTest` | 167 통과: 엔진 76, Robolectric 19, `ReservationBudgetTest` 20, `RingTriggerTest` 26, `RingControllerTest` 12, 새 `ReservationModelTest` 5(기본 280회, 15초), `RingPolicyTest` 5, `RingPlayerTest` 2, `RingingNotificationsTest` 2 |
+| 새 시험 | 3차 리뷰 반례 그대로: 07:09:50에 시작한 대사가 07:09:53에 요청하면 07:09:56 대사가 아무것도 묻지 않고, 07:09:58에 와서 울린다. 마감 가드: 07:09:52에 PendingIntent가 있으면 묻지 않고, 없으면 마지막으로 묻는다. 대사가 남긴 의심을 `Reconciles`가 그때 한 번 다시 돈다. 같은 시각 트리거가 오는 동안만 나머지를 지킨다. 앞 프로세스와 함께 사라진 트리거는 나머지가 온 뒤 `SLACK`에 재확인이 묻는다(1분이 아님). `SLACK`보다 오래 막힌 트리거는 다시 묻고 한 번 울린다 |
+| 바꾼 시험(판정이 바뀜) | 여섯. (1) `aRingRolledBack…`: 07:00:03 대사는 바로 묻지 않고 07:00:05.001 재확인이 묻는다. (2) `aLateRingJustAsked…`: 경계가 받은 때 + 10초다. (3) 부정확 늦은 울림은 PendingIntent가 있어도 `firesBy` + 1분 뒤 다시 묻는다(옛 `…NotPushedBackWhileItMayStillCome`를 대체). (4) `aLateRingAfterALostTrigger…`(예산): 대사를 +6초로. (5) `onceAnAlarmIsTaken…`: `recheckAt`을 확인한다. (6) `aTriggerOfTheSameMomentHere…`: 트리거가 하나도 오지 않은 10초는 더 지키지 않는다. 막힌 대기열은 늦게 온 트리거로 흉내 내고, 마지막 트리거 + `SLACK`의 재확인을 확인한다 |
+| 모델 시험(로컬) | 구성마다 시드 300개(1500회)를 세 번 통과했다(AlarmManager 지연 추가 전, 추가 후, 대기열 막힘 추가 후). 마지막 실행의 EXACT 300회: 울림 3239, 롤백 755, 울리던 중 끊김 2164, 재개 2031, 재확인 1387, 늦은 울림 재요청(`TRIGGER_CAME`) 272, 대기 중인 트리거 위 재요청 115, 대기열 막힘 129, `TOO_LATE` 14, 실패 0 |
+| 모델이 찾은 것 | 엔진 버그 하나: 같은 시각 증거를 1분 동안 썼다. 같은 대사에서 요청한 재개 셋 가운데 하나가 앞 프로세스와 함께 사라졌는데, 새 프로세스가 1분 동안 두다가 끊긴 울림의 마감을 넘겼다. 고치는 중에 "프로세스가 시작하기 전 시각만" 안은 기존 시험 `aTriggerWaitingForAPassIsKnownToIt`이 잡았다(묶음 때문에 시작한 프로세스). 모델 자신의 오류와 너무 엄격한 확인도 고쳤다: 재부팅 뒤 멈춘 전달, 울림 창을 판정한 시각, 대기 중인 둘째 사본과 강제종료 뒤 첫 대사가 끝나기 전에 끝난 경우를 "밀었다"고 본 것. 뒤의 둘은 몇 초 늦어짐이라 ADR 0038 "받아들인 것"에 적었다 |
+| 변이(시드 200, 모델·`RingTriggerTest`·`RingControllerTest`·`AlarmEngineTest`) | 8개 모두 1건 이상 실패. (M1) 요청 시각 = 대사 시작(3차 리뷰 버그): 3, 모델이 EXACT·PAIRS에서 "기록이 말하는 알람 시계를 밀었다"로 잡음. (M2) `SLACK` 없음: 7. (M3) 마감 가드 없음: 1(단위 시험만). (M4) 같은 시각 증거 1분(옛 규칙): 2(단위 시험만). (M5) 재확인 안 부름: 1(`RingControllerTest`만). (M6) M1+M2+M3(옛 판정): 9. (M7) 같은 시각 재확인 시각 없음: 2. (M8) 늦은 부정확 알람 규칙 없음: 1. 끝난 뒤 소스를 원본과 대조했다 |
