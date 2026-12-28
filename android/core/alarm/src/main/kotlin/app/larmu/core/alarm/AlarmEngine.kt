@@ -30,6 +30,8 @@ data class ReconcileReport(
     val disarmed: List<String> = emptyList(),
     val failed: List<String> = emptyList(),
     val inexact: Boolean = false,
+    /** Planned occurrences beyond [ReservationBudget.planned]: in the plan, not in AlarmManager, asked once nearer (no failure). */
+    val deferred: List<String> = emptyList(),
 )
 
 /** A trigger the receiver is handling: its occurrence and the moment it was asked for (null: the trigger does not tell). */
@@ -97,10 +99,15 @@ data class DeliveredTrigger(val occurrenceId: String, val at: Instant?)
  * due before that pass may run, an inexact alarm coming up to an hour late by AlarmManager's window. A later occurrence has
  * its alarm clock alone: held back beyond that hour (a battery restriction), the pass comes too late for one due by then.
  *
- * AlarmManager lets one app hold 500 alarms and refuses the next, a replacement too ([Asked.REFUSED]): the alarm it was to
- * replace is still held, for the trigger it was asked for. Occurrences are asked nearest first, so the farthest are the ones
- * left without. An occurrence without an alarm the record can tell of is recorded as [ReservationApi.FAILED] and reported
- * (예약 실패), and every pass asks for it again.
+ * AlarmManager lets one app hold 500 alarms and refuses the next, a replacement too ([Asked.REFUSED]). So the alarm core keeps
+ * within a budget below that ([ReservationBudget], ADR 0037): the rings under way (snoozes, late and resumed rings) first, then
+ * the planned occurrences nearest first up to [ReservationBudget.planned]. The rest is deferred: kept in the plan, its alarms
+ * cancelled (unless its trigger is within [NEAR]), and asked by a later pass once nearer. Every trigger runs a pass, and a
+ * deferred occurrence is later than every one asked, so it is asked before it is due as long as those passes run. A ring under
+ * way that needs more room than is left takes the place of the farthest planned occurrences.
+ * Should AlarmManager refuse all the same (alarms the records do not count), the alarm it was to replace is still held, for
+ * the trigger it was asked for. An occurrence without an alarm the record can tell of is recorded as [ReservationApi.FAILED]
+ * and reported (예약 실패), and every pass asks for it again.
  *
  * The receiver tells which trigger came and the moment it was asked for ([reconcileAll] `delivered`): that is recorded on the
  * reservation asked for that moment, and the ring it was for (a late or resumed ring due now, or that moment again) is never
@@ -115,6 +122,7 @@ class AlarmEngine @Inject constructor(
     private val os: OsAlarms,
     private val clock: Clock,
     private val log: EngineLog,
+    private val budget: ReservationBudget = ReservationBudget.DEFAULT,
 ) {
     private val mutex = Mutex()
 
@@ -141,9 +149,10 @@ class AlarmEngine @Inject constructor(
 
     /** [delivered]: the trigger the receiver is handling. */
     suspend fun reconcileAll(cause: String, delivered: DeliveredTrigger? = null): ReconcileReport = mutex.withLock {
+        val started = System.nanoTime()
         val boot = os.bootCount()
         val sentinel = if (sentinelRead) Sentinel.STANDING else readSentinel(boot)
-        val report = Pass(cause, delivered, boot, sentinel).run()
+        val report = Pass(cause, delivered, boot, sentinel, started).run()
         if (sentinel == Sentinel.GONE || sentinel == Sentinel.UNSET) {
             // Only after the pass: while it is missing everything is asked again, so it stands again only once everything was.
             // A refusal clears the record: its absence then proves nothing.
@@ -188,7 +197,13 @@ class AlarmEngine @Inject constructor(
 
     private class Arm(val id: String, val alarmId: String, val key: OccurrenceKey, val kind: TriggerKind, val at: Instant, val until: Instant?)
 
-    private inner class Pass(private val cause: String, private val trigger: DeliveredTrigger?, private val boot: Int?, private val sentinel: Sentinel) {
+    private inner class Pass(
+        private val cause: String,
+        private val trigger: DeliveredTrigger?,
+        private val boot: Int?,
+        private val sentinel: Sentinel,
+        private val started: Long,
+    ) {
         private val now = clock.instant()
         private val exact = os.exactAllowed()
         private val revocable = os.exactRevocable()
@@ -202,6 +217,7 @@ class AlarmEngine @Inject constructor(
         private val armed = mutableListOf<String>()
         private val failed = mutableListOf<String>()
         private val disarmed = mutableListOf<String>()
+        private val deferred = mutableListOf<String>()
 
         suspend fun run(): ReconcileReport {
             if (trigger?.at != null && ledger.markDelivered(trigger.occurrenceId, trigger.at, now)) {
@@ -246,24 +262,102 @@ class AlarmEngine @Inject constructor(
                     }
                 }
             }
-            // What nothing wants goes first, then the occurrences nearest first: when AlarmManager has no room left, the farthest
-            // are the ones without.
-            val wanted = arms.mapTo(mutableSetOf()) { it.id }
+            arms.sortWith(compareBy({ it.at }, { it.id }))
+            pairUntil = (arms.firstOrNull { it.at.isAfter(now.plus(NEAR)) }?.at ?: now).plus(PAIR_AHEAD)
+            val (asked, beyond) = withinBudget(arms)
+            // A deferred occurrence whose trigger is about to come or being delivered keeps what it has.
+            val keptDue = beyond.filter { arm -> held[arm.id]?.let { it.standing() && it.near() } == true }
+            keptDue.forEach {
+                val record = held.getValue(it.id)
+                log.event("KEPT_DUE", "cause" to cause, "occurrenceId" to it.id, "why" to "DEFERRED")
+                stands(it.id, record.api)
+            }
+            beyond.filter { it !in keptDue }.mapTo(deferred) { it.id }
+            // What nothing wants and what is deferred go first, then the rings under way, then the planned occurrences nearest first.
+            val wanted = (asked + keptDue).mapTo(mutableSetOf()) { it.id }
+            val deferredIds = deferred.toSet()
             held.values.filter { it.occurrenceId !in wanted }.forEach {
                 os.disarm(it.occurrenceId)
                 ledger.dropReservation(it.occurrenceId)
-                disarmed += it.occurrenceId
-                log.event("DISARMED", "cause" to cause, "occurrenceId" to it.occurrenceId)
+                if (it.occurrenceId in deferredIds) {
+                    log.event("DEFERRED_DISARMED", "cause" to cause, "occurrenceId" to it.occurrenceId)
+                } else {
+                    disarmed += it.occurrenceId
+                    log.event("DISARMED", "cause" to cause, "occurrenceId" to it.occurrenceId)
+                }
             }
-            arms.sortWith(compareBy({ it.at }, { it.id }))
-            pairUntil = (arms.firstOrNull { it.at.isAfter(now.plus(NEAR)) }?.at ?: now).plus(PAIR_AHEAD)
-            arms.forEach { apply(it) }
+            if (deferred.isNotEmpty()) {
+                log.event("DEFERRED", "cause" to cause, "count" to deferred.size, "from" to beyond.first { it.id in deferredIds }.at.toString())
+            }
+            asked.forEach { apply(it) }
             val inexact = stays.values.any { !it.alarmClock }
             log.event(
-                "RECONCILED", "cause" to cause, "armed" to armed.size, "disarmed" to disarmed.size, "failed" to failed.size, "exact" to exact,
-                "inexact" to inexact, "sentinel" to sentinel.name, "delivered" to delivered,
+                "RECONCILED", "cause" to cause, "armed" to armed.size, "disarmed" to disarmed.size, "failed" to failed.size, "deferred" to deferred.size,
+                "exact" to exact, "inexact" to inexact, "sentinel" to sentinel.name, "delivered" to delivered,
+                "tookMs" to (System.nanoTime() - started) / 1_000_000,
             )
-            return ReconcileReport(armed, disarmed, failed, inexact)
+            return ReconcileReport(armed, disarmed, failed, inexact, deferred)
+        }
+
+        /**
+         * Splits [arms] (nearest first) into those asked, in the order they are asked, and those beyond the budget (ADR 0037):
+         * the rings under way first, then the planned occurrences nearest first while they fit both [ReservationBudget.planned]
+         * and what the rings left of [ReservationBudget.total]. The first planned occurrence that does not fit ends them, so
+         * every deferred occurrence is later than every planned one asked.
+         */
+        private fun withinBudget(arms: List<Arm>): Pair<List<Arm>, List<Arm>> {
+            val asked = mutableListOf<Arm>()
+            val beyond = mutableListOf<Arm>()
+            var used = 0
+            var plannedUsed = 0
+            var plannedFull = false
+            val (underWay, planned) = arms.partition { it.kind != TriggerKind.PLANNED }
+            for (arm in underWay) {
+                val cost = cost(arm)
+                if (used + cost <= budget.total) {
+                    asked += arm
+                    used += cost
+                } else {
+                    beyond += arm
+                }
+            }
+            for (arm in planned) {
+                val cost = cost(arm)
+                if (!plannedFull && plannedUsed + cost <= budget.planned && used + cost <= budget.total) {
+                    asked += arm
+                    used += cost
+                    plannedUsed += cost
+                } else {
+                    plannedFull = true
+                    beyond += arm
+                }
+            }
+            return asked to beyond
+        }
+
+        /**
+         * How many alarms of [arm] AlarmManager may hold once the pass has handled it, each of its two alarms counted when it
+         * may stand. Its trigger came: nothing is asked, but the other alarm of a pair may still be on its way. Otherwise the
+         * alarm clock where it is asked or kept (the exact permission), or may be left as it was (API 31–32 without the
+         * permission, which takes back alarm clocks or not: ADR 0035), or its record tells of it; the inexact alarm where it is
+         * asked (instead of an alarm clock, or beside it in the pair) or its record tells of it (one kept beside an alarm clock
+         * asked again once the permission came back).
+         */
+        private fun cost(arm: Arm): Int {
+            val existing = held[arm.id]
+            if (cameAlready(arm)) return if (existing?.deliveredAt != null && existing.api == ReservationApi.BOTH) 1 else 0
+            val record = existing?.api?.takeIf { existing.standing() }
+            val alarmClock = exact || revocable || record?.alarmClock == true
+            val inexact = !exact || (revocable && !arm.at.isAfter(pairUntil)) || record?.inexact == true
+            return listOf(alarmClock, inexact).count { it }
+        }
+
+        /** Its trigger came: a ring due now, or that moment again, is the one it was for (part 2 rings it at the trigger). */
+        private fun cameAlready(arm: Arm): Boolean {
+            val existing = held[arm.id]
+            if (existing?.deliveredAt == null && arm.id != delivered) return false
+            val came = if (existing?.deliveredAt != null) existing.triggerAt else now
+            return arm.kind == TriggerKind.LATE || arm.kind == TriggerKind.RESUME || !arm.at.isAfter(came)
         }
 
         /** Asked for in this boot and its trigger not come yet. */
@@ -312,13 +406,9 @@ class AlarmEngine @Inject constructor(
 
         private suspend fun apply(arm: Arm) {
             val existing = held[arm.id]
-            if (existing?.deliveredAt != null || arm.id == delivered) {
-                // Its trigger came: a ring due now, or that moment again, is the one it was for (part 2 rings it at the trigger).
-                val came = if (existing?.deliveredAt != null) existing.triggerAt else now
-                if (arm.kind == TriggerKind.LATE || arm.kind == TriggerKind.RESUME || !arm.at.isAfter(came)) {
-                    log.event("KEPT_DELIVERED", "cause" to cause, "occurrenceId" to arm.id, "kind" to arm.kind.name)
-                    return
-                }
+            if (cameAlready(arm)) {
+                log.event("KEPT_DELIVERED", "cause" to cause, "occurrenceId" to arm.id, "kind" to arm.kind.name)
+                return
             }
             // The record that may tell of alarms AlarmManager holds: of this boot, its trigger not come.
             val record = existing?.takeIf { it.standing() }

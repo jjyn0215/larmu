@@ -1551,6 +1551,8 @@ class FakeOsAlarms : OsAlarms {
     var refuse = false
     /** How many alarms AlarmManager lets the app hold (500 on a device). */
     var cap = Int.MAX_VALUE
+    /** How many requests [cap] refused. */
+    var refusals = 0
     /** The exact permission goes between the check and the call: the alarm clock is not allowed. */
     var answerInexact = false
     var onArm: (String) -> Unit = {}
@@ -1593,7 +1595,11 @@ class FakeOsAlarms : OsAlarms {
         calls += "${name(alarm)} $occurrenceId"
         if (alarm == OsAlarm.ALARM_CLOCK && (!exact || answerInexact)) return Asked.NOT_ALLOWED
         // AlarmManager checks its limit before it takes out the alarm the PendingIntent had: a replacement is refused too.
-        if (refuse || alarmClocks.size + inexacts.size >= cap) return Asked.REFUSED
+        if (refuse) return Asked.REFUSED
+        if (alarmClocks.size + inexacts.size >= cap) {
+            refusals++
+            return Asked.REFUSED
+        }
         if (alarms(alarm).put(occurrenceId, kind to at) != null) replaced += "${name(alarm)} $occurrenceId"
         intents(alarm) += occurrenceId
         return Asked.SET

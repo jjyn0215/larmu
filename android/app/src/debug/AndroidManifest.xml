@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: the load probe of ADR 0037 (PRD 6.3.2), driven from adb. android.permission.DUMP keeps it to the shell
+     (adb) and the system: no app can send it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name="app.larmu.debug.LoadProbeReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="app.larmu.debug.LOAD" />
+                <action android:name="app.larmu.debug.CLEAR" />
+                <action android:name="app.larmu.debug.PROBE_LIMIT" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

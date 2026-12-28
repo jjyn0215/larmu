@@ -2,6 +2,7 @@ package app.larmu.core.alarm.di
 
 import app.larmu.core.alarm.AndroidOsAlarms
 import app.larmu.core.alarm.OsAlarms
+import app.larmu.core.alarm.ReservationBudget
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -29,5 +30,9 @@ abstract class AlarmModule {
         @Singleton
         @AlarmScope
         fun scope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+        /** ADR 0037: 480 alarms in AlarmManager, 400 of them for planned occurrences. */
+        @Provides
+        fun budget(): ReservationBudget = ReservationBudget.DEFAULT
     }
 }
