@@ -1,0 +1,336 @@
+package app.larmu.core.alarm
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import app.larmu.core.alarm.ring.ActiveRings
+import app.larmu.core.alarm.ring.RingAction
+import app.larmu.core.data.AlarmDraft
+import app.larmu.core.data.AlarmSettings
+import app.larmu.core.data.MemberEvent
+import app.larmu.core.data.RoomAlarmRepository
+import app.larmu.core.data.RoomLedgerStore
+import app.larmu.core.data.TriggerKind
+import app.larmu.core.data.db.LarmuDatabase
+import app.larmu.core.logic.plan.OccurrenceIds
+import dagger.Lazy
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.time.DayOfWeek
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+
+/**
+ * PRD 6.3.4 on the device side: a trigger rings by the occurrence's state now, never by the kind or moment it carries; a ring it
+ * starts is recorded before anything else, with the reservation it was for; the ring then goes on or ends by the ledger.
+ */
+@RunWith(RobolectricTestRunner::class)
+class RingTriggerTest {
+    private val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), LarmuDatabase::class.java).build()
+    private val repository = RoomAlarmRepository(Lazy { db })
+    private val ledger = RoomLedgerStore(Lazy { db })
+    private val os = FakeOsAlarms()
+    private val clock = MutableClock(Instant.parse("2026-12-21T09:00:00Z")) // Mon 18:00 in Seoul
+    private var rings = ActiveRings()
+    private var engine = AlarmEngine(repository, ledger, os, clock, NoLog, ReservationBudget.DEFAULT, rings)
+    private val local = LocalAlarms(repository, engine, clock)
+    private val seoul = ZoneId.of("Asia/Seoul")
+    private val every = DayOfWeek.entries.toSet()
+    private val tue0700 = Instant.parse("2026-12-21T22:00:00Z")
+    private val thu0700 = Instant.parse("2026-12-23T22:00:00Z")
+
+    @After
+    fun close() = db.close()
+
+    private suspend fun create(): String = local.create(AlarmDraft("Wake", LocalTime.of(7, 0), every, AlarmSettings()), seoul).alarmId
+
+    private fun id(alarmId: String, at: Instant) = OccurrenceIds.occurrenceId(alarmId, 1, at)
+
+    /** A new process: the OS keeps what it held, and nothing rings in it yet. */
+    private fun nextProcess() {
+        rings = ActiveRings()
+        engine = AlarmEngine(repository, ledger, os, clock, NoLog, ReservationBudget.DEFAULT, rings)
+    }
+
+    /** The trigger reaches the alarm core, and a ring it starts rings here (what the ring controller does). */
+    private suspend fun trigger(occurrenceId: String, at: Instant?): TriggerOutcome =
+        engine.onTrigger(DeliveredTrigger(occurrenceId, at)).also { if (it is TriggerOutcome.Start) rings.put(it.ring) }
+
+    private suspend fun started(occurrenceId: String) = checkNotNull(ledger.entry(occurrenceId)).events.filterIsInstance<MemberEvent.RingStarted>()
+
+    private suspend fun reservation(occurrenceId: String) = ledger.reservations().singleOrNull { it.occurrenceId == occurrenceId }
+
+    @Test
+    fun aDueTriggerRingsAndTheRingIsRecordedWithItsDelivery() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        val start = trigger(tue, tue0700) as TriggerOutcome.Start
+        val ring = start.ring
+        assertEquals(tue, ring.occurrenceId)
+        assertEquals("Wake", ring.title)
+        assertEquals(tue0700, ring.plannedAt)
+        assertEquals(clock.now, ring.startedAt)
+        assertEquals("unanswered, it ends 10 minutes on", clock.now.plus(Duration.ofMinutes(10)), ring.until)
+        assertTrue(ring.canSnooze)
+        assertEquals(3, ring.snoozesLeft)
+        assertFalse(ring.resumed)
+        assertEquals(listOf(ring.cycleId), started(tue).map { it.cycleId })
+        assertNotNull(reservation(tue)?.deliveredAt)
+    }
+
+    @Test
+    fun aTriggerBeforeItsMomentRingsNothing() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        // A trigger of another moment (left by a reservation the occurrence no longer wants): the state says not yet.
+        clock.now = tue0700.minusSeconds(300)
+        assertEquals(TriggerOutcome.NoRing("REGISTER"), trigger(tue, tue0700.minusSeconds(300)))
+        assertTrue(started(tue).isEmpty())
+        assertNull(reservation(tue)?.deliveredAt)
+    }
+
+    @Test
+    fun aSnoozedOccurrenceDoesNotRingForTheTriggerOfItsPlannedMoment() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        trigger(tue, tue0700)
+        assertEquals(ActOutcome.Applied(clock.now.plus(Duration.ofMinutes(5))), engine.act(tue, null, RingAction.SNOOZE))
+        rings.remove(tue)
+        engine.reconcileAll("RING_SNOOZE")
+        val snoozeEnd = tue0700.plusSeconds(1).plus(Duration.ofMinutes(5))
+        assertEquals(TriggerKind.SNOOZE to snoozeEnd, os.alarmClocks[tue])
+        // The alarm the snooze replaced comes all the same (AlarmManager refused the replacement, or it was on its way), telling
+        // the planned 07:00: the occurrence is snoozed, and nothing rings.
+        clock.now = tue0700.plusSeconds(60)
+        assertEquals(TriggerOutcome.NoRing("REGISTER_SNOOZE"), trigger(tue, tue0700))
+        // The snooze's end comes: a new cycle.
+        clock.now = snoozeEnd.plusMillis(200)
+        os.deliver(tue)
+        val again = trigger(tue, snoozeEnd) as TriggerOutcome.Start
+        assertEquals(2, started(tue).size)
+        assertEquals(started(tue).last().cycleId, again.ring.cycleId)
+        assertEquals(2, again.ring.snoozesLeft)
+    }
+
+    @Test
+    fun anOccurrenceTheAlarmNoLongerMakesRingsNothing() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        val saved = checkNotNull(repository.alarm(alarm))
+        // Turned off at 06:59; its alarm clock was on its way and comes telling a planned 07:00.
+        clock.now = tue0700.minusSeconds(60)
+        local.setEnabled(saved.id, false)
+        clock.now = tue0700.plusSeconds(1)
+        assertTrue(trigger(tue, tue0700) is TriggerOutcome.NoRing)
+        assertTrue(rings.rings.value.isEmpty())
+    }
+
+    @Test
+    fun anUnknownOccurrenceRingsNothing() = runTest {
+        assertEquals(TriggerOutcome.NoRing("UNKNOWN_OCCURRENCE"), trigger("11111111-2222-5333-8444-555555555555", tue0700))
+    }
+
+    @Test
+    fun aTriggerWithTheExtrasOfTheAlarmItReplacedIsRecordedAsDelivered() = runTest {
+        val alarm = create()
+        val late = id(alarm, tue0700)
+        // The phone was off at 07:00: at 07:05 the boot reconcile asks for a late ring now.
+        os.reboot()
+        clock.now = tue0700.plusSeconds(300)
+        engine.reconcileAll("BOOT")
+        val askedFor = clock.now
+        assertEquals(TriggerKind.LATE to askedFor, os.armed[late])
+        // Its trigger leaves with the extras of the alarm it replaced (the PendingIntent's extras not yet rewritten): they tell
+        // the planned 07:00, which is not the moment the reservation records.
+        clock.now = askedFor.plusSeconds(1)
+        os.deliver(late)
+        val start = trigger(late, tue0700) as TriggerOutcome.Start
+        // The ring is recorded, and with it the reservation it was for.
+        assertEquals(clock.now, reservation(late)?.deliveredAt)
+        // The pass that follows asks nothing for it: it rings here.
+        val calls = os.calls.size
+        engine.reconcileAll("TRIGGER")
+        assertEquals(emptyList<String>(), os.calls.drop(calls).filter { it.endsWith(late) && !it.startsWith("disarm") })
+        // Rebooted while it rings: the same ring goes on (resumed), never a new late ring.
+        os.reboot()
+        nextProcess()
+        clock.now = clock.now.plusSeconds(30)
+        engine.reconcileAll("BOOT")
+        val (kind, resumeAt) = os.armed.getValue(late)
+        assertEquals(TriggerKind.RESUME, kind)
+        os.deliver(late)
+        val resumed = trigger(late, resumeAt) as TriggerOutcome.Start
+        assertTrue(resumed.ring.resumed)
+        assertEquals(start.ring.cycleId, resumed.ring.cycleId)
+        assertEquals("rung once", 1, started(late).size)
+    }
+
+    @Test
+    fun theOtherAlarmOfAPairFindsTheRingUnderWay() = runTest {
+        os.revocable = true // API 31–32: the earliest occurrence has the inexact alarm beside its alarm clock.
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        assertTrue(tue in os.alarmClocks && tue in os.inexacts)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliverAlarmClock(tue)
+        assertTrue(trigger(tue, tue0700) is TriggerOutcome.Start)
+        clock.now = clock.now.plusSeconds(40)
+        os.deliverInexact(tue)
+        assertEquals(TriggerOutcome.AlreadyRinging(tue), trigger(tue, tue0700))
+        assertEquals(1, started(tue).size)
+    }
+
+    @Test
+    fun aRingCutShortIsResumedUntilItsDeadlineAndNotWhereItRings() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        val first = (trigger(tue, tue0700) as TriggerOutcome.Start).ring
+        // It rings here: a pass asks nothing for it (the reservation whose trigger came goes).
+        clock.now = clock.now.plusSeconds(30)
+        var calls = os.calls.size
+        engine.reconcileAll("TRIGGER")
+        assertEquals(listOf("disarm $tue"), os.calls.drop(calls).filter { it.endsWith(tue) })
+        // The process ends (the system took it): the next one asks for the ring again, now.
+        nextProcess()
+        clock.now = clock.now.plusSeconds(30)
+        engine.reconcileAll("APP_START")
+        assertEquals(TriggerKind.RESUME to clock.now, os.armed[tue])
+        os.deliver(tue)
+        val resumed = (trigger(tue, clock.now) as TriggerOutcome.Start).ring
+        assertEquals(first.cycleId, resumed.cycleId)
+        assertEquals(first.startedAt, resumed.startedAt)
+        assertEquals(first.until, resumed.until)
+        // And again: a resumed ring whose trigger came is still asked by a process where it does not ring.
+        nextProcess()
+        clock.now = clock.now.plusSeconds(30)
+        calls = os.calls.size
+        engine.reconcileAll("APP_START")
+        assertEquals(TriggerKind.RESUME to clock.now, os.armed[tue])
+        assertEquals(listOf("alarm clock $tue"), os.calls.drop(calls).filter { it.endsWith(tue) })
+        // Past its deadline the ring is over: missed, nothing asked.
+        nextProcess()
+        clock.now = first.until.plusSeconds(1)
+        os.dropAlarmsSilently()
+        calls = os.calls.size
+        engine.reconcileAll("APP_START")
+        assertFalse(os.calls.drop(calls).any { it.startsWith("alarm clock $tue") || it.startsWith("inexact $tue") })
+        assertTrue(checkNotNull(ledger.entry(tue)).events.any { it is MemberEvent.RingTimedOut })
+    }
+
+    @Test
+    fun answersAreRecordedForTheCycleThatRings() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        val ring = (trigger(tue, tue0700) as TriggerOutcome.Start).ring
+        assertEquals(ActOutcome.Refused("STALE_CYCLE"), engine.act(tue, "another-cycle", RingAction.DISMISS))
+        assertEquals(ActOutcome.Applied(null), engine.act(tue, ring.cycleId, RingAction.DISMISS))
+        assertTrue(engine.act(tue, ring.cycleId, RingAction.DISMISS) is ActOutcome.Refused)
+        assertEquals(ActOutcome.Refused("UNKNOWN_OCCURRENCE"), engine.act("11111111-2222-5333-8444-555555555555", null, RingAction.SNOOZE))
+        // Dismissed: the pass after it asks nothing more for 07:00, and the next occurrence stands.
+        rings.remove(tue)
+        engine.reconcileAll("RING_DISMISS")
+        assertFalse(tue in os.armed)
+        assertTrue(id(alarm, thu0700) in os.armed)
+    }
+
+    @Test
+    fun aRingThatRunsOutIsMissed() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        val ring = (trigger(tue, tue0700) as TriggerOutcome.Start).ring
+        clock.now = ring.until
+        assertTrue(engine.timedOut(tue, ring.cycleId))
+        assertFalse("once", engine.timedOut(tue, ring.cycleId))
+        rings.remove(tue)
+        engine.reconcileAll("RING_TIMED_OUT")
+        assertFalse(tue in os.armed)
+        assertTrue(checkNotNull(ledger.entry(tue)).finalized)
+    }
+
+    @Test
+    fun aSnoozeBeyondTheLimitIsRefused() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        var at = tue0700
+        repeat(3) {
+            clock.now = at.plusSeconds(1)
+            os.deliver(tue)
+            val ring = (trigger(tue, at) as TriggerOutcome.Start).ring
+            assertTrue(ring.canSnooze)
+            at = (engine.act(tue, ring.cycleId, RingAction.SNOOZE) as ActOutcome.Applied).snoozeUntil!!
+            rings.remove(tue)
+            engine.reconcileAll("RING_SNOOZE")
+        }
+        clock.now = at.plusSeconds(1)
+        os.deliver(tue)
+        val fourth = (trigger(tue, at) as TriggerOutcome.Start).ring
+        assertFalse(fourth.canSnooze)
+        assertEquals(0, fourth.snoozesLeft)
+        assertEquals(ActOutcome.Refused("SNOOZE_LIMIT"), engine.act(tue, fourth.cycleId, RingAction.SNOOZE))
+    }
+
+    /**
+     * PRD 6.3.2 with rings (R2 part 2 step 1 found it on redroid): 100 alarms at 07:00. Each trigger is handled by itself in
+     * milliseconds, and a reconcile in between asks no late ring for those still on their way: each occurrence rings once.
+     * One held back past a minute is asked as a late ring, and still rings once: its own trigger finds the ring under way.
+     */
+    @Test
+    fun aHundredTriggersAtOnceRingEachOccurrenceOnce() = runTest {
+        val alarmIds = (1..100).map { create() }
+        val ids = alarmIds.map { id(it, tue0700) }
+        clock.now = tue0700.plusMillis(200)
+        ids.forEach { os.deliver(it) }
+        val calls = os.calls.size
+        val outcomes = mutableMapOf<String, MutableList<TriggerOutcome>>()
+        suspend fun handle(id: String, at: Instant) {
+            outcomes.getOrPut(id) { mutableListOf() } += trigger(id, at)
+        }
+        handle(ids.first(), tue0700)
+        // The coalesced reconcile runs a second later, while the rest are still queued.
+        clock.now = tue0700.plusMillis(1_300)
+        engine.reconcileAll("TRIGGER")
+        ids.drop(1).dropLast(1).forEach { id ->
+            clock.now = clock.now.plusMillis(5)
+            handle(id, tue0700)
+        }
+        // The last one is held back past a minute, and a reconcile asks for it as a late ring meanwhile.
+        clock.now = tue0700.plusSeconds(75)
+        engine.reconcileAll("TRIGGER")
+        val last = ids.last()
+        assertEquals(TriggerKind.LATE, os.armed[last]?.first)
+        clock.now = clock.now.plusSeconds(1)
+        handle(last, tue0700)
+        // The late ring's own trigger comes too: the ring is under way.
+        val lateAt = os.armed.getValue(last).second
+        clock.now = clock.now.plusSeconds(1)
+        os.deliver(last)
+        handle(last, lateAt)
+        engine.reconcileAll("TRIGGER")
+
+        ids.forEach { assertEquals("$it rings once", 1, started(it).size) }
+        assertEquals(100, outcomes.values.flatten().count { it is TriggerOutcome.Start })
+        assertEquals(listOf(TriggerOutcome.AlreadyRinging(last)), outcomes.getValue(last).drop(1))
+        assertEquals(100, rings.rings.value.size)
+        val asked = os.calls.drop(calls).filter { it.startsWith("alarm clock") || it.startsWith("inexact") }
+        assertEquals("only the late ring of the one held back, and the next occurrences", listOf("alarm clock $last"), asked.filter { c -> ids.any { c.endsWith(it) } })
+    }
+}

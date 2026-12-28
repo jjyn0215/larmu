@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="engine_channel_ringing">鳴っているアラーム</string>
+    <string name="engine_channel_ringing_shown">鳴っているアラーム（画面に表示中）</string>
+    <string name="engine_channel_limited">制限付きの通知</string>
+    <string name="engine_channel_limited_sound">制限付きの通知（音のみ）</string>
+    <string name="engine_channel_limited_vibrate">制限付きの通知（振動のみ）</string>
+</resources>

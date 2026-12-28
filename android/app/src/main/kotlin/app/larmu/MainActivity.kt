@@ -4,8 +4,14 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.larmu.core.alarm.AlarmEngine
+import app.larmu.core.alarm.EngineLog
 import app.larmu.core.alarm.di.AlarmScope
+import app.larmu.core.alarm.ring.ActiveRings
+import app.larmu.core.alarm.ring.RingScreen
 import app.larmu.core.designsystem.theme.LarmuTheme
 import app.larmu.navigation.LarmuNavHost
 import dagger.Lazy
@@ -14,11 +20,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/** The launcher Activity; its name is the old app's (`app.larmu.MainActivity`), which home screen shortcuts point to. */
+/**
+ * The launcher Activity; its name is the old app's (`app.larmu.MainActivity`), which home screen shortcuts point to. While
+ * something rings it hands over to the ringing screen whenever it is in front (PRD 6.3.5 앱 활성 시 내부 전환): opening the app
+ * is always a way to answer a ring, whatever the notification settings let through. An Activity in front may start another;
+ * nothing starts the ringing screen from the background.
+ */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     @Inject lateinit var engine: Lazy<AlarmEngine>
     @Inject @AlarmScope lateinit var scope: CoroutineScope
+    @Inject lateinit var rings: ActiveRings
+    @Inject lateinit var log: EngineLog
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -26,6 +39,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             LarmuTheme {
                 LarmuNavHost()
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                rings.rings.collect { now ->
+                    if (now.isNotEmpty()) {
+                        log.event("RING_SCREEN_ENTRY", "from" to "APP", "rings" to now.size)
+                        startActivity(RingScreen.intent(this@MainActivity))
+                    }
+                }
             }
         }
     }

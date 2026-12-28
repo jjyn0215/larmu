@@ -1,0 +1,188 @@
+package app.larmu.core.alarm.ring
+
+import app.larmu.core.alarm.ActOutcome
+import app.larmu.core.alarm.AlarmEngine
+import app.larmu.core.alarm.DeliveredTrigger
+import app.larmu.core.alarm.EngineLog
+import app.larmu.core.alarm.Reconciles
+import app.larmu.core.alarm.TriggerOutcome
+import app.larmu.core.alarm.di.AlarmScope
+import app.larmu.core.data.RingMode
+import app.larmu.core.logic.AlarmRules
+import app.larmu.core.logic.sound.AlarmSounds
+import dagger.Lazy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.Clock
+import java.time.Duration
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** How a ring sounds: the ringing service (foreground service), or a limited notification without it (ADR 0016). */
+enum class RingPath { FOREGROUND_SERVICE, LIMITED }
+
+/** What starts and stops the sound of a ring on the device (a fake in tests). */
+interface Ringer {
+    /** Starts [ring], already in [ActiveRings]: the ringing service, or a limited notification when that cannot be. */
+    fun start(ring: Ring): RingPath
+
+    /** [ring] ended and is out of [ActiveRings]; the ringing service follows [ActiveRings] by itself. */
+    fun stop(ring: Ring)
+}
+
+/**
+ * The life of a ring in this process (PRD 6.3.4, ADR 0016): a trigger starts it, an answer or its timeout ends it, and the
+ * reconcile follows each. [ActiveRings] holds what rings; the ringing service and screen follow it.
+ *
+ * - A trigger ([onTrigger]) is decided by the alarm core from the occurrence's state ([AlarmEngine.onTrigger]). Should that
+ *   fail (an exception), the trigger rings once all the same (fail-open, ADR 0016): once per occurrence in a process, with no
+ *   snooze (nothing of it is in the ledger), dismissed here only.
+ * - An answer ([act]) is recorded by the alarm core, and the ring stops whatever became of it, but for a snooze refused for its
+ *   limit (the ring goes on without the snooze). A recorded snooze is registered by a reconcile at once.
+ * - Unanswered, a ring ends at its [Ring.until] (10 minutes, never past the occurrence's close): missed, recorded.
+ */
+@Singleton
+class RingController @Inject constructor(
+    private val engine: Lazy<AlarmEngine>,
+    private val rings: ActiveRings,
+    private val ringer: Ringer,
+    private val reconciles: Reconciles,
+    private val clock: Clock,
+    private val log: EngineLog,
+    @AlarmScope private val scope: CoroutineScope,
+) {
+    private val failedOpen = ConcurrentHashMap.newKeySet<String>()
+    private val timers = ConcurrentHashMap<String, Job>()
+
+    /** A trigger of [trigger]'s occurrence came; [alarmId] is what it tells (only fail-open uses it). */
+    suspend fun onTrigger(trigger: DeliveredTrigger, alarmId: String?) {
+        val outcome = try {
+            engine.get().onTrigger(trigger)
+        } catch (error: Exception) {
+            failedUnlessCancelled(error)
+            log.event("TRIGGER_FAILED", "occurrenceId" to trigger.occurrenceId, "error" to error.javaClass.simpleName)
+            failOpen(trigger, alarmId)
+        }
+        when (outcome) {
+            is TriggerOutcome.Start -> start(outcome.ring)
+            is TriggerOutcome.AlreadyRinging -> log.event("TRIGGER_ALREADY_RINGING", "occurrenceId" to outcome.occurrenceId)
+            is TriggerOutcome.NoRing -> log.event("TRIGGER_NO_RING", "occurrenceId" to trigger.occurrenceId, "why" to outcome.why)
+        }
+        reconciles.request("TRIGGER")
+    }
+
+    private fun failOpen(trigger: DeliveredTrigger, alarmId: String?): TriggerOutcome {
+        if (!failedOpen.add(trigger.occurrenceId)) return TriggerOutcome.NoRing("FAIL_OPEN_RUNG")
+        val now = clock.instant()
+        return TriggerOutcome.Start(
+            Ring(
+                occurrenceId = trigger.occurrenceId,
+                alarmId = alarmId.orEmpty(),
+                cycleId = "fail-open-${UUID.randomUUID()}",
+                title = null,
+                plannedAt = trigger.at ?: now,
+                startedAt = now,
+                until = now.plus(AlarmRules.RING_CYCLE_MAX),
+                mode = RingMode.SOUND,
+                soundId = AlarmSounds.DEFAULT,
+                snoozeMinutes = AlarmRules.DEFAULT_SNOOZE_MINUTES,
+                snoozesLeft = 0,
+                canSnooze = false,
+                failOpen = true,
+            ),
+        )
+    }
+
+    private fun start(ring: Ring) {
+        rings.put(ring)
+        val path = ringer.start(ring)
+        if (path == RingPath.LIMITED) rings.put(ring.copy(limited = true))
+        log.event(
+            "RING_STARTED", "occurrenceId" to ring.occurrenceId, "cycleId" to ring.cycleId, "plannedAt" to ring.plannedAt.toString(),
+            "lateMs" to Duration.between(ring.plannedAt, ring.startedAt).toMillis(), "path" to path.name, "mode" to ring.mode.name,
+            "resumed" to ring.resumed, "failOpen" to ring.failOpen, "rings" to rings.rings.value.size,
+        )
+        timers.remove(ring.occurrenceId)?.cancel()
+        timers[ring.occurrenceId] = scope.launch {
+            delay(Duration.between(clock.instant(), ring.until).toMillis().coerceAtLeast(0))
+            timedOut(ring)
+        }
+    }
+
+    /** The ringing service could not come to the foreground: its rings go on as limited notifications. */
+    fun demote(reason: String) {
+        rings.rings.value.filterNot { it.limited }.forEach { ring ->
+            rings.put(ring.copy(limited = true))
+            ringer.start(ring.copy(limited = true))
+            log.event("RING_LIMITED", "occurrenceId" to ring.occurrenceId, "why" to reason)
+        }
+    }
+
+    /** The person answers the ring of [occurrenceId] here ([cycleId]: the ring they saw). */
+    suspend fun act(occurrenceId: String, cycleId: String?, action: RingAction): ActOutcome {
+        val ring = rings[occurrenceId]
+        val outcome = if (ring?.failOpen == true) {
+            ActOutcome.Refused("FAIL_OPEN")
+        } else {
+            try {
+                engine.get().act(occurrenceId, cycleId ?: ring?.cycleId, action)
+            } catch (error: Exception) {
+                failedUnlessCancelled(error)
+                log.event("RING_ACTION_FAILED", "occurrenceId" to occurrenceId, "error" to error.javaClass.simpleName)
+                ActOutcome.Refused("ENGINE_FAILED")
+            }
+        }
+        log.event(
+            "RING_ACTION", "occurrenceId" to occurrenceId, "action" to action.name, "applied" to (outcome is ActOutcome.Applied),
+            "reason" to (outcome as? ActOutcome.Refused)?.reason, "snoozeUntil" to (outcome as? ActOutcome.Applied)?.snoozeUntil?.toString(),
+        )
+        if (ring != null && action == RingAction.SNOOZE && outcome is ActOutcome.Refused && outcome.reason in KEEPS_RINGING) {
+            // The ring stands; only its snooze is gone.
+            rings.put(ring.copy(canSnooze = false))
+            return outcome
+        }
+        stop(occurrenceId)
+        if (outcome is ActOutcome.Applied) engine.get().reconcileAll("RING_${action.name}") else reconciles.request("RING_ACTION")
+        return outcome
+    }
+
+    private suspend fun timedOut(ring: Ring) {
+        if (!rings.isActive(ring.occurrenceId, ring.cycleId)) return
+        val recorded = !ring.failOpen && try {
+            engine.get().timedOut(ring.occurrenceId, ring.cycleId)
+        } catch (error: Exception) {
+            failedUnlessCancelled(error)
+            log.event("RING_TIMEOUT_FAILED", "occurrenceId" to ring.occurrenceId, "error" to error.javaClass.simpleName)
+            false
+        }
+        log.event("RING_TIMED_OUT", "occurrenceId" to ring.occurrenceId, "cycleId" to ring.cycleId, "recorded" to recorded)
+        reconciles.request("RING_TIMED_OUT")
+        stop(ring.occurrenceId)
+    }
+
+    private fun stop(occurrenceId: String) {
+        val ring = rings.remove(occurrenceId)
+        if (ring != null) ringer.stop(ring)
+        timers.remove(occurrenceId)?.cancel()
+    }
+
+    internal companion object {
+        /**
+         * Lets [error] end the coroutine only when the coroutine itself was cancelled. A [CancellationException] from below that
+         * is not ours (Room throws one once the database is closed) is a failure like any other: the ring is not given up.
+         */
+        suspend fun failedUnlessCancelled(error: Exception) {
+            if (error is CancellationException) currentCoroutineContext().ensureActive()
+        }
+
+        /** A snooze refused for these leaves the ring as it is. */
+        val KEEPS_RINGING = setOf("SNOOZE_LIMIT", "PAST_EXPIRY", "INVALID_SNOOZE")
+    }
+}

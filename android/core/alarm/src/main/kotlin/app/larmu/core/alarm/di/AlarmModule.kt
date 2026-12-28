@@ -3,6 +3,8 @@ package app.larmu.core.alarm.di
 import app.larmu.core.alarm.AndroidOsAlarms
 import app.larmu.core.alarm.OsAlarms
 import app.larmu.core.alarm.ReservationBudget
+import app.larmu.core.alarm.ring.AndroidRinger
+import app.larmu.core.alarm.ring.Ringer
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -24,6 +26,9 @@ annotation class AlarmScope
 abstract class AlarmModule {
     @Binds
     abstract fun osAlarms(impl: AndroidOsAlarms): OsAlarms
+
+    @Binds
+    abstract fun ringer(impl: AndroidRinger): Ringer
 
     companion object {
         @Provides

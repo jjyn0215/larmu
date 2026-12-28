@@ -1,22 +1,31 @@
 package app.larmu.core.alarm
 
+import app.larmu.core.alarm.ring.ActiveRings
+import app.larmu.core.alarm.ring.Ring
+import app.larmu.core.alarm.ring.RingAction
 import app.larmu.core.data.AlarmRepository
 import app.larmu.core.data.LedgerEntry
+import app.larmu.core.data.LocalAlarm
 import app.larmu.core.data.LedgerStore
 import app.larmu.core.data.MemberEvent
 import app.larmu.core.data.Reservation
 import app.larmu.core.data.ReservationApi
 import app.larmu.core.data.TriggerKind
+import app.larmu.core.logic.ActionType
+import app.larmu.core.logic.AlarmRules
 import app.larmu.core.logic.ApplyResult
 import app.larmu.core.logic.plan.OccurrenceIds
 import app.larmu.core.logic.ring.OccurrenceKey
 import app.larmu.core.logic.ring.ReconcileAction
+import app.larmu.core.logic.ring.MemberReducer
+import app.larmu.core.logic.ring.OccurrenceStatus
 import app.larmu.core.logic.ring.Reconciler
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -37,14 +46,35 @@ data class ReconcileReport(
 /** A trigger the receiver is handling: its occurrence and the moment it was asked for (null: the trigger does not tell). */
 data class DeliveredTrigger(val occurrenceId: String, val at: Instant?)
 
+/** What a trigger leads to ([AlarmEngine.onTrigger]): decided by the occurrence's state now, never by what the trigger tells. */
+sealed interface TriggerOutcome {
+    /** A ring to start: a new cycle the ledger now records, or one it recorded before that no process here rings ([Ring.resumed]). */
+    data class Start(val ring: Ring) : TriggerOutcome
+
+    /** The occurrence's ring is under way here already: the other alarm of a pair, a late ring asked meanwhile, … */
+    data class AlreadyRinging(val occurrenceId: String) : TriggerOutcome
+
+    /** Nothing rings: [why] is what the occurrence's state calls for instead (a decision of `Reconciler`, or a code). */
+    data class NoRing(val why: String) : TriggerOutcome
+}
+
+/** What became of an answer to a ring ([AlarmEngine.act]). */
+sealed interface ActOutcome {
+    /** Recorded; [snoozeUntil]: when a snooze ends. */
+    data class Applied(val snoozeUntil: Instant?) : ActOutcome
+
+    /** Not recorded: [reason] is the member reducer's (`SNOOZE_LIMIT`, `TERMINAL`, …) or `STALE_CYCLE`, `UNKNOWN_OCCURRENCE`. */
+    data class Refused(val reason: String) : ActOutcome
+}
+
 /**
  * Brings the alarms, this device's ledger and AlarmManager together (PRD 6.3.2·6.3.6·6.3.9, ADR 0016): for every alarm the
  * decisions of `Reconciler` (`:core:logic`), applied — register the next two occurrences and the current snooze, cancel what
  * the plan no longer makes (a tombstone, never registered again), record the missed and the finished, and drop every OS
  * reservation nothing wants any more.
  *
- * Idempotent and serialized: it runs after every edit, at app start, at every trigger and (part 2) at boot, clock change and
- * periodic check. A registered occurrence is written to the ledger before the OS is asked, so a later change of the rule
+ * Idempotent and serialized: it runs after every edit, at app start, after triggers and answers to rings ([Reconciles]) and
+ * (R2 part 2 step 3) at boot, clock change and periodic check. A registered occurrence is written to the ledger before the OS is asked, so a later change of the rule
  * finds it and cancels it.
  *
  * An occurrence has up to two alarms in AlarmManager, the alarm clock and the inexact alarm ([OsAlarm]), each with a
@@ -109,11 +139,14 @@ data class DeliveredTrigger(val occurrenceId: String, val at: Instant?)
  * the trigger it was asked for. An occurrence without an alarm the record can tell of is recorded as [ReservationApi.FAILED]
  * and reported (예약 실패), and every pass asks for it again.
  *
- * The receiver tells which trigger came and the moment it was asked for ([reconcileAll] `delivered`): that is recorded on the
- * reservation asked for that moment, and the ring it was for (a late or resumed ring due now, or that moment again) is never
- * asked again, by this process or a later one, after a reboot or a force-stop. The other alarm of a pair comes for the same
- * moment and finds it recorded; a trigger that left before the occurrence was asked for a later moment (a snooze) is not that
- * reservation's, and leaves it as it is.
+ * A trigger is handled by [onTrigger]: the moment it was asked for is recorded on the reservation asked for that moment, and
+ * the occurrence's state decides whether it rings; a ring it starts is recorded before anything else, and the reservation whose
+ * trigger is not after now with it. The ring it was for (a late ring due now, or that moment again) is never asked again, by
+ * this process or a later one, after a reboot or a force-stop. The other alarm of a pair comes for the same moment and finds
+ * it recorded; a trigger that left before the occurrence was asked for a later moment (a snooze) is not that reservation's,
+ * and leaves it as it is. A ring the ledger records as started, unanswered, and that no process here rings (its process
+ * ended, a reboot) is asked again as a resumed ring until its deadline; one that rings here is not ([ActiveRings]).
+ * ([reconcileAll] `delivered` records a trigger the same way for a pass that handles it itself.)
  */
 @Singleton
 class AlarmEngine @Inject constructor(
@@ -123,6 +156,7 @@ class AlarmEngine @Inject constructor(
     private val clock: Clock,
     private val log: EngineLog,
     private val budget: ReservationBudget = ReservationBudget.DEFAULT,
+    private val rings: ActiveRings = ActiveRings(),
 ) {
     private val mutex = Mutex()
 
@@ -163,6 +197,109 @@ class AlarmEngine @Inject constructor(
         if (sentinel != Sentinel.UNKNOWN) sentinelRead = true
         report
     }
+
+    /**
+     * The trigger of [trigger]'s occurrence came (PRD 6.3.3·6.3.4): records it on the reservation of the moment it tells, then
+     * decides from the occurrence's state now whether it rings, whatever kind or moment the trigger tells (a reservation left
+     * by a refused replacement comes with the old ones, ADR 0035). Due (its moment or its snooze's end, up to 10 minutes late)
+     * it starts a new cycle, recorded in the ledger before anything else (`RING_STARTED`), and the reservation of the
+     * occurrence whose trigger is not after now is recorded as delivered: the ring it was for is under way, also when its
+     * trigger left with the extras of the alarm it replaced. Ringing per the ledger and not here (the process ended), the same
+     * cycle rings again. Anything else rings nothing: the reconcile that follows does what the state calls for.
+     *
+     * Only this occurrence's alarm is read: the full reconcile runs after it ([Reconciles]), so a burst of triggers is not held
+     * back behind one reconcile each.
+     */
+    suspend fun onTrigger(trigger: DeliveredTrigger): TriggerOutcome = mutex.withLock {
+        val now = clock.instant()
+        val id = trigger.occurrenceId
+        if (trigger.at != null && ledger.markDelivered(id, trigger.at, now)) {
+            log.event("DELIVERED", "cause" to "TRIGGER", "occurrenceId" to id, "at" to trigger.at.toString())
+        }
+        val entry = ledger.entry(id) ?: return@withLock TriggerOutcome.NoRing("UNKNOWN_OCCURRENCE")
+        val alarm = alarms.alarm(entry.alarmId) ?: return@withLock TriggerOutcome.NoRing("UNKNOWN_ALARM")
+        val key = OccurrenceKey(entry.scheduleVersion, entry.plannedAt)
+        val decision = Reconciler.reconcile(alarm.id, alarm.plan(), ledger.entries(alarm.id).map { it.toLedgerOccurrence() }, now)[key]
+            ?: return@withLock TriggerOutcome.NoRing("NOT_PLANNED")
+        when (decision.action) {
+            ReconcileAction.LATE_RING -> {
+                val cycle = UUID.randomUUID().toString()
+                val member = ledger.transaction {
+                    val current = checkNotNull(ledger.entry(id)).memberOrNew()
+                    val started = MemberEvent.RingStarted(cycle, now)
+                    if (started.applyTo(current).result == ApplyResult.APPLIED) current.also { ledger.append(id, started) } else null
+                } ?: return@withLock TriggerOutcome.NoRing("RING_REFUSED")
+                if (ledger.markDue(id, now)) log.event("DELIVERED", "cause" to "RING_STARTED", "occurrenceId" to id)
+                TriggerOutcome.Start(ring(alarm, entry, cycle, member, now, checkNotNull(decision.until), resumed = false, now))
+            }
+            ReconcileAction.RESUME_RING -> {
+                val cycle = currentCycle(entry)
+                if (rings.isActive(id, cycle)) {
+                    TriggerOutcome.AlreadyRinging(id)
+                } else {
+                    val member = entry.memberOrNew()
+                    ledger.markDue(id, now)
+                    TriggerOutcome.Start(ring(alarm, entry, checkNotNull(cycle), member, member.ringStartedAt() ?: now, checkNotNull(decision.until), resumed = true, now))
+                }
+            }
+            else -> TriggerOutcome.NoRing(decision.action.name)
+        }
+    }
+
+    /**
+     * The person answers the ring of [occurrenceId] (its [cycleId]; null: whatever cycle rings) on this device: a snooze for the
+     * alarm's snooze length, or a dismissal, recorded when the member reducer takes it (PRD 6.4). An answer to a cycle that is
+     * no longer the latest is refused (`STALE_CYCLE`). The snooze's reservation is the reconcile's.
+     */
+    suspend fun act(occurrenceId: String, cycleId: String?, action: RingAction): ActOutcome = mutex.withLock {
+        val now = clock.instant()
+        val entry = ledger.entry(occurrenceId) ?: return@withLock ActOutcome.Refused("UNKNOWN_OCCURRENCE")
+        if (cycleId != null && currentCycle(entry) != cycleId) return@withLock ActOutcome.Refused("STALE_CYCLE")
+        val minutes = alarms.alarm(entry.alarmId)?.settings?.snoozeMinutes ?: AlarmRules.DEFAULT_SNOOZE_MINUTES
+        val event = when (action) {
+            RingAction.SNOOZE -> MemberEvent.LocalAction(UUID.randomUUID().toString(), ActionType.SNOOZE, minutes, now)
+            RingAction.DISMISS -> MemberEvent.LocalAction(UUID.randomUUID().toString(), ActionType.DISMISS, null, now)
+        }
+        ledger.transaction {
+            val member = checkNotNull(ledger.entry(occurrenceId)).memberOrNew()
+            val outcome = event.applyTo(member)
+            if (outcome.result == ApplyResult.APPLIED) {
+                ledger.append(occurrenceId, event)
+                ActOutcome.Applied(if (action == RingAction.SNOOZE) now.plus(Duration.ofMinutes(minutes.toLong())) else null)
+            } else {
+                ActOutcome.Refused(outcome.reason ?: outcome.result.name)
+            }
+        }
+    }
+
+    /** The ring [cycleId] of [occurrenceId] ran out unanswered: missed, not dismissed. False when the ledger did not take it. */
+    suspend fun timedOut(occurrenceId: String, cycleId: String): Boolean = mutex.withLock {
+        ledger.transaction {
+            val member = ledger.entry(occurrenceId)?.memberOrNew() ?: return@transaction false
+            val event = MemberEvent.RingTimedOut(cycleId, clock.instant())
+            (event.applyTo(member).result == ApplyResult.APPLIED).also { if (it) ledger.append(occurrenceId, event) }
+        }
+    }
+
+    /** The cycle of the latest ring the ledger recorded for the occurrence (the current one while it rings). */
+    private fun currentCycle(entry: LedgerEntry): String? = entry.events.filterIsInstance<MemberEvent.RingStarted>().lastOrNull()?.cycleId
+
+    private fun ring(alarm: LocalAlarm, entry: LedgerEntry, cycle: String, member: MemberReducer, startedAt: Instant, until: Instant, resumed: Boolean, now: Instant) =
+        Ring(
+            occurrenceId = entry.occurrenceId,
+            alarmId = alarm.id,
+            cycleId = cycle,
+            title = alarm.title,
+            plannedAt = entry.plannedAt,
+            startedAt = startedAt,
+            until = until,
+            mode = alarm.settings.ringMode,
+            soundId = alarm.settings.soundId,
+            snoozeMinutes = alarm.settings.snoozeMinutes,
+            snoozesLeft = (AlarmRules.TOTAL_SNOOZE_LIMIT - member.totalSnoozeCount()).coerceAtLeast(0),
+            canSnooze = member.status(now) == OccurrenceStatus.RINGING && member.canSnooze(now, alarm.settings.snoozeMinutes),
+            resumed = resumed,
+        )
 
     private suspend fun readSentinel(boot: Int?): Sentinel {
         val present = os.sentinelPresent() ?: return Sentinel.UNKNOWN
@@ -240,7 +377,12 @@ class AlarmEngine @Inject constructor(
                         ReconcileAction.REGISTER -> arm(TriggerKind.PLANNED)
                         ReconcileAction.REGISTER_SNOOZE -> arm(TriggerKind.SNOOZE)
                         ReconcileAction.LATE_RING -> arm(TriggerKind.LATE)
-                        ReconcileAction.RESUME_RING -> arm(TriggerKind.RESUME)
+                        ReconcileAction.RESUME_RING -> if (entry != null && rings.isActive(id, currentCycle(entry))) {
+                            // It rings here: nothing to ask (the ring's own timer ends it).
+                            log.event("RINGING_HERE", "cause" to cause, "occurrenceId" to id)
+                        } else {
+                            arm(TriggerKind.RESUME)
+                        }
                         ReconcileAction.CANCEL -> {
                             os.disarm(id)
                             ledger.transaction {
@@ -400,12 +542,17 @@ class AlarmEngine @Inject constructor(
                 .takeUnless { it == ReservationApi.FAILED }
         }
 
-        /** Its trigger came: a ring due now, or that moment again, is the one it was for (part 2 rings it at the trigger). */
+        /**
+         * Its trigger came: a late ring due now, or that moment again, is the one it was for (rung at its trigger, [onTrigger]).
+         * A resumed ring is not: its moment is now (`Reconciler`), after the trigger it was asked for. The ledger records that
+         * ring as started and no process here rings it (one that does is not asked, `RINGING_HERE`), so it is asked again,
+         * until its deadline, however often its process ends.
+         */
         private fun cameAlready(arm: Arm): Boolean {
             val existing = held[arm.id]
             if (existing?.deliveredAt == null && arm.id != delivered) return false
             val came = if (existing?.deliveredAt != null) existing.triggerAt else now
-            return arm.kind == TriggerKind.LATE || arm.kind == TriggerKind.RESUME || !arm.at.isAfter(came)
+            return arm.kind == TriggerKind.LATE || !arm.at.isAfter(came)
         }
 
         /** Asked for in this boot and its trigger not come yet. */

@@ -34,8 +34,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 import javax.inject.Inject
 
 /**
- * A trigger reaches the reconcile with its occurrence and the moment it was asked for, which records it on the reservation of
- * that moment: that ring is not asked for again.
+ * A trigger reaches the alarm core with its occurrence and the moment it was asked for, which records it on the reservation of
+ * that moment (that ring is not asked for again); the occurrence's state decides whether it rings, and a reconcile follows.
  */
 @HiltAndroidTest
 @UninstallModules(EngineLogModule::class)
@@ -65,18 +65,20 @@ class AlarmReceiverTest {
         at?.let { intent.putExtra(AndroidOsAlarms.EXTRA_AT, it.toEpochMilli()) }
         context.sendBroadcast(intent)
         shadowOf(Looper.getMainLooper()).idle()
-        // The reconcile runs in the alarm scope (Dispatchers.Default).
+        // The reconcile runs in the alarm scope (Dispatchers.Default), a second after the trigger (Reconciles).
         val deadline = System.currentTimeMillis() + 5_000
         while (events.none { it.first == "RECONCILED" } && System.currentTimeMillis() < deadline) Thread.sleep(20)
         return events.single { it.first == "RECONCILED" }.second
     }
 
     @Test
-    fun theDeliveredOccurrenceGoesToTheReconcile() {
+    fun theTriggerGoesToTheAlarmCoreAndAReconcileFollows() {
         val occurrence = "11111111-2222-5333-8444-555555555555"
         val reconciled = trigger(occurrence)
         assertEquals("TRIGGER", reconciled["cause"])
-        assertEquals(occurrence, reconciled["delivered"])
+        val decided = events.single { it.first == "TRIGGER_NO_RING" }.second
+        assertEquals(occurrence, decided["occurrenceId"])
+        assertEquals("UNKNOWN_OCCURRENCE", decided["why"])
     }
 
     @Test

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Names of the ringing notification channels, shown only in the system's notification settings (the old app's words). Not
+     contract strings: no screen of any platform shows them (ui-contract/README.md rule 5). -->
+<resources>
+    <string name="engine_channel_ringing">Ringing alarms</string>
+    <string name="engine_channel_ringing_shown">Ringing alarms (on screen)</string>
+    <string name="engine_channel_limited">Limited alarms</string>
+    <string name="engine_channel_limited_sound">Limited alarms (sound only)</string>
+    <string name="engine_channel_limited_vibrate">Limited alarms (vibration only)</string>
+</resources>
