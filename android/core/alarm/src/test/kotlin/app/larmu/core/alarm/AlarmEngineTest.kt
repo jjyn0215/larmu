@@ -1457,6 +1457,34 @@ class AlarmEngineTest {
         assertEquals(TriggerKind.LATE to asked, os.armed[late])
     }
 
+    /**
+     * Near the end of the late ring window an inexact late ring is not left that minute: only while a recheck could still ask it
+     * again in time ([AlarmEngine.RECHECK_LAG] before it may no longer be asked over a PendingIntent that is there, fourth review).
+     */
+    @Test
+    fun anInexactLateRingNearTheEndOfItsWindowIsLeftOnlyWhileARecheckCanStillAskItAgain() = runTest {
+        val alarm = create()
+        val late = id(alarm, 1, tue0700)
+        os.exact = false
+        os.reboot()
+        clock.now = tue0700.plusSeconds(575)
+        val asked = clock.now
+        nextProcess().reconcileAll("BOOT")
+        assertEquals(TriggerKind.LATE to asked, os.armed[late])
+        // It came 07:09:40 and the process that took it ended before recording it; the PendingIntent outlives the alarm.
+        os.deliver(late)
+        clock.now = asked.plusSeconds(6)
+        val calls = os.calls.size
+        // The window ends 07:10:00.
+        val recheck = tue0700.plusSeconds(600).minus(AlarmEngine.RECHECK_LAG).minus(AlarmEngine.FUTURITY).minus(AlarmEngine.SLACK).plusMillis(1)
+        assertEquals(recheck, nextProcess().reconcileAll("APP_START").recheckAt)
+        assertEquals(calls, os.calls.size)
+        clock.now = recheck
+        assertEquals(listOf(late), nextProcess().reconcileAll("RECHECK").armed)
+        assertEquals(listOf(inexact(late)), os.calls.drop(calls))
+        assertEquals(TriggerKind.LATE to asked, os.armed[late])
+    }
+
     @Test
     fun anInexactAnswerIsToldAsLimitedThoughTheCheckSaidExact() = runTest {
         os.answerInexact = true

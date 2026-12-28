@@ -126,7 +126,10 @@ sealed interface ActOutcome {
  *   or the rest of a moment come and this one not: it went with a process that ended before recording it) its PendingIntent
  *   proves nothing. Asked anew while still on its way, its trigger comes all the same (sent with the extras it had) and rings
  *   once; only the alarm asked anew is spare. A late or resumed ring is not asked over a PendingIntent that is there once a
- *   trigger asked now could no longer ring it (`TOO_LATE`).
+ *   trigger asked now could no longer ring it (`TOO_LATE`). So no wait lasts past the last moment a recheck could still ask
+ *   anew in time, [RECHECK_LAG] before that guard begins, nor ends before the alarm's own moment: near the end of a window the
+ *   alarm clock counts as come from then on (one AlarmManager still holds is asked again, a few seconds later and still in
+ *   time), and the pass that could still ask does.
  * - It is of another trigger than the plan wants (kind, moment; a late or resumed ring is due from when it was asked, so its
  *   moment is kept). Within [NEAR] of the recorded trigger, either side, this waits unless both alarms are proven gone: that
  *   trigger is about to come or being delivered.
@@ -389,6 +392,13 @@ class AlarmEngine @Inject constructor(
         val SLACK: Duration = Duration.ofSeconds(5)
 
         /**
+         * How long after a recheck's moment its pass may take to reach an occurrence ([Reconciles.QUIET_MS], then the pass: one
+         * over 600 alarms took 1.4 to 2.8 seconds on redroid): a wait ends this long before the last moment a late or resumed
+         * ring may still be asked over an alarm that is there, so the recheck it leaves still asks in time.
+         */
+        val RECHECK_LAG: Duration = Duration.ofSeconds(5)
+
+        /**
          * How long after the earliest occurrence the pair is kept: AlarmManager lets an inexact alarm come up to an hour after
          * its moment, and the pass it runs needs time before the next occurrence that waits for it.
          */
@@ -439,6 +449,9 @@ class AlarmEngine @Inject constructor(
 
         /** The earliest end of a doubt this pass left as it was ([doubt]); null: none. */
         private var recheckAt: Instant? = null
+
+        /** The last moment a trigger would still ring each late or resumed ring this pass judges ([deadline]). */
+        private val deadlines = mutableMapOf<String, Instant>()
 
         suspend fun run(): ReconcileReport {
             held = ledger.reservations().associateBy { it.occurrenceId }
@@ -599,14 +612,6 @@ class AlarmEngine @Inject constructor(
         }
 
         /**
-         * How many alarms of [arm] AlarmManager may hold once the pass has handled it, each of its two alarms counted when it
-         * may stand. Its trigger came: nothing is asked, but the other alarm of a pair may still be on its way. Otherwise the
-         * alarm clock where it is asked or kept (the exact permission), or may be left as it was (API 31–32 without the
-         * permission, which takes back alarm clocks or not: ADR 0035), or its record tells of it; the inexact alarm where it is
-         * asked (instead of an alarm clock, or beside it in the pair) or its record tells of it (one kept beside an alarm clock
-         * asked again once the permission came back).
-         */
-        /**
          * How many alarms of a reservation left as it is AlarmManager may still hold: of one whose trigger came, the other alarm
          * of a pair (it may still be on its way); of one still to come, those its record tells of.
          */
@@ -615,6 +620,14 @@ class AlarmEngine @Inject constructor(
             else -> listOf(record.api.alarmClock, record.api.inexact).count { it }
         }
 
+        /**
+         * How many alarms of [arm] AlarmManager may hold once the pass has handled it, each of its two alarms counted when it
+         * may stand. Its trigger came: nothing is asked, but the other alarm of a pair may still be on its way. Otherwise the
+         * alarm clock where it is asked or kept (the exact permission), or may be left as it was (API 31–32 without the
+         * permission, which takes back alarm clocks or not: ADR 0035), or its record tells of it; the inexact alarm where it is
+         * asked (instead of an alarm clock, or beside it in the pair) or its record tells of it (one kept beside an alarm clock
+         * asked again once the permission came back).
+         */
         private fun cost(arm: Arm): Int {
             val existing = held[arm.id]
             if (cameAlready(arm)) return existing?.let(::keptCount) ?: 0
@@ -632,7 +645,7 @@ class AlarmEngine @Inject constructor(
         private fun mayStand(arm: Arm): ReservationApi? {
             val record = held[arm.id]?.takeIf { it.standing() && it.near() } ?: return null
             if (sentinel == Sentinel.GONE) return null
-            return ReservationApi.of(alarmClock = alarmClockGone(record) == null, inexact = !inexactGone(record))
+            return ReservationApi.of(alarmClock = alarmClockGone(record, arm) == null, inexact = !inexactGone(record, arm))
                 .takeUnless { it == ReservationApi.FAILED }
         }
 
@@ -670,9 +683,9 @@ class AlarmEngine @Inject constructor(
          * cannot be on its way to the receiver): AlarmManager shows the earliest alarm clock it holds, so it would show this one
          * or one before it.
          */
-        private fun alarmClockGone(record: Reservation): String? {
+        private fun alarmClockGone(record: Reservation, arm: Arm): String? {
             if (!os.isArmed(OsAlarm.ALARM_CLOCK, record.occurrenceId)) return "PENDING_INTENT_GONE"
-            alarmClockCame(record)?.let { return it }
+            alarmClockCame(record, arm)?.let { return it }
             val (next, readAt) = nextAlarmClock
             val toCome = record.triggerAt.isAfter(readAt.plus(SLACK))
             return if (toCome && (next == null || next.isAfter(record.triggerAt))) "NEXT_ALARM_CLOCK_LATE" else null
@@ -687,42 +700,110 @@ class AlarmEngine @Inject constructor(
          * same moment still coming to this process tell that it is on its way here ([comingHere]); without that, its
          * PendingIntent still there, its trigger went to a process that ended before recording it, and the PendingIntent proves
          * nothing (`TRIGGER_CAME`; `TRIGGER_PAST` beyond [NEAR]). One whose PendingIntent is gone may have gone before it came
-         * (`PENDING_INTENT_GONE`: the inexact alarm beside it may still come).
+         * (`PENDING_INTENT_GONE`: the inexact alarm beside it may still come). Neither wait lasts past [lastWait], for the ring
+         * [arm] asks: waiting longer could only end where nothing may be asked any more.
          */
-        private fun alarmClockCame(record: Reservation): String? = when {
-            now.isBefore(record.firesBy().plus(SLACK)) -> null
-            record.triggerAt.isBefore(now.minus(NEAR)) -> "TRIGGER_PAST"
-            comingHere(record.triggerAt, now) -> null
-            !os.isArmed(OsAlarm.ALARM_CLOCK, record.occurrenceId) -> null
-            else -> "TRIGGER_CAME"
+        private fun alarmClockCame(record: Reservation, arm: Arm): String? {
+            val firesBy = record.firesBy()
+            if (now.isBefore(firesBy)) return null
+            val mayWait by lazy { mayWait(record, arm) }
+            return when {
+                now.isBefore(firesBy.plus(SLACK)) && mayWait -> null
+                record.triggerAt.isBefore(now.minus(NEAR)) -> "TRIGGER_PAST"
+                comingHere(record.triggerAt, now) && mayWait -> null
+                !os.isArmed(OsAlarm.ALARM_CLOCK, record.occurrenceId) -> null
+                else -> "TRIGGER_CAME"
+            }
         }
 
         /**
          * Whether AlarmManager is known not to hold an inexact alarm of [record]: it tells of none, or the PendingIntent is gone,
-         * or it is of a late or resumed ring and [NEAR] past [firesBy]. Such a one was asked at or after its moment, which
-         * leaves it no window (AOSP: none under 10 seconds ahead), so it is let go then unless held back (Doze, standby): one
-         * held back is held back as long when asked again, and one that came to a process that ended before recording it is
-         * not lost. An inexact alarm asked ahead may come up to an hour late (its window): only its PendingIntent tells.
+         * or it is of a late or resumed ring and [NEAR] past [firesBy] (not past [lastWait], for the ring [arm] asks). Such a
+         * one was asked at or after its moment, which leaves it no window (AOSP: none under 10 seconds ahead), so it is let go
+         * then unless held back (Doze, standby): one held back is held back as long when asked again, and one that came to a
+         * process that ended before recording it is not lost. An inexact alarm asked ahead may come up to an hour late (its
+         * window): only its PendingIntent tells.
          */
-        private fun inexactGone(record: Reservation): Boolean =
-            !record.api.inexact || !os.isArmed(OsAlarm.INEXACT, record.occurrenceId) ||
-                ((record.kind == TriggerKind.LATE || record.kind == TriggerKind.RESUME) && now.isAfter(record.firesBy().plus(NEAR)))
+        private fun inexactGone(record: Reservation, arm: Arm): Boolean {
+            if (!record.api.inexact || !os.isArmed(OsAlarm.INEXACT, record.occurrenceId)) return true
+            if (record.kind != TriggerKind.LATE && record.kind != TriggerKind.RESUME) return false
+            return now.isAfter(record.firesBy().plus(NEAR)) || !mayWait(record, arm)
+        }
+
+        /**
+         * The last moment a wait for [record]'s alarms may last, for the ring [arm] asks ([alarmClockCame], [inexactGone]): a
+         * recheck then still reaches the occurrence ([RECHECK_LAG]) before a late or resumed ring may no longer be asked over
+         * an alarm that is there ([FUTURITY] and [SLACK] before the last moment a trigger would still ring it, `TOO_LATE`). Never
+         * before [firesBy]: until then the alarm is still to come, and a pass then would ask again one AlarmManager is about to
+         * let go. Null: the trigger the plan wants is not a late or resumed ring, which has no such end.
+         */
+        private fun lastWait(record: Reservation, arm: Arm): Instant? =
+            deadline(arm)?.let { maxOf(record.firesBy(), it.minus(RECHECK_LAG).minus(FUTURITY).minus(SLACK)) }
+
+        /**
+         * Whether a wait for [record]'s alarms may go on now ([lastWait] not come), told by one decision of the plan: its
+         * alarm still to come, or a recheck after it could still ask in time. That is read as it is judged, not as the pass
+         * began, like the deadline guard: a pass that took long to get here leaves a recheck that much less.
+         */
+        private fun mayWait(record: Reservation, arm: Arm): Boolean {
+            val due = arm.dueAt ?: return true
+            if (now.isBefore(record.firesBy())) return true
+            val judged = maxOf(now, this@AlarmEngine.clock.instant())
+            return due(judged.plus(RECHECK_LAG).plus(FUTURITY).plus(SLACK))
+        }
+
+        /** When a wait ending at [end] ends: then, or at [lastWait] when that comes first (sought only then, [deadline]). */
+        private fun waitEnd(end: Instant, record: Reservation, arm: Arm): Instant {
+            val due = arm.dueAt ?: return end
+            if (due(end.plus(RECHECK_LAG).plus(FUTURITY).plus(SLACK))) return end
+            return lastWait(record, arm)?.takeIf { it.isBefore(end) } ?: end
+        }
+
+        /**
+         * The last moment a trigger handled would still ring [arm], to the millisecond: the end of its late ring window or its
+         * ring's deadline, from the plan's decision then ([Arm.dueAt]). Null: not a late or resumed ring. It is due now, and
+         * nothing of an occurrence rings once it closes ([AlarmRules.OCCURRENCE_LIFETIME] after its moment, which is past).
+         */
+        private fun deadline(arm: Arm): Instant? {
+            val due = arm.dueAt ?: return null
+            return deadlines.getOrPut(arm.id) {
+                var lo = now
+                var hi = now.plus(AlarmRules.OCCURRENCE_LIFETIME)
+                while (Duration.between(lo, hi).toMillis() > 1) {
+                    val mid = lo.plusMillis(Duration.between(lo, hi).toMillis() / 2)
+                    if (due(mid)) lo = mid else hi = mid
+                }
+                lo
+            }
+        }
 
         /**
          * The alarms of [record] AlarmManager may still hold once it took nothing for the trigger the occurrence was asked anew
          * for ([why]): judged as those of a record that stands are. An alarm clock that came is not held ([alarmClockCame]),
          * and after a force-stop nothing is.
          */
-        private fun stillHeld(record: Reservation, why: String?): ReservationApi = ReservationApi.of(
-            alarmClock = exact && why == "CHANGED" && record.api.alarmClock && alarmClockGone(record) == null,
-            inexact = why != "SENTINEL_GONE" && !inexactGone(record),
+        private fun stillHeld(record: Reservation, why: String?, arm: Arm): ReservationApi = ReservationApi.of(
+            alarmClock = exact && why == "CHANGED" && record.api.alarmClock && alarmClockGone(record, arm) == null,
+            inexact = why != "SENTINEL_GONE" && !inexactGone(record, arm),
         )
+
+        /**
+         * Whether the alarm clock of [record] (of this boot, its trigger not recorded), if AlarmManager still holds it, rings
+         * what [arm] asks for at [at] when it comes: it is of that very trigger, or the ring asked is a late or resumed one still
+         * due when it comes ([Reservation.firesBy] or now, whichever is later). A trigger rings what the occurrence's state says,
+         * whatever moment it tells (ADR 0038 decision 1). Asked anew and refused, with the inexact alarm taken instead, such an
+         * alarm clock is not cancelled: near the end of a window it may be the one alarm still coming in time (ADR 0038 decision
+         * 10, which takes one AlarmManager may still hold for come and asks it again), and after a force-stop it may be one a
+         * pass asked since (the sentinel not back yet).
+         */
+        private fun ringsAsAsked(record: Reservation, at: Instant, arm: Arm): Boolean =
+            record.api.alarmClock && (record.triggerAt == at || arm.dueAt?.invoke(maxOf(now, record.firesBy())) == true)
 
         /** Why [record] (of this boot, its trigger not come) is asked anew as the plan says; null: it is of the trigger [arm] wants. */
         private fun whyAnew(record: Reservation, arm: Arm): String? {
             if (sentinel == Sentinel.GONE) return "SENTINEL_GONE"
             // Its alarm clock came, its trigger not recorded: nothing of it stands for the occurrence.
-            if (exact && record.api.alarmClock) alarmClockCame(record)?.let { return it }
+            if (exact && record.api.alarmClock) alarmClockCame(record, arm)?.let { return it }
             return when {
                 record.kind != arm.kind -> "CHANGED"
                 // A late or resumed ring is due from when it was asked: asking again would only push it back.
@@ -741,18 +822,18 @@ class AlarmEngine @Inject constructor(
                 // About to come with what stands, and no room left to ask what is missing beside it: kept as it is.
                 log.event("KEPT_DUE", "cause" to cause, "occurrenceId" to arm.id, "why" to "BUDGET")
                 stands(arm.id, it)
-                existing?.let(::doubt)
+                existing?.let { doubt(it, arm) }
                 return
             }
             // The record that may tell of alarms AlarmManager holds: of this boot, its trigger not come.
             val record = existing?.takeIf { it.standing() }
             val why = record?.let { whyAnew(it, arm) }
-            if (record != null && why == "CHANGED" && record.near() && !(alarmClockGone(record) != null && inexactGone(record))) {
+            if (record != null && why == "CHANGED" && record.near() && !(alarmClockGone(record, arm) != null && inexactGone(record, arm))) {
                 // Asked for another trigger, which is about to come or being delivered: asking anew would put it 5 seconds out
                 // or deliver it twice.
                 log.event("KEPT_DUE", "cause" to cause, "occurrenceId" to arm.id, "why" to why)
                 stands(arm.id, record.api)
-                doubt(record)
+                doubt(record, arm)
                 return
             }
             // A late or resumed ring that a trigger asked now could reach only once it is due no longer: it would ring nothing,
@@ -772,9 +853,9 @@ class AlarmEngine @Inject constructor(
             var inexact = false
             var askClock = exact
             if (told != null) {
-                inexact = !inexactGone(told)
+                inexact = !inexactGone(told, arm)
                 if (exact) {
-                    val gone = alarmClockGone(told)
+                    val gone = alarmClockGone(told, arm)
                     clock = told.api.alarmClock && gone == null
                     // One the record does not tell of may be held all the same (it was asked before the permission went).
                     askClock = !clock && (gone != null || !told.near()) && !overOneThere(OsAlarm.ALARM_CLOCK)
@@ -814,8 +895,9 @@ class AlarmEngine @Inject constructor(
                         val gone = when {
                             !told.api.inexact -> "NOT_ON_RECORD"
                             !os.isArmed(OsAlarm.INEXACT, arm.id) -> "PENDING_INTENT_GONE"
-                            // A late or resumed ring's, NEAR past the latest it comes (inexactGone).
-                            else -> "TRIGGER_PAST"
+                            // A late or resumed ring's, NEAR past the latest it comes or near the end of its window (inexactGone).
+                            now.isAfter(told.firesBy().plus(NEAR)) -> "TRIGGER_PAST"
+                            else -> "TRIGGER_CAME"
                         }
                         log.event("REARM", "cause" to cause, "occurrenceId" to arm.id, "alarm" to OsAlarm.INEXACT.name, "why" to gone)
                     }
@@ -824,18 +906,19 @@ class AlarmEngine @Inject constructor(
             }
             val api = ReservationApi.of(alarmClock = clock, inexact = inexact)
             if (told == null && api != ReservationApi.FAILED) {
-                // Asked anew and taken: the occurrence is of the new trigger, and an alarm of another moment does not stay.
-                if (!clock) os.cancel(OsAlarm.ALARM_CLOCK, arm.id)
+                // Asked anew and taken: the occurrence is of the new trigger, and an alarm of another moment does not stay. An
+                // alarm clock AlarmManager would not replace is as it was, though: one that still rings what is asked stays.
+                if (!clock && !(askClock && record != null && ringsAsAsked(record, at, arm))) os.cancel(OsAlarm.ALARM_CLOCK, arm.id)
                 if (!inexact) os.cancel(OsAlarm.INEXACT, arm.id)
             }
             if (told == null && api == ReservationApi.FAILED && record != null) {
                 // AlarmManager took nothing for the new trigger. It refuses before it removes anything: what it held for the
                 // record's trigger is as it was and comes telling that trigger. So the record stays, and nothing is cancelled.
-                val kept = stillHeld(record, why)
+                val kept = stillHeld(record, why, arm)
                 val left = if (kept != record.api) record.copy(api = kept).also { ledger.putReservation(it) } else record
                 log.event("KEPT_REFUSED", "cause" to cause, "occurrenceId" to arm.id, "why" to why, "api" to kept.name)
                 stands(arm.id, kept)
-                doubt(left)
+                doubt(left, arm)
                 return
             }
             val written = when {
@@ -853,24 +936,27 @@ class AlarmEngine @Inject constructor(
             }
             if (api == ReservationApi.FAILED) log.event("ARM_FAILED", "cause" to cause, "occurrenceId" to arm.id, "kind" to arm.kind.name)
             stands(arm.id, api)
-            doubt(written)
+            doubt(written, arm)
         }
 
         /**
          * [record] stays as this pass leaves it, its moment come and its trigger not recorded, while an alarm of it may still
          * come: looked at again once the first judgment of it may turn ([ReconcileReport.recheckAt]). Of an alarm clock,
          * [SLACK] past the latest it comes and past the last trigger of its moment here ([alarmClockCame]), and [NEAR] past its
-         * moment (`TRIGGER_PAST`); of either, [NEAR] past the latest it comes ([near], [inexactGone]). So a trigger that went to
-         * a process which ended before recording it is asked anew by this process (while it lives), not only by the next
-         * trigger or start. One still to come runs a pass with its own trigger.
+         * moment (`TRIGGER_PAST`); of either, [NEAR] past the latest it comes ([near], [inexactGone]). A wait ends at
+         * [lastWait] at the latest, for the ring [arm] asks. So a trigger that went to a process which ended before recording it
+         * is asked anew by this process (while it lives), not only by the next trigger or start, and in time. One still to come
+         * runs a pass with its own trigger.
          */
-        private fun doubt(record: Reservation) {
+        private fun doubt(record: Reservation, arm: Arm) {
             if (record.api == ReservationApi.FAILED || record.deliveredAt != null || record.triggerAt.isAfter(now)) return
+            val lateOrResumed = record.kind == TriggerKind.LATE || record.kind == TriggerKind.RESUME
             val turns = listOfNotNull(
-                record.firesBy().plus(SLACK).takeIf { record.api.alarmClock },
-                momentsHere[record.triggerAt]?.plus(SLACK)?.takeIf { record.api.alarmClock },
+                record.firesBy().plus(SLACK).takeIf { record.api.alarmClock }?.let { waitEnd(it, record, arm) },
+                momentsHere[record.triggerAt]?.plus(SLACK)?.takeIf { record.api.alarmClock }?.let { waitEnd(it, record, arm) },
                 record.triggerAt.plus(NEAR).takeIf { record.api.alarmClock },
                 record.firesBy().plus(NEAR),
+                record.firesBy().plus(NEAR).takeIf { record.api.inexact && lateOrResumed }?.let { waitEnd(it, record, arm) },
             )
             // Just after each: the judgments compare with the moment itself on one side or the other.
             val next = turns.map { it.plusMillis(1) }.filter { it.isAfter(now) }.minOrNull() ?: return

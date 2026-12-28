@@ -8,6 +8,7 @@ import app.larmu.core.data.AlarmDraft
 import app.larmu.core.data.AlarmSettings
 import app.larmu.core.data.LedgerStore
 import app.larmu.core.data.MemberEvent
+import app.larmu.core.data.ReservationApi
 import app.larmu.core.data.RoomAlarmRepository
 import app.larmu.core.data.RoomLedgerStore
 import app.larmu.core.data.TriggerKind
@@ -237,7 +238,8 @@ class RingTriggerTest {
      * The reviewer's case (2-2a third review): AlarmManager counts [AlarmEngine.FUTURITY] from when it takes a request, not
      * from when the pass that asks began. The late ring of 07:00 asked by a pass that began 07:09:50 and reached AlarmManager
      * 07:09:53 comes 07:09:58. A pass at 07:09:56 leaves it as it is (asked again it would come after 07:10:01, past the late
-     * ring window), and it rings.
+     * ring window), and it rings. It looks again as it comes, not [AlarmEngine.SLACK] on: that late in the window a wait for
+     * AlarmManager ends at the alarm's moment (fourth review).
      */
     @Test
     fun aLateRingIsGivenItsTimeFromWhenAlarmManagerTookIt() = runTest {
@@ -263,7 +265,7 @@ class RingTriggerTest {
         val report = engine.reconcileAll("APP_START")
         assertEquals(emptyList<String>(), os.calls.drop(calls).filter { it.endsWith(tue) })
         assertEquals(TriggerKind.LATE to began, os.armed[tue])
-        assertEquals(took.plus(AlarmEngine.FUTURITY).plus(AlarmEngine.SLACK).plusMillis(1), report.recheckAt)
+        assertEquals(took.plus(AlarmEngine.FUTURITY).plusMillis(1), report.recheckAt)
         // 07:09:58: it comes, and rings.
         clock.now = took.plus(AlarmEngine.FUTURITY)
         os.deliver(tue)
@@ -301,6 +303,244 @@ class RingTriggerTest {
         engine.reconcileAll("APP_START")
         assertEquals(TriggerKind.LATE to asked, os.armed[tue])
         assertEquals(clock.now, reservation(tue)?.registeredAt)
+    }
+
+    /**
+     * The reviewer's case (2-2a fourth review): the late ring of 07:00 asked 07:09:42 came 07:09:47 and went with a process
+     * that ended before recording it, its PendingIntent outliving it. Opened 07:09:48, within the seconds AlarmManager may still
+     * hold it ([AlarmEngine.SLACK]): that late in the window it is not waited for, as a wait would end only once a late ring
+     * asked anew could no longer ring in time (`TOO_LATE`). It is asked again at once, comes 07:09:53 and rings.
+     */
+    @Test
+    fun aLateRingLostNearTheEndOfItsWindowIsAskedAgainAtOnce() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        // The alarm clock of 07:00 came, and the process ended before recording it.
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        nextProcess()
+        clock.now = tue0700.plusSeconds(582)
+        engine.reconcileAll("APP_START")
+        val asked = clock.now
+        assertEquals(TriggerKind.LATE to asked, os.armed[tue])
+        // 07:09:47: it comes, and the process ends while the ring is being written.
+        clock.now = asked.plus(AlarmEngine.FUTURITY)
+        os.deliver(tue)
+        val ending = AlarmEngine(repository, EndsAtTheRing(ledger), os, clock, NoLog, ReservationBudget.DEFAULT, ActiveRings())
+        assertTrue(runCatching { ending.onTrigger(DeliveredTrigger(tue, asked)) }.exceptionOrNull() is ProcessEnded)
+        assertTrue("the PendingIntent outlives the alarm", os.isArmed(OsAlarm.ALARM_CLOCK, tue))
+        // 07:09:48: opened again.
+        nextProcess()
+        clock.now = tue0700.plusSeconds(588)
+        engine.reconcileAll("APP_START")
+        val again = clock.now
+        assertEquals(TriggerKind.LATE to again, os.armed[tue])
+        assertEquals(again, reservation(tue)?.registeredAt)
+        clock.now = again.plus(AlarmEngine.FUTURITY)
+        os.deliver(tue)
+        assertTrue(trigger(tue, again) is TriggerOutcome.Start)
+        assertEquals(1, started(tue).size)
+    }
+
+    /**
+     * Near the end of the late ring window an alarm clock is taken for come from the latest it comes on, though AlarmManager
+     * may still hold it, and asked again (ADR 0038 decision 10). AlarmManager refuses the new one (the app holds as many alarms
+     * as it lets it have) and takes the inexact alarm instead (an alarm that came made room): the alarm clock it held is as it
+     * was and still rings the late ring in time, so it is not cancelled (the model test found this after a force-stop, with a
+     * pass that asked everything again).
+     */
+    @Test
+    fun anAlarmClockAlarmManagerWouldNotReplaceStaysBesideTheInexactAlarmTakenInstead() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        // The alarm clock of 07:00 came, and the process ended before recording it. 07:09:40: the late ring is asked.
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        nextProcess()
+        clock.now = tue0700.plusSeconds(580)
+        engine.reconcileAll("APP_START")
+        val asked = clock.now
+        assertEquals(TriggerKind.LATE to asked, os.alarmClocks[tue])
+        // 07:09:46, a second past the latest it comes, and AlarmManager still holds it. Another process takes it for come.
+        nextProcess()
+        clock.now = tue0700.plusSeconds(586)
+        val full = os.alarmClocks.size + os.inexacts.size
+        os.cap = full
+        var asks = 0
+        os.onArm = { if (it == tue && ++asks == 2) os.cap = full + 1 }
+        engine.reconcileAll("APP_START")
+        val again = clock.now
+        assertEquals(2, asks)
+        assertEquals(TriggerKind.LATE to asked, os.alarmClocks[tue])
+        assertEquals(TriggerKind.LATE to again, os.inexacts[tue])
+        assertEquals(emptyList<String>(), os.replaced)
+        assertEquals(ReservationApi.INEXACT to again, reservation(tue)?.let { it.api to it.triggerAt })
+        // It comes, telling the moment it was asked for: the late ring rings, once.
+        clock.now = again.plusMillis(500)
+        os.deliverAlarmClock(tue)
+        assertTrue(trigger(tue, asked) is TriggerOutcome.Start)
+        clock.now = again.plus(AlarmEngine.FUTURITY)
+        os.deliverInexact(tue)
+        assertTrue(trigger(tue, again) !is TriggerOutcome.Start)
+        assertEquals(1, started(tue).size)
+    }
+
+    /**
+     * A wait for AlarmManager near the end of the late ring window ends early enough for the recheck it leaves to still ask in
+     * time: [AlarmEngine.RECHECK_LAG] before a late ring may no longer be asked over a PendingIntent that is there. The late
+     * ring of 07:00 asked 07:09:37 came 07:09:42 and went with a process that ended before recording it. A pass at 07:09:43
+     * leaves it as it is and looks again 07:09:45, not 07:09:47 ([AlarmEngine.SLACK] past it): then it is asked again.
+     */
+    @Test
+    fun aWaitNearTheEndOfTheWindowEndsWhileARecheckCanStillAskInTime() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        nextProcess()
+        clock.now = tue0700.plusSeconds(577)
+        engine.reconcileAll("APP_START")
+        val asked = clock.now
+        clock.now = asked.plus(AlarmEngine.FUTURITY)
+        os.deliver(tue)
+        val ending = AlarmEngine(repository, EndsAtTheRing(ledger), os, clock, NoLog, ReservationBudget.DEFAULT, ActiveRings())
+        assertTrue(runCatching { ending.onTrigger(DeliveredTrigger(tue, asked)) }.exceptionOrNull() is ProcessEnded)
+        nextProcess()
+        clock.now = tue0700.plusSeconds(583)
+        val calls = os.calls.size
+        // The window ends 07:10:00.
+        val recheck = tue0700.plusSeconds(600).minus(AlarmEngine.RECHECK_LAG).minus(AlarmEngine.FUTURITY).minus(AlarmEngine.SLACK).plusMillis(1)
+        assertEquals(tue0700.plusSeconds(585).plusMillis(1), recheck)
+        assertEquals(recheck, engine.reconcileAll("APP_START").recheckAt)
+        assertFalse(os.calls.drop(calls).contains("alarm clock $tue"))
+        // The recheck's pass reaches the occurrence 4 seconds on, a moment before the last one it may ask then.
+        clock.now = recheck.plusSeconds(4)
+        engine.reconcileAll("RECHECK")
+        val again = clock.now
+        assertEquals(TriggerKind.LATE to again, os.armed[tue])
+        clock.now = again.plus(AlarmEngine.FUTURITY)
+        os.deliver(tue)
+        assertTrue(trigger(tue, again) is TriggerOutcome.Start)
+        assertEquals(1, started(tue).size)
+    }
+
+    /**
+     * Whether a wait may still go on is judged as the pass reaches the occurrence, not as it began: the late ring of 07:00
+     * asked 07:09:38 came 07:09:43 and went with a process that ended before recording it. A pass that begins 07:09:44 and reads
+     * the reservations until 07:09:47 asks it again at once: a wait then would leave its recheck too little time.
+     */
+    @Test
+    fun aSlowPassJudgesWhetherItMayWaitAsItReachesTheOccurrence() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        nextProcess()
+        clock.now = tue0700.plusSeconds(578)
+        engine.reconcileAll("APP_START")
+        val asked = clock.now
+        clock.now = asked.plus(AlarmEngine.FUTURITY)
+        os.deliver(tue)
+        val ending = AlarmEngine(repository, EndsAtTheRing(ledger), os, clock, NoLog, ReservationBudget.DEFAULT, ActiveRings())
+        assertTrue(runCatching { ending.onTrigger(DeliveredTrigger(tue, asked)) }.exceptionOrNull() is ProcessEnded)
+        var read = false
+        val slow = object : LedgerStore by ledger {
+            override suspend fun reservations() = ledger.reservations().also {
+                if (!read) clock.now = clock.now.plusSeconds(3)
+                read = true
+            }
+        }
+        rings = ActiveRings()
+        engine = AlarmEngine(repository, slow, os, clock, NoLog, ReservationBudget.DEFAULT, rings)
+        val began = tue0700.plusSeconds(584)
+        clock.now = began
+        engine.reconcileAll("APP_START")
+        assertEquals(TriggerKind.LATE to began, os.armed[tue])
+        val took = began.plusSeconds(3)
+        assertEquals(took, reservation(tue)?.registeredAt)
+        nextProcess()
+        clock.now = took.plus(AlarmEngine.FUTURITY)
+        os.deliver(tue)
+        assertTrue(trigger(tue, began) is TriggerOutcome.Start)
+        assertEquals(1, started(tue).size)
+    }
+
+    /**
+     * A wait for the rest of a moment ends early enough near the end of the window too: both late rings of 07:00 asked 07:09:30
+     * came 07:09:35, a's went with a process that ended before recording it and b's, held back behind other apps', reached the
+     * next one 07:09:42. A pass at 07:09:43 leaves a as it is while that moment keeps coming, and looks again 07:09:45, not
+     * 07:09:47 ([AlarmEngine.SLACK] past b): then a is asked again, and rings.
+     */
+    @Test
+    fun aWaitForTheRestOfAMomentNearTheEndOfTheWindowEndsWhileARecheckCanStillAskInTime() = runTest {
+        val a = id(create(), tue0700)
+        val b = id(create(), tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(a)
+        os.deliver(b)
+        nextProcess()
+        clock.now = tue0700.plusSeconds(570)
+        engine.reconcileAll("APP_START")
+        val asked = clock.now
+        clock.now = asked.plus(AlarmEngine.FUTURITY)
+        os.deliver(a)
+        os.deliver(b)
+        val ending = AlarmEngine(repository, EndsAtTheRing(ledger), os, clock, NoLog, ReservationBudget.DEFAULT, ActiveRings())
+        assertTrue(runCatching { ending.onTrigger(DeliveredTrigger(a, asked)) }.exceptionOrNull() is ProcessEnded)
+        nextProcess()
+        clock.now = tue0700.plusSeconds(582)
+        assertTrue(trigger(b, asked) is TriggerOutcome.Start)
+        clock.now = tue0700.plusSeconds(583)
+        val calls = os.calls.size
+        val recheck = tue0700.plusSeconds(585).plusMillis(1)
+        assertEquals(recheck, engine.reconcileAll("TRIGGER").recheckAt)
+        assertFalse(os.calls.drop(calls).contains("alarm clock $a"))
+        clock.now = recheck.plusSeconds(4)
+        engine.reconcileAll("RECHECK")
+        val again = clock.now
+        assertEquals(TriggerKind.LATE to again, os.armed[a])
+        clock.now = again.plus(AlarmEngine.FUTURITY)
+        os.deliver(a)
+        assertTrue(trigger(a, again) is TriggerOutcome.Start)
+        assertEquals(1, started(a).size)
+    }
+
+    /**
+     * A trigger of the same moment here does not hold a late ring back near the end of its window either: both late rings of
+     * 07:00 asked 07:09:40 came 07:09:45, a's went with a process that ended before recording it and b's reached the next one
+     * 07:09:46. At 07:09:47 waiting for a's while 07:09:40 keeps coming could end only once a late ring asked anew no longer
+     * rings in time: a is asked again, and rings (had its trigger been on its way, it would ring and the one asked anew find it).
+     */
+    @Test
+    fun aTriggerOfTheSameMomentHereDoesNotHoldALateRingBackNearTheEndOfItsWindow() = runTest {
+        val a = id(create(), tue0700)
+        val b = id(create(), tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(a)
+        os.deliver(b)
+        nextProcess()
+        clock.now = tue0700.plusSeconds(580)
+        engine.reconcileAll("APP_START")
+        val asked = clock.now
+        assertEquals(TriggerKind.LATE to asked, os.armed[a])
+        assertEquals(TriggerKind.LATE to asked, os.armed[b])
+        clock.now = asked.plus(AlarmEngine.FUTURITY)
+        os.deliver(a)
+        os.deliver(b)
+        val ending = AlarmEngine(repository, EndsAtTheRing(ledger), os, clock, NoLog, ReservationBudget.DEFAULT, ActiveRings())
+        assertTrue(runCatching { ending.onTrigger(DeliveredTrigger(a, asked)) }.exceptionOrNull() is ProcessEnded)
+        nextProcess()
+        clock.now = tue0700.plusSeconds(586)
+        assertTrue(trigger(b, asked) is TriggerOutcome.Start)
+        clock.now = tue0700.plusSeconds(587)
+        engine.reconcileAll("TRIGGER")
+        val again = clock.now
+        assertEquals(TriggerKind.LATE to again, os.armed[a])
+        clock.now = again.plus(AlarmEngine.FUTURITY)
+        os.deliver(a)
+        assertTrue(trigger(a, again) is TriggerOutcome.Start)
+        assertEquals(1, started(a).size)
+        assertEquals(1, started(b).size)
     }
 
     /**
