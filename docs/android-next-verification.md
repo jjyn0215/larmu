@@ -658,6 +658,6 @@ LXC(자동):
 | 모델이 고치기 전 엔진을 잡는가 | 3차 리뷰 커밋의 엔진(`RECHECK_LAG` 상수만 더함)을 시드 400개로 돌렸다. EXACT 8, SMALL 17, PAIRS 1이 실패했다. 기본 시드에서도 EXACT 4/100, SMALL 2/60이 실패한다.<br>흔적은 리뷰 반례와 같은 계열이다. (1) 끊긴 재개를 1.2초 뒤 다시 열었는데 `SLACK`을 기다리다 가드에 걸렸다. (2) 같은 시각 묶음의 기다림 뒤 가드에 걸렸다. (3) 권한 회수 뒤 부정확 알람의 1분 기다림 |
 | 변이(모델 시드 400, 단위 시험) | (M1) 기다림의 끝 없음: 모델이 EXACT 23, SMALL 25, PAIRS 1을 잡았다.<br>(M2) 재확인 시각을 당기지 않음: 모델은 못 잡고 `RingTriggerTest` 셋이 잡았다.<br>(M3) 마감 가드 없음: 모델이 "울림 끝을 넘겨 밂"으로 CAP 6, EXACT 13, SMALL 19, PAIRS 5를 잡았다.<br>(M4) `RECHECK_LAG` 0: 모델이 EXACT 10, SMALL 17, PAIRS 1을 잡았다.<br>(M5) 기다림을 대사 시작 시각으로 판정: 모델은 못 잡고 `aSlowPassJudgesWhetherItMayWaitAsItReachesTheOccurrence`가 잡았다.<br>(M6) 거절된 알람 시계를 취소함(고치기 전 동작): 새 단위 시험이 잡았다.<br>M1~M5는 거절된 알람 시계 수정 전 엔진 기준이다. 끝난 뒤 소스를 원본과 대조했다 |
 
-CI(GitHub Actions): push 뒤에 적는다.
+CI(GitHub Actions): [#121](https://github.com/jjyn0215/larmu/actions/runs/52336674653)(코드 원격 `27deedbb` = 로컬 `37abe156`, 문서 원격 `84fedb64` = 로컬 `312641c3`). 18개 잡이 모두 초록이고 재실행은 없었다. 새 Android 잡에서 `:core:alarm:testDebugUnitTest`가 캐시 없이 실행됐다.
 
 redroid: 이번에는 돌리지 않았다. 바뀐 판정은 울림 창 끝 몇 초와 한도 거절의 경계다. redroid에서는 그 시점을 맞춰 만들 수 없어 단위 시험과 모델 시험으로만 확인했다. 3차 리뷰의 redroid 결과(같은 시각 100개, 묶음 도중 충돌)는 이 변경 전 커밋의 것이다.
