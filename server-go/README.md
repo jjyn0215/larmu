@@ -27,7 +27,7 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 
 | 위치 | 내용 | Kotlin 기준 |
 |---|---|---|
-| `cmd/server` | 기동 순서(설정 → 풀 → 스키마 확인 → HTTP), `WORKER_ENABLED`면 LISTEN 연결과 그것을 보는 준비 상태, SIGTERM 정상 종료 10초(열린 이벤트 스트림은 바로 끝냄), `healthcheck` | `Application.kt` main·`ServerRuntime` |
+| `cmd/server` | 기동 순서(설정 → 풀 → 스키마 확인 → HTTP), `WORKER_ENABLED`면 LISTEN 연결과 그것을 보는 준비 상태, 그리고 전달 워커(`PUSH_SENDER` `log`·`disabled`; `fcm`은 FCM 송신기가 생기는 G5 3단계 뒷부분까지 기동 거부), SIGTERM 정상 종료 10초(열린 이벤트 스트림은 바로 끝냄), `healthcheck` | `Application.kt` main·`ServerRuntime` |
 | `internal/config` | 같은 환경 변수·기본값·검사, 비밀은 어떤 출력에도 안 나옴 | `Config.kt` |
 | `internal/crypto` | HMAC-SHA256, 24자 참조, 용도별 하위 키 9개 | `Crypto.kt`, `Config.kt` Keys |
 | `internal/db` | `JDBC_URL` → pgx 변환, 풀 16(최소 1, READ COMMITTED), Flyway 기록 읽기 전용 확인(기대 V13) | `db/Db.kt` |
@@ -38,6 +38,8 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 | `internal/api` | wire DTO(요청은 엄격 디코더, 64비트는 10진 문자열) | shared `protocol/Api.kt` |
 | `internal/auth` | ID 토큰 검증기: `disabled`, `dev-insecure`(운영 거부), `firebase`(표준 라이브러리로 직접 씀, ADR 0036: 형식·내용·서명, Google 공개키 캐시, 서비스 계정 액세스 토큰, Identity Toolkit `accounts:lookup`) | `auth/Identity.kt`, Firebase Admin Java SDK 9.11.0 |
 | `internal/hub` | 이벤트 스트림 깨우기: 사용자·그룹·기기 힌트 샤드 64개씩(그룹 샤드는 Java `UUID.hashCode() & 63`), 스트림 한도(전체 200, 사용자마다 3), 풀 밖의 LISTEN 전용 연결(`alarm_outbox`·`alarm_sync`·`alarm_group`·`alarm_user`, 끊기면 1초부터 두 배씩 30초까지 기다려 다시 연결, 연결할 때마다 outbox 확인과 모든 스트림 깨우기) | `service/Events.kt` SyncHub, `worker/Worker.kt` Listener |
+| `internal/worker` | 전달 워커(G5 3단계): `alarm_outbox` NOTIFY와 `WORKER_POLL_SECONDS` 백업 poll로 깨어나 한 번에 20묶음까지, 묶음마다 `FOR UPDATE SKIP LOCKED`와 lease 30초로 50행을 꺼내(HIGH 먼저, 그다음 `next_attempt_at`, `id`) 4개씩 보낸다. 보내기 전마다 재인가(`service.PrepareDelivery`: 만료·이벤트·계정·기기·주소·세션·멤버십·effect·동의), 보내기 10초 제한, 결과에 따라 sent·retry(2초·2ⁿ⁻¹, 10분 상한, 위쪽 절반 지터)·dead(8번째 시도, 만료 넘는 대기, 끝난 답), 죽은 주소와 SESSION_REVOKED 뒤의 주소 정리. 끝내기·미루기는 lease 주인일 때만 | `worker/Worker.kt` DeliveryWorker, `service/Events.kt`(봉투) |
+| `internal/push` | 푸시 송신기 인터페이스와 `disabled`·`log` 송신기, FID 판별(`IsFID`). 메시지는 어떤 출력(`%v`·slog)에도 주소를 내지 않는다. FCM HTTP v1 송신기는 G5 3단계 뒷부분 | `push/Push.kt` |
 | `internal/clock`, `internal/ratelimit` | 밀리초로 자른 서버 시계, 메모리 안의 슬라이딩 창 속도 제한 | `Core.kt` ServerClock·RateLimiter |
 | `parity` | Kotlin 서버와 같은 시나리오를 돌려 비교하는 틀(`-tags parity`) | 계획서 3.2 |
 | `internal/redact` | 로그용 오류 표기(형식·SQLSTATE·코드 위치만, 메시지 없음) | `Http.kt` redacted |
@@ -145,7 +147,9 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
   - 지금은 알려진 차이 17의 Kotlin만 받는 시간대 이름 13개(`zone-known/SystemV/*`). Go만 받던 `EST`·`HST`·`MST`·`ROC`는 2026-12-28 사용자 결정으로 Go도 쓰기에서 거부하므로 알려진 차이가 아니고, 엄격한 교차 시나리오 `zones-refused-until-s10`(가입과 환경설정에서 두 서버 모두 400 `INVALID_REQUEST`, 아무것도 쓰지 않음)이 본다. Kotlin이 저장한 이름을 Go가 읽고, 로그인하고, 다른 시간대로 다시 가입하는 경로는 엄격한 교차 시나리오로 따로 본다(`zone-stored-by-kotlin`은 K·KG만 돌고 기록이 같아야 한다). 두 실행이 같은 서버로 시작하므로 비교만으로는 그 서버가 잘못 저장한 것을 잡지 못한다. 그래서 단계마다 응답의 `displayZoneId`와 DB의 `users.display_zone_id`가 보낸 이름과 같은지 직접 단언한다(`S.Stored`). 다시 가입해도 기존 계정의 시간대는 그대로다(`Accounts.kt:191-198`). 알람 쪽 시간대 이름은 G4 1단계 시나리오(아래).
 - **CI**: `parity` 잡(JDK 17·Gradle·Go). `:server:parityClasspath` 뒤 `go test -tags parity`. 첫 실행(2026-12-22, Gradle 캐시 없음) 잡 전체 3분 15초: Gradle 2분, `go test` 51초(빌드·컨테이너 포함, 시나리오 32초). Gradle 캐시가 있으면 잡 전체 1분 22초~1분 51초(같은 날 이후 실행들). 가장 긴 잡(shared UI·Android)과 병렬이라 전체 시간은 늘지 않는다. 시나리오가 늘면 시나리오당 실행 수(2 또는 4, 알려진 차이는 4) × 1초 남짓씩 는다. 기록과 두 서버 로그는 아티팩트 `parity`(시험이 만든 값만 있음).
 - **LISTEN**(G5 2단계): 두 시험 서버 모두 reset마다 운영과 같은 LISTEN 연결을 그 DB에 띄우고, 연결된 뒤에 답한다(Kotlin은 운영 `Listener`에 빈 outbox 콜백, Go는 `hub.Listener`). `POST /_test/listener {"drop":true|false}`는 그 연결이 받은 알림을 버리게 한다(Kotlin `dropNotifications`, PRD 9.1 NOTIFY 유실).
-- **아직 없는 것**: 워커 한 번 비우기·정기 작업·보낸 푸시 기록 갈고리(계획서 3.2 3)는 전달 워커가 생기는 G5 3단계에서 더한다. 지금 푸시는 `delivery_outbox` 행으로만 비교한다.
+- **전달 워커와 보낸 푸시**(G5 3단계, 계획서 3.2 3): 시험 서버는 워커를 백그라운드로 돌리지 않는다. 시나리오가 정한 때에 `POST /_test/worker`가 운영과 같은 워커(Kotlin `DeliveryWorker(app, parallelism = 1)`의 `drain()`, Go `worker.New(…, Parallelism: 1)`의 `Drain`)를 그 서버의 시계로 한 번 비운다. 동시 1개라 꺼낸 순서대로 보낸다. 그 서버의 송신기는 보낸 메시지(주소·data·priority·TTL ms·eventType)를 기록하고 `POST /_test/pushes`가 꺼내 간다. `POST /_test/push-results {주소: [결과…]}`는 그 주소의 다음 보내기 결과를 차례로 정한다(`SENT`, `RETRY:코드`, `TERMINAL:코드`, `DEAD_TOKEN:코드`(주소도 지움), 정하지 않으면 `SENT`). 기록과 대본은 서버 메모리라 `Switch()` 때 새로 시작한다. `S.Drain`은 꺼낸 수와 보낸 메시지(키를 정렬한 JSON, Kotlin의 data 맵은 넣은 순서라서)를 기록의 한 교환으로 남긴다.
+- **재시도 대기**: 두 구현 모두 시드할 수 없는 난수다(`kotlin.random.Random`, `math/rand/v2`). 그래서 덤프의 `next_attempt_at`은 그 실행의 어느 drain 시각 + 백오프 범위 안인지 확인한 뒤 `<backoff>`로 바꾼다(`parity/backoff.go`). 재시도 행은 지금 시도 뒤의 범위, 끝난 행(sent·dead는 이 열을 두므로 마지막 재시도의 값이 남음)은 앞 시도들 뒤의 범위다. 한 번도 미뤄지지 않은 행(`created_at`과 같음)은 그대로 둔다. 범위 밖이면 실패로 보고한다(`TestMaskBackoff`).
+- **아직 없는 것**: 정기 작업 갈고리(계획서 3.2 3)는 G6.
 
 G3 2단계 시나리오(`parity/g3p2_test.go`, 모두 교차):
 
@@ -218,6 +222,19 @@ G5 2단계: 이벤트 스트림 `GET /events`(`Routes.kt:599-670` streamEvents)�
   - `events-limit`(교차): 사용자마다 3개, 네 번째는 다른 기기여도 429. 세션·커서·floor 검사가 한도보다 먼저. 다른 사용자는 연다.
   - `events-notify-loss`(K와 G만, 실행마다 15초 남짓): 알림을 버리는 동안 쓴 이벤트는 다음 heartbeat에 함께 온다(5초보다 늦게, heartbeat와 함께), 기기 힌트는 오지 않는다. 다시 들으면 다음 바꾸기가 바로 온다.
 - **Go만 보는 시험**: `internal/hub`(샤드 값, 따르기 바꾸기와 깨우기 모음, 남은 신호, 한도, 종료), `TestListener`(실제 PostgreSQL: 채널마다 샤드, 숫자 아닌 payload 무시, `& 63`, 버리기, `pg_terminate_backend` 뒤 다시 연결과 모두 깨우기, 그동안 준비 상태 503), `TestServeWorkerStreams`(실제 `serve`: `WORKER_ENABLED`면 LISTEN이 붙은 뒤 준비, 쓰기가 NOTIFY로 5초 안에 스트림에 옴, 연결을 끊으면 503 뒤 복구, SIGTERM이 열린 스트림을 기다리지 않음).
+
+G5 3단계 앞부분: 전달 워커(`Worker.kt:85-282` DeliveryWorker)와 시험 송신기. FCM HTTP v1 송신기는 뒷부분.
+
+- **시나리오**(`parity/g5p3_test.go`, 모두 교차). 쓰기가 온 기기는 그 쓰기의 메시지를 받지 않는다(`Events.kt` emit `excludeDevice`). 그래서 받는 기기와 쓰는 기기를 나누고(`actorOf`: 주소 없이 알람을 받지 않는 설치 하나 더), 이벤트 하나가 기기 하나에만 가게 짰다. 한 이벤트의 기기들은 `ORDER BY` 없이 읽히므로(두 서버 같음) 순서가 DB 행 순서라서다(알려진 차이 19). 결과(보낸 메시지 요약, 행 상태·코드·시도 수, 주소가 남았는지)는 단언도 한다.
+  - `push-delivery`: 휴대폰(등록 토큰)과 태블릿(FID)이 받는 메시지와 TTL(행의 만료 − 지금), 다른 서버의 drain, 알람 수신을 끈 기기는 줄 서 있던 메시지가 `NOT_ROUTABLE`이고 꺼졌다는 알림(`SYNC_FETCH_HINT` `DEVICE_DISABLED`)만 받음, 주소를 지운 기기는 `NO_TOKEN`.
+  - `push-retries`: 대본대로 `UNAVAILABLE`·`INTERNAL` 재시도(시도 수 유지, 다음 시도까지의 대기), 다른 서버에서 세 번째에 보냄, `UNREGISTERED`는 주소를 지움(그 뒤 그 기기에는 줄이 서지 않음), `INVALID_ARGUMENT`는 주소를 둠, 여덟 번째 시도에서 끝남, 대기가 만료에 닿는 재시도는 끝남, 만료가 지난 행은 `EXPIRED`.
+  - `push-sessions`: 다른 설치에서 모두 로그아웃(`scope: ALL`)하면 휴대폰은 끝난 epoch로 `SESSION_REVOKED`를 받고 주소가 지워진다. 그 전 세션에 줄 선 행은 `SESSION_STALE`, 새 epoch에 줄 선 행은 `NO_TOKEN`. 보내기 전에 다시 로그인했으면 주소는 새 세션 것이라 둔다. 지운 태블릿은 줄 선 행이 `NOT_ROUTABLE`, 폐기 알림은 가고 주소가 지워진다. 세션이 만료되면 `NO_ACTIVE_SESSION`, 휴대폰이 스스로 로그아웃하면 알림 없이 주소가 바로 지워진다.
+  - `push-group`: 원격 스누즈는 울리는 폰에 HIGH 명령(TTL은 명령 수명 120초 − 지금), 동의 epoch가 바뀐 명령은 `CONSENT_STALE`, 동의 철회로 effect가 철회된 명령은 `EFFECT_REVOKED`, 만료된 명령은 `EXPIRED`. 철회 때마다 대기 중인 effect가 하나뿐이게 했다(철회한 effect ID 목록도 `ORDER BY` 없이 읽힘).
+  - `push-membership`: 그룹을 나간 사람에게 줄 서 있던 그룹 메시지는 `MEMBERSHIP_STALE`, 멤버십을 닫는 `PARTICIPATION_CHANGED`는 간다.
+  - `push-leases`: 다른 워커가 쥔 lease는 끝날 때까지 두고, 끝나면 다른 서버가 가져가 시도를 센다.
+  - G4 `apply-states`의 배달 상태(죽음·대기·보냄)도 이제 시험이 DB에 쓰지 않고 이 워커와 대본으로 만든다.
+- **Go만 보는 시험**: `internal/worker`(실제 PostgreSQL, 고정 시계): 백오프 값과 지터 범위(`TestBackoff`), 꺼내는 순서와 끝난 행(`TestClaimOrder`), 동시 수(`TestParallelism`), 10초 제한의 `TIMEOUT`(`TestSendTimeout`), lease를 잃으면 끝내지도 미루지도 않음(`TestLostLease`), 멈춘 pass는 lease를 두고 lease가 끝나면 다른 워커가 이어받음(`TestCancelledPass`), 읽을 수 없는 행이 묶음을 멈추고 `Run`이 로그를 남긴 뒤 다음 깨우기에 다시 함(`TestFailedBatch`), 깨우기와 poll(`TestRunWakesAndPolls`), 비교 시험이 닿지 않는 재인가 결과(`EVENT_GONE`: outbox 행이 이벤트와 함께 지워지므로, 지운 기기 `NOT_ROUTABLE`, 삭제 중인 계정 `ACCOUNT_INACTIVE`, 풀 수 없는 주소 `TOKEN_UNREADABLE`, `TestPrepareDrops`). `internal/push`(FID 판별, 메시지 출력에 주소 없음). `TestServeWorkerStreams`(실제 `serve`, `PUSH_SENDER=log`, poll 30초): 쓰기의 행이 NOTIFY로 5초 안에 보내지고, 로그에 주소가 없다.
+- **변이**(로컬): 21개 모두 실패로 잡혔다. 비교 시험(Go끼리): 세션 epoch·재로그인·활성 세션·만료 경계·꺼짐 알림·동의·effect 상태·멤버십·닫는 멤버십 검사 빼기, 재시도 최대 횟수, 만료 넘는 재시도, 죽은 주소 두기, 폐기 뒤 주소 정리 빼기, 주소 정리의 해시 조건 빼기, TTL을 만료와 무관하게, 백오프를 위로 밀기(마스킹 범위 검사가 잡음), lease 되찾기 빼기. 단위 시험: 꺼내는 순서의 우선순위 빼기, 끝내기의 lease 주인 조건 빼기, `alarm_outbox` 깨우기 연결 빼기(`TestServeWorkerStreams`). 처음 넣은 두 변이(폐기 기기의 `RevokedAt` 조건, `NOT_ROUTABLE`의 `RevokedAt` 조건)는 결과가 같아 잡히지 않았다. 기기를 지우면 epoch가 오르고 알람 수신도 꺼지므로 그 조건은 다른 조건과 겹친다(Kotlin도 같은 조건을 둔다).
 
 ## 웹 계약 골든 (계획서 3.3, G4 4단계)
 
@@ -308,6 +325,7 @@ Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응�
     - 응답을 시작한 뒤의 오류(예: 스트림 도중 `event_floor`가 커서보다 커져 `page`가 410을 던짐): Go는 연결을 닫고 `*httpx.Error`라 로그를 남기지 않는다(DB 오류는 ERROR 로그). Kotlin은 ERROR 로그를 남긴다(CI #113 비교 시험의 Kotlin 로그로 확인): Ktor의 `200 OK: GET - /api/v1/events`와 `ApiException: FULL_SYNC_REQUIRED`, 이어 `unhandled ... JobCancellationException`. Kotlin이 그 뒤 연결을 어떻게 닫는지는 재지 않았다. 스트림 도중 floor를 올리는 것은 G6의 동기화 세대 명령뿐이다.
     - 종료 때의 로그: Kotlin은 서버를 멈출 때 아직 돌던 스트림마다 `unhandled ... JobCancellationException` ERROR를 남긴다(같은 로그, 시나리오 사이 서버를 멈출 때). 비교 시험은 클라이언트 쪽에서 스트림을 닫은 뒤 서버를 멈추므로, 이 줄은 위 항목의 추정(Kotlin은 다음 쓰기에서야 알아챔)과 맞는다. Go는 남기지 않는다(`go.log`에 ERROR 0줄). 배포 때 Kotlin 로그의 ERROR는 이 때문일 수 있다.
     - 구독 시점: Kotlin은 응답을 시작한 뒤 코루틴으로 사용자·기기 샤드를 구독해(`SharedFlow`, 재생 없음) 그 사이의 깨우기를 놓칠 수 있다. Go는 응답 전에 구독한다. 첫 반복이 로그를 읽으므로 이벤트는 어느 쪽도 놓치지 않고, 그 사이의 기기 힌트만 Kotlin이 놓칠 수 있다. 그룹 샤드는 두 서버 모두 첫 세션 확인 뒤에 따른다.
+22. 전달 워커의 보내기 제한 시간(G5 3단계, 소스로 확인, 재지 않음): Kotlin은 `withTimeoutOrNull(10초) { withContext(IO) { send } }`로 감싸지만(`Worker.kt` process), FCM 송신은 블로킹 호출이라(`FcmPushSender`: `withContext(Dispatchers.IO) { messaging.send(fcm) }`) 취소가 그 호출을 끊지 못한다. 그래서 `TIMEOUT`은 그 호출이 끝난 뒤에야 기록되고, SDK의 HTTP 제한 시간이 실제 상한인데 우리 설정은 `FirebaseOptions` 기본값 0(제한 없음, 9.11.0 jar의 `Builder()`로 확인)이다. 그동안 lease(30초)가 끝나면 다른 pass가 같은 행을 다시 보낼 수 있다(기기는 eventId로 중복을 버린다). Go는 송신기에 context를 넘겨 10초에 끊고 `TIMEOUT`으로 친다(`TestSendTimeout`). FCM 송신기가 생기는 3단계 뒷부분부터 실제로 드러난다.
 
 ## 도메인과 fixture 러너 (G2)
 

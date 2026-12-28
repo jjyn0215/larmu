@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,8 +28,10 @@ import (
 	"larmu.app/server/internal/db"
 	"larmu.app/server/internal/domain"
 	"larmu.app/server/internal/hub"
+	"larmu.app/server/internal/push"
 	"larmu.app/server/internal/server"
 	"larmu.app/server/internal/service"
+	"larmu.app/server/internal/worker"
 )
 
 func testHooks(getenv func(string) string) func(context.Context, *slog.Logger, *config.Config) error {
@@ -51,6 +54,9 @@ func testHooks(getenv func(string) string) func(context.Context, *slog.Logger, *
 		mux.HandleFunc("POST /_test/plaintexts", h.plaintexts)
 		mux.HandleFunc("POST /_test/seal-receipt", h.sealReceipt)
 		mux.HandleFunc("POST /_test/listener", h.setListener)
+		mux.HandleFunc("POST /_test/worker", h.drainWorker)
+		mux.HandleFunc("POST /_test/pushes", h.pushes)
+		mux.HandleFunc("POST /_test/push-results", h.pushResults)
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			return err
@@ -82,6 +88,8 @@ type hooks struct {
 	pool     *pgxpool.Pool
 	listener *hub.Listener
 	unlisten context.CancelFunc
+	worker   *worker.Worker
+	sent     *pushRecorder
 }
 
 type resetRequest struct {
@@ -151,8 +159,12 @@ func (h *hooks) reset(w http.ResponseWriter, r *http.Request) {
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	srv.RegisterOnShutdown(app.Hub.Shutdown)
 	go func() { _ = srv.Serve(ln) }()
+	// The delivery worker over a recording sender, never in the background: the harness drains it (POST /_test/worker),
+	// one row at a time in claim order, so the sends come in the same order from both implementations.
+	sent := &pushRecorder{results: map[string][]string{}}
+	delivery := worker.New(app, sent, h.log, worker.Options{Parallelism: 1})
 	h.mu.Lock()
-	h.srv, h.pool, h.listener, h.unlisten = srv, pool, listener, unlisten
+	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.sent = srv, pool, listener, unlisten, delivery, sent
 	h.mu.Unlock()
 	writeHookJSON(w, map[string]string{"baseUrl": "http://" + ln.Addr().String()})
 }
@@ -200,12 +212,130 @@ func (h *hooks) setListener(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// drainWorker is POST /_test/worker: one DeliveryWorker.drain over the scenario's database at the scenario's clock →
+// {"claimed"}.
+func (h *hooks) drainWorker(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	delivery := h.worker
+	h.mu.Unlock()
+	if delivery == nil {
+		http.Error(w, "no server", http.StatusConflict)
+		return
+	}
+	n, err := delivery.Drain(r.Context())
+	if err != nil {
+		http.Error(w, "drain: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeHookJSON(w, map[string]int{"claimed": n})
+}
+
+// pushes is POST /_test/pushes: the messages the recording sender got since the last call, in order, and forgets them.
+func (h *hooks) pushes(w http.ResponseWriter, _ *http.Request) {
+	h.mu.Lock()
+	sent := h.sent
+	h.mu.Unlock()
+	if sent == nil {
+		http.Error(w, "no server", http.StatusConflict)
+		return
+	}
+	writeHookJSON(w, sent.take())
+}
+
+// pushResults is POST /_test/push-results {token: [result…]}: what the next sends to each address come to, in order, one
+// per send (SENT, RETRY:<code>, TERMINAL:<code>, or DEAD_TOKEN:<code> for an invalid address); past the list, SENT.
+func (h *hooks) pushResults(w http.ResponseWriter, r *http.Request) {
+	var req map[string][]string
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	h.mu.Lock()
+	sent := h.sent
+	h.mu.Unlock()
+	if sent == nil {
+		http.Error(w, "no server", http.StatusConflict)
+		return
+	}
+	for token, results := range req {
+		for _, res := range results {
+			if _, err := scriptedResult(res); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		sent.script(token, results)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// recordedPush is one send as the recording sender saw it (ParityServer.kt RecordingPushSender, same fields).
+type recordedPush struct {
+	Token     string            `json:"token"`
+	Data      map[string]string `json:"data"`
+	Priority  string            `json:"priority"`
+	TTLMillis int64             `json:"ttlMillis"`
+	EventType string            `json:"eventType"`
+}
+
+// pushRecorder is the parity build's push.Sender: it records each message and answers with the scripted result.
+type pushRecorder struct {
+	mu      sync.Mutex
+	sent    []recordedPush
+	results map[string][]string
+}
+
+func (p *pushRecorder) Send(_ context.Context, m push.Message) push.Result {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sent = append(p.sent, recordedPush{Token: m.Token, Data: m.Data, Priority: string(m.Priority), TTLMillis: m.TTL.Milliseconds(),
+		EventType: m.EventType})
+	next := "SENT"
+	if queue := p.results[m.Token]; len(queue) > 0 {
+		next, p.results[m.Token] = queue[0], queue[1:]
+	}
+	r, _ := scriptedResult(next) // checked when scripted
+	return r
+}
+
+func (p *pushRecorder) take() []recordedPush {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := p.sent
+	p.sent = nil
+	if out == nil {
+		out = []recordedPush{}
+	}
+	return out
+}
+
+func (p *pushRecorder) script(token string, results []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.results[token] = append(p.results[token], results...)
+}
+
+func scriptedResult(s string) (push.Result, error) {
+	kind, code, _ := strings.Cut(s, ":")
+	switch {
+	case kind == "SENT" && code == "":
+		return push.Result{Outcome: push.Sent}, nil
+	case kind == "RETRY" && code != "":
+		return push.Result{Outcome: push.Retry, Code: code}, nil
+	case kind == "TERMINAL" && code != "":
+		return push.Result{Outcome: push.Terminal, Code: code}, nil
+	case kind == "DEAD_TOKEN" && code != "":
+		return push.Result{Outcome: push.Terminal, Code: code, TokenInvalid: true}, nil
+	}
+	return push.Result{}, fmt.Errorf("push result %q", s)
+}
+
 // stop ends the scenario's API server, its LISTEN connection and its pool, so the database can be handed to the other
 // implementation.
 func (h *hooks) stop() {
 	h.mu.Lock()
 	srv, pool, unlisten := h.srv, h.pool, h.unlisten
-	h.srv, h.pool, h.listener, h.unlisten = nil, nil, nil, nil
+	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.sent = nil, nil, nil, nil, nil, nil
 	h.mu.Unlock()
 	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

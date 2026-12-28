@@ -1591,3 +1591,7 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 ## Go G5 3단계: 전달 워커와 시험 푸시 송신기(2026-12-28, 브랜치 `server-go-g5`)
 
 - G5 2단계 리뷰 남은 이슈 두 건: 스트림이 가져가지 않은 깨우기를 종류·샤드마다 한 비트로 모은다(`Subscription.pending`, 크기는 3×64로 묶임, `TestPendingBounded`). 이벤트 스트림의 쓰기와 flush마다 10초 기한을 둔다(`frameWriteTimeout`). Kotlin도 Ktor Netty 기본 `responseWriteTimeoutSeconds = 10`(`WriteTimeoutHandler`)이라 동작을 맞추는 것이다. 읽지 않는 클라이언트 셋이 사용자 슬롯을 잡았다가 기한 뒤 돌려주는 것을 `TestStalledStreamsGiveSlotsBack`(net.Pipe)으로 확인했고, 기한을 빼면 실패한다. README 알려진 차이 21에 적었다.
+- 전달 워커(`internal/worker`, `Worker.kt` DeliveryWorker): NOTIFY·poll로 깨어나 SKIP LOCKED와 lease로 꺼내고, 보내기 전마다 재인가(`service.PrepareDelivery`), 결과에 따라 sent·retry·dead와 주소 정리. `WORKER_ENABLED`면 `serve`가 띄운다(`PUSH_SENDER` `log`·`disabled`, `fcm`은 3단계 뒷부분까지 기동 거부). 송신기 인터페이스와 `disabled`·`log`는 `internal/push`.
+- 비교 시험 갈고리: `/_test/worker`(동시 1개로 한 번 비우기), `/_test/pushes`(보낸 메시지), `/_test/push-results`(주소마다 결과 대본). Kotlin `ParityServer.kt`에 같은 갈고리와 기록 송신기를 더했다(시험 소스). 재시도 대기는 난수라 덤프에서 범위를 확인한 뒤 가린다(`parity/backoff.go`).
+- 시나리오 6개(`push-delivery`·`push-retries`·`push-sessions`·`push-group`·`push-membership`·`push-leases`, 모두 교차). 처음 짠 기대값은 쓰기가 온 기기도 메시지를 받는다고 본 것이라 틀렸다(`excludeDevice`). 쓰는 설치를 따로 두고, 한 이벤트가 기기 하나에만 가게 다시 짰다. `apply-states`의 배달 상태도 DB 쓰기 대신 워커로 만든다.
+- Go 시험: `internal/worker` 9개(실제 PostgreSQL), `internal/push`, `TestServeWorkerStreams`에 log 송신기와 NOTIFY 전송. 변이 21개 모두 잡힘(처음 두 개는 겹치는 조건이라 효과가 없어 고쳐 다시 넣음). README 알려진 차이 22(Kotlin의 보내기 10초 제한은 블로킹 FCM 호출을 끊지 못함).

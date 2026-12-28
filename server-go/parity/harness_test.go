@@ -324,6 +324,9 @@ func (h *harness) runOnce(t *testing.T, sc scenario, mode string, order []*impl,
 	s.current().call(t, "/_test/stop", map[string]string{})
 
 	obs := Observation{Exchanges: s.log, Tables: h.dump(t, name)}
+	if err := maskBackoff(obs.Tables, s.drains); err != nil {
+		t.Errorf("%s/%s: %v", sc.name, mode, err)
+	}
 	// Every implementation opens the final database's ciphertexts, whichever wrote them.
 	impls := []*impl{h.golang}
 	if h.kotlin != nil {
@@ -433,6 +436,8 @@ type S struct {
 	h       *harness
 	// goldens are the web contract goldens this run wrote (g4p4_test.go), in order.
 	goldens []string
+	// drains are the clock at each worker drain (worker_test.go): a retry's random backoff is checked against them.
+	drains []time.Time
 }
 
 // Stored is one text value the run's database holds now (query with $1… args), "<null>" for NULL, "<no row>" without a

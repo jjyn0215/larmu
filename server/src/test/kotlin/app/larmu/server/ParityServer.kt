@@ -1,7 +1,12 @@
 package app.larmu.server
 
 import app.larmu.server.db.Db
+import app.larmu.server.push.PushMessage
+import app.larmu.server.push.PushResult
+import app.larmu.server.push.PushSender
+import app.larmu.server.service.App
 import app.larmu.server.service.ReceiptSeal
+import app.larmu.server.worker.DeliveryWorker
 import app.larmu.server.worker.Listener
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -16,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -40,9 +46,15 @@ import kotlin.system.exitProcess
  *  POST /_test/plaintexts {jdbcUrl}  every ciphertext of that database opened with this server's keys and formats
  *  POST /_test/seal-receipt {userId, idemKey, body}  that receipt body sealed by this server → {"needsSeal", "sealed"}
  *  POST /_test/listener {drop}       the LISTEN connection ignores notifications while drop is true (Listener.dropNotifications)
+ *  POST /_test/worker                one [DeliveryWorker.drain] at the scenario's clock → {"claimed"}
+ *  POST /_test/pushes                the messages the recording sender got since the last call, in order (and forgets them)
+ *  POST /_test/push-results {token: [result…]}  what the next sends to each address come to: SENT, RETRY:<code>,
+ *                                    TERMINAL:<code> or DEAD_TOKEN:<code> (an invalid address); past the list, SENT
  *
- * Every reset also starts the production [Listener] on that database (with a no-op outbox callback: no delivery worker), so
- * the event streams wake as with WORKER_ENABLED; reset answers once it listens.
+ * Every reset also starts the production [Listener] on that database (with a no-op outbox callback), so the event streams
+ * wake as with WORKER_ENABLED; reset answers once it listens. The [DeliveryWorker] over a [RecordingPushSender] never runs in
+ * the background: the harness drains it, one row at a time (parallelism 1) in claim order, so both implementations send in
+ * the same order.
  */
 object ParityServer {
     private class ParityClock : Clock {
@@ -57,6 +69,46 @@ object ParityServer {
     private var db: Db? = null
     private var listener: Listener? = null
     private var listening: CoroutineScope? = null
+    private var worker: DeliveryWorker? = null
+    private var sent: RecordingPushSender? = null
+
+    /** The parity build's [PushSender]: records each message and answers with the scripted result (hooks.go pushRecorder). */
+    private class RecordingPushSender : PushSender {
+        private val sent = mutableListOf<JsonObject>()
+        private val results = mutableMapOf<String, ArrayDeque<String>>()
+
+        override suspend fun send(message: PushMessage): PushResult = synchronized(this) {
+            sent += JsonObject(linkedMapOf(
+                "token" to JsonPrimitive(message.token),
+                "data" to JsonObject(message.data.mapValues { JsonPrimitive(it.value) }),
+                "priority" to JsonPrimitive(message.priority.name),
+                "ttlMillis" to JsonPrimitive(message.ttl.inWholeMilliseconds),
+                "eventType" to JsonPrimitive(message.eventType),
+            ))
+            result(results[message.token]?.removeFirstOrNull() ?: "SENT")
+        }
+
+        @Synchronized fun take(): JsonArray = JsonArray(sent.toList()).also { sent.clear() }
+
+        @Synchronized fun script(token: String, list: List<String>) {
+            list.forEach(::result)
+            results.getOrPut(token) { ArrayDeque() }.addAll(list)
+        }
+
+        companion object {
+            fun result(s: String): PushResult {
+                val kind = s.substringBefore(':')
+                val code = s.substringAfter(':', "")
+                return when {
+                    kind == "SENT" && code.isEmpty() -> PushResult.Sent
+                    kind == "RETRY" && code.isNotEmpty() -> PushResult.Retry(code)
+                    kind == "TERMINAL" && code.isNotEmpty() -> PushResult.Terminal(code, tokenInvalid = false)
+                    kind == "DEAD_TOKEN" && code.isNotEmpty() -> PushResult.Terminal(code, tokenInvalid = true)
+                    else -> throw IllegalArgumentException("push result $s")
+                }
+            }
+        }
+    }
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -76,6 +128,17 @@ object ParityServer {
             handle(ex) { req ->
                 val drop = requireNotNull(req["drop"]) { "drop is required" }.jsonPrimitive.content.toBooleanStrict()
                 checkNotNull(listener) { "no server" }.dropNotifications = drop
+                null
+            }
+        }
+        control.createContext("/_test/worker") { ex ->
+            handle(ex) { JsonObject(mapOf("claimed" to JsonPrimitive(runBlocking { checkNotNull(worker) { "no server" }.drain() }))) }
+        }
+        control.createContext("/_test/pushes") { ex -> handle(ex) { checkNotNull(sent) { "no server" }.take() } }
+        control.createContext("/_test/push-results") { ex ->
+            handle(ex) { req ->
+                val recorder = checkNotNull(sent) { "no server" }
+                for ((token, list) in req) recorder.script(token, (list as JsonArray).map { it.jsonPrimitive.content })
                 null
             }
         }
@@ -120,7 +183,9 @@ object ParityServer {
         val config = configFor(field(req, "jdbcUrl"))
         val opened = Db.open(config, migrate = false)
         db = opened
-        val app = buildApp(config, opened, clock)
+        val built = buildApp(config, opened, clock)
+        val recorder = RecordingPushSender()
+        val app = App(config, opened, clock, built.verifier, built.authAdmin, recorder)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val l = Listener(config.jdbcUrl, config.dbUser, config.dbPassword, {}, app.hub)
         listening = scope
@@ -131,6 +196,8 @@ object ParityServer {
             check(System.nanoTime() < deadline) { "LISTEN did not connect in 10 s" }
             Thread.sleep(10)
         }
+        sent = recorder
+        worker = DeliveryWorker(app, parallelism = 1)
         val api = Api(app)
         val started = embeddedServer(Netty, port = 0, host = "127.0.0.1") { module(api) }.start(wait = false)
         server = started
@@ -144,6 +211,8 @@ object ParityServer {
         listening?.cancel()
         listening = null
         listener = null
+        worker = null
+        sent = null
         db?.close()
         db = null
     }

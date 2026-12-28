@@ -27,9 +27,11 @@ import (
 	"larmu.app/server/internal/config"
 	"larmu.app/server/internal/db"
 	"larmu.app/server/internal/hub"
+	"larmu.app/server/internal/push"
 	"larmu.app/server/internal/redact"
 	"larmu.app/server/internal/server"
 	"larmu.app/server/internal/service"
+	"larmu.app/server/internal/worker"
 )
 
 // shutdownTimeout is Application.kt's server.stop(1_000, 10_000) upper bound; Compose's stop_grace_period is 20 s.
@@ -75,7 +77,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		return hooks(ctx, log, cfg) // the parity build (-tags testhooks): per-scenario servers behind a control port
 	}
 	if cfg.WorkerEnabled {
-		log.Warn("WORKER_ENABLED: the delivery worker and housekeeping are not in this build yet (server-go G5/G6); LISTEN is")
+		log.Warn("WORKER_ENABLED: housekeeping is not in this build yet (server-go G6); LISTEN and the delivery worker are")
 	}
 
 	verifier, err := newVerifier(cfg, clock.System{}, log, getenv)
@@ -102,10 +104,17 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	// waits for it (ServerRuntime.ready).
 	ready := func() bool { return true }
 	if cfg.WorkerEnabled {
+		sender, err := newSender(cfg, log)
+		if err != nil {
+			return err
+		}
+		delivery := worker.New(app, sender, log, worker.Options{})
 		listener, err := newListener(cfg, app, log)
 		if err != nil {
 			return err
 		}
+		listener.OnOutbox = delivery.Wake // ServerRuntime: Listener(..., worker::wake, app.hub)
+		go delivery.Run(ctx)
 		go listener.Run(ctx)
 		ready = listener.Connected
 	}
@@ -150,8 +159,8 @@ func buildApp(cfg *config.Config, pool *pgxpool.Pool, src clock.Source, verifier
 	return service.NewApp(cfg, pool, src, verifier, log)
 }
 
-// newListener is the LISTEN connection on the database the pool uses (same URL, user and TLS); the delivery worker's
-// reconciliation arrives with the worker (G5).
+// newListener is the LISTEN connection on the database the pool uses (same URL, user and TLS); serve sets its outbox
+// callback to the delivery worker's wake.
 func newListener(cfg *config.Config, app *service.App, log *slog.Logger) (*hub.Listener, error) {
 	pc, err := db.PoolConfig(cfg.JDBCURL, cfg.DBUser, cfg.DBPassword(), 1)
 	if err != nil {
@@ -222,4 +231,15 @@ func healthcheck(port string) int {
 		return 1
 	}
 	return 0
+}
+
+// newSender is PUSH_SENDER (Application.kt buildApp): disabled, log, or FCM (G5 3b).
+func newSender(cfg *config.Config, log *slog.Logger) (push.Sender, error) {
+	switch cfg.PushMode {
+	case config.PushLog:
+		return push.Log{Log: log}, nil
+	case config.PushDisabled:
+		return push.Disabled{}, nil
+	}
+	return nil, errors.New("PUSH_SENDER=fcm is not in this build yet (server-go G5 3b)")
 }

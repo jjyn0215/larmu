@@ -736,8 +736,8 @@ func bindingsScenario(s *S) {
 	bind("bind on the removed device", 404, second, bobs, off, "bind-key-0012")
 }
 
-// applyStatesScenario: the states the devices' ACKs (POST /sync/acks) and the delivery outbox make (the outbox written
-// directly until the delivery worker), read through the alarm's devices and the device list's counts.
+// applyStatesScenario: the states the devices' ACKs (POST /sync/acks) and the delivery outbox make (the outbox as the
+// delivery worker leaves it, G5 3), read through the alarm's devices and the device list's counts.
 func applyStatesScenario(s *S) {
 	a := signUp(s, "alice", "Alice")
 	s.Advance(time.Second)
@@ -770,11 +770,10 @@ func applyStatesScenario(s *S) {
 	ack("the desktop does not support 0", deskAuth, ids[0], "UNSUPPORTED", "")
 	ack("the desktop is behind on 1", deskAuth, ids[1], "STALE", "")
 	ack("the desktop applied 2 past its revision", deskAuth, ids[2], "APPLIED", `,"appliedRevision":"2"`)
-	// Only the Android has a push token: its pushes of alarm 3 died, of alarm 5 went out, of alarm 4 still wait.
-	s.Exec(`UPDATE delivery_outbox SET status = 'dead' WHERE device_id = $1::uuid AND event_id IN
-		(SELECT event_id FROM sync_events WHERE aggregate_id = $2::uuid)`, a.device, ids[3])
-	s.Exec(`UPDATE delivery_outbox SET status = 'sent' WHERE device_id = $1::uuid AND event_id IN
-		(SELECT event_id FROM sync_events WHERE aggregate_id = $2::uuid)`, a.device, ids[5])
+	// Only the Android has a push token: the worker's sends of alarm 3 die, of alarm 4 wait for a retry, of alarm 5 go out.
+	s.PushResults(map[string][]string{"push-token-alice-000001": {"SENT", "SENT", "SENT", "TERMINAL:INVALID_ARGUMENT", "RETRY:UNAVAILABLE", "SENT"}})
+	s.Drain("deliver the creations")
+	s.assert("the android's rows", outbox(s), "sent/1 sent/1 sent/1 dead:INVALID_ARGUMENT/1 retry:UNAVAILABLE/1 sent/1")
 	for i, id := range ids {
 		s.Do(fmt.Sprintf("devices of alarm %d", i), 200, get("/alarms/"+id+"/devices", a.auth))
 	}
