@@ -47,5 +47,6 @@ ADR은 PRD와 다르게 정한 것, PRD가 정하지 않은 것, 저장소 운�
 | [0032](0032-desktop-electron.md) | 리눅스·윈도우 데스크톱은 Electron + 웹 v4, PoC 먼저 | 채택 | 2026-12-21 |
 | [0033](0033-ui-contract-platform-outputs.md) | UI 계약(토큰·문구)의 원본과 플랫폼 표준 생성물 | 채택 | 2026-12-21(Android R0) |
 | [0034](0034-android-app-modules.md) | 새 Android 앱의 빌드와 모듈 경계 | 채택 | 2026-12-21(R0) |
-| [0035](0035-android-inexact-alarm-beside-alarm-clock.md) | Android 예약: 부정확 알람은 PendingIntent를 따로, 정확 권한이 없다는 이유로 교체하지 않음. 알람마다 따로 판단, 가까운 회차에만 쌍, 거절된 요청은 아무것도 바꾸지 않음(남은 알람과 기록 그대로, 남은 것이 없을 때만 예약 실패) | 채택(PRD 개정 18) | 2026-12-22(R2 1부 5차·6차·7차 리뷰) |
+| [0035](0035-android-inexact-alarm-beside-alarm-clock.md) | Android 예약: 부정확 알람은 PendingIntent를 따로, 정확 권한이 없다는 이유로 교체하지 않음. 알람마다 따로 판단, 가까운 회차에만 쌍, 거절된 요청은 아무것도 바꾸지 않음(남은 알람과 기록 그대로, 남은 것이 없을 때만 예약 실패) | 채택(PRD 개정 18), 일부 대체됨(→ 0037) | 2026-12-22(R2 1부 5차·6차·7차 리뷰) |
 | [0036](0036-firebase-id-token-verifier-stdlib.md) | Go 서버의 Firebase ID 토큰 검증은 표준 라이브러리로 직접 쓴다 | 채택 | 2026-12-22(server-go G3) |
+| [0037](0037-android-reservation-budget.md) | Android 예약 한도: 가까운 회차부터 예산(전체 480, 계획 400)까지만 걸고 진행 중인 울림(스누즈·늦은 울림)의 자리를 먼저 둔다. 넘는 회차는 대기(실패 아님), 트리거 대사마다 채움 | 채택(값은 R2 2부 리뷰에서 확인) | 2026-12-28(사용자 결정, R2 2부) |
