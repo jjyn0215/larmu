@@ -63,9 +63,12 @@ class ActiveRings @Inject constructor() {
         next.sortedBy { it.startedAt }
     }
 
-    fun remove(occurrenceId: String): Ring? {
+    /** Removes the ring of [occurrenceId] when it is of [cycleId]: a ring of another cycle (started since) stays. */
+    fun remove(occurrenceId: String, cycleId: String): Ring? {
         var removed: Ring? = null
-        state.update { list -> list.filterNot { (it.occurrenceId == occurrenceId).also { same -> if (same) removed = it } } }
+        state.update { list ->
+            list.filterNot { (it.occurrenceId == occurrenceId && it.cycleId == cycleId).also { same -> if (same) removed = it } }
+        }
         return removed
     }
 

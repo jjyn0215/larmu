@@ -66,11 +66,18 @@ class RingPlayer(private val context: Context, private val sounds: BundledSounds
         holdWakeLock(now.maxOf { it.until })
         watchScreenOff()
         val withSound = now.firstOrNull { it.mode != RingMode.VIBRATE_ONLY }
+        val starting = withSound != null && player == null && sound != Haptics.Sound.STARTING
         when {
             withSound == null -> stopAudio()
-            player == null && sound != Haptics.Sound.STARTING -> startAudio(withSound)
+            starting -> {
+                // The sound is on its way: a sound-only ring does not vibrate meanwhile.
+                sound = Haptics.Sound.STARTING
+                attempts = 0
+            }
         }
+        // Vibration first (ADR 0016), then audio focus and the player: neither holds it back.
         applyHaptics()
+        if (starting) askFocus(checkNotNull(withSound))
     }
 
     /** The ringing screen came to the front: sound that went on without focus asks for it again (not during a call). */
@@ -90,12 +97,6 @@ class RingPlayer(private val context: Context, private val sounds: BundledSounds
         screenOff = null
         wake?.takeIf { it.isHeld }?.release()
         rings = emptyList()
-    }
-
-    private fun startAudio(ring: Ring) {
-        sound = Haptics.Sound.STARTING
-        attempts = 0
-        askFocus(ring)
     }
 
     private fun askFocus(ring: Ring) {

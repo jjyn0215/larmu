@@ -2,6 +2,8 @@ package app.larmu.core.alarm
 
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import app.larmu.core.alarm.ring.ActiveRings
+import app.larmu.core.alarm.ring.RingAction
 import app.larmu.core.data.AlarmDraft
 import app.larmu.core.data.AlarmSettings
 import app.larmu.core.data.MemberEvent
@@ -11,7 +13,6 @@ import app.larmu.core.data.RoomAlarmRepository
 import app.larmu.core.data.RoomLedgerStore
 import app.larmu.core.data.TriggerKind
 import app.larmu.core.data.db.LarmuDatabase
-import app.larmu.core.logic.ActionType
 import app.larmu.core.logic.plan.OccurrenceIds
 import dagger.Lazy
 import kotlinx.coroutines.runBlocking
@@ -30,6 +31,7 @@ import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.IdentityHashMap
 
 /** PRD 6.3.2·6.3.6·6.3.9·6.3.10 and ADR 0016 on the device side: what the reconcile asks of AlarmManager and writes to the ledger. */
 @RunWith(RobolectricTestRunner::class)
@@ -39,7 +41,8 @@ class AlarmEngineTest {
     private val ledger = RoomLedgerStore(Lazy { db })
     private val os = FakeOsAlarms()
     private val clock = MutableClock(Instant.parse("2026-12-21T09:00:00Z")) // Mon 18:00 in Seoul
-    private val engine = AlarmEngine(repository, ledger, os, clock, NoLog)
+    private val ringsOf = IdentityHashMap<AlarmEngine, ActiveRings>()
+    private val engine = process()
     private val local = LocalAlarms(repository, engine, clock)
     private val seoul = ZoneId.of("Asia/Seoul")
     private val every = DayOfWeek.entries.toSet()
@@ -54,7 +57,34 @@ class AlarmEngineTest {
     private fun id(alarmId: String, version: Long, at: Instant) = OccurrenceIds.occurrenceId(alarmId, version, at)
 
     /** The engine of a new process. The OS keeps what it held: a process that merely ends changes nothing there. */
-    private fun nextProcess() = AlarmEngine(repository, ledger, os, clock, NoLog)
+    private fun nextProcess() = process()
+
+    /** An engine, and the rings under way in its process (none yet). */
+    private fun process() = ActiveRings().let { rings ->
+        AlarmEngine(repository, ledger, os, clock, NoLog, ReservationBudget.DEFAULT, rings).also { ringsOf[it] = rings }
+    }
+
+    /**
+     * What the receiver and the ring controller do with a trigger in this engine's process: it reaches the alarm core, a ring
+     * it starts rings there, and the reconcile follows.
+     */
+    private suspend fun AlarmEngine.trigger(occurrenceId: String, at: Instant?): ReconcileReport {
+        val outcome = onTrigger(DeliveredTrigger(occurrenceId, at))
+        if (outcome is TriggerOutcome.Start) ringsOf.getValue(this).put(outcome.ring)
+        return reconcileAll("TRIGGER")
+    }
+
+    /**
+     * The person answers the ring under way of [occurrenceId] in this engine's process, as the ring controller has it: recorded,
+     * and the ring ends there.
+     */
+    private suspend fun AlarmEngine.answer(occurrenceId: String, action: RingAction): ActOutcome {
+        val rings = ringsOf.getValue(this)
+        val ring = checkNotNull(rings[occurrenceId])
+        return act(occurrenceId, ring.cycleId, action).also { rings.remove(occurrenceId, ring.cycleId) }
+    }
+
+    private suspend fun started(occurrenceId: String) = checkNotNull(ledger.entry(occurrenceId)).events.filterIsInstance<MemberEvent.RingStarted>()
 
     /** What [FakeOsAlarms.calls] shows when the alarm clock or the inexact alarm of an occurrence is asked for. */
     private fun alarmClock(occurrenceId: String) = "alarm clock $occurrenceId"
@@ -419,7 +449,7 @@ class AlarmEngineTest {
         clock.now = tue0700.plusSeconds(10)
         os.deliverInexact(tue)
         val calls = os.calls.size
-        val report = nextProcess().reconcileAll("TRIGGER", DeliveredTrigger(tue, tue0700))
+        val report = nextProcess().trigger(tue, tue0700)
         assertEquals(clock.now, ledger.reservations().single { it.occurrenceId == tue }.deliveredAt)
         // Its pass asks the inexact alarm for every other occurrence: Wednesday's, and the next one the plan adds.
         assertEquals(listOf(inexact(wed), inexact(thu)), os.calls.drop(calls))
@@ -441,7 +471,7 @@ class AlarmEngineTest {
         os.revokeExact()
         clock.now = tue0700.plusSeconds(3600)
         os.deliverInexact(id(first, 1, tue0700))
-        val report = nextProcess().reconcileAll("TRIGGER", DeliveredTrigger(id(first, 1, tue0700), tue0700))
+        val report = nextProcess().trigger(id(first, 1, tue0700), tue0700)
         assertEquals(TriggerKind.PLANNED to tue0930, os.inexacts[id(second, 1, tue0930)])
         assertTrue(id(second, 1, tue0930) in report.armed)
     }
@@ -458,7 +488,7 @@ class AlarmEngineTest {
         // pass ran before 09:30, which had no alarm of its own.
         clock.now = tue0930.plusSeconds(900)
         os.deliverInexact(id(first, 1, tue0700))
-        val report = nextProcess().reconcileAll("TRIGGER", DeliveredTrigger(id(first, 1, tue0700), tue0700))
+        val report = nextProcess().trigger(id(first, 1, tue0700), tue0700)
         // 09:30 is 15 minutes past, beyond the 10 a late ring has: it is recorded as missed and not asked for (ADR 0016).
         val missed = ledger.entry(due)!!
         assertEquals(listOf(MemberEvent.RecoveryMissed(clock.now)), missed.events)
@@ -566,7 +596,7 @@ class AlarmEngineTest {
         clock.now = tue0700.plusSeconds(30)
         os.deliverInexact(tue)
         val calls = os.calls.size
-        val report = nextProcess().reconcileAll("TRIGGER", DeliveredTrigger(tue, tue0700))
+        val report = nextProcess().trigger(tue, tue0700)
         // Its pass finds Wednesday's alarm clock gone and asks for it again, with the inexact alarm: it is the earliest now.
         assertEquals(listOf(alarmClock(wed), inexact(wed), alarmClock(thu)), os.calls.drop(calls))
         assertEquals(ReconcileReport(armed = listOf(wed, thu)), report)
@@ -772,7 +802,7 @@ class AlarmEngineTest {
         // Wednesday 08:00, not to Thursday 07:00, which the plan adds now.
         clock.now = tue0700.plusSeconds(1)
         os.deliver(id(first, 1, tue0700))
-        val report = nextProcess().reconcileAll("TRIGGER", DeliveredTrigger(id(first, 1, tue0700), tue0700))
+        val report = nextProcess().trigger(id(first, 1, tue0700), tue0700)
         assertEquals(ReconcileReport(armed = listOf(last), failed = listOf(id(first, 1, thu0700))), report)
         assertEquals(setOf(id(first, 1, wed0700), id(second, 1, tue0800), last), os.alarmClocks.keys)
     }
@@ -900,18 +930,20 @@ class AlarmEngineTest {
         assertEquals(asked, os.inexacts[tue])
         assertEquals(emptyList<String>(), os.replaced)
         assertEquals(record, ledger.reservations().single { it.occurrenceId == tue })
-        // At 07:04 it comes, telling the moment it was asked for. That is the record's: the trigger is recorded, and the late
-        // ring it is for is not asked again, with room or without.
+        // At 07:04 it comes, telling the moment it was asked for. That is the record's: the trigger is recorded with the ring it
+        // starts, and no new late ring is asked, with room or without: a later process asks for that ring again, resumed.
         clock.now = tue0700.plusSeconds(240)
         val trigger = DeliveredTrigger(tue, os.inexacts.getValue(tue).second)
         os.deliverInexact(tue)
         val before = os.calls.size
-        nextProcess().reconcileAll("TRIGGER", trigger)
+        nextProcess().trigger(trigger.occurrenceId, trigger.at)
         assertEquals(clock.now, ledger.reservations().single { it.occurrenceId == tue }.deliveredAt)
+        assertEquals(1, started(tue).size)
         os.cap = Int.MAX_VALUE
         clock.now = tue0700.plusSeconds(300)
         nextProcess().reconcileAll("APP_START")
-        assertEquals(emptyList<String>(), os.calls.drop(before).filter { it.endsWith(tue) })
+        assertEquals(listOf(inexact(tue)), os.calls.drop(before).filter { it.endsWith(tue) })
+        assertEquals(TriggerKind.RESUME to clock.now, os.inexacts[tue])
     }
 
     @Test
@@ -1037,7 +1069,7 @@ class AlarmEngineTest {
         os.deliverInexact(tue)
         os.cap = Int.MAX_VALUE
         val calls = os.calls.size
-        nextProcess().reconcileAll("TRIGGER", trigger)
+        nextProcess().trigger(trigger.occurrenceId, trigger.at)
         assertEquals(clock.now, ledger.reservations().single { it.occurrenceId == tue }.deliveredAt)
         assertEquals(emptyList<String>(), os.calls.drop(calls).filter { it.endsWith(tue) })
     }
@@ -1126,14 +1158,13 @@ class AlarmEngineTest {
         os.revocable = true
         val alarm = create()
         val tue = id(alarm, 1, tue0700)
-        // 07:00: the alarm clock comes; part 2 rings, and the ring is snoozed for five minutes at 07:00:30. By then
+        // 07:00: the alarm clock comes and rings, and the ring is snoozed for five minutes at 07:00:30. By then
         // AlarmManager is full again (the room the alarm clock left went to the next occurrences), and refuses the snooze.
         clock.now = tue0700
         os.deliverAlarmClock(tue)
-        engine.reconcileAll("TRIGGER", DeliveredTrigger(tue, tue0700))
-        ledger.append(tue, MemberEvent.RingStarted("cycle-1", tue0700))
+        engine.trigger(tue, tue0700)
         clock.now = tue0700.plusSeconds(30)
-        ledger.append(tue, MemberEvent.LocalAction("action-1", ActionType.SNOOZE, 5, clock.now))
+        assertTrue(engine.answer(tue, RingAction.SNOOZE) is ActOutcome.Applied)
         os.cap = os.alarmClocks.size + os.inexacts.size
         assertEquals(ReconcileReport(failed = listOf(tue)), engine.reconcileAll("SNOOZE"))
         // Nothing was taken, so nothing is cancelled: the inexact alarm of 07:00, still to come, will run a pass.
@@ -1142,7 +1173,7 @@ class AlarmEngineTest {
         // It comes ten seconds later and leaves room for one alarm: its pass asks for the snooze.
         clock.now = tue0700.plusSeconds(40)
         os.deliverInexact(tue)
-        val report = engine.reconcileAll("TRIGGER", DeliveredTrigger(tue, tue0700))
+        val report = engine.trigger(tue, tue0700)
         assertEquals(listOf(tue), report.armed)
         assertEquals(TriggerKind.SNOOZE to tue0700.plusSeconds(330), os.alarmClocks[tue])
         assertEquals(ReservationApi.ALARM_CLOCK, apis()[tue])
@@ -1222,15 +1253,17 @@ class AlarmEngineTest {
         os.revocable = true
         val alarm = create()
         val tue = id(alarm, 1, tue0700)
-        // 07:00: the alarm clock comes, and the receiver tells the reconcile.
+        // 07:00: the alarm clock comes and rings.
         clock.now = tue0700.plusSeconds(1)
         os.deliverAlarmClock(tue)
-        engine.reconcileAll("TRIGGER", DeliveredTrigger(tue, tue0700))
-        // The inexact alarm of the pair comes 20 seconds later, for the same moment: it is recorded already.
+        engine.trigger(tue, tue0700)
+        // The inexact alarm of the pair comes 20 seconds later, for the same moment, while the ring goes on: it is recorded
+        // already, and its pass asks nothing.
         clock.now = tue0700.plusSeconds(20)
         os.deliverInexact(tue)
         val calls = os.calls.size
-        assertEquals(ReconcileReport(), nextProcess().reconcileAll("TRIGGER", DeliveredTrigger(tue, tue0700)))
+        assertEquals(TriggerOutcome.AlreadyRinging(tue), engine.onTrigger(DeliveredTrigger(tue, tue0700)))
+        assertEquals(ReconcileReport(), engine.reconcileAll("TRIGGER"))
         assertEquals(calls, os.calls.size)
         assertEquals(tue0700.plusSeconds(1), ledger.reservations().single { it.occurrenceId == tue }.deliveredAt)
     }
@@ -1240,13 +1273,12 @@ class AlarmEngineTest {
         os.revocable = true
         val alarm = create()
         val tue = id(alarm, 1, tue0700)
-        // 07:00: the alarm clock comes. Part 2 rings, and the ring is snoozed for five minutes at 07:00:30.
+        // 07:00: the alarm clock comes and rings, and the ring is snoozed for five minutes at 07:00:30.
         clock.now = tue0700
         os.deliverAlarmClock(tue)
-        engine.reconcileAll("TRIGGER", DeliveredTrigger(tue, tue0700))
-        ledger.append(tue, MemberEvent.RingStarted("cycle-1", tue0700))
+        engine.trigger(tue, tue0700)
         clock.now = tue0700.plusSeconds(30)
-        ledger.append(tue, MemberEvent.LocalAction("action-1", ActionType.SNOOZE, 5, clock.now))
+        assertTrue(engine.answer(tue, RingAction.SNOOZE) is ActOutcome.Applied)
         // The inexact alarm of 07:00 leaves AlarmManager just before the snooze is asked: its trigger is on the way.
         os.deliverInexact(tue)
         engine.reconcileAll("SNOOZE")
@@ -1256,7 +1288,7 @@ class AlarmEngineTest {
         // It arrives after the snooze was asked. It was asked for 07:00, not for the snooze's end: that reservation is left as
         // it is, and nothing is asked.
         val calls = os.calls.size
-        assertEquals(ReconcileReport(), engine.reconcileAll("TRIGGER", DeliveredTrigger(tue, tue0700)))
+        assertEquals(ReconcileReport(), engine.trigger(tue, tue0700))
         assertEquals(calls, os.calls.size)
         assertEquals(null, ledger.reservations().single { it.occurrenceId == tue }.deliveredAt)
         // So a force-stop before the snooze ends is still recovered.
@@ -1266,40 +1298,51 @@ class AlarmEngineTest {
     }
 
     @Test
-    fun aTriggerThatDoesNotTellItsMomentIsNotRecorded() = runTest {
+    fun aTriggerThatDoesNotTellItsMomentRingsByTheStateAndItsRingRecordsTheDelivery() = runTest {
         val alarm = create()
         val tue = id(alarm, 1, tue0700)
-        // A trigger without its moment (asked by an earlier version): the ring due now is still the one it came for in this
-        // pass, and nothing is written on the reservation.
+        // A trigger without its moment (asked by an earlier version): the state calls the ring due, and the ring it starts
+        // records the reservation whose trigger is not after now as delivered.
         clock.now = tue0700.plusSeconds(1)
         os.deliver(tue)
         val calls = os.calls.size
-        engine.reconcileAll("TRIGGER", DeliveredTrigger(tue, null))
+        engine.trigger(tue, null)
         assertEquals(listOf(alarmClock(id(alarm, 1, thu0700))), os.calls.drop(calls))
-        assertEquals(null, ledger.reservations().single { it.occurrenceId == tue }.deliveredAt)
+        assertEquals(1, started(tue).size)
+        assertEquals(clock.now, ledger.reservations().single { it.occurrenceId == tue }.deliveredAt)
     }
 
     @Test
-    fun aDeliveredTriggerIsNeverAskedAgain() = runTest {
+    fun aTriggerThatRangIsNeverAskedAgainAsANewRing() = runTest {
         val alarm = create()
         val tue = id(alarm, 1, tue0700)
-        // 07:00 comes: AlarmManager lets the alarm go and the receiver tells the reconcile.
+        // 07:00 comes: AlarmManager lets the alarm go, and the trigger rings it here.
         clock.now = tue0700.plusSeconds(1)
         os.deliver(tue)
         val calls = os.calls.size
-        engine.reconcileAll("TRIGGER", DeliveredTrigger(tue, tue0700))
+        engine.trigger(tue, tue0700)
         assertEquals("only the next occurrence is added", listOf(alarmClock(id(alarm, 1, thu0700))), os.calls.drop(calls))
         assertEquals(tue0700.plusSeconds(1), ledger.reservations().single { it.occurrenceId == tue }.deliveredAt)
-        // The plan calls it due (a late ring, until it rings: part 2) in every later pass. A new process with its PendingIntent
-        // collected, a reboot, a force-stop: none asks for it again.
+        val cycle = started(tue).single().cycleId
+        // Unanswered, the ledger says it rings. A new process with its PendingIntent collected, a reboot, a force-stop: each
+        // asks for that ring again, resumed from now, and none for a new late ring.
         clock.now = tue0700.plusSeconds(90)
         os.collect(tue)
-        assertFalse(tue in nextProcess().reconcileAll("APP_START").armed)
+        nextProcess().reconcileAll("APP_START")
+        assertEquals(TriggerKind.RESUME to clock.now, os.armed[tue])
         os.reboot()
-        assertFalse(tue in nextProcess().reconcileAll("BOOT").armed)
+        clock.now = tue0700.plusSeconds(120)
+        nextProcess().reconcileAll("BOOT")
+        assertEquals(TriggerKind.RESUME to clock.now, os.armed[tue])
         os.forceStop(cancelsPendingIntents = false)
-        assertFalse(tue in nextProcess().reconcileAll("APP_START").armed)
-        assertEquals(emptyList<String>(), os.calls.drop(calls).filter { it.endsWith(tue) })
+        clock.now = tue0700.plusSeconds(150)
+        val last = nextProcess()
+        last.reconcileAll("APP_START")
+        assertEquals(TriggerKind.RESUME to clock.now, os.armed[tue])
+        os.deliver(tue)
+        val resumed = (last.onTrigger(DeliveredTrigger(tue, clock.now)) as TriggerOutcome.Start).ring
+        assertTrue(resumed.resumed)
+        assertEquals(listOf(cycle), started(tue).map { it.cycleId })
     }
 
     @Test
@@ -1308,16 +1351,21 @@ class AlarmEngineTest {
         val tue = id(alarm, 1, tue0700)
         clock.now = tue0700.plusSeconds(1)
         os.deliver(tue)
-        engine.reconcileAll("TRIGGER", DeliveredTrigger(tue, tue0700))
-        // Set back to 06:50: the plan makes 07:00 again, the occurrence whose trigger came (PRD 6.3.9).
+        // The clock is set back to 06:50 before the receiver runs: the state says not yet, and nothing rings. The plan makes
+        // 07:00 again, the occurrence whose trigger came (PRD 6.3.9): it is not asked again.
         clock.now = tue0700.minusSeconds(600)
+        assertEquals(TriggerOutcome.NoRing("REGISTER"), engine.onTrigger(DeliveredTrigger(tue, tue0700)))
         val calls = os.calls.size
         assertFalse(tue in nextProcess().reconcileAll("APP_START").armed)
         assertEquals(emptyList<String>(), os.calls.drop(calls).filter { it.endsWith(tue) })
+        // Once 07:00 is past again the plan calls it due, and that trigger rang nothing: the next pass asks the late ring.
+        clock.now = tue0700.plusSeconds(60)
+        nextProcess().reconcileAll("APP_START")
+        assertEquals(TriggerKind.LATE to clock.now, os.armed[tue])
     }
 
     @Test
-    fun aLateTriggerDeliveredIsNotAskedAgain() = runTest {
+    fun aLateTriggerThatRangIsNotAskedAgain() = runTest {
         val alarm = create()
         val late = id(alarm, 1, tue0700)
         // The phone was off at 07:00: five minutes late it is asked to ring now.
@@ -1326,16 +1374,21 @@ class AlarmEngineTest {
         nextProcess().reconcileAll("BOOT")
         val askedFor = clock.now
         assertEquals(TriggerKind.LATE to askedFor, os.armed[late])
-        // Its trigger starts a new process; later its PendingIntent is collected.
+        // Its trigger starts a new process and rings; later that process ends, and the PendingIntent is collected.
         clock.now = clock.now.plusSeconds(5)
         os.deliver(late)
-        val calls = os.calls.size
-        nextProcess().reconcileAll("TRIGGER", DeliveredTrigger(late, askedFor))
+        nextProcess().trigger(late, askedFor)
         assertEquals(clock.now, ledger.reservations().single { it.occurrenceId == late }.deliveredAt)
+        val cycle = started(late).single().cycleId
         clock.now = clock.now.plusSeconds(120)
         os.collect(late)
-        nextProcess().reconcileAll("APP_START")
-        assertEquals(emptyList<String>(), os.calls.drop(calls).filter { it.endsWith(late) })
+        // The next process asks for that ring again, resumed from now: no new late ring.
+        val next = nextProcess()
+        next.reconcileAll("APP_START")
+        assertEquals(TriggerKind.RESUME to clock.now, os.armed[late])
+        os.deliver(late)
+        assertEquals(cycle, (next.onTrigger(DeliveredTrigger(late, clock.now)) as TriggerOutcome.Start).ring.cycleId)
+        assertEquals(listOf(cycle), started(late).map { it.cycleId })
     }
 
     @Test
@@ -1350,8 +1403,8 @@ class AlarmEngineTest {
         os.deliver(a)
         os.deliver(b)
         val calls = os.calls.size
-        engine.reconcileAll("TRIGGER", DeliveredTrigger(a, tue0700))
-        engine.reconcileAll("TRIGGER", DeliveredTrigger(b, tue0700))
+        engine.trigger(a, tue0700)
+        engine.trigger(b, tue0700)
         assertEquals("only the next occurrences", setOf(alarmClock(id(first, 1, thu0700)), alarmClock(id(second, 1, thu0700))), os.calls.drop(calls).toSet())
         assertEquals(2, os.calls.size - calls)
     }

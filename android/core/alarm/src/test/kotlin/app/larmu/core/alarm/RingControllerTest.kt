@@ -185,6 +185,72 @@ class RingControllerTest {
     }
 
     @Test
+    fun anAnswerToAnEarlierCycleLeavesTheRingOfTheSnoozeThatFollowed() = test {
+        val tue = id(create(), tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        controller.onTrigger(DeliveredTrigger(tue, tue0700), null)
+        val first = rings[tue]!!
+        val end = (controller.act(tue, first.cycleId, RingAction.SNOOZE) as ActOutcome.Applied).snoozeUntil!!
+        // The snooze ends: it rings again, a cycle of its own.
+        clock.now = end.plusSeconds(1)
+        os.deliver(tue)
+        controller.onTrigger(DeliveredTrigger(tue, end), null)
+        val second = rings[tue]!!
+        assertTrue(second.cycleId != first.cycleId)
+        val stopped = ringer.stopped.size
+        // Buttons drawn for the first ring answer late: refused, and the ring of the snooze goes on as it was, its timer too.
+        assertEquals(ActOutcome.Refused("STALE_CYCLE"), controller.act(tue, first.cycleId, RingAction.DISMISS))
+        assertEquals(ActOutcome.Refused("STALE_CYCLE"), controller.act(tue, first.cycleId, RingAction.SNOOZE))
+        assertEquals(second, rings[tue])
+        assertEquals(stopped, ringer.stopped.size)
+        clock.now = second.until
+        advance(Duration.ofMinutes(10).toMillis() + 1)
+        settle { rings[tue] == null }
+        assertTrue(checkNotNull(ledger.entry(tue)).events.any { it is MemberEvent.RingTimedOut && it.cycleId == second.cycleId })
+        // Nothing was recorded for them, and no reconcile was asked for them either.
+        // (The reconcile of the trigger may still hold the alarm core: time moves on a reconcile's wait at a time.)
+        settle { advance(Reconciles.QUIET_MS); reconciled().any { "RING_TIMED_OUT" in it.toString() } }
+        assertTrue(reconciled().none { "RING_ACTION" in it.toString() })
+    }
+
+    @Test
+    fun anAnswerToAnEarlierCycleTheAlarmCoreFailsOnLeavesTheRingGoing() = test {
+        val tue = id(create(), tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        controller.onTrigger(DeliveredTrigger(tue, tue0700), null)
+        val first = rings[tue]!!
+        val end = (controller.act(tue, first.cycleId, RingAction.SNOOZE) as ActOutcome.Applied).snoozeUntil!!
+        clock.now = end.plusSeconds(1)
+        os.deliver(tue)
+        controller.onTrigger(DeliveredTrigger(tue, end), null)
+        val second = rings[tue]!!
+        // The ledger cannot be read as the first ring's Stop arrives: that ring is not here, and the snooze's goes on.
+        db.close()
+        assertEquals(ActOutcome.Refused("ENGINE_FAILED"), controller.act(tue, first.cycleId, RingAction.DISMISS))
+        assertEquals(second, rings[tue])
+        // Its own Stop is not left without effect: the ring ends here.
+        assertEquals(ActOutcome.Refused("ENGINE_FAILED"), controller.act(tue, second.cycleId, RingAction.DISMISS))
+        assertNull(rings[tue])
+    }
+
+    @Test
+    fun aRingTheLedgerClosedStopsWhenItIsAnswered() = test {
+        val tue = id(create(), tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        controller.onTrigger(DeliveredTrigger(tue, tue0700), null)
+        val ring = rings[tue]!!
+        // The clock is put forward past the occurrence's close while it rings (its timer counts on): the ledger refuses the
+        // answer as closed, and the ring stops all the same.
+        clock.now = tue0700.plus(Duration.ofMinutes(61))
+        assertEquals(ActOutcome.Refused("TERMINAL"), controller.act(tue, ring.cycleId, RingAction.DISMISS))
+        assertNull(rings[tue])
+        assertEquals(listOf(ring.cycleId), ringer.stopped.map { it.cycleId })
+    }
+
+    @Test
     fun anUnansweredRingEndsAtItsTimeAndIsMissed() = test {
         val tue = id(create(), tue0700)
         clock.now = tue0700.plusSeconds(1)

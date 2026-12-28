@@ -44,8 +44,10 @@ interface Ringer {
  * - A trigger ([onTrigger]) is decided by the alarm core from the occurrence's state ([AlarmEngine.onTrigger]). Should that
  *   fail (an exception), the trigger rings once all the same (fail-open, ADR 0016): once per occurrence in a process, with no
  *   snooze (nothing of it is in the ledger), dismissed here only.
- * - An answer ([act]) is recorded by the alarm core, and the ring stops whatever became of it, but for a snooze refused for its
- *   limit (the ring goes on without the snooze). A recorded snooze is registered by a reconcile at once.
+ * - An answer ([act]) is for the cycle the person saw, and is recorded by the alarm core; then that ring stops, and a recorded
+ *   snooze is registered by a reconcile at once. A refused answer leaves every ring as it is (an answer to an earlier cycle
+ *   leaves the ring of the snooze that followed it), but for a refusal that tells the ring is over ([ENDS_RING]); a snooze
+ *   refused for its limit leaves the ring without the snooze.
  * - Unanswered, a ring ends at its [Ring.until] (10 minutes, never past the occurrence's close): missed, recorded.
  */
 @Singleton
@@ -59,6 +61,8 @@ class RingController @Inject constructor(
     @AlarmScope private val scope: CoroutineScope,
 ) {
     private val failedOpen = ConcurrentHashMap.newKeySet<String>()
+
+    /** The timer of the ring under way of each occurrence. */
     private val timers = ConcurrentHashMap<String, Job>()
 
     /** A trigger of [trigger]'s occurrence came; [alarmId] is what it tells (only fail-open uses it). */
@@ -125,9 +129,13 @@ class RingController @Inject constructor(
         }
     }
 
-    /** The person answers the ring of [occurrenceId] here ([cycleId]: the ring they saw). */
+    /**
+     * The person answers the ring of [occurrenceId] here ([cycleId]: the ring they saw; null: whatever rings). Only that ring is
+     * touched: a ring of another cycle (the snooze's, started since the button was drawn) goes on, and so does the ring when
+     * the alarm core refuses the answer, but for a refusal that tells the ring is over ([ENDS_RING]).
+     */
     suspend fun act(occurrenceId: String, cycleId: String?, action: RingAction): ActOutcome {
-        val ring = rings[occurrenceId]
+        val ring = rings[occurrenceId]?.takeIf { cycleId == null || it.cycleId == cycleId }
         val outcome = if (ring?.failOpen == true) {
             ActOutcome.Refused("FAIL_OPEN")
         } else {
@@ -140,15 +148,16 @@ class RingController @Inject constructor(
             }
         }
         log.event(
-            "RING_ACTION", "occurrenceId" to occurrenceId, "action" to action.name, "applied" to (outcome is ActOutcome.Applied),
+            "RING_ACTION", "occurrenceId" to occurrenceId, "cycleId" to cycleId, "action" to action.name, "applied" to (outcome is ActOutcome.Applied),
             "reason" to (outcome as? ActOutcome.Refused)?.reason, "snoozeUntil" to (outcome as? ActOutcome.Applied)?.snoozeUntil?.toString(),
+            "ringHere" to (ring != null),
         )
-        if (ring != null && action == RingAction.SNOOZE && outcome is ActOutcome.Refused && outcome.reason in KEEPS_RINGING) {
-            // The ring stands; only its snooze is gone.
-            rings.put(ring.copy(canSnooze = false))
+        if (outcome is ActOutcome.Refused && outcome.reason !in ENDS_RING) {
+            // Nothing was recorded: the ring stands as it is, only a snooze refused for its limit is gone from it.
+            if (ring != null && action == RingAction.SNOOZE && outcome.reason in KEEPS_RINGING) rings.put(ring.copy(canSnooze = false))
             return outcome
         }
-        stop(occurrenceId)
+        if (ring != null) stop(ring)
         if (outcome is ActOutcome.Applied) engine.get().reconcileAll("RING_${action.name}") else reconciles.request("RING_ACTION")
         return outcome
     }
@@ -164,13 +173,14 @@ class RingController @Inject constructor(
         }
         log.event("RING_TIMED_OUT", "occurrenceId" to ring.occurrenceId, "cycleId" to ring.cycleId, "recorded" to recorded)
         reconciles.request("RING_TIMED_OUT")
-        stop(ring.occurrenceId)
+        stop(ring)
     }
 
-    private fun stop(occurrenceId: String) {
-        val ring = rings.remove(occurrenceId)
-        if (ring != null) ringer.stop(ring)
-        timers.remove(occurrenceId)?.cancel()
+    /** Ends [ring] here, and its timer (the occurrence's: it rings no other cycle). A ring of another cycle and its timer stay. */
+    private fun stop(ring: Ring) {
+        val removed = rings.remove(ring.occurrenceId, ring.cycleId) ?: return
+        ringer.stop(removed)
+        timers.remove(ring.occurrenceId)?.cancel()
     }
 
     internal companion object {
@@ -182,7 +192,16 @@ class RingController @Inject constructor(
             if (error is CancellationException) currentCoroutineContext().ensureActive()
         }
 
-        /** A snooze refused for these leaves the ring as it is. */
+        /** A snooze refused for these leaves the ring as it is, without its snooze. */
         val KEEPS_RINGING = setOf("SNOOZE_LIMIT", "PAST_EXPIRY", "INVALID_SNOOZE")
+
+        /**
+         * Refusals after which the ring the answer was for stops all the same; any other leaves every ring as it is. `TERMINAL`:
+         * the ledger closed the occurrence (its ring ran out, it expired; a clock put forward does that before the ring's timer),
+         * so nothing is left to ring for. `FAIL_OPEN`: that ring is dismissed here only. `ENGINE_FAILED`: the alarm core could
+         * not take it, and the person is not left with a ring they cannot stop (the reconcile rings it again while the ledger
+         * says it rings).
+         */
+        val ENDS_RING = setOf("TERMINAL", "FAIL_OPEN", "ENGINE_FAILED")
     }
 }
