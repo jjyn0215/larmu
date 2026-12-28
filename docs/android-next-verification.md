@@ -526,3 +526,39 @@ redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext=true` 디
 매트릭스 A에서 이번에 남은 것:
 - 에이전트: 잠금 화면 위 울림 화면(`wm dismiss-keyguard` 전후), 화면 꺼짐 뒤 전체 화면 알림, DND·음량 0에서 소리만 → 진동 대체 로그, 알림 권한 거부 상태 울림, 강제 idle 뒤 울림. 부팅·Direct Boot·시간대는 2단계 뒷부분 뒤에 한다.
 - 사용자 실기기(4대): 실제 소리·진동, 정시부터 5초 안(백그라운드 포커스 거절 때 3초 지연이 실기기에서도 나는지 포함), 암호 잠금 위 울림 화면과 전원 버튼 뒤 진동 재개, 무음·DND, 삼성 절전, 밤새 둔 뒤 울림. 2단계 뒷부분(DE 사본·복구)까지 마친 APK로 한 번에 하는 것을 권한다.
+
+이 단계의 CI #105(코드 `0c804116`·`ddeb65a2`, 문서 `bde31cf7`, 원격 `107ba9d9`): 18개 잡 모두 초록, 다시 돌린 잡 없음(https://github.com/jjyn0215/larmu/actions/runs/52265247247). `android (new app)`의 `:core:data`·`:core:alarm`·`:feature:ringing`·`:feature:today`·`:app` 시험은 실행됐다(`:core:logic`만 캐시).
+
+### R2 2부 2단계 앞부분 첫 리뷰 수정(ADR 0038 결정 1·2·4·5·6), 2026-12-28
+
+바뀐 것:
+- 전달, 판정, 울림은 한 트랜잭션이다.
+- 울림 없는 전달은 늦은 울림·재개를 막지 않는다.
+- 울리는 회차의 예약은 그대로 두고 센다(전에는 취소).
+- 답은 그 사람이 본 cycle에만 닿고, 거절된 답은 울림을 그대로 둔다(예외: `TERMINAL`·`FAIL_OPEN`·`ENGINE_FAILED`).
+- 진동을 먼저 시작한다.
+- `reconcileAll(delivered)`를 지웠다. 시험은 `onTrigger`와 그 뒤 대사로 옮겼다.
+
+LXC(자동):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm:testDebugUnitTest` | 149 통과: 엔진 76, Robolectric 19, `ReservationBudgetTest` 19, `RingTriggerTest` 16, `RingControllerTest` 11, `RingPolicyTest` 5, 새 `RingPlayerTest` 2 |
+| 새 시험 | 울림을 적다가 프로세스가 끝남 → 전달도 남지 않고, 75초 뒤 대사가 늦은 울림을 묻고 그 트리거가 울림. 울림 없는 전달 → 늦은 울림을 물음. 시계를 되돌린 뒤 처리된 트리거 → 07:00을 다시 묻지 않고, 07:00이 다시 지나면 늦은 울림. 시계를 되돌린 채 끊긴 울림 → 재개. 스누즈 끝 울림 중 지난 cycle의 해제·스누즈 → 거절, 울림·타이머·대사 그대로(타이머가 놓침으로 끝냄). 그 상태에서 엔진 실패 → 지난 cycle의 답은 울림을 두고 지금 cycle의 답은 끔. 회차 마감 뒤 해제(`TERMINAL`) → 끔. cycle이 다르면 지우지 않음. 진동 → 포커스 → 플레이어 순서, 소리만 울림은 그동안 진동 없음 |
+| 옮긴 시험 | `reconcileAll(delivered)`를 쓰던 23곳을 실제 경로(트리거 → 울림 → 대사)로 옮겼다. 울림 없이 전달만 적어 "다시 묻지 않음"을 확인하던 것은 "새 늦은 울림은 묻지 않고, 프로세스가 끝나면 같은 울림을 재개로 물음"으로 바꿨다 |
+| `:app` | 10 통과. `:feature:ringing` 5 통과 |
+| 변이 | 12개를 하나씩 넣었고 모두 1건 이상 실패했다: 전달을 트랜잭션 밖에서 1 / 전달이 늦은 울림을 막음 2 / 전달이 재개를 막음 1 / 울리는 회차의 예약 취소 13 / 그 예약을 세지 않음 1 / cycle을 보지 않고 답 1 / 거절에도 울림을 끔 1 / `TERMINAL`에 울림을 둠 1 / `ENGINE_FAILED`에 울림을 둠 1 / cycle 없이 지움 1 / 포커스 뒤 진동 1 / 소리 준비 표시 없이 진동 2. "거절에도 울림을 끔"과 "cycle 없이 지움"은 처음에 살아남아 시험을 보강했다(거절 뒤 대사 없음, `ActiveRings.remove` 직접 시험). 끝난 뒤 소스를 해시로 대조했다 |
+
+redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext=true` 디버그 APK, 알림 권한 허용):
+
+| 항목 | 결과 |
+|---|---|
+| 같은 시각 100개(1단계·2단계 앞부분과 같은 시나리오, 알람 600개) | 첫 대사: 예약 400, 대기 800, 2.8초. 19:12 트리거 100개가 00.005~03.529 사이에 왔고 회차마다 한 번 울렸다. 늦은 울림·재개 요청 0, `TRIGGER_NO_RING` 0, `AlreadyRinging` 0. 트리거 → 울림 시작 중앙값 8 ms, 최대 1.6초. 대사 두 번, `DISARMED` 0(울리는 회차의 예약을 그대로 둠, `RINGING_HERE` 146), `KEPT_DUE` 54 |
+| 진동 순서(포커스 거절) | 백그라운드: `VIBRATION ALARM` 19:12:00.062 → 포커스 30번 거절(`AUDIO_FOCUS_DENIED`, 3초) → 번들 소리 재생, 정시 + 3.08초 |
+| 진동 순서(포커스 받음) | 앱이 앞에 있는 채 알람 하나: 트리거 → 울림 화면 → `RING_STARTED`(68 ms) → FGS 전경 → `VIBRATION` → `AUDIO_FOCUS_GRANTED`(첫 시도, 2 ms 뒤) → 재생, 정시 + 322 ms. 고치기 전 코드는 이 경우 미디어 준비 뒤에 진동했다 |
+| 울리는 중 `am force-stop` → 앱 열기 | `sentinel=GONE`, 재개 100 + 계획 380(전체 480), 대기 820. 그 트리거로 100개 모두 같은 울림을 재개(`resumed=true`). 다음 트리거 대사가 계획을 400으로 채움(21). 앱 안 전환으로 울림 화면 |
+| 재개된 울림 순서(`ddeb65a2`) | 울림 화면이 `Load 10`, `Up next 19:12 Load 46`. 원장의 시작 순서(앱 DB 사본을 LXC에서 읽음: `Load 10` → `Load 46` → `Load 42`)와 같다. 사본은 확인 뒤 지웠다 |
+| 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, deviceidle 비활성, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+**울림 시작 로그와 FGS·화면 상태까지 본 것이다. 실제 소리·진동, 5초 SLI는 확인하지 않았다(redroid에 소리 출력·진동 HAL 없음).** 지난 cycle 답의 거절은 redroid에서 돌리지 않았다(알림 버튼 수신기는 내보내지 않아 adb로 옛 cycle을 보낼 수 없음). 단위 시험으로만 확인했다.
+
