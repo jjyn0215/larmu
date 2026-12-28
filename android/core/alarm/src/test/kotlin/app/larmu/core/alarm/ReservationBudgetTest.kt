@@ -266,6 +266,82 @@ class ReservationBudgetTest {
         assertEquals(TriggerKind.LATE, os.alarmClocks[fourth]?.first)
     }
 
+    /** API 31–32: a daily 07:00 and 300 one-time alarms at 10:00, beyond the pair (07:00 and two hours): an alarm clock each. */
+    private suspend fun threeHundredAtTen(): Pair<String, List<String>> {
+        os.revocable = true
+        os.cap = 500
+        val seven = alarmAt(LocalTime.of(7, 0))
+        val tens = List(300) {
+            repository.create(AlarmDraft("Once $it", LocalTime.of(10, 0), emptySet(), AlarmSettings()), seoul, clock.instant()).id
+        }.map { id(it, tue(10)) }
+        engine(ReservationBudget.DEFAULT).reconcileAll("TEST")
+        assertTrue(os.alarmClocks.keys.containsAll(tens))
+        assertTrue(tens.none { it in os.inexacts })
+        return seven to tens
+    }
+
+    /**
+     * 30 seconds before 10:00, its alarms proved gone: nothing to keep, so they are asked anew within the budget. 10:00 is now
+     * within two hours of the earliest occurrence more than a minute away (Wednesday 07:00), a pair each: as the earliest
+     * moment still to come, it takes what the total leaves (240 pairs), and the rest is deferred to its first trigger.
+     */
+    private fun assertAskedAnewWithinTheBudget(seven: String, tens: List<String>, report: ReconcileReport) {
+        assertEquals(0, os.refusals)
+        assertEquals(emptyList<String>(), report.failed)
+        assertEquals(ReservationBudget.DEFAULT.total, os.alarmClocks.size + os.inexacts.size)
+        val asked = tens.filter { it in os.alarmClocks }
+        assertEquals(240, asked.size)
+        assertEquals(asked.toSet(), os.inexacts.keys)
+        assertEquals(tens.toSet() - asked.toSet(), report.deferred.filter { it in tens }.toSet())
+        assertTrue(id(seven, wed(7)) in report.deferred)
+    }
+
+    @Test
+    fun afterAForceStopTheAlarmsAboutToComeAreAskedAnewWithinTheBudget() = runTest {
+        val (seven, tens) = threeHundredAtTen()
+        clock.now = tue(6, 30)
+        os.forceStop(cancelsPendingIntents = false)
+        // Opened at 09:59:30 in the same boot: AlarmManager holds nothing, the records are there, the sentinel is gone. Another
+        // app's alarm clock at 09:59:50 keeps the next alarm clock from telling ours gone, and the PendingIntents stay (API
+        // 31–32): only the sentinel proves it.
+        os.otherAlarmClock = tue(9, 59).plusSeconds(50)
+        clock.now = tue(9, 59).plusSeconds(30)
+        val report = engine(ReservationBudget.DEFAULT).reconcileAll("APP_START")
+        assertAskedAnewWithinTheBudget(seven, tens, report)
+    }
+
+    @Test
+    fun withoutTheirPendingIntentsTheAlarmsAboutToComeAreAskedAnewWithinTheBudget() = runTest {
+        val (seven, tens) = threeHundredAtTen()
+        // The 10:00 alarms went with their PendingIntents; the sentinel stands.
+        tens.forEach { os.cancelPendingIntent(it) }
+        clock.now = tue(9, 59).plusSeconds(30)
+        val report = engine(ReservationBudget.DEFAULT).reconcileAll("APP_START")
+        assertAskedAnewWithinTheBudget(seven, tens, report)
+    }
+
+    @Test
+    fun anAlarmClockGoneBesideAnInexactAlarmAboutToComeIsAskedAnewOnlyWithinTheBudget() = runTest {
+        // API 31–32: three alarms at 10:00, the pair each.
+        os.revocable = true
+        clock.now = tue(9)
+        val tens = List(3) { alarmAt(LocalTime.of(10, 0)) }.map { id(it, tue(10)) }
+        engine(ReservationBudget(total = 10, planned = 10)).reconcileAll("TEST")
+        assertEquals(tens.toSet(), os.inexacts.keys)
+        // The permission went and came back: AlarmManager dropped the alarm clocks (their PendingIntents stay), the inexact
+        // alarms stand. At 09:59:30 with room for four (AlarmManager's limit too) the three inexact alarms are kept, counted
+        // first, and one alarm clock is asked anew: the others keep their inexact alarms instead of being refused.
+        os.alarmClocks.clear()
+        os.cap = 4
+        clock.now = tue(9, 59).plusSeconds(30)
+        val report = engine(ReservationBudget(total = 4, planned = 4)).reconcileAll("EXACT_ALLOWED")
+        assertEquals(0, os.refusals)
+        assertEquals(emptyList<String>(), report.failed)
+        assertEquals(tens.toSet(), os.inexacts.keys)
+        assertEquals(1, tens.count { it in os.alarmClocks })
+        assertTrue(report.inexact)
+    }
+
     @Test
     fun whereBothAlarmsMayStandAnOccurrenceCountsTwice() = runTest {
         // API 31–32: the pair up to two hours after the earliest occurrence takes two places.

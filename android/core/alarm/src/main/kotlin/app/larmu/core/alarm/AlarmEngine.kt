@@ -218,6 +218,8 @@ class AlarmEngine @Inject constructor(
         private val failed = mutableListOf<String>()
         private val disarmed = mutableListOf<String>()
         private val deferred = mutableListOf<String>()
+        /** Kept occurrences whose alarm asked anew found no room: they keep what stands ([withinBudget]). */
+        private val keepOnly = mutableMapOf<String, ReservationApi>()
 
         suspend fun run(): ReconcileReport {
             if (trigger?.at != null && ledger.markDelivered(trigger.occurrenceId, trigger.at, now)) {
@@ -299,8 +301,10 @@ class AlarmEngine @Inject constructor(
          * Splits [arms] (nearest first) into those asked, in the order they are asked, and those beyond the budget (ADR 0037).
          *
          * First what stands or came whatever the budget, counted before anything is chosen: an occurrence whose trigger came
-         * (nothing is asked, and its record keeps the delivery) and one whose alarm is about to come or being delivered
-         * (cancelling could lose it, asking again puts it 5 seconds out). Then the rings under way, within
+         * (nothing is asked, and its record keeps the delivery) and the alarms that may stand of one about to come or being
+         * delivered ([mayStand]: cancelling could lose them, asking again puts them 5 seconds out). What such an occurrence
+         * would ask anew beside them comes next, within the total. One whose alarms are proved gone is chosen as any other:
+         * asked anew within the budget, nearest first, a moment at a time. Then the rings under way, within
          * [ReservationBudget.total]. Then the planned occurrences a moment at a time, nearest first, while a moment's all fit
          * both [ReservationBudget.planned] and what is left of the total; the first moment that does not fit ends them. So a
          * deferred occurrence is later than every planned one asked, and a planned trigger still to come before it runs the pass
@@ -317,8 +321,29 @@ class AlarmEngine @Inject constructor(
                 used += cost
                 if (arm.kind == TriggerKind.PLANNED) plannedUsed += cost
             }
-            val (fixed, chosen) = arms.partition { cameAlready(it) || held[it.id]?.let { record -> record.standing() && record.near() } == true }
-            fixed.forEach { admit(it, cost(it)) }
+            val standing = arms.mapNotNull { arm -> mayStand(arm)?.let { arm.id to it } }.toMap()
+            val (fixed, chosen) = arms.partition { cameAlready(it) || it.id in standing }
+            val more = mutableListOf<Pair<Arm, Int>>()
+            for (arm in fixed) {
+                val kept = standing[arm.id]?.takeUnless { cameAlready(arm) }
+                if (kept == null) {
+                    admit(arm, cost(arm))
+                } else {
+                    val stand = listOf(kept.alarmClock, kept.inexact).count { it }
+                    admit(arm, stand)
+                    if (cost(arm) > stand) more += arm to cost(arm) - stand
+                }
+            }
+            // What a kept occurrence would ask beside what stands (an alarm clock gone beside an inexact alarm that stands) is
+            // asked anew: within the total, nearest first. Without room it keeps what stands.
+            for ((arm, extra) in more) {
+                if (used + extra <= budget.total) {
+                    used += extra
+                    if (arm.kind == TriggerKind.PLANNED) plannedUsed += extra
+                } else {
+                    keepOnly[arm.id] = standing.getValue(arm.id)
+                }
+            }
             val (underWay, planned) = chosen.partition { it.kind != TriggerKind.PLANNED }
             for (arm in underWay) {
                 val cost = cost(arm)
@@ -361,6 +386,18 @@ class AlarmEngine @Inject constructor(
             val alarmClock = exact || revocable || record?.alarmClock == true
             val inexact = !exact || (revocable && !arm.at.isAfter(pairUntil)) || record?.inexact == true
             return listOf(alarmClock, inexact).count { it }
+        }
+
+        /**
+         * The alarms of [arm] that may stand and are kept whatever the budget: its record is of this boot, its trigger not come
+         * and within [NEAR], and nothing proves them gone (the sentinel, the PendingIntent, the next alarm clock). Null: none,
+         * and what the occurrence needs is asked anew within the budget.
+         */
+        private fun mayStand(arm: Arm): ReservationApi? {
+            val record = held[arm.id]?.takeIf { it.standing() && it.near() } ?: return null
+            if (sentinel == Sentinel.GONE) return null
+            return ReservationApi.of(alarmClock = alarmClockGone(record) == null, inexact = !inexactGone(record))
+                .takeUnless { it == ReservationApi.FAILED }
         }
 
         /** Its trigger came: a ring due now, or that moment again, is the one it was for (part 2 rings it at the trigger). */
@@ -419,6 +456,12 @@ class AlarmEngine @Inject constructor(
             val existing = held[arm.id]
             if (cameAlready(arm)) {
                 log.event("KEPT_DELIVERED", "cause" to cause, "occurrenceId" to arm.id, "kind" to arm.kind.name)
+                return
+            }
+            keepOnly[arm.id]?.let {
+                // About to come with what stands, and no room left to ask what is missing beside it: kept as it is.
+                log.event("KEPT_DUE", "cause" to cause, "occurrenceId" to arm.id, "why" to "BUDGET")
+                stands(arm.id, it)
                 return
             }
             // The record that may tell of alarms AlarmManager holds: of this boot, its trigger not come.
