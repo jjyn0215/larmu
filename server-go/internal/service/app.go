@@ -33,6 +33,8 @@ type App struct {
 	Log      *slog.Logger
 	// NewID makes row IDs (UUID version 4, as java.util.UUID.randomUUID).
 	NewID func() uuid.UUID
+	// previews keeps succession preview answers (Groups.kt previews); a fresh App starts with none.
+	previews successionPreviews
 }
 
 // NewApp wires an App on the server clock over src.

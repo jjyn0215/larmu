@@ -119,6 +119,13 @@ type StopOccurrence struct {
 	Effect              *EffectWire
 }
 
+// SharingChanged is the SHARING_CHANGED body: the recipient's own sharing toggle in one group (Messages.kt SharingChanged).
+type SharingChanged struct {
+	GroupID       string
+	ShareResponse bool
+	ShareRevision int64
+}
+
 // FetchHint is the SYNC_FETCH_HINT body.
 type FetchHint struct {
 	AggregateID string
@@ -143,6 +150,7 @@ func (ConsentChanged) bodyType() MessageType       { return MsgConsentChanged }
 func (RemoteEffectRevoked) bodyType() MessageType  { return MsgRemoteEffectRevoked }
 func (StopOccurrence) bodyType() MessageType       { return MsgStopOccurrence }
 func (FetchHint) bodyType() MessageType            { return MsgSyncFetchHint }
+func (SharingChanged) bodyType() MessageType       { return MsgSharingChanged }
 
 // EncodeBody writes a body as wire JSON.
 func EncodeBody(body Body) []byte {
@@ -196,6 +204,10 @@ func EncodeBody(body Body) []byte {
 	case SessionRevoked:
 		w.dec("revokedSessionEpoch", x.RevokedSessionEpoch)
 		w.strOpt("reason", x.Reason)
+	case SharingChanged:
+		w.str("groupId", x.GroupID)
+		w.boolean("shareResponse", x.ShareResponse)
+		w.dec("shareRevision", x.ShareRevision)
 	case FetchHint:
 		w.str("aggregateId", x.AggregateID)
 		w.dec("revision", x.Revision)
@@ -331,6 +343,8 @@ func DecodeBody(payload string) (Body, error) {
 			s.Effect = &effect
 		}
 		body = s
+	case MsgSharingChanged:
+		body = SharingChanged{GroupID: o.str("groupId"), ShareResponse: o.boolean("shareResponse"), ShareRevision: o.dec("shareRevision")}
 	case MsgSyncFetchHint:
 		body = FetchHint{AggregateID: o.str("aggregateId"), Revision: o.dec("revision"), Cursor: o.dec("cursor"), Reason: o.str("reason")}
 	default:

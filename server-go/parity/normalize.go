@@ -65,6 +65,8 @@ func DeriveSubKeys(master []byte) []SubKey {
 
 // token matches every value the harness renames or inspects, leftmost first:
 //
+//	"token":"…"     an invite token as JSON carries it (Crypto.token(16): 22 base64url characters, the route's body and
+//	                answer, a sealed receipt): the value is named invite#n, its key stays
 //	\\x…            a bytea in row_to_json text (a ciphertext; its nonce is random)
 //	sealed:vN:…     a sealed receipt body
 //	las_…           a session token (las_ + 32 random bytes, base64url)
@@ -74,8 +76,11 @@ func DeriveSubKeys(master []byte) []SubKey {
 //	UPPER-CASE UUID a client's upper-case copy of a named id (Http.kt parseUuid takes either case): upper(uuid4#n); one
 //	                whose lower-case form has no name stays as it is
 //	hex run         a 64-character one is a SHA-256 or HMAC, a 24-character one an audit reference; others stay
-var token = regexp.MustCompile(`\\\\x[0-9a-f]*|sealed:v[0-9]+:[A-Za-z0-9+/=]*|las_[A-Za-z0-9_-]{43}|web-[A-Za-z0-9_-]{16}|` +
+var token = regexp.MustCompile(`"token":"[A-Za-z0-9_-]{22}"|\\\\x[0-9a-f]*|sealed:v[0-9]+:[A-Za-z0-9+/=]*|las_[A-Za-z0-9_-]{43}|web-[A-Za-z0-9_-]{16}|` +
 	`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}|[0-9a-f]+`)
+
+// invitePrefix is the JSON member an invite token travels in.
+const invitePrefix = `"token":"`
 
 var (
 	uuidShape  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -111,6 +116,8 @@ func (n *Normalizer) kindOf(m string) string {
 	switch {
 	case strings.HasPrefix(m, `\\x`), strings.HasPrefix(m, "sealed:"):
 		return ""
+	case strings.HasPrefix(m, invitePrefix):
+		return "invite"
 	case strings.HasPrefix(m, "las_"):
 		return "token"
 	case strings.HasPrefix(m, "web-"):
@@ -128,11 +135,21 @@ func (n *Normalizer) scan(text string) {
 		if kind == "" {
 			continue
 		}
-		if _, ok := n.alias[m]; !ok {
-			n.counter[kind]++
-			n.alias[m] = fmt.Sprintf("%s#%d", kind, n.counter[kind])
-			n.AddSource(m)
+		if _, ok := n.alias[m]; ok {
+			continue
 		}
+		n.counter[kind]++
+		name := fmt.Sprintf("%s#%d", kind, n.counter[kind])
+		if kind == "invite" {
+			// The member keeps its key; the bare value (what the HMAC is over) has the name too.
+			raw := m[len(invitePrefix) : len(m)-1]
+			n.alias[raw] = name
+			n.alias[m] = invitePrefix + name + `"`
+			n.AddSource(raw)
+			continue
+		}
+		n.alias[m] = name
+		n.AddSource(m)
 	}
 }
 
@@ -154,8 +171,12 @@ func (n *Normalizer) mask(text string) string {
 }
 
 // label names a hash's input: the run's random values by their names, everything else as it is, so different inputs
-// never share a label (a value with no name is not blanked, unlike mask).
+// never share a label (a value with no name is not blanked, unlike mask). A whole input with a name (a bare invite token)
+// is that name.
 func (n *Normalizer) label(text string) string {
+	if a, ok := n.alias[text]; ok {
+		return a
+	}
 	return token.ReplaceAllStringFunc(text, func(m string) string {
 		if a, ok := n.named(m); ok {
 			return a

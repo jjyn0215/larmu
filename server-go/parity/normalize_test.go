@@ -3,6 +3,7 @@ package parity
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"strings"
 	"testing"
@@ -182,5 +183,46 @@ func TestRenderNamesUpperCaseCopies(t *testing.T) {
 		if !strings.Contains(out, raw) {
 			t.Errorf("%s renamed:\n%s", raw, out)
 		}
+	}
+}
+
+// inviteRun creates two invites and accepts one: the tokens are random, the row keeps the HMAC of each, and which token
+// was accepted must stay visible.
+func inviteRun(master []byte, accepted int) Observation {
+	key := subKey(master, "invite-code")
+	tokens := [2]string{randomInviteToken(), randomInviteToken()}
+	return Observation{
+		Exchanges: []Exchange{
+			{Label: "create 1", Method: "POST", Path: "/api/v1/groups/x/invites", Status: 201, RespBody: `{"token":"` + tokens[0] + `"}`},
+			{Label: "create 2", Method: "POST", Path: "/api/v1/groups/x/invites", Status: 201, RespBody: `{"token":"` + tokens[1] + `"}`},
+			{Label: "accept", Method: "POST", Path: "/api/v1/invites/accept", ReqBody: `{"token":"` + tokens[accepted] + `"}`, Status: 200},
+		},
+		Tables: map[string][]string{"invites": {`{"code_hmac":"` + hmacHex(key, tokens[0]) + `","n":1}`, `{"code_hmac":"` + hmacHex(key, tokens[1]) + `","n":2}`}},
+	}
+}
+
+func randomInviteToken() string {
+	return strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimRight(uuidBase64(), "="))
+}
+
+func uuidBase64() string {
+	id := uuid.New()
+	return base64.StdEncoding.EncodeToString(id[:])
+}
+
+func TestRenderNamesInviteTokens(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	a, b := NewNormalizer(master).Render(inviteRun(master, 0)), NewNormalizer(master).Render(inviteRun(master, 0))
+	if d := FirstDifference(a, b); d != "" {
+		t.Fatalf("two runs of the same behaviour differ:\n%s\n%s", d, a)
+	}
+	for _, want := range []string{`{"token":"invite#1"}`, `{"token":"invite#2"}`, `> {"token":"invite#1"}`,
+		`"code_hmac":"<hmac:invite-code(invite#1)>","n":1`, `"code_hmac":"<hmac:invite-code(invite#2)>","n":2`} {
+		if !strings.Contains(a, want) {
+			t.Errorf("render lacks %s:\n%s", want, a)
+		}
+	}
+	if c := NewNormalizer(master).Render(inviteRun(master, 1)); FirstDifference(a, c) == "" {
+		t.Fatal("accepting the other invite was normalised away")
 	}
 }

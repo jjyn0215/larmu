@@ -1519,3 +1519,14 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   - 변이: `toRule`의 거부를 빼면 단위 시험 4건과 `alarm-zones-refused-until-s10`, `writableZone`의 거부를 빼면 단위 시험 4건과 `zones-refused-until-s10`이 실패했다. 되돌렸다.
   - README 18: 사용자 결정으로 수용. 비표준 시각·날짜 표기는 400 그대로다.
   - 계획서: 3.2 6에 결정, 4.2 4에 쓰기 목록(네 이름 제외)과 저장 값 보고, 6절 표에 S10에서 풀 항목(집합과 두 사용처 삭제, 두 시나리오를 "받음"으로)을 적었다. README 17에도 푸는 방법을 적었다.
+
+## Go G4 2단계: 그룹·초대·멤버·승계·공유(2026-12-28, 브랜치 `server-go-g4`)
+
+- 라우트 14개(`Routes.kt` groupRoutes, `GET /groups/{id}/occurrences`는 3단계): `POST`·`GET /groups`, `GET`·`PATCH`·`DELETE /groups/{id}`, `POST /groups/{id}/invites`, `POST /invites/preview`·`/invites/accept`, `GET /groups/{id}/succession-preview`·`/invites`, `DELETE /invites/{id}`, `PATCH /groups/{id}/members/me`·`/{uid}`, `DELETE /groups/{id}/members/me`, `PUT /groups/{id}/members/me/sharing`. 라우트의 읽는 순서(주체 → 본문·엄격 디코딩 → 경로 ID·쿼리 → 영수증)는 Kotlin과 같다. 초대 만들기의 빈 본문은 `{}`(`body.ifBlank`).
+- 서비스(`internal/service/groups.go`)는 `Groups.kt`를 함수마다 따랐다: 검사 순서, 잠금 순서(그룹 행 → 멤버십 → 사용자), 보관(`archive`: 초대 철회, 알람 지움, 시스템 변경이라 `updated_by` NULL), 멤버십 끝내기(새 epoch, 공유 끔, 참여 끔과 두 동의 철회, 대기 효과 철회, 옛 epoch로 닫는 `PARTICIPATION_CHANGED`, 기록 `MEMBERSHIP_ENDED`에 이유와 Owner의 선택), 승계(`domain.SuccessionHeir`, 활동은 기기·브라우저 `last_seen_at`의 최댓값), 미리보기 보관(App마다, 멤버십 문자열이 같고 24시간 안이면 같은 답, 1만 개 넘으면 오래된 것 정리). 목록과 상세의 정렬은 `String.compareTo`처럼 UTF-16 단위(`compareUTF16`), 이름 검사는 `String.trim`과 `Char.isISOControl`. Kotlin처럼 `ORDER BY` 없는 조회(그룹 알람, 활동 멤버)는 DB 순서 그대로 둔다. `SHARING_CHANGED` 본문을 도메인에 더했다.
+- sqlc `queries/groups.sql`(멤버십 잠금·재가입·끝내기, 그룹·초대 쓰기, 승계 후보: `LATERAL`로 최근 활동과 활동 여부를 함께 읽음, 그룹 지우기).
+- 비교 시험 정규화: JSON 멤버 `"token":"…"`의 초대 토큰을 `invite#n`으로 부르고, 그 값으로 `code_hmac`을 다시 계산한다(`TestRenderNamesInviteTokens`, 정규식에서 이 대안을 빼면 실패).
+- 비교 시나리오 5개(`parity/g4p2_test.go`, 모두 교차): `groups`, `invites`, `members`, `succession`, `group-delete`. 거부 77개의 Kotlin 오류 코드를 손으로 적었다(`g4p2Refusals`). 로컬은 Go끼리 통과(전체 비교 시험 98초).
+- 단위 시험: `TestValidGroupName`, `TestValidColor`, `TestOrbIndex`, `TestCompareUTF16`.
+- 변이(로컬, 상태 코드로 보이는 것): 미리보기 보관 없애기(`group-delete`의 Pair: 보관된 `ARCHIVE` 답으로 204), 보관 나가기 거부 없애기, 초대 실패를 세지 않기, 멤버 한도 없애기, 자기 역할 바꾸기 허용이 모두 실패했다. 되돌렸다.
+- README: 맨 위 범위, 정규화, G4 2단계 시나리오 목록, "G2~G7에서 다룰 항목"에 3단계 읽기 경로 시간대(`prefs`의 `requireIana`, G4 1단계 재리뷰 남은 이슈).
