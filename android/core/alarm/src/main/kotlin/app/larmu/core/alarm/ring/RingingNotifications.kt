@@ -26,6 +26,10 @@ import javax.inject.Singleton
  *   (the service plays). While the ringing screen is in front it goes on [CHANNEL_RINGING_SHOWN], with no heads-up over it.
  * - Limited (no ringing service): one notification per ring on the channel of its mode, whose one alert is all it sounds
  *   (the system alarm sound, not a loop: a channel's sound is fixed, so the alarm's own sound is not used).
+ *
+ * A button's PendingIntent is the ring's own: its cycle is part of its identity ([actionUri]), so the button of an earlier
+ * cycle (a snooze, then the ring again) tells that cycle and the alarm core refuses it (`STALE_CYCLE`). A ring's buttons are
+ * cancelled once it ends ([cancelActions]).
  */
 @Singleton
 class RingingNotifications @Inject constructor(
@@ -120,13 +124,18 @@ class RingingNotifications @Inject constructor(
         return builder
     }
 
-    private fun action(ring: Ring, action: RingAction, label: String): Notification.Action {
+    private fun action(ring: Ring, action: RingAction, label: String): Notification.Action =
+        Notification.Action.Builder(null, label, checkNotNull(actionIntent(ring, action, 0))).build()
+
+    /** The ring's buttons answer nothing once it ended (answered, run out): their PendingIntents are cancelled. */
+    fun cancelActions(ring: Ring) = RingAction.entries.forEach { actionIntent(ring, it, PendingIntent.FLAG_NO_CREATE)?.cancel() }
+
+    /** The PendingIntent of [ring]'s [action] button, one per occurrence, cycle and action: nothing of another ring updates it. */
+    private fun actionIntent(ring: Ring, action: RingAction, flags: Int): PendingIntent? {
         val intent = Intent(context, AlarmActionReceiver::class.java)
             .setAction(ACTION_ALARM)
-            .setData(actionUri(action, ring.occurrenceId))
-            .putExtra(EXTRA_CYCLE, ring.cycleId)
-        val pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        return Notification.Action.Builder(null, label, pending).build()
+            .setData(actionUri(action, ring.occurrenceId, ring.cycleId))
+        return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or flags)
     }
 
     companion object {
@@ -146,6 +155,8 @@ class RingingNotifications @Inject constructor(
 
         /** The old app's action of the notification buttons ([AlarmActionReceiver]). */
         const val ACTION_ALARM = "app.larmu.action.ALARM_ACTION"
+
+        /** The cycle as the old app's buttons told it, beside an identity without one; ours tell it in their identity. */
         const val EXTRA_CYCLE = "cycleId"
         private const val SCREEN_REQUEST = 3
 
@@ -165,7 +176,11 @@ class RingingNotifications @Inject constructor(
         /** A limited ring's notification ID (one per occurrence, away from [RINGING_ID]). */
         fun limitedId(occurrenceId: String): Int = occurrenceId.hashCode().let { if (it == RINGING_ID) it + 1 else it }
 
-        /** The button's identity: `larmu://action/<SNOOZE|DISMISS>/<occurrenceId>` (one PendingIntent per ring and action). */
-        fun actionUri(action: RingAction, occurrenceId: String): Uri = Uri.parse("larmu://action/${action.name}/$occurrenceId")
+        /**
+         * The button's identity: `larmu://action/<SNOOZE|DISMISS>/<occurrenceId>/<cycleId>`, one PendingIntent per ring and
+         * action. The old app's had no cycle segment ([EXTRA_CYCLE]).
+         */
+        fun actionUri(action: RingAction, occurrenceId: String, cycleId: String): Uri =
+            Uri.parse("larmu://action/${action.name}/$occurrenceId/$cycleId")
     }
 }

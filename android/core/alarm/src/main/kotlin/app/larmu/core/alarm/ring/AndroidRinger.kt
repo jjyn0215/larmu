@@ -43,5 +43,6 @@ class AndroidRinger @Inject constructor(
 
     override fun stop(ring: Ring) {
         if (ring.limited) notifications.cancelLimited(ring.occurrenceId)
+        notifications.cancelActions(ring)
     }
 }

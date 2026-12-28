@@ -16,8 +16,8 @@ import javax.inject.Inject
 
 /**
  * The ringing notification's buttons (`app.larmu.engine.AlarmActionReceiver`, the old app's name and action
- * `app.larmu.action.ALARM_ACTION`): `larmu://action/<SNOOZE|DISMISS>/<occurrenceId>` with the ring's cycle, answered through
- * [RingController].
+ * `app.larmu.action.ALARM_ACTION`): `larmu://action/<SNOOZE|DISMISS>/<occurrenceId>/<cycleId>`, answered through
+ * [RingController] for that cycle. The old app's buttons had no cycle segment and told it in an extra.
  */
 @AndroidEntryPoint
 class AlarmActionReceiver : BroadcastReceiver() {
@@ -34,7 +34,7 @@ class AlarmActionReceiver : BroadcastReceiver() {
             log.event("RING_ACTION_UNKNOWN", "data" to intent.data?.toString())
             return
         }
-        val cycleId = intent.getStringExtra(RingingNotifications.EXTRA_CYCLE)
+        val cycleId = segments.getOrNull(2) ?: intent.getStringExtra(RingingNotifications.EXTRA_CYCLE)
         val pending = goAsync()
         scope.launch {
             try {

@@ -95,6 +95,40 @@ class ReservationBudgetTest {
         ledger.append(occurrenceId, MemberEvent.LocalAction("action-$occurrenceId-$now", type, snoozeMinutes, now))
     }
 
+    /**
+     * An alarm clock that came with its trigger recorded nowhere (the process that took it ended) stands no more, whatever its
+     * PendingIntent: its late ring is chosen within the budget as a ring under way, not kept beyond it. With the budget full of
+     * alarms about to come, it is asked by the pass of their triggers.
+     */
+    @Test
+    fun aLateRingAfterALostTriggerKeepsWithinTheBudget() = runTest {
+        val seven = alarmAt(LocalTime.of(7, 0))
+        val first = alarmAt(LocalTime.of(7, 1))
+        val second = alarmAt(LocalTime.of(7, 1))
+        engine(ReservationBudget(total = 3, planned = 3)).reconcileAll("TEST")
+        val lost = id(seven, tue(7))
+        val soon = listOf(id(first, tue(7, 1)), id(second, tue(7, 1)))
+        assertEquals(setOf(lost) + soon, os.alarmClocks.keys)
+        // 07:00 came, and the process that took it ended before recording it: its PendingIntent outlives the alarm.
+        clock.now = tue(7).plusSeconds(1)
+        os.deliver(lost)
+        // AlarmManager has room for two alarms more now, both of 07:01 about to come.
+        os.cap = 2
+        clock.now = tue(7).plusSeconds(3)
+        val next = engine(ReservationBudget(total = 2, planned = 2))
+        val report = next.reconcileAll("APP_START")
+        assertEquals(0, os.refusals)
+        assertEquals(emptyList<String>(), report.failed)
+        assertEquals(lost, report.deferred.first())
+        assertEquals(soon.toSet(), os.alarmClocks.keys)
+        // 07:01: their triggers come, and the pass after them has room for the late ring of 07:00.
+        clock.now = tue(7, 1).plusSeconds(1)
+        soon.forEach { os.deliver(it) }
+        soon.forEach { next.trigger(it, tue(7, 1)) }
+        assertEquals(TriggerKind.LATE to clock.now, os.alarmClocks[lost])
+        assertEquals(0, os.refusals)
+    }
+
     @Test
     fun theNearestOccurrencesUpToThePlannedBudgetAreAskedAndTheRestWaits() = runTest {
         val seven = alarmAt(LocalTime.of(7, 0))

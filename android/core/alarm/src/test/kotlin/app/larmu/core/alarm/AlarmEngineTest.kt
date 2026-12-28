@@ -1521,8 +1521,10 @@ class AlarmEngineTest {
         assertEquals(TriggerKind.LATE to clock.now, os.armed[id(alarm, 1, tue0700)])
         assertEquals(clock.now.plusSeconds(600), ledger.reservations().single { it.kind == TriggerKind.LATE }.until)
         assertEquals(setOf(id(alarm, 1, tue0700), id(alarm, 1, wed0700), id(alarm, 1, thu0700)), os.armed.keys)
+        // A pass while AlarmManager has not let it come yet (it puts a trigger asked for now 5 seconds out) leaves it as it is:
+        // the plan's moment of a late ring is now, every pass.
         val calls = os.calls.size
-        clock.now = clock.now.plusSeconds(60)
+        clock.now = clock.now.plusSeconds(3)
         engine.reconcileAll("TEST")
         assertEquals("a late ring is asked once, not pushed back", calls, os.calls.size)
 
@@ -1734,6 +1736,12 @@ class FakeOsAlarms : OsAlarms {
 
     fun deliverAlarmClock(occurrenceId: String) {
         alarmClocks.remove(occurrenceId)
+    }
+
+    /** The system lets the alarm clock's PendingIntent go, and AlarmManager its alarm with it; the inexact alarm stays. */
+    fun loseAlarmClock(occurrenceId: String) {
+        alarmClocks.remove(occurrenceId)
+        alarmClockIntents.remove(occurrenceId)
     }
 
     fun deliverInexact(occurrenceId: String) {

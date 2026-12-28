@@ -175,18 +175,64 @@ class RingingFlowTest {
         assertEquals(listOf("Again in 5 min", "Stop"), notification.actions.map { it.title.toString() })
         until { events.any { it.first == "VIBRATION" } }
 
-        // Its button: the old app's action and identity, with the ring's cycle.
+        // Its button, the PendingIntent the notification holds: the old app's action, the ring's cycle in its identity.
         val cycle = rings[occurrence]!!.cycleId
-        send(
-            Intent(app, AlarmActionReceiver::class.java).setAction(RingingNotifications.ACTION_ALARM)
-                .setData(RingingNotifications.actionUri(RingAction.DISMISS, occurrence))
-                .putExtra(RingingNotifications.EXTRA_CYCLE, cycle),
-        )
+        val stop = notification.actions.last().actionIntent
+        assertEquals(RingingNotifications.actionUri(RingAction.DISMISS, occurrence, cycle), shadowOf(stop).savedIntent.data)
+        stop.send()
+        shadowOf(Looper.getMainLooper()).idle()
         until { rings.rings.value.isEmpty() && shadowOf(service).isStoppedBySelf }
         assertTrue(shadowOf(service).isForegroundStopped)
         val answered = runBlocking { checkNotNull(ledger.entry(occurrence)).events }
         assertTrue(answered.any { it is MemberEvent.LocalAction && it.type == ActionType.DISMISS })
         assertTrue(answered.any { it is MemberEvent.RingStarted && it.cycleId == cycle })
+    }
+
+    /**
+     * Snoozed from its notification, the occurrence rings again with a new cycle: the earlier notification's buttons were
+     * cancelled with its ring, and one of that cycle's identity (a button left over) is refused, so the ring goes on.
+     */
+    @Test
+    fun aButtonOfAnEarlierCycleLeavesTheRingThatFollowed() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val (occurrence, at) = dueAlarm()
+        trigger(occurrence, at)
+        until { events.count { it.first == "RING_STARTED" } == 1 }
+        fun foreground(): Notification {
+            val started = checkNotNull(shadowOf(app).nextStartedService)
+            val service = Robolectric.buildService(AlarmRingingService::class.java, started).create().startCommand(0, 1).get()
+            return checkNotNull(shadowOf(service).lastForegroundNotification)
+        }
+        val first = foreground()
+        val firstCycle = rings[occurrence]!!.cycleId
+        val (snooze, stop) = first.actions.map { it.actionIntent }
+        snooze.send()
+        until { rings.rings.value.isEmpty() }
+        assertTrue("the ring's buttons go with it", shadowOf(stop).isCanceled)
+
+        // The snooze ends: the same occurrence rings with a new cycle.
+        val snoozed = runBlocking { ledger.reservations().single { it.occurrenceId == occurrence } }
+        testClock.now = snoozed.triggerAt.plusSeconds(1)
+        trigger(occurrence, snoozed.triggerAt)
+        until { events.count { it.first == "RING_STARTED" } == 2 }
+        val secondCycle = rings[occurrence]!!.cycleId
+        assertTrue(secondCycle != firstCycle)
+        val second = foreground()
+        assertTrue(second.actions.none { it.actionIntent == stop })
+
+        // A button of the first cycle's identity: refused, and the ring of the second goes on.
+        send(
+            Intent(app, AlarmActionReceiver::class.java).setAction(RingingNotifications.ACTION_ALARM)
+                .setData(RingingNotifications.actionUri(RingAction.DISMISS, occurrence, firstCycle)),
+        )
+        until { events.any { it.first == "RING_ACTION" && it.second["cycleId"] == firstCycle } }
+        assertEquals(secondCycle, rings[occurrence]?.cycleId)
+        // Its own button ends it.
+        second.actions.last().actionIntent.send()
+        shadowOf(Looper.getMainLooper()).idle()
+        until { rings.rings.value.isEmpty() }
+        val answered = runBlocking { checkNotNull(ledger.entry(occurrence)).events }
+        assertEquals(listOf(ActionType.SNOOZE, ActionType.DISMISS), answered.filterIsInstance<MemberEvent.LocalAction>().map { it.type })
     }
 
     @Test
@@ -206,10 +252,10 @@ class RingingFlowTest {
         val channel = app.getSystemService(NotificationManager::class.java).getNotificationChannel(RingingNotifications.CHANNEL_LIMITED)
         assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.importance)
         assertEquals(android.media.AudioAttributes.USAGE_ALARM, channel.audioAttributes.usage)
-        // Dismissed from its button: the notification goes.
+        // Dismissed from a button of the old app's identity, which told the cycle in an extra: the notification goes.
         send(
             Intent(app, AlarmActionReceiver::class.java).setAction(RingingNotifications.ACTION_ALARM)
-                .setData(RingingNotifications.actionUri(RingAction.DISMISS, occurrence))
+                .setData(android.net.Uri.parse("larmu://action/DISMISS/$occurrence"))
                 .putExtra(RingingNotifications.EXTRA_CYCLE, rings[occurrence]!!.cycleId),
         )
         until { rings.rings.value.isEmpty() }

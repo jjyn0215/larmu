@@ -14,6 +14,9 @@ import app.larmu.core.data.TriggerKind
 import app.larmu.core.data.db.LarmuDatabase
 import app.larmu.core.logic.plan.OccurrenceIds
 import dagger.Lazy
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -199,6 +202,124 @@ class RingTriggerTest {
         os.deliver(tue)
         assertTrue(trigger(tue, clock.now) is TriggerOutcome.Start)
         assertEquals(1, started(tue).size)
+    }
+
+    /**
+     * The reviewer's case (2-2a second review): the alarm clock of 07:00 came and its transaction rolled back, the PendingIntent
+     * outliving the alarm. Opened at once, well within a minute: the PendingIntent proves nothing once 07:00 came, and nothing of
+     * 07:00 comes to the new process, so the late ring is asked.
+     */
+    @Test
+    fun aRingRolledBackIsAskedAsALateRingByAPassRightAfterItsMoment() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        assertTrue("the PendingIntent outlives the alarm", os.isArmed(OsAlarm.ALARM_CLOCK, tue))
+        val ending = AlarmEngine(repository, EndsAtTheRing(ledger), os, clock, NoLog, ReservationBudget.DEFAULT, ActiveRings())
+        assertTrue(runCatching { ending.onTrigger(DeliveredTrigger(tue, tue0700)) }.exceptionOrNull() is ProcessEnded)
+        nextProcess()
+        clock.now = tue0700.plusSeconds(3)
+        engine.reconcileAll("APP_START")
+        assertEquals(TriggerKind.LATE to clock.now, os.armed[tue])
+        os.deliver(tue)
+        assertTrue(trigger(tue, clock.now) is TriggerOutcome.Start)
+        assertEquals(1, started(tue).size)
+    }
+
+    /**
+     * A trigger of the same moment come to this process tells that the rest of that moment are on their way here (AlarmManager
+     * hands them over at once, one at a time): a pass of it asks nothing for them. A new process knows of none.
+     */
+    @Test
+    fun aTriggerOfTheSameMomentHereTellsTheRestOfItIsOnItsWay() = runTest {
+        val a = id(create(), tue0700)
+        val b = id(create(), tue0700)
+        clock.now = tue0700.plusMillis(100)
+        os.deliver(a)
+        os.deliver(b)
+        assertTrue(trigger(a, tue0700) is TriggerOutcome.Start)
+        // b's trigger is held back behind slow passes: ten seconds on, a pass of this process leaves it as it is.
+        clock.now = tue0700.plusSeconds(10)
+        val calls = os.calls.size
+        engine.reconcileAll("TRIGGER")
+        assertFalse(os.calls.drop(calls).contains("alarm clock $b"))
+        // The process ends before b's trigger reaches the alarm core: the next one knows of no trigger of 07:00 and asks the late ring.
+        nextProcess()
+        clock.now = tue0700.plusSeconds(12)
+        engine.reconcileAll("APP_START")
+        assertEquals(TriggerKind.LATE to clock.now, os.armed[b])
+    }
+
+    /**
+     * A trigger that comes while a pass runs is known to that pass before it waits for the alarm core: the rest of its moment
+     * are on their way too, and so is the trigger itself, handled once the pass is done.
+     */
+    @Test
+    fun aTriggerWaitingForAPassIsKnownToIt() = runTest {
+        val a = id(create(), tue0700)
+        val b = id(create(), tue0700)
+        clock.now = tue0700.plusSeconds(10)
+        os.deliver(a)
+        os.deliver(b)
+        nextProcess()
+        var waiting: Job? = null
+        val arriving = object : LedgerStore by ledger {
+            override suspend fun reservations() = ledger.reservations().also {
+                // a's trigger reaches the alarm core as the pass reads the reservations, and waits for it.
+                if (waiting == null) waiting = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { trigger(a, tue0700) }
+            }
+        }
+        engine = AlarmEngine(repository, arriving, os, clock, NoLog, ReservationBudget.DEFAULT, rings)
+        val calls = os.calls.size
+        engine.reconcileAll("ALARM_EDITED")
+        assertEquals(emptyList<String>(), os.calls.drop(calls).filter { it == "alarm clock $a" || it == "alarm clock $b" })
+        checkNotNull(waiting).join()
+        assertEquals(1, started(a).size)
+    }
+
+    /** An alarm clock asked closer than [AlarmEngine.FUTURITY] comes that long after it was asked: not asked again before then. */
+    @Test
+    fun aLateRingJustAskedIsNotAskedAgainBeforeItCanCome() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        assertTrue(ledger.markDelivered(tue, tue0700, clock.now))
+        clock.now = tue0700.plusSeconds(5)
+        engine.reconcileAll("APP_START")
+        val asked = clock.now
+        assertEquals(TriggerKind.LATE to asked, os.armed[tue])
+        // Three seconds on its moment is past, but AlarmManager puts it 5 seconds out: left as it is, by a new process too.
+        nextProcess()
+        clock.now = asked.plusSeconds(3)
+        val calls = os.calls.size
+        engine.reconcileAll("APP_START")
+        assertFalse(os.calls.drop(calls).contains("alarm clock $tue"))
+        assertEquals(TriggerKind.LATE to asked, os.armed[tue])
+        // It came then, and the process that took it ended before recording it: the next pass asks it again.
+        os.deliver(tue)
+        nextProcess()
+        clock.now = asked.plusSeconds(8)
+        engine.reconcileAll("APP_START")
+        assertEquals(TriggerKind.LATE to clock.now, os.armed[tue])
+    }
+
+    /** An alarm clock asked again two seconds before its moment comes 5 seconds after that: a pass just after 07:00 leaves it. */
+    @Test
+    fun anAlarmClockAskedAgainCloseToItsMomentIsGivenTheTimeAlarmManagerTakes() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        clock.now = tue0700.minusSeconds(2)
+        os.loseAlarmClock(tue)
+        engine.reconcileAll("APP_START")
+        assertEquals(TriggerKind.PLANNED to tue0700, os.armed[tue])
+        assertEquals(clock.now, reservation(tue)?.registeredAt)
+        clock.now = tue0700.plusSeconds(1)
+        val calls = os.calls.size
+        engine.reconcileAll("APP_START")
+        assertFalse(os.calls.drop(calls).contains("alarm clock $tue"))
+        assertEquals(TriggerKind.PLANNED to tue0700, os.armed[tue])
     }
 
     @Test
