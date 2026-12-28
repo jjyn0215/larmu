@@ -40,7 +40,8 @@ data class Ring(
 enum class RingAction { SNOOZE, DISMISS }
 
 /**
- * The rings under way in this process, in the order they started: what the ringing service plays and the ringing screen shows.
+ * The rings under way in this process, in the order they started ([Ring.startedAt], the ledger's: a resumed ring keeps its
+ * place, whatever order its trigger came in): what the ringing service plays and the ringing screen shows, oldest first.
  * The ledger stays the record; this is gone with the process, and a ring cut short is rung again from the ledger by the
  * reconcile (a resumed ring).
  */
@@ -57,7 +58,9 @@ class ActiveRings @Inject constructor() {
     /** Adds [ring], or puts it in the place of the ring of its occurrence. */
     fun put(ring: Ring) = state.update { list ->
         val at = list.indexOfFirst { it.occurrenceId == ring.occurrenceId }
-        if (at < 0) list + ring else list.toMutableList().also { it[at] = ring }
+        val next = if (at < 0) list + ring else list.toMutableList().also { it[at] = ring }
+        // Stable: rings that started at the same moment stay in the order they came.
+        next.sortedBy { it.startedAt }
     }
 
     fun remove(occurrenceId: String): Ring? {

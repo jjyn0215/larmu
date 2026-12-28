@@ -233,6 +233,27 @@ class RingTriggerTest {
     }
 
     @Test
+    fun resumedRingsKeepTheOrderTheyStartedIn() = runTest {
+        val ids = (1..3).map { id(create(), tue0700) }
+        // 07:00: they start one after the other.
+        ids.forEachIndexed { n, id ->
+            clock.now = tue0700.plusSeconds(1L + n)
+            os.deliver(id)
+            trigger(id, tue0700)
+        }
+        assertEquals(ids, rings.rings.value.map { it.occurrenceId })
+        // The process ends; the next one asks them again, and their triggers come in another order.
+        nextProcess()
+        clock.now = tue0700.plusSeconds(60)
+        engine.reconcileAll("APP_START")
+        ids.reversed().forEach { id ->
+            os.deliver(id)
+            trigger(id, clock.now)
+        }
+        assertEquals("oldest first, as they started", ids, rings.rings.value.map { it.occurrenceId })
+    }
+
+    @Test
     fun answersAreRecordedForTheCycleThatRings() = runTest {
         val alarm = create()
         val tue = id(alarm, tue0700)
