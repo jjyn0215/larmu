@@ -33,6 +33,8 @@ type App struct {
 	Log      *slog.Logger
 	// NewID makes row IDs (UUID version 4, as java.util.UUID.randomUUID).
 	NewID func() uuid.UUID
+	// previews keeps succession preview answers (Groups.kt previews); a fresh App starts with none.
+	previews successionPreviews
 }
 
 // NewApp wires an App on the server clock over src.
@@ -49,17 +51,23 @@ const maxAttempts = 3
 // serialization failure or deadlock runs fn again, up to three attempts in all, as there; fn's other effects (rate-limit
 // hits) are repeated with it, as there.
 func (a *App) Tx(ctx context.Context, fn func(q *store.Queries) error) error {
-	return a.tx(ctx, pgx.ReadWrite, fn)
+	return a.tx(ctx, pgx.ReadCommitted, pgx.ReadWrite, fn)
 }
 
 // ReadTx is Tx read-only (db.tx(readOnly = true)).
 func (a *App) ReadTx(ctx context.Context, fn func(q *store.Queries) error) error {
-	return a.tx(ctx, pgx.ReadOnly, fn)
+	return a.tx(ctx, pgx.ReadCommitted, pgx.ReadOnly, fn)
 }
 
-func (a *App) tx(ctx context.Context, mode pgx.TxAccessMode, fn func(q *store.Queries) error) error {
+// SnapshotReadTx is ReadTx in REPEATABLE READ, one snapshot for every statement (db.tx(readOnly = true, isolation =
+// TRANSACTION_REPEATABLE_READ), the ring plan's cursor and states).
+func (a *App) SnapshotReadTx(ctx context.Context, fn func(q *store.Queries) error) error {
+	return a.tx(ctx, pgx.RepeatableRead, pgx.ReadOnly, fn)
+}
+
+func (a *App) tx(ctx context.Context, iso pgx.TxIsoLevel, mode pgx.TxAccessMode, fn func(q *store.Queries) error) error {
 	for attempt := 1; ; attempt++ {
-		err := pgx.BeginTxFunc(ctx, a.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: mode},
+		err := pgx.BeginTxFunc(ctx, a.Pool, pgx.TxOptions{IsoLevel: iso, AccessMode: mode},
 			func(tx pgx.Tx) error { return fn(store.New(tx)) })
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && (pe.Code == "40001" || pe.Code == "40P01") && attempt < maxAttempts {

@@ -113,8 +113,8 @@ func (a *App) Enroll(ctx context.Context, req api.EnrollRequest, ip, requestID s
 			return api.ProfileDto{}, err
 		}
 	}
-	if _, err := domain.LoadZone(req.DisplayZoneID); err != nil {
-		return api.ProfileDto{}, httpx.ErrInvalidRequest // Zones.requireIana: IllegalArgumentException → 400 INVALID_REQUEST
+	if err := writableZone(req.DisplayZoneID); err != nil {
+		return api.ProfileDto{}, err
 	}
 	now := a.Now()
 	var out api.ProfileDto

@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -65,6 +66,8 @@ func DeriveSubKeys(master []byte) []SubKey {
 
 // token matches every value the harness renames or inspects, leftmost first:
 //
+//	"token":"…"     an invite token as JSON carries it (Crypto.token(16): 22 base64url characters, the route's body and
+//	                answer, a sealed receipt): the value is named invite#n, its key stays
 //	\\x…            a bytea in row_to_json text (a ciphertext; its nonce is random)
 //	sealed:vN:…     a sealed receipt body
 //	las_…           a session token (las_ + 32 random bytes, base64url)
@@ -74,8 +77,11 @@ func DeriveSubKeys(master []byte) []SubKey {
 //	UPPER-CASE UUID a client's upper-case copy of a named id (Http.kt parseUuid takes either case): upper(uuid4#n); one
 //	                whose lower-case form has no name stays as it is
 //	hex run         a 64-character one is a SHA-256 or HMAC, a 24-character one an audit reference; others stay
-var token = regexp.MustCompile(`\\\\x[0-9a-f]*|sealed:v[0-9]+:[A-Za-z0-9+/=]*|las_[A-Za-z0-9_-]{43}|web-[A-Za-z0-9_-]{16}|` +
+var token = regexp.MustCompile(`"token":"[A-Za-z0-9_-]{22}"|\\\\x[0-9a-f]*|sealed:v[0-9]+:[A-Za-z0-9+/=]*|las_[A-Za-z0-9_-]{43}|web-[A-Za-z0-9_-]{16}|` +
 	`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}|[0-9a-f]+`)
+
+// invitePrefix is the JSON member an invite token travels in.
+const invitePrefix = `"token":"`
 
 var (
 	uuidShape  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -91,12 +97,17 @@ type Normalizer struct {
 	// sources are values the servers derive hashes from: every random value, and every string the client sent.
 	sources []string
 	seen    map[string]bool
-	derived map[string]string // hash/ref → its recomputed name
+	derived map[string]derivation // hash/ref → how it was recomputed
+	// instants and versions are the whole-second instants and schedule versions the run shows (harvest).
+	instants, versions map[string]bool
+	ids                map[string]map[string]bool // role (alarm, action, user) → ids shown in that role
 }
 
 // NewNormalizer starts an empty run with the harness's master key.
 func NewNormalizer(master []byte) *Normalizer {
-	return &Normalizer{keys: DeriveSubKeys(master), alias: map[string]string{}, counter: map[string]int{}, seen: map[string]bool{}}
+	return &Normalizer{keys: DeriveSubKeys(master), alias: map[string]string{}, counter: map[string]int{}, seen: map[string]bool{},
+		instants: map[string]bool{}, versions: map[string]bool{},
+		ids: map[string]map[string]bool{"alarm": {}, "action": {}, "user": {}}}
 }
 
 // AddSource records a value the client sent (a JSON string, a header value), so hashes of it are recognised.
@@ -111,6 +122,8 @@ func (n *Normalizer) kindOf(m string) string {
 	switch {
 	case strings.HasPrefix(m, `\\x`), strings.HasPrefix(m, "sealed:"):
 		return ""
+	case strings.HasPrefix(m, invitePrefix):
+		return "invite"
 	case strings.HasPrefix(m, "las_"):
 		return "token"
 	case strings.HasPrefix(m, "web-"):
@@ -128,9 +141,29 @@ func (n *Normalizer) scan(text string) {
 		if kind == "" {
 			continue
 		}
-		if _, ok := n.alias[m]; !ok {
-			n.counter[kind]++
-			n.alias[m] = fmt.Sprintf("%s#%d", kind, n.counter[kind])
+		if _, ok := n.alias[m]; ok {
+			continue
+		}
+		n.counter[kind]++
+		name := fmt.Sprintf("%s#%d", kind, n.counter[kind])
+		if kind == "invite" {
+			// The member keeps its key; the bare value (what the HMAC is over) has the name too.
+			raw := m[len(invitePrefix) : len(m)-1]
+			n.alias[raw] = name
+			n.alias[m] = invitePrefix + name + `"`
+			n.AddSource(raw)
+			continue
+		}
+		n.alias[m] = name
+		n.AddSource(m)
+	}
+}
+
+// addDerivedIDs takes text's recomputed name-based IDs (occurrences, effects) as sources, so what the servers derive from
+// them (an audit reference) is recomputed by the next derive.
+func (n *Normalizer) addDerivedIDs(text string) {
+	for _, m := range token.FindAllString(text, -1) {
+		if d, ok := n.derived[m]; ok && uuidShape.MatchString(m) && strings.HasPrefix(d.fn, "uuid5:") {
 			n.AddSource(m)
 		}
 	}
@@ -143,6 +176,9 @@ func (n *Normalizer) mask(text string) string {
 		if a, ok := n.named(m); ok {
 			return a
 		}
+		if d, ok := n.derivedName(m); ok {
+			return d
+		}
 		if n.kindOf(m) != "" || len(m) == 64 || len(m) == 24 {
 			return "?"
 		}
@@ -154,11 +190,22 @@ func (n *Normalizer) mask(text string) string {
 }
 
 // label names a hash's input: the run's random values by their names, everything else as it is, so different inputs
-// never share a label (a value with no name is not blanked, unlike mask).
+// never share a label (a value with no name is not blanked, unlike mask). A whole input with a name (a bare invite token)
+// is that name.
 func (n *Normalizer) label(text string) string {
+	if a, ok := n.alias[text]; ok {
+		return a
+	}
 	return token.ReplaceAllStringFunc(text, func(m string) string {
 		if a, ok := n.named(m); ok {
 			return a
+		}
+		// A name-based ID inside an input (an occurrence's action path in a receipt's request hash). Only IDs: their names
+		// hold no derived values, so this never recurses further.
+		if uuidShape.MatchString(m) {
+			if d, ok := n.derivedName(m); ok {
+				return d
+			}
 		}
 		return m
 	})
@@ -181,13 +228,92 @@ func (n *Normalizer) named(m string) (string, bool) {
 // github.com/google/uuid rather than the server's own function.
 var uuid5Namespaces = []struct{ label, ns string }{{"occurrence", domain.OccurrenceNamespace}, {"effect", domain.EffectNamespace}}
 
+// instantText is an instant as a response (…Z) or row_to_json (…+00:00) writes it; a whole-second one may be a planned
+// occurrence's plannedAt.
+var instantText = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})`)
+
+// versionText is a schedule version as a response ("scheduleVersion":"3") or a row ("schedule_version":3, an
+// alarm_versions row's "version":3) writes it.
+var versionText = regexp.MustCompile(`"(?:scheduleVersion|schedule_version|version)":"?([1-9][0-9]{0,17})"?`)
+
+// idText is a JSON member whose value is a UUID; its key tells the id's role (an alarm, an action, a user).
+var idText = regexp.MustCompile(`"([A-Za-z_]+)":"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"`)
+
+// harvest records what text shows of the names of the IDs the servers derive (SPEC.md 3.3): whole-second instants,
+// schedule versions, and the alarm, action and user ids by their keys (alarmId/alarm_id, …actionId/…action_id,
+// …userId/…user_id).
+func (n *Normalizer) harvest(text string) {
+	for _, m := range instantText.FindAllString(text, -1) {
+		t, err := time.Parse(time.RFC3339Nano, m)
+		if err != nil || t.Nanosecond() != 0 {
+			continue
+		}
+		n.instants[t.UTC().Format("2006-01-02T15:04:05Z")] = true
+	}
+	for _, m := range versionText.FindAllStringSubmatch(text, -1) {
+		n.versions[m[1]] = true
+	}
+	for _, m := range idText.FindAllStringSubmatch(text, -1) {
+		switch key := strings.ToLower(strings.ReplaceAll(m[1], "_", "")); {
+		case key == "alarmid":
+			n.ids["alarm"][m[2]] = true
+		case strings.HasSuffix(key, "actionid"):
+			n.ids["action"][m[2]] = true
+		case strings.HasSuffix(key, "userid"):
+			n.ids["user"][m[2]] = true
+		}
+	}
+}
+
+// derivedNames are the names of every occurrence ID the run could hold, "<alarmId>|<scheduleVersion>|<plannedAt>" (each
+// alarm id × version × whole-second instant shown), and of every effect ID, "<originActionId>|<targetUserId>|<type>"
+// (each action id × user id shown × DISMISS or SNOOZE), SPEC.md 3.3.
+func (n *Normalizer) derivedNames() (occurrences, effects []string) {
+	versions, instants := sortedKeys(n.versions), sortedKeys(n.instants)
+	users := sortedKeys(n.ids["user"])
+	for _, id := range sortedKeys(n.ids["alarm"]) {
+		for _, v := range versions {
+			for _, at := range instants {
+				occurrences = append(occurrences, id+"|"+v+"|"+at)
+			}
+		}
+	}
+	for _, action := range sortedKeys(n.ids["action"]) {
+		for _, user := range users {
+			effects = append(effects, action+"|"+user+"|DISMISS", action+"|"+user+"|SNOOZE")
+		}
+	}
+	return occurrences, effects
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// derivation is a recomputed value's function (sha256, hmac:<key>, ref:<key>, uuid5:<namespace>) and input.
+type derivation struct{ fn, input string }
+
+// derivedName is the name of a recomputed value, "<fn(input)>" with the input's random values named; the input is
+// labelled only for a value the run holds (most of the candidates never appear).
+func (n *Normalizer) derivedName(h string) (string, bool) {
+	d, ok := n.derived[h]
+	if !ok {
+		return "", false
+	}
+	return "<" + d.fn + "(" + n.label(d.input) + ")>", true
+}
+
 // derive recomputes every hash and name-based ID the servers could have written from the run's values.
 func (n *Normalizer) derive() {
-	n.derived = map[string]string{}
-	name := n.label
-	put := func(h, label string) {
+	n.derived = map[string]derivation{}
+	put := func(h, fn, input string) {
 		if _, ok := n.derived[h]; !ok {
-			n.derived[h] = label
+			n.derived[h] = derivation{fn, input}
 		}
 	}
 	inputs := append([]string(nil), n.sources...)
@@ -204,17 +330,25 @@ func (n *Normalizer) derive() {
 	inputs = append(inputs, "ip:127.0.0.1", "net:127.0.0.0/24", "ip:0:0:0:0:0:0:0:1")
 	for _, s := range inputs {
 		sum := sha256.Sum256([]byte(s))
-		put(hex.EncodeToString(sum[:]), "sha256("+name(s)+")")
+		put(hex.EncodeToString(sum[:]), "sha256", s)
 		for _, k := range n.keys {
 			m := hmac.New(sha256.New, k.Key)
 			m.Write([]byte(s))
 			h := hex.EncodeToString(m.Sum(nil))
-			put(h, "hmac:"+k.Label+"("+name(s)+")")
-			put(h[:24], "ref:"+k.Label+"("+name(s)+")")
+			put(h, "hmac:"+k.Label, s)
+			put(h[:24], "ref:"+k.Label, s)
 		}
 		for _, ns := range uuid5Namespaces {
-			put(uuid.NewSHA1(uuid.MustParse(ns.ns), []byte(s)).String(), "uuid5:"+ns.label+"("+name(s)+")")
+			put(uuid.NewSHA1(uuid.MustParse(ns.ns), []byte(s)).String(), "uuid5:"+ns.label, s)
 		}
+	}
+	occurrences, effects := n.derivedNames()
+	occurrenceNS, effectNS := uuid.MustParse(domain.OccurrenceNamespace), uuid.MustParse(domain.EffectNamespace)
+	for _, s := range occurrences {
+		put(uuid.NewSHA1(occurrenceNS, []byte(s)).String(), "uuid5:occurrence", s)
+	}
+	for _, s := range effects {
+		put(uuid.NewSHA1(effectNS, []byte(s)).String(), "uuid5:effect", s)
 	}
 }
 
@@ -230,8 +364,8 @@ func (n *Normalizer) apply(text string) string {
 		case strings.HasPrefix(m, "sealed:"):
 			return "<sealed>"
 		case len(m) == 64 || len(m) == 24 || uuidShape.MatchString(m):
-			if d, ok := n.derived[m]; ok {
-				return "<" + d + ">"
+			if d, ok := n.derivedName(m); ok {
+				return d
 			}
 		}
 		return m
@@ -252,9 +386,24 @@ func (n *Normalizer) Render(o Observation) string {
 			n.AddSource(m[1])
 		}
 	}
-	// Names in order of appearance: the transcript, then rows in an order that does not depend on their random ids.
+	// Instants and versions, the rest of an occurrence ID's name.
+	for _, e := range o.Exchanges {
+		n.harvest(e.text())
+	}
+	for _, rows := range o.Tables {
+		for _, r := range rows {
+			n.harvest(r)
+		}
+	}
+	// Names in order of appearance: the transcript, then rows in an order that does not depend on their random ids (nor
+	// on the name-based ids derived from them, so they are derived from the transcript's names first).
 	for _, e := range o.Exchanges {
 		n.scan(e.text())
+	}
+	n.derive()
+	// The name-based IDs the run holds are inputs too (an audit row's target is an occurrence ID, Actions.kt act).
+	for _, e := range o.Exchanges {
+		n.addDerivedIDs(e.text())
 	}
 	tables := make([]string, 0, len(o.Tables))
 	for t := range o.Tables {
@@ -267,6 +416,7 @@ func (n *Normalizer) Render(o Observation) string {
 		sort.SliceStable(rows, func(i, j int) bool { return n.mask(rows[i]) < n.mask(rows[j]) })
 		for _, r := range rows {
 			n.scan(r)
+			n.addDerivedIDs(r)
 		}
 		// Once the new ids have names, order again by the names (ties of the first order are now told apart).
 		sort.SliceStable(rows, func(i, j int) bool { return n.mask(rows[i]) < n.mask(rows[j]) })

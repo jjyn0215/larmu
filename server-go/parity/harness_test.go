@@ -442,6 +442,8 @@ type S struct {
 	Value   string
 	connect func() *pgx.Conn
 	h       *harness
+	// goldens are the web contract goldens this run wrote (g4p4_test.go), in order.
+	goldens []string
 }
 
 // Stored is one text value the run's database holds now (query with $1… args), "<null>" for NULL, "<no row>" without a

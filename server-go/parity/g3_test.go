@@ -21,7 +21,7 @@ var scenarios = append([]scenario{
 	{name: "refresh", cross: true, run: refreshScenario},
 	{name: "revoke", cross: true, run: revokeScenario},
 	{name: "rate-limit", cross: true, run: rateLimitScenario},
-}, append(g3Part2, zoneScenarios()...)...)
+}, append(append(append(append(g3Part2, zoneScenarios()...), g4Part1...), g4Part2...), append(append(g4Part3, g4Part3b...), g4Part4...)...)...)
 
 const (
 	origin     = "https://app.example"
@@ -232,36 +232,57 @@ func rateLimitScenario(s *S) {
 	}
 }
 
-// The zone names only one server takes (README 알려진 차이, docs/server-go-plan.md 3.2 6): java.time takes the 13
-// SystemV/* links (Schedule.kt Zones.requireIana), Go's list the four old tzdb zones (internal/domain zonenames.go).
+// The zone names the two tzdb lists do not share (README 알려진 차이 17, docs/server-go-plan.md 3.2 6): java.time takes the
+// 13 SystemV/* links (Schedule.kt Zones.requireIana), which Go's list lacks; Go's list (internal/domain zonenames.go) has
+// four old tzdb zones java.time lacks, which Go too refuses on every write until S10 (user decision 2026-12-28,
+// internal/service zones.go).
 var (
 	onlyKotlinZones = []string{"SystemV/AST4", "SystemV/AST4ADT", "SystemV/CST6", "SystemV/CST6CDT", "SystemV/EST5",
 		"SystemV/EST5EDT", "SystemV/HST10", "SystemV/MST7", "SystemV/MST7MDT", "SystemV/PST8", "SystemV/PST8PDT",
 		"SystemV/YST9", "SystemV/YST9YDT"}
-	onlyGoZones = []string{"EST", "HST", "MST", "ROC"}
+	refusedUntilS10 = []string{"EST", "HST", "MST", "ROC"}
 )
 
-// zoneScenarios: per name, the known difference on an empty database (the server that takes it enrolls the account as
-// it would in Asia/Seoul, the other answers 400 INVALID_REQUEST and writes nothing); then, strictly, what each server
-// stored read, signed in to and enrolled again elsewhere by the other (sending the same name to the other server again is
-// the known difference itself).
+// zoneScenarios: per SystemV/* name, the known difference on an empty database (Kotlin enrolls the account as it would in
+// Asia/Seoul, Go answers 400 INVALID_REQUEST and writes nothing); then, strictly, what Kotlin stored read, signed in to and
+// enrolled again elsewhere by Go (sending the same name to Go again is the known difference itself); and the four names
+// both refuse until S10.
 func zoneScenarios() []scenario {
 	var out []scenario
-	for _, list := range []struct {
-		takes string
-		zones []string
-	}{{"kotlin", onlyKotlinZones}, {"go", onlyGoZones}} {
-		for _, z := range list.zones {
-			out = append(out, scenario{name: "zone-known/" + z, run: zoneEnroll, known: &known{
-				note: "README 알려진 차이 17, 한쪽 서버만 받는 시간대 이름", label: "enroll", takes: list.takes, value: z,
-				control: "Asia/Seoul", refusal: answer{400, "INVALID_REQUEST"}, rows: map[string]int{"users": 1, "audit_events": 1},
-				answerField: "displayZoneId", storedIn: map[string]string{"users": "display_zone_id"},
-			}})
-		}
+	for _, z := range onlyKotlinZones {
+		out = append(out, scenario{name: "zone-known/" + z, run: zoneEnroll, known: &known{
+			note: "README 알려진 차이 17, Kotlin만 받는 시간대 이름", label: "enroll", takes: "kotlin", value: z,
+			control: "Asia/Seoul", refusal: answer{400, "INVALID_REQUEST"}, rows: map[string]int{"users": 1, "audit_events": 1},
+			answerField: "displayZoneId", storedIn: map[string]string{"users": "display_zone_id"},
+		}})
 	}
 	return append(out,
 		scenario{name: "zone-stored-by-kotlin", cross: true, first: "K", run: zoneStored(onlyKotlinZones)},
-		scenario{name: "zone-stored-by-go", cross: true, first: "G", run: zoneStored(onlyGoZones)})
+		scenario{name: "zones-refused-until-s10", cross: true, run: zonesUntilS10})
+}
+
+// zonesUntilS10: both servers refuse the four names on every displayZoneId write (enroll, preferences) with 400
+// INVALID_REQUEST and write nothing; the account keeps its zone.
+func zonesUntilS10(s *S) {
+	for i, z := range refusedUntilS10 {
+		s.Refuse("enroll in "+z, 400, "INVALID_REQUEST", post("/account/enroll", zoneEnrollBody(fmt.Sprintf("dev:zone%02d", i), z)))
+	}
+	if n := s.Stored(`SELECT count(*) FROM users`); n != "0" {
+		s.t.Errorf("%s/%s: %s accounts after the refusals", s.mode, s.current().name, n)
+	}
+	s.Do("enroll", 200, post("/account/enroll", zoneEnrollBody("dev:zed", "Asia/Seoul")))
+	auth := bearer(s.Do("sign in", 201, post("/devices", deviceBody("dev:zed", "inst-zed-01", "ANDROID", ""))).Field("session.sessionToken"))
+	s.Switch()
+	for i, z := range refusedUntilS10 {
+		s.Refuse("preferences in "+z, 400, "INVALID_REQUEST", patch("/account/preferences", fmt.Sprintf(`{"displayZoneId":%q,"baseRevision":"1"}`, z),
+			auth, key(fmt.Sprintf("zone-key-%04d", i))))
+	}
+	if got := s.Do("profile", 200, get("/account/profile", auth)).Field("displayZoneId"); got != "Asia/Seoul" {
+		s.t.Errorf("%s/%s: displayZoneId %q after the refusals", s.mode, s.current().name, got)
+	}
+	if got := s.Stored(`SELECT display_zone_id || ' ' || profile_revision FROM users WHERE auth_subject = 'zed'`); got != "Asia/Seoul 1" {
+		s.t.Errorf("%s/%s: users holds %q after the refusals", s.mode, s.current().name, got)
+	}
 }
 
 func zoneEnrollBody(token, zone string) string {

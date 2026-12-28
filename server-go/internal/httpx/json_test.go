@@ -213,6 +213,50 @@ func TestDecodeStrictNested(t *testing.T) {
 	}
 }
 
+// bareInner has no Unmarshaler, so encoding/json alone would decode a repeated value into the earlier one.
+type bareInner struct {
+	A *int32 `json:"a,omitempty"`
+	B string `json:"b"`
+}
+
+type repeated struct {
+	Items []bareInner        `json:"items" strict:"optional"`
+	Tags  map[string]int32   `json:"tags" strict:"optional"`
+	Obj   *bareInner         `json:"obj,omitempty"`
+	Deep  map[string][]int32 `json:"deep" strict:"optional"`
+	S     string             `json:"s" strict:"optional"`
+}
+
+// A repeated member keeps its last value whole, as kotlinx replaces it (G4: README 알려진 차이 목록 밖, 이전 "G2~G7에서
+// 다룰 항목"): nothing of an earlier object, map or list element survives.
+func TestDecodeStrictRepeatedMemberKeepsLastWhole(t *testing.T) {
+	var v repeated
+	err := DecodeStrict([]byte(`{"items":[{"a":9,"b":"1"},{"a":8,"b":"x"}],"tags":{"k":1},"obj":{"a":9,"b":"1"},`+
+		`"deep":{"d":[1,2]},"s":"\u00e9\n\"","items":[{"b":"2"}],"tags":{"j":2},"obj":{"b":"2"},"deep":{"d":[3]}}`), &v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Items) != 1 || v.Items[0].A != nil || v.Items[0].B != "2" {
+		t.Errorf("items = %+v", v.Items)
+	}
+	if len(v.Tags) != 1 || v.Tags["j"] != 2 {
+		t.Errorf("tags = %v", v.Tags)
+	}
+	if v.Obj == nil || v.Obj.A != nil || v.Obj.B != "2" {
+		t.Errorf("obj = %+v", v.Obj)
+	}
+	if len(v.Deep["d"]) != 1 || v.Deep["d"][0] != 3 {
+		t.Errorf("deep = %v", v.Deep)
+	}
+	if v.S != "é\n\"" {
+		t.Errorf("s = %q", v.S)
+	}
+	// Each occurrence is still checked: an earlier one that breaks the rules is refused.
+	if err := DecodeStrict([]byte(`{"obj":{"b":1},"obj":{"b":"2"}}`), &repeated{}); !errors.Is(err, ErrInvalidRequest) {
+		t.Errorf("a bad earlier occurrence: err = %v", err)
+	}
+}
+
 func TestDecodeErrorNamesNoInput(t *testing.T) {
 	var e enrollRequest
 	err := DecodeStrict([]byte(`{`+enrollBase+`,"secret-key-name":"secret-value"}`), &e)
@@ -252,5 +296,77 @@ func TestErrorBody(t *testing.T) {
 	want := `{"code":"REVISION_CONFLICT","messageKey":"error.revision_conflict","requestId":"rid","currentRevision":"7","reason":"ROTATED","activeRingers":[]}`
 	if string(b) != want {
 		t.Errorf("ErrorBody = %s", b)
+	}
+}
+
+// Types for the repeated-member rule: an enum and a time by their text, an Int, and a nested value with a default.
+type repLevel string
+
+func (l *repLevel) UnmarshalText(b []byte) error {
+	if s := string(b); s == "LOW" || s == "HIGH" {
+		*l = repLevel(s)
+		return nil
+	}
+	return errors.New("unknown level")
+}
+
+type repClock string
+
+func (c *repClock) UnmarshalText(b []byte) error {
+	if s := string(b); s == "07:00" || s == "08:00" {
+		*c = repClock(s)
+		return nil
+	}
+	return errors.New("not a time")
+}
+
+type repInner struct {
+	At    repClock `json:"at"`
+	Count int32    `json:"count"`
+	On    bool     `json:"on" strict:"optional"`
+}
+
+func (i *repInner) UnmarshalJSON(b []byte) error {
+	type plain repInner
+	v := plain{On: true}
+	if err := DecodeStrict(b, &v); err != nil {
+		return err
+	}
+	*i = repInner(v)
+	return nil
+}
+
+type repOuter struct {
+	Level  repLevel   `json:"level"`
+	Inner  repInner   `json:"inner"`
+	Count  int32      `json:"count"`
+	Levels []repLevel `json:"levels" strict:"optional"`
+}
+
+// kotlinx decodes a repeated member every time it occurs, so an earlier occurrence that is no valid value of its type is
+// refused even when a valid one follows; the last valid one is kept whole (G4 part 1 review).
+func TestDecodeStrictDecodesEveryOccurrence(t *testing.T) {
+	const inner = `{"at":"07:00","count":1}`
+	refuse := map[string]string{
+		"an unknown enum name first":   `{"level":"BOGUS","level":"LOW","inner":` + inner + `,"count":1}`,
+		"a broken nested value first":  `{"level":"LOW","inner":{"bad":1},"inner":` + inner + `,"count":1}`,
+		"a bad time first, nested":     `{"level":"LOW","inner":{"at":"99:99","at":"07:00","count":1},"count":1}`,
+		"an Int out of range first":    `{"level":"LOW","inner":` + inner + `,"count":99999999999,"count":1}`,
+		"an Int out of range, nested":  `{"level":"LOW","inner":{"at":"07:00","count":2147483648,"count":1},"count":1}`,
+		"a bad list element first":     `{"level":"LOW","inner":` + inner + `,"count":1,"levels":["BOGUS"],"levels":["LOW"]}`,
+		"a bad nested value, repeated": `{"level":"LOW","inner":{"at":"99:99","count":1},"inner":` + inner + `,"count":1}`,
+	}
+	for name, body := range refuse {
+		if err := DecodeStrict([]byte(body), &repOuter{}); !errors.Is(err, ErrInvalidRequest) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	var v repOuter
+	if err := DecodeStrict([]byte(`{"level":"HIGH","level":"LOW","inner":{"at":"08:00","count":2,"on":false},"inner":`+inner+
+		`,"count":2147483647,"count":1,"levels":["HIGH","LOW"],"levels":["LOW"]}`), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Level != "LOW" || v.Inner != (repInner{At: "07:00", Count: 1, On: true}) || v.Count != 1 || len(v.Levels) != 1 || v.Levels[0] != "LOW" {
+		t.Errorf("v = %+v", v)
 	}
 }

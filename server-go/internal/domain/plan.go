@@ -41,6 +41,13 @@ func (r ScheduleRule) check() (*time.Location, error) {
 	return loc, nil
 }
 
+// Validate reports an invalid rule (an unknown zone, weekday bits outside 0..127, an end date on a one-time rule or before
+// the start) as ErrInvalidInput.
+func (r ScheduleRule) Validate() error {
+	_, err := r.check()
+	return err
+}
+
 // Equal reports whether two rules are the same (a change makes a new schedule version).
 func (r ScheduleRule) Equal(o ScheduleRule) bool {
 	sameEnd := r.EndDate == nil && o.EndDate == nil || r.EndDate != nil && o.EndDate != nil && *r.EndDate == *o.EndDate

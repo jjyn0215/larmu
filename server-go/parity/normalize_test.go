@@ -3,11 +3,15 @@ package parity
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+
+	"larmu.app/server/internal/domain"
 )
 
 func hmacHex(key []byte, s string) string {
@@ -181,6 +185,134 @@ func TestRenderNamesUpperCaseCopies(t *testing.T) {
 		out := NewNormalizer(master).Render(Observation{Exchanges: []Exchange{{Label: "x", Method: "GET", Path: "/api/v1/devices/" + raw, Status: 404}}})
 		if !strings.Contains(out, raw) {
 			t.Errorf("%s renamed:\n%s", raw, out)
+		}
+	}
+}
+
+// inviteRun creates two invites and accepts one: the tokens are random, the row keeps the HMAC of each, and which token
+// was accepted must stay visible.
+func inviteRun(master []byte, accepted int) Observation {
+	key := subKey(master, "invite-code")
+	tokens := [2]string{randomInviteToken(), randomInviteToken()}
+	return Observation{
+		Exchanges: []Exchange{
+			{Label: "create 1", Method: "POST", Path: "/api/v1/groups/x/invites", Status: 201, RespBody: `{"token":"` + tokens[0] + `"}`},
+			{Label: "create 2", Method: "POST", Path: "/api/v1/groups/x/invites", Status: 201, RespBody: `{"token":"` + tokens[1] + `"}`},
+			{Label: "accept", Method: "POST", Path: "/api/v1/invites/accept", ReqBody: `{"token":"` + tokens[accepted] + `"}`, Status: 200},
+		},
+		Tables: map[string][]string{"invites": {`{"code_hmac":"` + hmacHex(key, tokens[0]) + `","n":1}`, `{"code_hmac":"` + hmacHex(key, tokens[1]) + `","n":2}`}},
+	}
+}
+
+func randomInviteToken() string {
+	return strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimRight(uuidBase64(), "="))
+}
+
+func uuidBase64() string {
+	id := uuid.New()
+	return base64.StdEncoding.EncodeToString(id[:])
+}
+
+func TestRenderNamesInviteTokens(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	a, b := NewNormalizer(master).Render(inviteRun(master, 0)), NewNormalizer(master).Render(inviteRun(master, 0))
+	if d := FirstDifference(a, b); d != "" {
+		t.Fatalf("two runs of the same behaviour differ:\n%s\n%s", d, a)
+	}
+	for _, want := range []string{`{"token":"invite#1"}`, `{"token":"invite#2"}`, `> {"token":"invite#1"}`,
+		`"code_hmac":"<hmac:invite-code(invite#1)>","n":1`, `"code_hmac":"<hmac:invite-code(invite#2)>","n":2`} {
+		if !strings.Contains(a, want) {
+			t.Errorf("render lacks %s:\n%s", want, a)
+		}
+	}
+	if c := NewNormalizer(master).Render(inviteRun(master, 1)); FirstDifference(a, c) == "" {
+		t.Fatal("accepting the other invite was normalised away")
+	}
+}
+
+// occurrenceRun is a run that shows one alarm's two occurrences and a group command's effect on a member, with its own
+// random ids; wrong swaps one occurrence ID for that of another version or instant, or the effect's for another type.
+func occurrenceRun(t *testing.T, wrong string, reverse bool) Observation {
+	t.Helper()
+	alarm, user, action := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	at1, _ := time.Parse(time.RFC3339, "2026-03-02T22:00:00Z")
+	at2 := at1.Add(24 * time.Hour)
+	o1, err := domain.OccurrenceID(alarm, 2, at1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o2, _ := domain.OccurrenceID(alarm, 2, at2)
+	effect, _ := domain.EffectID(action, user, domain.Snooze)
+	switch wrong {
+	case "version":
+		o2, _ = domain.OccurrenceID(alarm, 3, at2)
+	case "instant":
+		o2, _ = domain.OccurrenceID(alarm, 2, at2.Add(time.Minute))
+	case "type":
+		effect, _ = domain.EffectID(action, user, domain.Dismiss)
+	}
+	rows := []string{`{"occurrence_id":"` + o1 + `","user_id":"` + user + `"}`, `{"occurrence_id":"` + o2 + `","user_id":"` + user + `"}`}
+	if reverse {
+		rows[0], rows[1] = rows[1], rows[0]
+	}
+	return Observation{
+		Exchanges: []Exchange{
+			{Label: "create", Method: "POST", Path: "/api/v1/alarms", Status: 201, RespBody: `{"alarmId":"` + alarm + `","ownerUserId":"` + user + `"}`},
+			{Label: "plan", Method: "GET", Path: "/api/v1/alarms/" + alarm + "/plan", Status: 200,
+				RespBody: `{"scheduleVersion":"2","occurrences":[{"occurrenceId":"` + o1 + `","plannedAt":"2026-03-02T22:00:00Z"},` +
+					`{"occurrenceId":"` + o2 + `","plannedAt":"2026-03-03T22:00:00Z"}]}`},
+			{Label: "act", Method: "POST", Path: "/api/v1/occurrences/" + o1 + "/actions", ReqBody: `{"actionId":"` + action + `"}`, Status: 200},
+		},
+		Tables: map[string][]string{"member_states": rows, "remote_effects": {`{"id":"` + effect + `","target_user_id":"` + user + `"}`},
+			"action_receipts": {`{"request_hash":"` + sha256Hex("POST /api/v1/occurrences/"+o1+"/actions\n"+`{"actionId":"`+action+`"}`) + `"}`},
+			"audit_events":    {`{"target_type":"occurrence","target_ref":"` + auditRef(o2) + `"}`}},
+	}
+}
+
+// auditRef is an audit reference as the servers write it: the audit key's HMAC, its first 24 hex digits.
+func auditRef(s string) string {
+	for _, k := range DeriveSubKeys([]byte("0123456789abcdef0123456789abcdef")) {
+		if k.Label == "audit-ref" {
+			m := hmac.New(sha256.New, k.Key)
+			m.Write([]byte(s))
+			return hex.EncodeToString(m.Sum(nil))[:24]
+		}
+	}
+	panic("no audit-ref key")
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+// Occurrence and effect IDs (uuid5 over names made of the run's random ids, SPEC.md 3.3) are recomputed: two runs with
+// different random ids render alike, rows keyed by them are ordered by their names, and an ID of another version,
+// instant or type is not taken for the right one.
+func TestRenderRecomputesOccurrenceAndEffectIDs(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	good := NewNormalizer(master).Render(occurrenceRun(t, "", false))
+	for _, want := range []string{
+		`"occurrenceId":"<uuid5:occurrence(uuid4#1|2|2026-03-02T22:00:00Z)>"`,
+		`"occurrenceId":"<uuid5:occurrence(uuid4#1|2|2026-03-03T22:00:00Z)>"`,
+		`{"id":"<uuid5:effect(uuid4#3|uuid4#2|SNOOZE)>","target_user_id":"uuid4#2"}`,
+		// A receipt's request hash over the action's path: the occurrence ID in its input is named too.
+		`{"request_hash":"<sha256(POST /api/v1/occurrences/<uuid5:occurrence(uuid4#1|2|2026-03-02T22:00:00Z)>/actions`,
+		// An audit row's reference to an occurrence (only the table shows the ID, so it is taken from the rows).
+		`"target_ref":"<ref:audit-ref(<uuid5:occurrence(uuid4#1|2|2026-03-03T22:00:00Z)>)>"`,
+	} {
+		if !strings.Contains(good, want) {
+			t.Fatalf("%s missing:\n%s", want, good)
+		}
+	}
+	for i := range 8 {
+		if d := FirstDifference(good, NewNormalizer(master).Render(occurrenceRun(t, "", i%2 == 0))); d != "" {
+			t.Fatalf("two runs of the same behaviour differ:\n%s", d)
+		}
+	}
+	for _, wrong := range []string{"version", "instant", "type"} {
+		if FirstDifference(good, NewNormalizer(master).Render(occurrenceRun(t, wrong, false))) == "" {
+			t.Errorf("an ID of another %s rendered as the right one", wrong)
 		}
 	}
 }
