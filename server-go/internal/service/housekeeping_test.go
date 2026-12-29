@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sort"
@@ -101,5 +102,64 @@ func TestHousekeepingCountsChanged(t *testing.T) {
 	c := HousekeepingCounts{{"receipts", 0}, {"events", 3}, {"audit", 0}, {"journalFiles", 1}}
 	if got := strings.Join(c.Changed(), " "); got != "events=3 journalFiles=1" {
 		t.Errorf("changed: %s", got)
+	}
+}
+
+// TestRestEvery pins Housekeeping.start's `delay(interval); runOnce()`: the first pass comes an interval after the start
+// and each next one an interval after the previous pass returned, so a slow pass pushes the next start back.
+func TestRestEvery(t *testing.T) {
+	const interval = 40 * time.Millisecond
+	const slow = 60 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	begin := time.Now()
+	var starts, ends []time.Duration
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		restEvery(ctx, interval, func(context.Context) {
+			starts = append(starts, time.Since(begin))
+			time.Sleep(slow)
+			ends = append(ends, time.Since(begin))
+			if len(starts) == 3 {
+				cancel()
+			}
+		})
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("restEvery did not stop after its context ended")
+	}
+	if len(starts) != 3 {
+		t.Fatalf("passes = %d, want 3 (it must stop once ctx ends)", len(starts))
+	}
+	if starts[0] < interval {
+		t.Errorf("first pass at %v, want at least one interval (%v) after the start", starts[0], interval)
+	}
+	for i := 1; i < len(starts); i++ {
+		if rest := starts[i] - ends[i-1]; rest < interval {
+			t.Errorf("pass %d started %v after pass %d ended, want at least %v (a ticker would start it early)", i+1, rest, i, interval)
+		}
+	}
+}
+
+// TestRestEveryStopsWhileWaiting: a context that ends during the wait stops the loop without another pass.
+func TestRestEveryStopsWhileWaiting(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	passes := 0
+	go func() {
+		defer close(done)
+		restEvery(ctx, time.Hour, func(context.Context) { passes++ })
+	}()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("restEvery did not stop while waiting")
+	}
+	if passes != 0 {
+		t.Fatalf("passes = %d, want 0", passes)
 	}
 }

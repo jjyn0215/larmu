@@ -231,6 +231,28 @@ func TestRenderNamesInviteTokens(t *testing.T) {
 	}
 }
 
+// TestRenderNamesUnsealedInviteTokens: a receipt unseal-receipts opened keeps the invite's answer as a JSON string in its
+// row (row_to_json escapes it); the token there has the name it has in the answer, and another token stays apart.
+func TestRenderNamesUnsealedInviteTokens(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	run := func(receiptOf int) Observation {
+		o := inviteRun(master, 0)
+		tokens := []string{o.Exchanges[0].RespBody[10:32], o.Exchanges[1].RespBody[10:32]}
+		o.Tables["action_receipts"] = []string{`{"response_body":"{\"inviteId\":\"x\",\"token\":\"` + tokens[receiptOf] + `\",\"maxUses\":3}"}`}
+		return o
+	}
+	a, b := NewNormalizer(master).Render(run(1)), NewNormalizer(master).Render(run(1))
+	if d := FirstDifference(a, b); d != "" {
+		t.Fatalf("two runs of the same behaviour differ:\n%s\n%s", d, a)
+	}
+	if want := `{"response_body":"{\"inviteId\":\"x\",\"token\":\"invite#2\",\"maxUses\":3}"}`; !strings.Contains(a, want) {
+		t.Errorf("render lacks %s:\n%s", want, a)
+	}
+	if c := NewNormalizer(master).Render(run(0)); FirstDifference(a, c) == "" {
+		t.Fatal("the receipt of the other invite was normalised away")
+	}
+}
+
 // pairingRun makes two pairings, polls one with its secret and approves one by its QR token from another network: the
 // tokens are random, the row keeps the QR token's HMAC, the secret's SHA-256 and the network references, and which pairing
 // was polled and approved must stay visible.

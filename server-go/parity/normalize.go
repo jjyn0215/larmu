@@ -69,6 +69,7 @@ func DeriveSubKeys(master []byte) []SubKey {
 //
 //	"token":"…"     an invite token as JSON carries it (Crypto.token(16): 22 base64url characters, the route's body and
 //	                answer, a sealed receipt): the value is named invite#n, its key stays
+//	\"token\":\"…\" the same in a row's JSON string (a receipt unseal-receipts opened, G6 3b): the same name
 //	"qrToken":"…"   a pairing's QR token and poll secret (Crypto.token(32): 43 characters) as JSON carries them, and the
 //	"pollSecret":"…" poll secret in `Authorization: Pairing …`: named qr#n and poll#n, the key or scheme stays (secretForms)
 //	Pairing …
@@ -83,7 +84,7 @@ func DeriveSubKeys(master []byte) []SubKey {
 //	UPPER-CASE UUID a client's upper-case copy of a named or recomputed id (Http.kt parseUuid takes either case):
 //	                upper(uuid4#n), upper(<uuid5:…>); one whose lower-case form has no name stays as it is
 //	hex run         a 64-character one is a SHA-256 or HMAC, a 24-character one an audit reference; others stay
-var token = regexp.MustCompile(`"token":"[A-Za-z0-9_-]{22}"|"qrToken":"[A-Za-z0-9_-]{43}"|"pollSecret":"[A-Za-z0-9_-]{43}"|Pairing [A-Za-z0-9_-]{43}|` +
+var token = regexp.MustCompile(`"token":"[A-Za-z0-9_-]{22}"|\\"token\\":\\"[A-Za-z0-9_-]{22}\\"|"qrToken":"[A-Za-z0-9_-]{43}"|"pollSecret":"[A-Za-z0-9_-]{43}"|Pairing [A-Za-z0-9_-]{43}|` +
 	`"statusToken":"[A-Za-z0-9_-]{32}"|X-Deletion-Token: [A-Za-z0-9_-]{32}|\\\\x[0-9a-f]*|sealed:v[0-9]+:[A-Za-z0-9+/=]*|las_[A-Za-z0-9_-]{43}|web-[A-Za-z0-9_-]{16}|` +
 	`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}|[0-9a-f]+`)
 
@@ -91,6 +92,7 @@ var token = regexp.MustCompile(`"token":"[A-Za-z0-9_-]{22}"|"qrToken":"[A-Za-z0-
 // and suffix, the value inside gets the name, and the bare value (what a hash is over) has the name too.
 var secretForms = []struct{ prefix, suffix, kind string }{
 	{`"token":"`, `"`, "invite"},
+	{`\"token\":\"`, `\"`, "invite"},
 	{`"qrToken":"`, `"`, "qr"},
 	{`"pollSecret":"`, `"`, "poll"},
 	{`Pairing `, ``, "poll"},

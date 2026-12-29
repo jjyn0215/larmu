@@ -65,6 +65,7 @@ func testHooks(getenv func(string) string) func(context.Context, *slog.Logger, *
 		mux.HandleFunc("POST /_test/pairing-draws", h.pairingDraws)
 		mux.HandleFunc("POST /_test/rights-jobs", h.rightsJobs)
 		mux.HandleFunc("POST /_test/housekeeping", h.housekeep)
+		mux.HandleFunc("POST /_test/command", h.command)
 		mux.HandleFunc("POST /_test/auth-admin", h.useAuthAdmin)
 		mux.HandleFunc("POST /_test/auth-admin-requests", h.authAdminRequests)
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -275,6 +276,45 @@ func (h *hooks) housekeep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeHookJSON(w, map[string][]string{"changed": counts.Changed()})
+}
+
+// command is POST /_test/command {args}: a maintenance command (commands.go parseMaintenance, execMaintenance) on the
+// scenario's database, app and clock → {"result": {name: number…}}, the numbers its log line reports; or {"refused":
+// message} for what Kotlin raises with require (ParityServer.command): a refused command line, or a sync generation out
+// of range.
+func (h *hooks) command(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Args []string `json:"args"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Args) == 0 {
+		http.Error(w, "args is required", http.StatusBadRequest)
+		return
+	}
+	h.mu.Lock()
+	app := h.app
+	h.mu.Unlock()
+	if app == nil {
+		http.Error(w, "no server", http.StatusConflict)
+		return
+	}
+	cmd, err := parseMaintenance(req.Args)
+	if err == nil {
+		var done summary
+		if done, err = execMaintenance(r.Context(), cmd, app); err == nil {
+			result := map[string]int64{}
+			for _, it := range done.Items {
+				result[it.Name] = it.Value
+			}
+			writeHookJSON(w, map[string]any{"result": result})
+			return
+		}
+	}
+	var ue *usageError
+	if errors.As(err, &ue) || errors.Is(err, service.ErrSyncGenerationRange) {
+		writeHookJSON(w, map[string]string{"refused": err.Error()})
+		return
+	}
+	http.Error(w, "command: "+err.Error(), http.StatusInternalServerError)
 }
 
 // rightsJobs is POST /_test/rights-jobs: the rights part of a housekeeping pass (Housekeeping.kt runOnce: completeExports,

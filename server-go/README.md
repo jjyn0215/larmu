@@ -1,7 +1,7 @@
 # server-go
 
 Larmu API 서버의 Go 재작성(ADR [0031](../docs/adr/0031-native-apps-with-per-platform-logic.md), [server-go-plan](../docs/server-go-plan.md)).
-병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태), **G4 2단계**(그룹·초대·멤버·역할·승계·공유), **G4 3단계**(계획·today·ring-plan과 그 라벨(아래 '라벨'), 회차 행동·기록·그룹 회차 조회), **G4 4단계**(웹 계약 골든, 아래 '웹 계약 골든'), **G5 1단계**(REST 동기화: `GET /sync`, `GET /sync/snapshot`, `POST /sync/acks`의 이벤트 ACK·울림 보고·적용 보고와 그룹 도달 응답), **G5 2·3단계**(SSE `/events`·LISTEN 깨우기, 전달 워커·FCM), **G6 1단계**(QR 로그인, 아래 'G6 1단계'), **G6 2단계**(권리: 데이터 열람·내보내기·계정 삭제와 Firebase 계정 삭제, 아래 'G6 2단계'), **G6 3단계 앞부분**(정기 작업: 권리 작업, 보존, 옛 영수증 봉인, 철회 원장 내보내기와 파일 정리, QR 페어링 만료, 아래 'G6 3단계 앞부분')이다. 나머지는 G6 3단계 뒷부분(운영 명령 `unseal-receipts`·`reapply-revocations`·`start-sync-generation`).
+병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태), **G4 2단계**(그룹·초대·멤버·역할·승계·공유), **G4 3단계**(계획·today·ring-plan과 그 라벨(아래 '라벨'), 회차 행동·기록·그룹 회차 조회), **G4 4단계**(웹 계약 골든, 아래 '웹 계약 골든'), **G5 1단계**(REST 동기화: `GET /sync`, `GET /sync/snapshot`, `POST /sync/acks`의 이벤트 ACK·울림 보고·적용 보고와 그룹 도달 응답), **G5 2·3단계**(SSE `/events`·LISTEN 깨우기, 전달 워커·FCM), **G6 1단계**(QR 로그인, 아래 'G6 1단계'), **G6 2단계**(권리: 데이터 열람·내보내기·계정 삭제와 Firebase 계정 삭제, 아래 'G6 2단계'), **G6 3단계 앞부분**(정기 작업: 권리 작업, 보존, 옛 영수증 봉인, 철회 원장 내보내기와 파일 정리, QR 페어링 만료, 아래 'G6 3단계 앞부분'), **G6 3단계 뒷부분**(운영 명령 `unseal-receipts`·`reapply-revocations`·`start-sync-generation`, 아래 'G6 3단계 뒷부분')이다. 계획서 5절의 G1~G6 범위가 모두 들어왔고, 다음은 G7(동등성 마무리)이다.
 
 ## 명령
 
@@ -21,7 +21,7 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 ```
 
 `server healthcheck`는 `http://localhost:$SERVER_PORT/api/health/ready`가 200이면 0으로 끝난다(이미지에 curl이 없어 Compose healthcheck가 쓴다).
-모르는 하위 명령은 사용법을 찍고 2로 끝난다(Kotlin은 모르는 인자면 서비스를 띄운다. 오타 난 운영 명령이 같은 DB에 서버를 하나 더 띄우지 않게 바꿨다). 운영 명령(`unseal-receipts` 등)은 G6.
+모르는 하위 명령은 사용법을 찍고 2로 끝난다(Kotlin은 모르는 인자면 서비스를 띄운다. 오타 난 운영 명령이 같은 DB에 서버를 하나 더 띄우지 않게 바꿨다). 운영 명령 `unseal-receipts`·`reapply-revocations <journal-dir>`·`start-sync-generation <journal-dir> --after-restore`는 아래 'G6 3단계 뒷부분'.
 
 ## 구성
 
@@ -137,6 +137,7 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
   - `POST /_test/pairing-draws {draws}`(G6 1단계): QR 로그인 코드·보기를 뽑는 다음 난수(`SecureRandom.next(31)` 값)를 정한다. reset 때 비운다(아래 'G6 1단계').
   - `POST /_test/rights-jobs`(G6 2단계): 정기 작업의 권리 부분(내보내기 완료·만료, 계정 삭제 처리)을 그 서버의 시계로 한 번 돌리고 처리한 수를 돌려준다.
   - `POST /_test/housekeeping`(G6 3단계 앞부분): 그 서버의 정기 작업(`Housekeeping.runOnce`)을 그 서버의 시계로 한 번 돌린다. 철회 원장 폴더(`REVOCATION_JOURNAL_DIR`)는 reset의 `journalDir`이다. 하니스는 실행마다 폴더 하나를 주고 전환해도 그대로 넘긴다(운영 볼륨이 롤백을 넘어 남듯). reset이 프로세스 시작이므로 옛 영수증 봉인은 reset마다 다시 한 번 돈다. Go는 바뀐 수(`changed`)를 돌려주지만 Kotlin은 돌려주지 않아 비교하지 않는다.
+  - `POST /_test/command {args}`(G6 3단계 뒷부분): 운영 명령 하나를 그 서버의 시나리오 앱(같은 DB·키·시계)으로 돌린다. 답은 그 명령이 로그에 남기는 수(`{"result":{…}}`) 또는 거부한 명령줄의 메시지(`{"refused":…}`). Go는 운영 바이너리와 같은 `parseMaintenance`·`execMaintenance`, Kotlin은 `runCommand`(`unseal-receipts`·`start-sync-generation`, 로그 줄의 수를 붙잡아 돌려줌)와 `reapply-revocations`의 몸통(`readJournal` → `reapply`, 운영에서는 그 앞에 migrate가 있으나 시험 DB는 이미 V13). 명령줄의 `{journal}`은 그 실행의 원장 폴더다.
   - `POST /_test/auth-admin {answers}`·`POST /_test/auth-admin-requests`(G6 2단계): 그 서버의 계정 삭제를 운영 Firebase 삭제기로 바꿔 가짜 Identity Toolkit에 붙이고 답을 정한다. 받은 요청을 꺼낸다(아래 'G6 2단계').
   - 운영 바이너리에는 없다(`hooks_off.go`, 시험 `TestNoTestHooksInProductionBuild`). `DEPLOY_ENV=production`이면 둘 다 기동을 거부한다. Kotlin 쪽은 이미지에 들어가지 않는 시험 소스다.
 - **DB**: PostgreSQL 17.5 컨테이너 하나, Flyway CLI 이미지로 만든 템플릿 DB, 실행마다 `CREATE DATABASE … TEMPLATE`으로 새 사본.
@@ -156,7 +157,7 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
 - **LISTEN**(G5 2단계): 두 시험 서버 모두 reset마다 운영과 같은 LISTEN 연결을 그 DB에 띄우고, 연결된 뒤에 답한다(Kotlin은 운영 `Listener`에 빈 outbox 콜백, Go는 `hub.Listener`). `POST /_test/listener {"drop":true|false}`는 그 연결이 받은 알림을 버리게 한다(Kotlin `dropNotifications`, PRD 9.1 NOTIFY 유실).
 - **전달 워커와 보낸 푸시**(G5 3단계, 계획서 3.2 3): 시험 서버는 워커를 백그라운드로 돌리지 않는다. 시나리오가 정한 때에 `POST /_test/worker`가 운영과 같은 워커(Kotlin `DeliveryWorker(app, parallelism = 1)`의 `drain()`, Go `worker.New(…, Parallelism: 1)`의 `Drain`)를 그 서버의 시계로 한 번 비운다. 동시 1개라 꺼낸 순서대로 보낸다. 그 서버의 송신기는 보낸 메시지(주소·data·priority·TTL ms·eventType)를 기록하고 `POST /_test/pushes`가 꺼내 간다. `POST /_test/push-results {주소: [결과…]}`는 그 주소의 다음 보내기 결과를 차례로 정한다(`SENT`, `RETRY:코드`, `TERMINAL:코드`, `DEAD_TOKEN:코드`(주소도 지움), 정하지 않으면 `SENT`). 기록과 대본은 서버 메모리라 `Switch()` 때 새로 시작한다. `S.Drain`은 꺼낸 수와 보낸 메시지(키를 정렬한 JSON, Kotlin의 data 맵은 넣은 순서라서)를 기록의 한 교환으로 남긴다.
 - **재시도 대기**: 두 구현 모두 시드할 수 없는 난수다(`kotlin.random.Random`, `math/rand/v2`). 그래서 덤프의 `next_attempt_at`은 그 실행의 어느 drain 시각 + 백오프 범위 안인지 확인한 뒤 `<backoff>`로 바꾼다(`parity/backoff.go`). 재시도 행은 지금 시도 뒤의 범위, 끝난 행(sent·dead는 이 열을 두므로 마지막 재시도의 값이 남음)은 앞 시도들 뒤의 범위다. 한 번도 미뤄지지 않은 행(`created_at`과 같음)은 그대로 둔다. 범위 밖이면 실패로 보고한다(`TestMaskBackoff`).
-- **아직 없는 것**: 운영 명령(`unseal-receipts`·`reapply-revocations`·`start-sync-generation`)의 시험은 G6 3단계 뒷부분. 정기 작업 한 번(계획서 3.2 3)은 G6 3단계 앞부분의 `/_test/housekeeping`이 돈다.
+- **갈고리로 도는 것**: 정기 작업 한 번(계획서 3.2 3)은 G6 3단계 앞부분의 `/_test/housekeeping`이, 운영 명령(계획서 5절 G6 "운영 명령 시험")은 G6 3단계 뒷부분의 `/_test/command`가 돈다.
 
 G3 2단계 시나리오(`parity/g3p2_test.go`, 모두 교차):
 
@@ -340,7 +341,8 @@ PRD 5.3 열람·이전·탈퇴. 라우트 6개(`GET /account/data`, `POST /accou
 PRD 5.3·7.2의 보존 기간과 권리 작업을 도는 배경 작업. `internal/service/housekeeping.go`(`Housekeeping.RunOnce`·`Run`), `internal/store/queries/housekeeping.sql`. 운영 `serve`가 `WORKER_ENABLED`일 때 LISTEN·전달 워커와 함께 띄운다(`cmd/server/main.go`). 기간은 개인정보 처리방침 4의 것이라 여기를 바꾸면 처리방침이 바뀐다.
 
 - **동작(Kotlin `Housekeeping.runOnce`와 같은 순서, 단계마다 트랜잭션)**: 내보내기 완료·만료 → 계정 삭제 처리 → 철회 원장 내보내기(폴더가 있을 때, 500행) → 옛 영수증 봉인(프로세스마다 한 번, 한 번에 500개, 덜 차면 그만) → 보존 문장들(한 트랜잭션, Kotlin 맵 순서): 만료된 효과 `EXPIRED`(`expires_at <= now`), 영수증 30일, 동기화 이벤트 30일(지운 마지막 seq로 `event_floor` 올림), 보낸·죽은 전달 7일, 회차 만료 뒤 30일, 감사 90일, refresh 답 2분, 내보낸 원장 90일, 이벤트 ACK 30일, 가져오기 30일, 끝난 내보내기 30일, 끝난 삭제 90일, 90일 미접속 기기의 알람과 주소, 살아 있는 세션 없는 브라우저의 울림 등록, 철회 하루 지난 기기의 주소, 끝난 지 30일 지난 브라우저(세션 먼저, 1000개) → 원장 파일 정리 → 페어링 만료(`EXPIRED`, 닫은 이유는 그때의 상태, 승인자로 `PAIRING_EXPIRE` 감사)와 24시간 지난 행 → 한도 기록 정리. 지우는 문장은 Kotlin처럼 한 번에 5000개(회차 2000개)다.
-- **주기**: 60초, 첫 실행도 60초 뒤(Kotlin `delay` 먼저). 한 단계가 실패하면 그 실행은 거기서 끝나고 `housekeeping failed`를 경고로 남긴 뒤 다음 주기에 다시 돈다.
+- **주기**: 실행이 끝난 뒤 60초를 쉬고 다음 실행을 한다. 첫 실행도 60초 뒤다(Kotlin `while (isActive) { delay(interval); runOnce() }`, `Housekeeping.kt:41-48`). 3단계 앞부분에는 `time.Ticker`(시작 사이 60초)였고, 리뷰 남은 이슈로 G6 3단계 뒷부분에서 Kotlin처럼 바꿨다(`restEvery`, `TestRestEvery`: 느린 실행 뒤에도 다음 시작이 끝에서 60초 뒤인지 본다. Ticker로 되돌리면 실패). 한 단계가 실패하면 그 실행은 거기서 끝나고 `housekeeping failed`를 경고로 남긴 뒤 다음 주기에 다시 돈다.
+- **인스턴스가 여럿이면**(G6 3단계 앞부분 리뷰, Kotlin과 같음): 계정 삭제 처리(`ProcessDeletions`)는 작업 행을 잠그지 않고 고르므로, 두 프로세스가 같은 작업을 함께 처리해 감사 기록이 두 번 남을 수 있다. 지금은 서버가 하나라 생기지 않는다.
 - **철회 원장 내보내기**(`Rights.kt exportJournal`): 내보내지 않은 행을 seq 순서로, 행의 시각의 UTC 날짜마다 `revocations-YYYY-MM-DD.jsonl`에 덧붙이고 파일마다 fsync한 뒤 같은 트랜잭션에서 내보냄으로 표시한다. 줄은 `JournalEntry`를 `ProtocolJson.strict`로 쓴 것과 같다: 선언 순서, null 멤버 생략, seq·epoch는 수, `at`은 `Instant.toString`(정각이면 소수 없음, 아니면 3·6·9자리). 폴더는 처음 내보낼 때 만든다.
 - **원장 파일 정리**(`pruneJournal`): 그 날의 끝(다음 날 0시 UTC)이 90일 전 이전이면 그 날 파일을 지운다. 이름이 맞아도 링크·폴더는 남기고(`NOFOLLOW_LINKS`), 다른 이름과 없는 날짜(`2026-02-30`)도 남긴다.
 - **운영 연결 시험** `cmd/server` `TestServeHousekeeping`(G6 2단계 리뷰, 계획서 4.2 6): 운영 빌드의 `serve`를 실제 DB로 띄우고 주기를 50ms로 줄여, `WORKER_ENABLED`면 정기 작업이 내보내기를 만들고 계정 삭제를 끝내며 원장 파일을 쓰고 90일 지난 감사 행을 지우는지, 끄면 아무것도 돌지 않는지 본다. `main.go`의 `go housekeeping.Run(…)` 줄을 빼면 실패한다.
@@ -354,6 +356,27 @@ PRD 5.3·7.2의 보존 기간과 권리 작업을 도는 배경 작업. `interna
   - `housekeeping-pairings`: 대기·스캔·승인 페어링이 만료 순간에 `EXPIRED`(이유는 그때의 상태, 승인자 감사), 그 뒤 상태 읽기와 완료는 410, 행은 24시간 뒤.
 - **Go만 보는 시험**: `internal/service` `TestJavaInstant`, `TestJournalLine`, `TestPruneJournal`, `TestHousekeepingCountsChanged`.
 - **변이**(로컬, Go끼리와 위 시험): 12개 모두 잡혔다. 영수증 경계 `<=`, `event_floor` 안 올림, 효과 만료 경계 `<`, 전달 상태 조건 빼기(처음에는 살아남아 같은 순간의 재시도 대기를 시나리오에 더함), 울림 등록 경계 `>=`, 페어링 만료 경계, 페어링 삭제 경계, 봉인 한 번 표시 빼기, 정각의 소수, 링크·폴더 지우기, 파일 정리 경계, 운영 연결 빼기.
+
+## G6 3단계 뒷부분: 운영 명령 (`Application.kt` runCommand, `Rights.kt` reapply·readJournal, `Sync.kt` startSyncGeneration)
+
+롤백·복구 런북(deploy/README, docs/deploy-plan.md 4.2)이 서비스를 멈춘 채 같은 이미지로 돌리는 하위 명령 셋. `cmd/server/commands.go`, `internal/service/ops.go`, `internal/store/queries/ops.sql`. 셋 다 서비스를 짓지 않는다: Firebase·푸시·LISTEN·워커 없이 실제 시계로, 설정은 서비스와 같이 읽는다(Kotlin도 Firebase 없이 돈다, `deploy-plan.md` 8절 `9e814b0`). 끝 상태는 0 완료, 1 실패, 2 명령줄 거부다.
+
+- **`server unseal-receipts`**(롤백 런북: 봉인 전 이미지로 돌아갈 때): `sealed:`로 시작하는 영수증을 잠그고 읽어, 설정된 영수증 키로 열리는 것은 평문으로 되돌리고 열리지 않는 것(다른 키·버전)은 그대로 둔다. 로그 `unsealed receipts opened=… unreadable=…`(Kotlin `unsealReceipts`).
+- **`server reapply-revocations <journal-dir>`**(복구 런북 5): 원장 폴더의 `revocations-*.jsonl`을 이름의 UTF-16 순서로 읽어 같은 seq는 먼저 읽은 것만 두고, seq 순서로 한 트랜잭션에서 다시 적용한 뒤 만료된 전달·효과를 정리한다(`EXPIRED_AFTER_RESTORE`, `EXPIRED`). 종류마다 Kotlin `reapply`와 같다: 계정 삭제(세션 `ACCOUNT_DELETED`, 기기 철회, 그룹마다 `departAccount(journaled = false)`, 삭제 대기와 `REAPPLIED` 작업), 계정 전체 로그아웃, 세션·기기 철회(기기 epoch가 원장 epoch 이상이면 그대로), 동의 철회(없는 참여는 끈 채 그 epoch로 다시 만듦), 공유 끔, 멤버십 끝(그룹 삭제면 다시 지움, Owner면 원장의 선택 또는 자동 규칙으로 먼저 넘김(`handOverOnRestore`), 없는 기간은 끝난 행으로 다시 만듦). 읽을 수 없는 ID·모르는 사용자·모르는 종류는 건너뛴다. 로그 `reapplied revocations entries=… applied=…`. 두 번 돌려도 바뀌는 것이 없다.
+- **`server start-sync-generation <journal-dir> --after-restore`**(복구 런북 6): DB의 세대와 폴더의 `sync-generation`에 적힌 세대 중 큰 것 + 1로 모든 사용자의 동기화 로그를 올리고(복원 전 cursor는 410 `SERVER_RESTORED`), 그 세대를 커밋 전에 파일로 쓴다(임시 파일, fsync, 이름 바꾸기). 마지막 세대(8388606)를 넘으면 아무것도 바꾸지 않고 거부한다. 명령줄 검사·메시지와 효과 문구(`START_SYNC_GENERATION_EFFECT`)는 Kotlin과 글자까지 같다.
+- **스키마**: 셋 다 서비스처럼 Flyway 기록이 V13인지 확인하고, 마이그레이션은 하지 않는다. Kotlin의 `reapply-revocations`는 복원된 DB를 그 이미지의 스키마로 올리는 migrate를 먼저 한다(`Db.open(config)`, 사용자 결정 2026-12-29: Go는 스키마 확인으로 대신). 그래서 Go 이미지의 복구 런북은 `migrate` 서비스를 먼저 돌려야 한다(계획서 4.2 7).
+- **원장 읽기와 잘린 줄**(G6 3단계 앞부분 리뷰): 내보내기는 원자적이지 않아서(Kotlin도 같음) 쓰다가 죽으면 마지막 줄이 잘리고, 다음 내보내기가 그 뒤에 이어 쓴다. 내보내기는 fsync가 끝난 뒤 같은 트랜잭션에서 행을 내보냄으로 표시하므로, 잘린 항목의 행은 표시되지 않은 채 남아 다음 내보내기가 온전한 줄로 다시 쓴다. 그래서 Go는 다음처럼 읽는다(알려진 차이 27).
+  - 잘린 조각 뒤에 온전한 항목이 붙은 줄(`{"seq":`마다 나눠 앞의 조각은 읽히지 않고 뒤 항목은 읽힘): 읽히는 항목만 쓰고, 버린 조각을 파일·줄·바이트 수로 경고한다. 버린 항목은 다른 줄에 온전히 있으므로 잃는 것이 없다.
+  - 그 밖의 읽을 수 없는 줄(파일 끝의 잘린 줄, 손으로 고친 줄): 아무것도 바꾸기 전에 파일·줄 번호로 명령 전체를 거부한다. 그 철회는 다른 곳에 없을 수 있으므로, 운영자가 확인하고 고치거나 지운 뒤 다시 돌린다.
+  - Kotlin은 읽을 수 없는 줄이 하나라도 있으면 kotlinx 디코딩 예외로 명령 전체가 실패한다(`readJournal`, `Rights.kt:426-429`, 메시지에 파일과 줄 번호는 없다).
+- **비교 시나리오**(모두 교차, `parity/g6p3b_test.go`, 시험 서버 `/_test/command`):
+  - `ops-unseal-receipts`: 초대 영수증(봉인됨)과 다른 키·버전으로 봉인된 영수증 둘. 전환한 서버가 하나를 열고 둘을 남기며, 연 영수증이 같은 토큰으로 재생되고, 다시 돌리면 0.
+  - `ops-sync-generation`: 명령줄 거부(디렉터리 없음·둘, 틀린 옵션, `--after-restore` 없음, `reapply-revocations` 디렉터리 없음), 세대 1·2(옵션 앞과 두 번), 기록된 세대(` +7 `)가 DB보다 클 때 8, 마지막 세대를 넘는 기록은 거부하고 아무것도 바꾸지 않음, 읽을 수 없는 기록(`nine`)은 0으로 침. 로그의 cursor와 파일 내용도 본다.
+  - `ops-reapply`: 라우트로 만든 상태 위에 손으로 쓴 원장 24항목(종류마다 적용되는 것과 안 되는 것: 이미 지난 epoch, 없는 행, 읽을 수 없는 ID, 모르는 사용자·종류), 뒤 파일의 같은 seq(앞의 것을 씀), 모르는 멤버, CRLF와 빈 줄, 하루 뒤라 만료된 전달·효과. 12개 적용, 다시 돌리면 0. 사람·기기·멤버십·참여·그룹·삭제 작업을 단계마다 직접 단언한다.
+  - `ops-reapply-restore`: 정기 작업이 내보낸 원장(태블릿 로그아웃, 멤버 나감)과 그 전으로 되돌린 DB(원장 행도 함께 사라짐), 다른 서버가 다시 적용(가장 가까운 이유 `SIGNED_OUT`, 나간 멤버십), 다시 돌리면 0.
+  - 읽을 수 없는 줄은 두 서버가 다르게 다루므로(위) 비교 시나리오에 넣지 않고 Go 시험만 본다.
+- **Go만 보는 시험**: `internal/service` `TestReadJournal`·`TestReadJournalRepairs`(붙은 줄의 수리와 거부할 줄)·`TestReadJournalDirectory`·`TestJavaLines`·`TestDecodeOwnerChoice`·`TestSyncGenerationFile`, `cmd/server` `TestParseMaintenance`·`TestMaintenanceCommands`(운영 경로 `runMaintenance`를 실제 DB로: 끝 상태, 로그, 스키마가 V13이 아니면 1).
+- **변이**(로컬, Go끼리와 위 시험): 11개 가운데 10개가 잡혔다. 전달·효과 정리 빼기, seq 중복 두기, 수리 규칙 빼기(Go 시험만), Owner 넘기기 빼기, 기기 epoch `>=`를 `>`로, 삭제 작업 만들지 않기, 마지막 세대 하나 어긋남, 세대 기록의 공백 자르기 빼기, `--after-restore` 확인 빼기, 로그 올리기 빼기. 멤버십 끝의 `GREATEST`를 값 그대로로 바꾼 변이는 같은 결과다: 그 앞에서 멤버십 epoch가 원장 epoch보다 작을 때만 오고, `endMembership`은 epoch를 하나만 올리므로 원장 epoch를 넘지 않는다(Kotlin도 같은 `GREATEST`).
 
 ## 웹 계약 골든 (계획서 3.3, G4 4단계)
 
@@ -464,6 +487,15 @@ Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응�
     - 재시도를 모두 쓴 뒤의 401과 액세스 토큰 캐시는 23과 같다. Kotlin은 검증기·FCM·삭제가 `GoogleCredentials` 하나를, Go는 검증기와 삭제가 한 `auth.API`의 토큰을, FCM이 따로 둔다.
     - 비교 시험의 Kotlin은 고정 액세스 토큰이라, challenge 없는 401(둘 다 토큰을 새로 받아 다시 보냄)은 Go 단위 시험(`TestFirebaseAdminDeleteUser`)만 본다.
 26. 정기 작업의 로그(G6 3단계 앞부분). Kotlin은 실행마다 `housekeeping {바뀐 수} worker[전달 워커 누적 수] sse=연결 수`를 한 줄로, Go는 slog `housekeeping`에 `changed`(바뀐 수 `이름=수` 목록)와 `sse`를 남기고 전달 워커의 누적 수는 넣지 않는다. 봉인 줄(`housekeeping sealed N legacy receipts`와 Go `housekeeping sealed legacy receipts count=N`), 실패 줄(`housekeeping failed`)도 모양만 다르다. 원장 파일의 줄은 같다(비교 시험 `housekeeping-journal`). 다만 문자열 이스케이프는 10과 같아서, 원장에 쓰는 값(UUID, 종료 이유 같은 서버가 정한 이름)에 제어 문자가 없는 한 차이가 드러나지 않는다.
+27. 운영 명령(G6 3단계 뒷부분). 명령줄의 메시지, 로그 줄의 수, DB와 원장 폴더에 남기는 것은 같다(비교 시험 `ops-*`). 다음은 같게 하지 않았다.
+    - 스키마: Kotlin `reapply-revocations`는 먼저 migrate하고, `unseal-receipts`·`start-sync-generation`은 DB를 그대로 연다. Go는 셋 다 V13인지 확인하고 아니면 1로 끝난다. 마이그레이션은 `migrate` 서비스가 한다(사용자 결정 2026-12-29, 계획서 4.2 7).
+    - 남는 인자: Kotlin은 `unseal-receipts` 뒤의 인자와 `reapply-revocations`의 두 번째 디렉터리부터를 무시한다. Go는 `start-sync-generation`처럼 거부한다(2로 끝남, `usage: unseal-receipts (no arguments, got N)`, `usage: reapply-revocations <journal-dir> (one journal directory, got N)`).
+    - 없는 폴더: Kotlin `readJournal`은 없는 폴더에서 아무것도 읽지 않고(`entries=0`), `start-sync-generation`은 폴더를 만들어 세대를 적는다. Go는 둘 다 1로 끝난다. 복구 때 틀린 경로면 철회를 하나도 적용하지 않거나 진짜 원장 폴더에 세대가 남지 않기 때문이다.
+    - 원장의 읽을 수 없는 줄: 위 'G6 3단계 뒷부분'의 잘린 줄 규칙. Kotlin은 명령 전체가 실패한다.
+    - 원장 값의 꼴: Go는 UUID를 정규 36자로만 받고(Java `UUID.fromString`은 더 너그럽다, 받지 못한 항목은 건너뜀), 수는 엄격 디코더의 꼴만 받는다(따옴표 안의 수, 지수 표기는 그 줄을 읽을 수 없음). `sync-generation` 기록은 ASCII 숫자만 받는다(Kotlin `toLongOrNull`은 다른 Unicode 숫자도 받는다). 원장과 기록은 서버가 쓴 것이라 이 꼴은 생기지 않는다.
+    - 끝 상태와 오류: Kotlin의 명령줄 거부는 처리되지 않은 `IllegalArgumentException`이라 스택과 함께 1로 끝난다. Go는 메시지만 stderr에 찍고 2로 끝난다. 실패 로그는 운영자가 읽을 오류(원장 파일·줄, 폴더, 세대 범위)만 글자 그대로, 나머지는 다른 로그처럼 가린다.
+    - 세대 파일: Go는 이름을 바꾼 뒤 폴더도 fsync한다.
+    - 시간: Kotlin은 `Clock.System`, Go도 실제 시계다. 같은 명령의 시각은 한 번 정해 그 실행 전체에 쓴다(Kotlin `reapply`의 `now`와 같음).
 
 ## 도메인과 fixture 러너 (G2)
 
@@ -521,7 +553,7 @@ G1에는 해당 DTO·마이그레이션이 없어 지금은 동작에 영향이 
 - (G4 3단계에서 맞춤) 비교 시험 정규화의 UUIDv5 재계산: 이제 실행에 나온 알람 ID × schedule version × 초 단위로 떨어지는 시각으로 회차 ID 이름을, 행동 ID × 사용자 ID × `DISMISS`·`SNOOZE`로 effect ID 이름을 만들어 후보에 더한다(`parity/normalize.go` `harvest`·`derivedNames`, `TestRenderRecomputesOccurrenceAndEffectIDs`). 행 정렬 키도 다시 계산한 이름을 쓴다. 아래는 그 전의 기록이다. 지금 후보 이름은 실행에 나온 문자열과 별칭 값, `uuid:문자열` 조합뿐이다. 실제 회차 ID의 이름 `<alarmId>|<scheduleVersion>|<plannedAt>`(SPEC.md 3.3)과 effect ID의 이름 `<originActionId>|<targetUserId>|<type>`은 후보에 없어서, 두 서버가 같은 회차 ID를 만들어도 원래 값 그대로 남는다. 그 값은 실행마다 다른 알람 ID에서 나오므로 K와 G가 다르게 보인다(맞는 ID도 차이로 판정). 회차가 생기는 G4에서 이 꼴의 이름을 후보에 더하고, 합성 입력 시험을 함께 넣는다. (G4 3단계 뒷부분) 다시 계산한 ID가 경로·해시 입력·감사 참조 안에 있을 때도 이름을 붙인다.
 - (G4 1단계에서 맞춤) `GET /devices`의 `pendingAlarms`·`failedAlarms`: Kotlin처럼 참여 알람과 기기별 적용 상태(`applyStates`)로 센다(`internal/service/applystatus.go`, 비교 시험 `apply-states`).
 - (S10 뒤 정리 후보, G4 2단계 리뷰) `requireManager`는 멤버십을 잠그지 않고 읽은 뒤 그룹 행을 잠근다(`Groups.kt:120-126`과 같음). 그래서 그 사이에 강등된 Admin의 고치기·초대가 끝날 수 있다. Kotlin과 같게 두었고, Kotlin을 지운 뒤 그룹 행을 먼저 잠그고 멤버십을 다시 읽는 순서로 바꿀지 정한다.
-- (G6 2단계에서 맞춤, G4 2단계 리뷰) Go `endMembership`에 Kotlin의 `journaled` 인자를 더했고 `departAccount`도 옮겼다(계정 삭제는 `journaled = true`). 복원 때 기록을 다시 쓰지 않는 `departAccount(journaled = false)`와 `handOverOnRestore`는 운영 명령(G6 3단계)에서 쓴다.
+- (G6 2·3단계에서 맞춤, G4 2단계 리뷰) Go `endMembership`에 Kotlin의 `journaled` 인자를 더했고 `departAccount`도 옮겼다(계정 삭제는 `journaled = true`). 복원 때 기록을 다시 쓰지 않는 `departAccount(journaled = false)`와 `handOverOnRestore`는 G6 3단계 뒷부분의 `reapply-revocations`가 쓴다.
 - (G4 3단계에서 맞춤, 알려진 차이 17의 읽기 경로) 읽기 경로의 시간대: Kotlin `prefs`(`Alarms.kt:476-485`)는 계획·today·ring-plan·그룹 회차 조회의 `displayZoneId` 쿼리 값에도, 쿼리가 없을 때 쓰는 계정의 저장 값에도 `Zones.requireIana`를 적용한다(400 `INVALID_REQUEST`). 그래서 Go의 그 읽기 경로도 `EST`·`HST`·`MST`·`ROC`를 400으로 거부해야 Kotlin과 같다(알려진 차이 17의 결정과 같은 집합, `writableZone`을 쓰면 됨). `SystemV/*`는 Kotlin이 받고 Go는 거부하는 알려진 차이로 남는다. G4 1단계 재리뷰의 남은 이슈.
 - (G5 1단계 리뷰, 정상 데이터에서는 생기지 않음) `GroupActionReaches`(`internal/domain/fanout.go`): 저장된 데이터가 어긋나 있으면(본인 상태·게이트의 음수 값, SNOOZED인데 `snoozeUntil` 없음 등, 알려진 차이 11) Go는 `ErrInvalidInput`을 돌려 그 요청이 500이 된다. Kotlin은 생성자 검사가 없어 그대로 계산해 boolean을 돌려준다.
 - (G5 1단계 리뷰, 결과는 같음) 전달 ACK(`POST /sync/acks`의 `acks`): Go는 `INSERT … ON CONFLICT DO UPDATE` 한 문장이고, Kotlin은 `insertIgnore` 다음 `update`다. 남는 행과 응답은 같고, 행을 잠그는 시점만 다르다.

@@ -44,13 +44,16 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	log := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	if len(args) > 0 {
-		switch args[0] {
-		case "healthcheck":
+		switch {
+		case args[0] == "healthcheck":
 			return healthcheck(os.Getenv("SERVER_PORT"))
+		case isMaintenance(args):
+			return runMaintenance(args, log, stderr, os.Getenv)
 		default:
 			// Unlike the Kotlin main (an unknown word starts the service), a mistyped runbook command must not start a second
-			// server on the same database. The maintenance commands arrive with G6.
-			fmt.Fprintln(stderr, "usage: server [healthcheck]")
+			// server on the same database.
+			fmt.Fprintln(stderr, "usage: server [healthcheck | unseal-receipts | reapply-revocations <journal-dir> | "+
+				"start-sync-generation <journal-dir> "+afterRestore+"]")
 			return 2
 		}
 	}

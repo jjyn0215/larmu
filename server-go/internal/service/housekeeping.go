@@ -176,10 +176,17 @@ func (h *Housekeeping) RunOnce(ctx context.Context) (HousekeepingCounts, error) 
 	return counts, nil
 }
 
-// Run is Housekeeping.start: a pass every interval (the first one an interval after the start) until ctx ends; a failed
-// pass is logged ("housekeeping failed") and the next one runs as usual.
+// Run is Housekeeping.start (`while (isActive) { delay(interval); runOnce() }`): it waits an interval, runs a pass,
+// and waits again from the end of that pass, until ctx ends. The interval is the rest between passes, not the spacing
+// of their starts, so a slow pass delays the next one rather than starting it early. A failed pass is logged
+// ("housekeeping failed") and the next one runs as usual.
 func (h *Housekeeping) Run(ctx context.Context, interval time.Duration) {
-	t := time.NewTicker(interval)
+	restEvery(ctx, interval, h.pass)
+}
+
+// restEvery calls pass after interval, then again an interval after each call returns, until ctx ends.
+func restEvery(ctx context.Context, interval time.Duration, pass func(context.Context)) {
+	t := time.NewTimer(interval)
 	defer t.Stop()
 	for {
 		select {
@@ -187,16 +194,24 @@ func (h *Housekeeping) Run(ctx context.Context, interval time.Duration) {
 			return
 		case <-t.C:
 		}
-		counts, err := h.RunOnce(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			h.App.Log.Warn("housekeeping failed", "error", redact.Error(err))
-			continue
+		pass(ctx)
+		if ctx.Err() != nil {
+			return
 		}
-		h.App.Log.Info("housekeeping", "changed", counts.Changed(), "sse", h.App.Hub.Connections())
+		t.Reset(interval)
 	}
+}
+
+// pass is one turn of Run: the pass and its log line.
+func (h *Housekeeping) pass(ctx context.Context) {
+	counts, err := h.RunOnce(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			h.App.Log.Warn("housekeeping failed", "error", redact.Error(err))
+		}
+		return
+	}
+	h.App.Log.Info("housekeeping", "changed", counts.Changed(), "sse", h.App.Hub.Connections())
 }
 
 // deleteEndedBrowsers is Housekeeping.kt deleteEndedBrowsers: a browser's rows go 30 days after its sign-in ended (privacy

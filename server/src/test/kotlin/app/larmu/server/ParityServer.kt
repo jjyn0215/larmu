@@ -13,6 +13,10 @@ import app.larmu.server.service.Rights
 import app.larmu.server.worker.DeliveryWorker
 import app.larmu.server.worker.Housekeeping
 import app.larmu.server.worker.Listener
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.google.api.client.http.HttpTransport
 import com.google.api.client.http.LowLevelHttpRequest
 import com.google.api.client.http.LowLevelHttpResponse
@@ -40,6 +44,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.ByteArrayInputStream
@@ -57,6 +62,7 @@ import java.util.Base64
 import java.util.Date
 import java.util.UUID
 import kotlin.system.exitProcess
+import org.slf4j.LoggerFactory
 
 /**
  * The parity harness's Kotlin side (docs/server-go-plan.md 3.2, server-go/parity): the frozen server's own wiring
@@ -85,6 +91,8 @@ import kotlin.system.exitProcess
  *  POST /_test/auth-admin {answers}  from now until the next reset the account deletions go to the production
  *                                    [FirebaseAuthAdmin] over a [FakeGoogle] Identity Toolkit, and these answers join its script
  *  POST /_test/auth-admin-requests   the requests that fake got since the last call, in order (and forgets them) → {"requests", "left"}
+ *  POST /_test/command {args}        a maintenance command ([runCommand]) on the scenario's database → {"result": {name: number…}}
+ *                                    (the numbers it logs), or {"refused": message} for a require failure ([command])
  *
  * Every reset also starts the production [Listener] on that database (with a no-op outbox callback), so the event streams
  * wake as with WORKER_ENABLED; reset answers once it listens. The [DeliveryWorker] over a [RecordingPushSender] never runs in
@@ -108,6 +116,9 @@ object ParityServer {
     private var rights: Rights? = null
     /** This server's [Housekeeping] (a reset is a process start: its legacy receipt seal runs again). */
     private var housekeeping: Housekeeping? = null
+    /** The scenario server's configuration and [Api] (for [command]). */
+    private var config: ServerConfig? = null
+    private var api: Api? = null
     private var sent: RecordingPushSender? = null
     private var fcm: FakeGoogle? = null
     private var fcmApp: FirebaseApp? = null
@@ -320,6 +331,9 @@ object ParityServer {
                 JsonObject(emptyMap())
             }
         }
+        control.createContext("/_test/command") { ex ->
+            handle(ex) { req -> command(req) }
+        }
         control.createContext("/_test/rights-jobs") { ex ->
             handle(ex) {
                 val r = checkNotNull(rights) { "no server" }
@@ -395,6 +409,8 @@ object ParityServer {
         sent = recorder
         worker = DeliveryWorker(app, parallelism = 1)
         val api = Api(app)
+        this.config = config
+        this.api = api
         rights = api.rights
         housekeeping = Housekeeping(app, api.rights, null)
         val started = embeddedServer(Netty, port = 0, host = "127.0.0.1") { module(api) }.start(wait = false)
@@ -412,6 +428,8 @@ object ParityServer {
         worker = null
         rights = null
         housekeeping = null
+        config = null
+        api = null
         sent = null
         fcm = null
         fcmApp?.delete()
@@ -422,6 +440,55 @@ object ParityServer {
         identityApp = null
         db?.close()
         db = null
+    }
+
+    /**
+     * A maintenance command on the scenario's database (hooks.go command). unseal-receipts and start-sync-generation are
+     * [runCommand] itself over this server's configuration (neither reads the clock), and their numbers are the `name={}`
+     * arguments of what it logs. reapply-revocations reads the clock (its revocation times) and runCommand runs it on an App
+     * over Clock.System, so here it is runCommand's lines for it over the scenario's app ([Db.open] there migrates; this
+     * database is migrated already). A require failure — the command line, or a sync generation out of range — answers
+     * {"refused": message}, as the Go hook answers its usage errors and that range error.
+     */
+    private fun command(req: JsonObject): JsonElement {
+        val args = requireNotNull(req["args"]) { "args is required" }.jsonArray.map { it.jsonPrimitive.content }.toTypedArray()
+        val config = checkNotNull(config) { "no server" }
+        val result = try {
+            if (args.firstOrNull() == "reapply-revocations") {
+                val dir = File(requireNotNull(args.getOrNull(1)) { "usage: reapply-revocations <journal-dir>" })
+                val a = checkNotNull(api) { "no server" }
+                val entries = a.rights.readJournal(dir)
+                val applied = runBlocking { checkNotNull(db) { "no server" }.tx { with(a.rights) { reapply(entries, a.accounts) } } }
+                mapOf("entries" to JsonPrimitive(entries.size), "applied" to JsonPrimitive(applied))
+            } else {
+                logged { check(runCommand(args, config)) { "not a command: ${args.firstOrNull()}" } }
+            }
+        } catch (e: IllegalArgumentException) {
+            return JsonObject(mapOf("refused" to JsonPrimitive(e.message)))
+        }
+        return JsonObject(mapOf("result" to JsonObject(result)))
+    }
+
+    /** The `name={}` arguments of what [block] logs on Application.kt's logger ("app.larmu.server" itself), in order. */
+    private fun logged(block: () -> Unit): Map<String, JsonElement> {
+        val logger = LoggerFactory.getLogger("app.larmu.server") as Logger
+        val level = logger.level
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.level = Level.INFO
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = level
+        }
+        val out = linkedMapOf<String, JsonElement>()
+        for (e in synchronized(appender) { appender.list.toList() }.filter { it.loggerName == "app.larmu.server" }) {
+            Regex("""(\S+)=\{}""").findAll(e.message).forEachIndexed { i, m ->
+                out[m.groupValues[1]] = JsonPrimitive(e.argumentArray[i] as Number)
+            }
+        }
+        return out
     }
 
     /** [ReceiptSeal] as this server seals: whether it would seal the body itself, and the body sealed for that row. */
