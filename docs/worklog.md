@@ -1595,3 +1595,14 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 비교 시험 갈고리: `/_test/worker`(동시 1개로 한 번 비우기), `/_test/pushes`(보낸 메시지), `/_test/push-results`(주소마다 결과 대본). Kotlin `ParityServer.kt`에 같은 갈고리와 기록 송신기를 더했다(시험 소스). 재시도 대기는 난수라 덤프에서 범위를 확인한 뒤 가린다(`parity/backoff.go`).
 - 시나리오 6개(`push-delivery`·`push-retries`·`push-sessions`·`push-group`·`push-membership`·`push-leases`, 모두 교차). 처음 짠 기대값은 쓰기가 온 기기도 메시지를 받는다고 본 것이라 틀렸다(`excludeDevice`). 쓰는 설치를 따로 두고, 한 이벤트가 기기 하나에만 가게 다시 짰다. `apply-states`의 배달 상태도 DB 쓰기 대신 워커로 만든다.
 - Go 시험: `internal/worker` 9개(실제 PostgreSQL), `internal/push`, `TestServeWorkerStreams`에 log 송신기와 NOTIFY 전송. 변이 21개 모두 잡힘(처음 두 개는 겹치는 조건이라 효과가 없어 고쳐 다시 넣음). README 알려진 차이 22(Kotlin의 보내기 10초 제한은 블로킹 FCM 호출을 끊지 못함).
+
+## Go G5 3단계 뒷부분: FCM 송신기(2026-12-29, 브랜치 `server-go-g5`)
+
+- 사용자 결정(2026-12-29): FCM 송신기는 Firebase Admin Go SDK로 만든다(구현 담당은 표준 라이브러리로 직접 쓰는 안을 권했음). ADR 0039, 계획서 2절의 Firebase 행과 외부 라이브러리 줄을 고쳤다.
+- `internal/push/fcm.go`: SDK v4.23.0 `messaging` 위의 `push.FCM`. 자격 증명은 검증기와 같은 `FIREBASE_CREDENTIALS_B64`·`_FILE` 값을 같은 규칙으로 읽고(`firebaseAccount`), SDK에는 키 대신 `option.WithHTTPClient`를 준다. 그 transport가 `auth.API`(`internal/auth/googleapi.go`, 0036의 서비스 계정 토큰)를 거쳐 Java SDK 9.11.0의 재시도를 한다(503만, 0.5초부터 4회, `Retry-After` 60초 이하, 전송 오류는 재시도 안 함, 401·`invalid_token`이면 토큰 새로 받기). Go SDK의 자체 재시도(503과 전송 오류, 0초부터 4회)는 마지막 답이 그런 답일 때 context를 먼저 끊어 한 번만 시도하게 했다. 분류는 Go SDK 오류 대신 마지막 HTTP 답을 Java `MessagingErrorHandler`처럼 읽는다(첫 FcmError detail, 2xx는 첫 JSON 값만). 대응표는 코드 주석과 README 'G5 3단계 뒷부분'.
+- Java SDK 동작은 9.11.0 jar 바이트코드로 확인했다. 확인 과정에서 처음 생각과 다른 사실 둘: Java는 500을 재시도하지 않고(503만), 전송 오류는 `handleIOException`으로 코드 없는 `FirebaseMessagingException`이 되어 Kotlin의 `catch IOException → "IO"`에 닿지 않는다(`FCM_ERROR`).
+- `PUSH_SENDER=fcm`이 이제 기동한다. 자격 증명은 워커를 켜지 않아도 기동 때 읽고 검사한다(Kotlin `Application.kt:80`). `TestNewSender`.
+- 비교 시험: 두 시험 서버에 가짜 FCM(`/_test/fcm`, `/_test/fcm-requests`)을 더했다. Kotlin은 운영 `FcmPushSender`를 `HttpTransport`를 바꾼 `FirebaseApp`(고정 액세스 토큰)에, Go는 운영 `push.FCM`을 transport를 바꾼 `auth.API`에 붙인다. 시나리오 `push-fcm`(K와 G만)이 wire(메서드·URL·FCM이 따르는 헤더·정규 JSON 본문), 답마다의 요청 수, 분류를 비교한다. `push-group`의 원격 스누즈 pass도 가짜 FCM으로 보내 HIGH 명령의 wire를 비교한다. 처음 짠 `APNS_AUTH_ERROR` 경우는 challenge 없는 401이라 두 SDK 모두 토큰을 새로 받는데 Kotlin 시험 서버의 고정 토큰은 새로 받을 수 없어, Bearer challenge를 붙였다.
+- G5 3단계 앞부분 리뷰 남은 이슈: 재시도 대기 검사를 좁혔다. drain 앞뒤로 행을 읽어 바뀐 `next_attempt_at`을 그 drain과 그 행의 이번 시도 범위로만 확인하고(`checkRetries`), 확인한 값만 가린다. TIMEOUT 경계, NULL 해시, priority 값은 Kotlin과 같거나 DB CHECK로 닿지 않아 주석과 README 'G2~G7에서 다룰 항목'에만 적었다.
+- 결과: 실행 파일이 14.1MB에서 40.5MB로 커졌다(amd64, 기호 제거). SDK 최상위 패키지가 Firestore·Storage 클라이언트를 함께 링크한다. ADR 0039 결과에 적었다. README 알려진 차이 23(요청의 나머지 헤더, 토큰 캐시, 1MiB, 리디렉션, 문자열 아닌 `errorCode`, 재시도를 다 쓴 뒤의 401, 프로젝트 ID 없음).
+- 변이 12개(단위 시험)와 비교 시험의 `APNS_AUTH_ERROR` 변이 모두 잡힘.

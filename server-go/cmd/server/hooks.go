@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"larmu.app/server/internal/auth"
 	"larmu.app/server/internal/clock"
 	"larmu.app/server/internal/config"
 	"larmu.app/server/internal/crypto"
@@ -57,6 +59,8 @@ func testHooks(getenv func(string) string) func(context.Context, *slog.Logger, *
 		mux.HandleFunc("POST /_test/worker", h.drainWorker)
 		mux.HandleFunc("POST /_test/pushes", h.pushes)
 		mux.HandleFunc("POST /_test/push-results", h.pushResults)
+		mux.HandleFunc("POST /_test/fcm", h.useFCM)
+		mux.HandleFunc("POST /_test/fcm-requests", h.fcmRequests)
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			return err
@@ -90,6 +94,7 @@ type hooks struct {
 	unlisten context.CancelFunc
 	worker   *worker.Worker
 	sent     *pushRecorder
+	fcm      *fakeFCM
 }
 
 type resetRequest struct {
@@ -278,18 +283,24 @@ type recordedPush struct {
 	EventType string            `json:"eventType"`
 }
 
-// pushRecorder is the parity build's push.Sender: it records each message and answers with the scripted result.
+// pushRecorder is the parity build's push.Sender: it records each message and answers with the scripted result, or, once
+// the harness switched it to FCM (POST /_test/fcm), hands the message to the production FCM sender over a fake FCM.
 type pushRecorder struct {
 	mu      sync.Mutex
 	sent    []recordedPush
 	results map[string][]string
+	fcm     push.Sender
 }
 
-func (p *pushRecorder) Send(_ context.Context, m push.Message) push.Result {
+func (p *pushRecorder) Send(ctx context.Context, m push.Message) push.Result {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.sent = append(p.sent, recordedPush{Token: m.Token, Data: m.Data, Priority: string(m.Priority), TTLMillis: m.TTL.Milliseconds(),
 		EventType: m.EventType})
+	if fcm := p.fcm; fcm != nil {
+		p.mu.Unlock()
+		return fcm.Send(ctx, m)
+	}
+	defer p.mu.Unlock()
 	next := "SENT"
 	if queue := p.results[m.Token]; len(queue) > 0 {
 		next, p.results[m.Token] = queue[0], queue[1:]
@@ -315,6 +326,144 @@ func (p *pushRecorder) script(token string, results []string) {
 	p.results[token] = append(p.results[token], results...)
 }
 
+func (p *pushRecorder) forward(fcm push.Sender) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.fcm = fcm
+}
+
+// The parity build's FCM (POST /_test/fcm, POST /_test/fcm-requests): the production sender (push.FCM over the Firebase
+// Admin Go SDK and auth.API) with its HTTP client's transport swapped for fakeFCM, which records each request and answers
+// from the harness's script. The Kotlin side does the same with the production FcmPushSender over a fake HttpTransport
+// (ParityServer.kt FakeFcm), so the harness compares what both put on the wire for the same messages and answers.
+const (
+	parityFCMProject = "parity-project"
+	parityFCMToken   = "parity-fcm-token"
+)
+
+// fcmAnswer is one scripted answer: a status (200 when absent), headers (Content-Type application/json; charset=UTF-8
+// unless given), a body; or, with io, a broken connection instead of an answer.
+type fcmAnswer struct {
+	Status  int               `json:"status"`
+	Headers map[string]string `json:"headers"`
+	Body    string            `json:"body"`
+	IO      bool              `json:"io"`
+}
+
+// fcmRequest is one request as fakeFCM saw it: header names in lower case, repeated ones joined with ", ".
+type fcmRequest struct {
+	Method  string            `json:"method"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+	Body    string            `json:"body"`
+}
+
+// fakeFCM answers each request with the next scripted answer, and past the script with 200 and a message name.
+type fakeFCM struct {
+	mu       sync.Mutex
+	requests []fcmRequest
+	answers  []fcmAnswer
+}
+
+func (f *fakeFCM) RoundTrip(r *http.Request) (*http.Response, error) {
+	var body []byte
+	if r.Body != nil {
+		var err error
+		if body, err = io.ReadAll(r.Body); err != nil {
+			return nil, err
+		}
+		_ = r.Body.Close()
+	}
+	headers := map[string]string{}
+	for name, values := range r.Header {
+		headers[strings.ToLower(name)] = strings.Join(values, ", ")
+	}
+	f.mu.Lock()
+	f.requests = append(f.requests, fcmRequest{Method: r.Method, URL: r.URL.String(), Headers: headers, Body: string(body)})
+	answer := fcmAnswer{Status: 200, Body: `{"name":"projects/` + parityFCMProject + `/messages/0"}`}
+	if len(f.answers) > 0 {
+		answer, f.answers = f.answers[0], f.answers[1:]
+	}
+	f.mu.Unlock()
+	if answer.IO {
+		return nil, errors.New("parity: the connection broke")
+	}
+	status := answer.Status
+	if status == 0 {
+		status = 200
+	}
+	h := http.Header{}
+	h.Set("Content-Type", "application/json; charset=UTF-8")
+	for name, value := range answer.Headers {
+		h.Set(name, value)
+	}
+	return &http.Response{StatusCode: status, Status: fmt.Sprintf("%d %s", status, http.StatusText(status)), Proto: "HTTP/1.1",
+		ProtoMajor: 1, ProtoMinor: 1, Header: h, Body: io.NopCloser(strings.NewReader(answer.Body)),
+		ContentLength: int64(len(answer.Body)), Request: r}, nil
+}
+
+func (f *fakeFCM) take() map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.requests
+	f.requests = nil
+	if out == nil {
+		out = []fcmRequest{}
+	}
+	return map[string]any{"requests": out, "left": len(f.answers)}
+}
+
+// staticToken is the parity build's access token: never refreshed (the Kotlin side's GoogleCredentials.create(AccessToken)).
+type staticToken string
+
+func (s staticToken) Token(context.Context, bool) (string, error) { return string(s), nil }
+
+// useFCM is POST /_test/fcm {answers}: from now until the next reset the worker's messages go to the production FCM sender
+// over fakeFCM, and these answers join its script.
+func (h *hooks) useFCM(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Answers []fcmAnswer `json:"answers"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sent == nil {
+		http.Error(w, "no server", http.StatusConflict)
+		return
+	}
+	if h.fcm == nil {
+		fake := &fakeFCM{}
+		sender, err := push.NewFCM(r.Context(), push.FCMOptions{ProjectID: parityFCMProject,
+			API: &auth.API{Tokens: staticToken(parityFCMToken), Client: &http.Client{Transport: fake}}})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		h.fcm = fake
+		h.sent.forward(sender)
+	}
+	h.fcm.mu.Lock()
+	h.fcm.answers = append(h.fcm.answers, req.Answers...)
+	h.fcm.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// fcmRequests is POST /_test/fcm-requests: the requests fakeFCM got since the last call, in order (and forgets them), and
+// how many scripted answers are left → {"requests", "left"}.
+func (h *hooks) fcmRequests(w http.ResponseWriter, _ *http.Request) {
+	h.mu.Lock()
+	fake := h.fcm
+	h.mu.Unlock()
+	if fake == nil {
+		http.Error(w, "not on FCM", http.StatusConflict)
+		return
+	}
+	writeHookJSON(w, fake.take())
+}
+
 func scriptedResult(s string) (push.Result, error) {
 	kind, code, _ := strings.Cut(s, ":")
 	switch {
@@ -335,7 +484,7 @@ func scriptedResult(s string) (push.Result, error) {
 func (h *hooks) stop() {
 	h.mu.Lock()
 	srv, pool, unlisten := h.srv, h.pool, h.unlisten
-	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.sent = nil, nil, nil, nil, nil, nil
+	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.sent, h.fcm = nil, nil, nil, nil, nil, nil, nil
 	h.mu.Unlock()
 	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

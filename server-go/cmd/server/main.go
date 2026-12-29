@@ -84,6 +84,11 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	if err != nil {
 		return err
 	}
+	// Built whether or not this instance runs the worker, as buildApp does: a bad key file stops the start either way.
+	sender, err := newSender(ctx, cfg, log, getenv)
+	if err != nil {
+		return err
+	}
 
 	pool, err := db.Open(ctx, cfg.JDBCURL, cfg.DBUser, cfg.DBPassword(), config.DBPoolSize)
 	if err != nil {
@@ -104,10 +109,6 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	// waits for it (ServerRuntime.ready).
 	ready := func() bool { return true }
 	if cfg.WorkerEnabled {
-		sender, err := newSender(cfg, log)
-		if err != nil {
-			return err
-		}
 		delivery := worker.New(app, sender, log, worker.Options{})
 		listener, err := newListener(cfg, app, log)
 		if err != nil {
@@ -183,22 +184,9 @@ func newVerifier(cfg *config.Config, src clock.Source, log *slog.Logger, getenv 
 	if getenv("FIREBASE_AUTH_EMULATOR_HOST") != "" {
 		return nil, errors.New("AUTH_VERIFIER=firebase: FIREBASE_AUTH_EMULATOR_HOST is set, and the Go server has no emulator mode")
 	}
-	data := cfg.FirebaseCredentialsJSON()
-	if data == nil {
-		file, err := os.ReadFile(cfg.FirebaseCredentialsFile)
-		if err != nil {
-			return nil, errors.New("FIREBASE_CREDENTIALS_FILE is not readable")
-		}
-		data = file
-	}
-	account, err := auth.ParseServiceAccount(data)
+	account, project, err := firebaseAccount(cfg, getenv)
 	if err != nil {
-		return nil, err // names the field, never the file
-	}
-	project := auth.ResolveProjectID(cfg.FirebaseProjectID, account, getenv)
-	if project == "" {
-		// The SDK starts and then fails every verifyIdToken (503); the Go server refuses to start instead.
-		return nil, errors.New("AUTH_VERIFIER=firebase: no project ID (FIREBASE_PROJECT_ID, the key file's project_id, GOOGLE_CLOUD_PROJECT or GCLOUD_PROJECT)")
+		return nil, fmt.Errorf("AUTH_VERIFIER=firebase: %w", err)
 	}
 	verifier, err := auth.NewFirebase(auth.FirebaseOptions{ProjectID: project, Credentials: account, Log: log})
 	if err != nil {
@@ -233,13 +221,49 @@ func healthcheck(port string) int {
 	return 0
 }
 
-// newSender is PUSH_SENDER (Application.kt buildApp): disabled, log, or FCM (G5 3b).
-func newSender(cfg *config.Config, log *slog.Logger) (push.Sender, error) {
+// firebaseAccount is what FirebaseSupport.app reads for both the verifier and FCM: the service-account key file
+// (FIREBASE_CREDENTIALS_B64, else FIREBASE_CREDENTIALS_FILE) and the project (FIREBASE_PROJECT_ID, the key file's
+// project_id, GOOGLE_CLOUD_PROJECT, GCLOUD_PROJECT). A bad key file or no project stops the start.
+func firebaseAccount(cfg *config.Config, getenv func(string) string) (*auth.ServiceAccount, string, error) {
+	data := cfg.FirebaseCredentialsJSON()
+	if data == nil {
+		file, err := os.ReadFile(cfg.FirebaseCredentialsFile)
+		if err != nil {
+			return nil, "", errors.New("FIREBASE_CREDENTIALS_FILE is not readable")
+		}
+		data = file
+	}
+	account, err := auth.ParseServiceAccount(data)
+	if err != nil {
+		return nil, "", err // names the field, never the file
+	}
+	project := auth.ResolveProjectID(cfg.FirebaseProjectID, account, getenv)
+	if project == "" {
+		// The SDK starts and then fails every verifyIdToken (503) or every send; the Go server refuses to start instead.
+		return nil, "", errors.New("no project ID (FIREBASE_PROJECT_ID, the key file's project_id, GOOGLE_CLOUD_PROJECT or GCLOUD_PROJECT)")
+	}
+	return account, project, nil
+}
+
+// newSender is PUSH_SENDER (Application.kt buildApp): disabled, log, or FCM through the Firebase Admin Go SDK (ADR 0039)
+// with the service account's access tokens.
+func newSender(ctx context.Context, cfg *config.Config, log *slog.Logger, getenv func(string) string) (push.Sender, error) {
 	switch cfg.PushMode {
 	case config.PushLog:
 		return push.Log{Log: log}, nil
 	case config.PushDisabled:
 		return push.Disabled{}, nil
 	}
-	return nil, errors.New("PUSH_SENDER=fcm is not in this build yet (server-go G5 3b)")
+	account, project, err := firebaseAccount(cfg, getenv)
+	if err != nil {
+		return nil, fmt.Errorf("PUSH_SENDER=fcm: %w", err)
+	}
+	sender, err := push.NewFCM(ctx, push.FCMOptions{ProjectID: project, API: &auth.API{
+		Tokens: auth.ServiceAccountTokens(account, nil), QuotaProject: account.QuotaProjectID,
+	}})
+	if err != nil {
+		return nil, fmt.Errorf("PUSH_SENDER=fcm: %w", err)
+	}
+	log.Info("fcm sender ready", "project", project)
+	return sender, nil
 }

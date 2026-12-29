@@ -1,6 +1,7 @@
 package app.larmu.server
 
 import app.larmu.server.db.Db
+import app.larmu.server.push.FcmPushSender
 import app.larmu.server.push.PushMessage
 import app.larmu.server.push.PushResult
 import app.larmu.server.push.PushSender
@@ -8,6 +9,13 @@ import app.larmu.server.service.App
 import app.larmu.server.service.ReceiptSeal
 import app.larmu.server.worker.DeliveryWorker
 import app.larmu.server.worker.Listener
+import com.google.api.client.http.HttpTransport
+import com.google.api.client.http.LowLevelHttpRequest
+import com.google.api.client.http.LowLevelHttpResponse
+import com.google.auth.oauth2.AccessToken
+import com.google.auth.oauth2.GoogleCredentials
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import io.ktor.server.engine.EmbeddedServer
@@ -26,12 +34,19 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.net.InetSocketAddress
 import java.sql.DriverManager
 import java.util.Base64
+import java.util.Date
 import java.util.UUID
 import kotlin.system.exitProcess
 
@@ -50,6 +65,9 @@ import kotlin.system.exitProcess
  *  POST /_test/pushes                the messages the recording sender got since the last call, in order (and forgets them)
  *  POST /_test/push-results {token: [result…]}  what the next sends to each address come to: SENT, RETRY:<code>,
  *                                    TERMINAL:<code> or DEAD_TOKEN:<code> (an invalid address); past the list, SENT
+ *  POST /_test/fcm {answers}         from now until the next reset the worker's messages go to the production
+ *                                    [FcmPushSender] over [FakeFcm], and these answers join its script
+ *  POST /_test/fcm-requests          the requests [FakeFcm] got since the last call, in order (and forgets them) → {"requests", "left"}
  *
  * Every reset also starts the production [Listener] on that database (with a no-op outbox callback), so the event streams
  * wake as with WORKER_ENABLED; reset answers once it listens. The [DeliveryWorker] over a [RecordingPushSender] never runs in
@@ -71,21 +89,30 @@ object ParityServer {
     private var listening: CoroutineScope? = null
     private var worker: DeliveryWorker? = null
     private var sent: RecordingPushSender? = null
+    private var fcm: FakeFcm? = null
+    private var fcmApp: FirebaseApp? = null
 
-    /** The parity build's [PushSender]: records each message and answers with the scripted result (hooks.go pushRecorder). */
+    /**
+     * The parity build's [PushSender]: records each message and answers with the scripted result, or, once the harness
+     * switched it to FCM, hands the message to the production [FcmPushSender] over [FakeFcm] (hooks.go pushRecorder).
+     */
     private class RecordingPushSender : PushSender {
         private val sent = mutableListOf<JsonObject>()
         private val results = mutableMapOf<String, ArrayDeque<String>>()
+        @Volatile var fcm: PushSender? = null
 
-        override suspend fun send(message: PushMessage): PushResult = synchronized(this) {
-            sent += JsonObject(linkedMapOf(
-                "token" to JsonPrimitive(message.token),
-                "data" to JsonObject(message.data.mapValues { JsonPrimitive(it.value) }),
-                "priority" to JsonPrimitive(message.priority.name),
-                "ttlMillis" to JsonPrimitive(message.ttl.inWholeMilliseconds),
-                "eventType" to JsonPrimitive(message.eventType),
-            ))
-            result(results[message.token]?.removeFirstOrNull() ?: "SENT")
+        override suspend fun send(message: PushMessage): PushResult {
+            val scripted = synchronized(this) {
+                sent += JsonObject(linkedMapOf(
+                    "token" to JsonPrimitive(message.token),
+                    "data" to JsonObject(message.data.mapValues { JsonPrimitive(it.value) }),
+                    "priority" to JsonPrimitive(message.priority.name),
+                    "ttlMillis" to JsonPrimitive(message.ttl.inWholeMilliseconds),
+                    "eventType" to JsonPrimitive(message.eventType),
+                ))
+                if (fcm == null) result(results[message.token]?.removeFirstOrNull() ?: "SENT") else null
+            }
+            return scripted ?: checkNotNull(fcm).send(message)
         }
 
         @Synchronized fun take(): JsonArray = JsonArray(sent.toList()).also { sent.clear() }
@@ -108,6 +135,94 @@ object ParityServer {
                 }
             }
         }
+    }
+
+    /**
+     * The parity build's FCM: an [HttpTransport] under the production FirebaseApp's HTTP stack (credentials, retries,
+     * error handling all as in production) that records each request and answers from the harness's script, and past the
+     * script with 200 and a message name (hooks.go fakeFCM, same answers). Header names in lower case, repeated ones joined.
+     */
+    private class FakeFcm : HttpTransport() {
+        private val requests = mutableListOf<JsonObject>()
+        private val answers = ArrayDeque<JsonObject>()
+
+        @Synchronized fun queue(list: List<JsonObject>) { answers.addAll(list) }
+
+        @Synchronized fun take(): JsonObject = JsonObject(linkedMapOf(
+            "requests" to JsonArray(requests.toList()),
+            "left" to JsonPrimitive(answers.size),
+        )).also { requests.clear() }
+
+        @Synchronized private fun record(method: String, url: String, headers: Map<String, String>, body: String): JsonObject? {
+            requests += JsonObject(linkedMapOf(
+                "method" to JsonPrimitive(method),
+                "url" to JsonPrimitive(url),
+                "headers" to JsonObject(headers.mapValues { JsonPrimitive(it.value) }),
+                "body" to JsonPrimitive(body),
+            ))
+            return answers.removeFirstOrNull()
+        }
+
+        override fun buildRequest(method: String, url: String): LowLevelHttpRequest = object : LowLevelHttpRequest() {
+            private val headers = linkedMapOf<String, String>()
+
+            override fun addHeader(name: String, value: String) {
+                val key = name.lowercase()
+                headers[key] = headers[key]?.let { "$it, $value" } ?: value
+            }
+
+            override fun execute(): LowLevelHttpResponse {
+                val out = ByteArrayOutputStream()
+                streamingContent?.writeTo(out)
+                contentType?.let { headers["content-type"] = it }
+                contentEncoding?.let { headers["content-encoding"] = it }
+                val answer = record(method, url, headers, out.toByteArray().decodeToString())
+                    ?: return Answer(200, listOf("Content-Type" to JSON), """{"name":"projects/$PROJECT/messages/0"}""")
+                if (answer["io"]?.jsonPrimitive?.booleanOrNull == true) throw IOException("parity: the connection broke")
+                val given = (answer["headers"] as? JsonObject)?.mapValues { it.value.jsonPrimitive.content } ?: emptyMap()
+                val list = given.toList().toMutableList()
+                if (given.keys.none { it.equals("Content-Type", ignoreCase = true) }) list.add(0, "Content-Type" to JSON)
+                return Answer(answer["status"]?.jsonPrimitive?.intOrNull ?: 200, list, answer["body"]?.jsonPrimitive?.content ?: "")
+            }
+        }
+
+        private class Answer(private val status: Int, private val headers: List<Pair<String, String>>, body: String) : LowLevelHttpResponse() {
+            private val bytes = body.encodeToByteArray()
+            private fun header(name: String) = headers.firstOrNull { it.first.equals(name, ignoreCase = true) }?.second
+            override fun getContent(): InputStream = ByteArrayInputStream(bytes)
+            override fun getContentEncoding(): String? = header("Content-Encoding")
+            override fun getContentLength(): Long = bytes.size.toLong()
+            override fun getContentType(): String? = header("Content-Type")
+            override fun getStatusLine(): String = "HTTP/1.1 $status"
+            override fun getStatusCode(): Int = status
+            override fun getReasonPhrase(): String? = null
+            override fun getHeaderCount(): Int = headers.size
+            override fun getHeaderName(index: Int): String = headers[index].first
+            override fun getHeaderValue(index: Int): String = headers[index].second
+        }
+
+        companion object {
+            const val PROJECT = "parity-project"
+            const val TOKEN = "parity-fcm-token"
+            const val JSON = "application/json; charset=UTF-8"
+        }
+    }
+
+    /** POST /_test/fcm: the production [FcmPushSender] over a FirebaseApp whose transport is [FakeFcm] (hooks.go useFCM). */
+    private fun useFcm(req: JsonObject) {
+        val recorder = checkNotNull(sent) { "no server" }
+        val fake = fcm ?: FakeFcm().also { fake ->
+            val options = FirebaseOptions.builder()
+                .setCredentials(GoogleCredentials.create(AccessToken(FakeFcm.TOKEN, Date(4_102_444_800_000L)))) // 2100: never refreshed
+                .setProjectId(FakeFcm.PROJECT)
+                .setHttpTransport(fake)
+                .build()
+            val app = FirebaseApp.initializeApp(options, "parity-fcm-" + UUID.randomUUID())
+            fcmApp = app
+            fcm = fake
+            recorder.fcm = FcmPushSender(app)
+        }
+        fake.queue((req["answers"] as? JsonArray ?: JsonArray(emptyList())).map { it.jsonObject })
     }
 
     @JvmStatic
@@ -142,6 +257,8 @@ object ParityServer {
                 null
             }
         }
+        control.createContext("/_test/fcm") { ex -> handle(ex) { useFcm(it); null } }
+        control.createContext("/_test/fcm-requests") { ex -> handle(ex) { checkNotNull(fcm) { "not on FCM" }.take() } }
         control.start()
         val tmp = File(addrFile.path + ".tmp")
         tmp.writeText("127.0.0.1:${control.address.port}")
@@ -213,6 +330,9 @@ object ParityServer {
         listener = null
         worker = null
         sent = null
+        fcm = null
+        fcmApp?.delete()
+        fcmApp = null
         db?.close()
         db = null
     }

@@ -249,7 +249,9 @@ func (w *Worker) process(ctx context.Context, item store.ClaimOutboxRow) error {
 	return nil
 }
 
-// send is one send bounded by SendTimeout: a send that has not ended by then is Retry TIMEOUT (withTimeoutOrNull).
+// send is one send bounded by SendTimeout: a send that has not ended by then is Retry TIMEOUT (withTimeoutOrNull). A send
+// that FCM accepted just as the deadline passed is TIMEOUT too, so the message goes once more: Worker.kt does the same
+// (withTimeoutOrNull answers null once its time is up), and devices drop the copy by eventId.
 func (w *Worker) send(ctx context.Context, m push.Message) push.Result {
 	sendCtx, cancel := context.WithTimeout(ctx, w.opt.SendTimeout)
 	defer cancel()
@@ -297,7 +299,9 @@ func (w *Worker) retry(ctx context.Context, item store.ClaimOutboxRow, next time
 	return err
 }
 
-// clearToken clears hash from the row only if it still holds it (and, with epoch, under that session epoch).
+// clearToken clears hash from the row only if it still holds it (and, with epoch, under that session epoch). A nil hash
+// clears nothing; it cannot come up, as a device row has a hash exactly when it has a cipher (V2__core.sql CHECK), and
+// Worker.kt (its `!!`) would fail the pass instead.
 func (w *Worker) clearToken(ctx context.Context, item store.ClaimOutboxRow, hash *string, epoch *int64) error {
 	return w.app.Tx(ctx, func(q *store.Queries) error {
 		if epoch == nil {

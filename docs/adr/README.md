@@ -49,3 +49,4 @@ ADR은 PRD와 다르게 정한 것, PRD가 정하지 않은 것, 저장소 운�
 | [0034](0034-android-app-modules.md) | 새 Android 앱의 빌드와 모듈 경계 | 채택 | 2026-12-21(R0) |
 | [0035](0035-android-inexact-alarm-beside-alarm-clock.md) | Android 예약: 부정확 알람은 PendingIntent를 따로, 정확 권한이 없다는 이유로 교체하지 않음. 알람마다 따로 판단, 가까운 회차에만 쌍, 거절된 요청은 아무것도 바꾸지 않음(남은 알람과 기록 그대로, 남은 것이 없을 때만 예약 실패) | 채택(PRD 개정 18) | 2026-12-22(R2 1부 5차·6차·7차 리뷰) |
 | [0036](0036-firebase-id-token-verifier-stdlib.md) | Go 서버의 Firebase ID 토큰 검증은 표준 라이브러리로 직접 쓴다 | 채택 | 2026-12-22(server-go G3) |
+| [0039](0039-fcm-sender-firebase-admin-go-sdk.md) | Go 서버의 FCM 송신은 Firebase Admin Go SDK로 한다(SDK 자체 재시도는 끄고 Java SDK 규칙으로) | 채택 | 2026-12-29(server-go G5, 사용자 결정) |

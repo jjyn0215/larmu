@@ -153,6 +153,7 @@ func (a *App) prepare(ctx context.Context, q *store.Queries, item store.ClaimOut
 	if err != nil {
 		return Delivery{}, err // PayloadBudget: check(hint fits)
 	}
+	// NORMAL or HIGH: the column's CHECK (V2__core.sql) allows nothing else, where Worker.kt's Priority.valueOf would throw.
 	priority := domain.DeliveryPriority(item.Priority)
 	if delivery.Hint || envelope.Channel != domain.ChannelCommand {
 		priority = domain.PriorityNormal

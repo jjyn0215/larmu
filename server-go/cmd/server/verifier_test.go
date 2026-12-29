@@ -17,6 +17,7 @@ import (
 	"larmu.app/server/internal/auth"
 	"larmu.app/server/internal/clock"
 	"larmu.app/server/internal/config"
+	"larmu.app/server/internal/push"
 )
 
 // keyFile is a service-account key file made in the test (the key never leaves it).
@@ -112,5 +113,62 @@ func TestNewVerifierFirebase(t *testing.T) {
 	cfg, _ = firebaseConfig(t, map[string]string{"FIREBASE_CREDENTIALS_B64": base64.StdEncoding.EncodeToString(keyFile(t, func(m map[string]any) { delete(m, "project_id") }))})
 	if _, err := newVerifier(cfg, clock.System{}, slog.New(slog.DiscardHandler), envOf(map[string]string{"GOOGLE_CLOUD_PROJECT": "gcp"})); err != nil {
 		t.Errorf("GOOGLE_CLOUD_PROJECT: %v", err)
+	}
+}
+
+// TestNewSender: PUSH_SENDER picks the sender; fcm reads the same key file and project as the verifier, and refuses to
+// start on what the verifier refuses (the SDK would start and fail every send).
+func TestNewSender(t *testing.T) {
+	ctx := t.Context()
+	none := envOf(nil)
+	senderConfig := func(env map[string]string) *config.Config {
+		t.Helper()
+		base := map[string]string{"JDBC_URL": "jdbc:postgresql://db:5432/alarm", "DB_USER": "a", "DB_PASSWORD": "pw", "AUTH_VERIFIER": "dev-insecure"}
+		for k, v := range env {
+			base[k] = v
+		}
+		cfg, _, err := config.FromLookup(envOf(base))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	discard := slog.New(slog.DiscardHandler)
+	if s, err := newSender(ctx, senderConfig(map[string]string{"PUSH_SENDER": "log"}), discard, none); err != nil {
+		t.Errorf("log: %T %v", s, err)
+	} else if _, ok := s.(push.Log); !ok {
+		t.Errorf("log: %T", s)
+	}
+	if s, err := newSender(ctx, senderConfig(nil), discard, none); err != nil {
+		t.Errorf("disabled: %v", err)
+	} else if _, ok := s.(push.Disabled); !ok {
+		t.Errorf("disabled: %T", s)
+	}
+	logs := &bytes.Buffer{}
+	b64 := func(key []byte) map[string]string {
+		return map[string]string{"PUSH_SENDER": "fcm", "FIREBASE_CREDENTIALS_B64": base64.StdEncoding.EncodeToString(key)}
+	}
+	s, err := newSender(ctx, senderConfig(b64(keyFile(t, nil))), slog.New(slog.NewTextHandler(logs, nil)), none)
+	if _, ok := s.(*push.FCM); err != nil || !ok {
+		t.Fatalf("fcm: %T %v", s, err)
+	}
+	if !strings.Contains(logs.String(), "project=from-file") || strings.Contains(logs.String(), "PRIVATE") {
+		t.Errorf("log %q", logs.String())
+	}
+	for name, key := range map[string][]byte{
+		"not a service account": keyFile(t, func(m map[string]any) { m["type"] = "authorized_user" }),
+		"no project anywhere":   keyFile(t, func(m map[string]any) { delete(m, "project_id") }),
+		"a bad key": keyFile(t, func(m map[string]any) {
+			m["private_key"] = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
+		}),
+	} {
+		if _, err := newSender(ctx, senderConfig(b64(key)), discard, none); err == nil || !strings.HasPrefix(err.Error(), "PUSH_SENDER=fcm: ") ||
+			strings.Contains(err.Error(), "BEGIN") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	missing := map[string]string{"PUSH_SENDER": "fcm", "FIREBASE_CREDENTIALS_FILE": filepath.Join(t.TempDir(), "missing.json")}
+	if _, err := newSender(ctx, senderConfig(missing), discard, none); err == nil || !strings.Contains(err.Error(), "not readable") {
+		t.Errorf("unreadable file: %v", err)
 	}
 }

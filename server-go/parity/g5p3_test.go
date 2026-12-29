@@ -18,6 +18,7 @@ var g5Part3 = []scenario{
 	{name: "push-group", cross: true, run: pushGroupScenario},
 	{name: "push-membership", cross: true, run: pushMembershipScenario},
 	{name: "push-leases", cross: true, run: pushLeasesScenario},
+	{name: "push-fcm", run: pushFCMScenario}, // g5p3b_test.go
 }
 
 // fid is a Firebase installation ID (FcmAddress.isFid: 22 characters, the first c–f), the address current builds upload.
@@ -265,8 +266,13 @@ func pushGroupScenario(s *S) {
 	acted(s, s.expect("alice snoozes for the group", 200, post(path, action(aid(1), "SNOOZE", cg, "0", "2026-12-22T22:30:20Z",
 		"2026-12-22T22:35:20Z"), a.auth, key("pgrp-key-0010"))), "alice's group snooze", "SNOOZED/1 ACCEPTED 1/0")
 	s.Advance(time.Second)
-	s.assert("the remote snooze's command", strings.Join(filter(pushSummary(s, s.Drain("the remote snooze")), "SNOOZE_OCCURRENCE"), ", "),
+	// This pass goes over each implementation's production FCM sender (g5p3b_test.go): the only HIGH message the scenarios
+	// send, on the wire. The next reset (Switch) ends it.
+	s.FCM()
+	snooze := s.Drain("the remote snooze")
+	s.assert("the remote snooze's command", strings.Join(filter(pushSummary(s, snooze), "SNOOZE_OCCURRENCE"), ", "),
 		"SNOOZE_OCCURRENCE HIGH 119000 push-token-bob-000001")
+	s.assert("one request per message", fmt.Sprint(s.FCMRequests("the remote snooze over FCM")), fmt.Sprint(len(snooze)))
 	s.assert("the commands after the first", commands(), "SNOOZE_OCCURRENCE HIGH sent")
 
 	// The next one, after the minute's cooldown: bob's snooze consent epoch moves on before it is sent.
