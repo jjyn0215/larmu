@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
+import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -55,7 +56,7 @@ class ReadinessScreenTest {
     private val ready = ReadyFacts(
         exactAllowed = true,
         notificationsEnabled = true,
-        ringingChannelOn = true,
+        ringingChannelImportance = NotificationManager.IMPORTANCE_HIGH,
         notificationsAskable = false,
         fullScreenAllowed = true,
         alarmVolume = 5,
@@ -195,6 +196,45 @@ class ReadinessScreenTest {
         compose.onNodeWithContentDescription("Open Notifications settings").performClick()
         assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, activity.nextStartedActivity.action)
         assertNull("asked once only", asked.getOrNull(1))
+    }
+
+    @Test
+    fun theRingingChannelBelowHighTurnsFullScreenOffAndItsFixIsThatChannel() {
+        for (item in listOf(ReadyItem.NOTIFICATIONS, ReadyItem.FULL_SCREEN)) {
+            val intents = fixIntents("app.larmu", item, 35, byChannel = true)
+            assertEquals(listOf(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, Settings.ACTION_APP_NOTIFICATION_SETTINGS, Settings.ACTION_APPLICATION_DETAILS_SETTINGS), intents.map { it.action })
+            assertEquals("app.larmu", intents.first().getStringExtra(Settings.EXTRA_APP_PACKAGE))
+            assertEquals("alarm_ringing_v1", intents.first().getStringExtra(Settings.EXTRA_CHANNEL_ID))
+        }
+
+        val reader = FakeReader(ready.copy(ringingChannelImportance = NotificationManager.IMPORTANCE_DEFAULT))
+        val model = ReadinessViewModel(ReadinessMonitor(reader, Store()))
+        var context: Context? = null
+        compose.setContent {
+            context = LocalContext.current
+            ReadinessScreen(first = false, onBack = {}, viewModel = model)
+        }
+        compose.onNodeWithText("Allow full-screen alarms on the lock screen.").assertIsDisplayed()
+        compose.onAllNodesWithText("OK").assertCountEquals(4)
+        val activity = shadowOf(context as Activity)
+        while (activity.nextStartedActivity != null) Unit
+        compose.onNodeWithContentDescription("Open Full-screen alerts settings").performClick()
+        activity.nextStartedActivity.let {
+            assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, it.action)
+            assertEquals("alarm_ringing_v1", it.getStringExtra(Settings.EXTRA_CHANNEL_ID))
+        }
+
+        // The full-screen permission off too: its page first.
+        reader.facts = reader.facts.copy(fullScreenAllowed = false)
+        model.refresh()
+        compose.onNodeWithContentDescription("Open Full-screen alerts settings").performClick()
+        assertEquals(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, activity.nextStartedActivity.action)
+
+        // The channel blocked: notifications are off, and theirs is the channel's screen too.
+        reader.facts = ready.copy(ringingChannelImportance = NotificationManager.IMPORTANCE_NONE)
+        model.refresh()
+        compose.onNodeWithContentDescription("Open Notifications settings").performClick()
+        assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, activity.nextStartedActivity.action)
     }
 
     private class FakeReader(var facts: ReadyFacts) : ReadinessReader {

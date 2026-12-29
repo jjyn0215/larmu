@@ -24,7 +24,8 @@ import java.time.Instant
 
 /**
  * The ringing notification's buttons (ADR 0038): each ring's own PendingIntents, its cycle in their identity, so the button of an
- * earlier cycle tells that cycle (and is refused, `STALE_CYCLE`), and a ring's buttons are cancelled once it ends.
+ * earlier cycle tells that cycle (and is refused, `STALE_CYCLE`), and a ring's buttons are cancelled once it ends. Its lock
+ * screen version names no alarm.
  */
 @RunWith(RobolectricTestRunner::class)
 class RingingNotificationsTest {
@@ -101,5 +102,26 @@ class RingingNotificationsTest {
         assertNull(buttonIntent("cycle-1", RingAction.SNOOZE))
         second.values.forEach { assertFalse(shadowOf(it).isCanceled) }
         assertNotNull(buttonIntent("cycle-2", RingAction.DISMISS))
+    }
+
+    /**
+     * PRD 4 (over the lock screen only the generic name), as the old app: private, with a public version that names no alarm.
+     * Android shows the public version where the person hides sensitive content on the lock screen; where they show it (the
+     * default) the private one shows, name and all, and an app cannot force the redaction (a channel's lock screen visibility
+     * the app sets is reset by the system).
+     */
+    @Test
+    fun theLockScreenVersionNamesNoAlarm() {
+        val service = notifications.ringing(ring("cycle-1"), 1, shown = false)
+        notifications.showLimited(ring("cycle-1"))
+        val limited = shadowOf(context.getSystemService(android.app.NotificationManager::class.java))
+            .getNotification(RingingNotifications.limitedId(occurrence))
+        for (notification in listOf(service, limited)) {
+            assertEquals("Wake", notification.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
+            val public = checkNotNull(notification.publicVersion)
+            assertEquals("Alarm", public.extras.getString(Notification.EXTRA_TITLE))
+            assertFalse(public.extras.keySet().any { public.extras.get(it)?.toString()?.contains("Wake") == true })
+        }
     }
 }

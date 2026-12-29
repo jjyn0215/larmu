@@ -28,7 +28,7 @@ class ReadinessTest {
     private val ready = ReadyFacts(
         exactAllowed = true,
         notificationsEnabled = true,
-        ringingChannelOn = true,
+        ringingChannelImportance = NotificationManager.IMPORTANCE_HIGH,
         notificationsAskable = false,
         fullScreenAllowed = true,
         alarmVolume = 5,
@@ -55,7 +55,7 @@ class ReadinessTest {
         assertEquals(ReadyState.ASK, state(ReadyItem.NOTIFICATIONS, ready.copy(notificationsEnabled = false, notificationsAskable = true)))
         assertEquals(ReadyState.OFF, state(ReadyItem.NOTIFICATIONS, ready.copy(notificationsEnabled = false)))
         // A blocked ringing channel is off even though notifications are on: the prompt cannot fix it.
-        assertEquals(ReadyState.OFF, state(ReadyItem.NOTIFICATIONS, ready.copy(ringingChannelOn = false, notificationsAskable = true)))
+        assertEquals(ReadyState.OFF, state(ReadyItem.NOTIFICATIONS, ready.copy(ringingChannelImportance = NotificationManager.IMPORTANCE_NONE, notificationsAskable = true)))
         assertEquals(ReadyState.OFF, state(ReadyItem.FULL_SCREEN, ready.copy(fullScreenAllowed = false)))
         assertEquals(ReadyState.OFF, state(ReadyItem.VOLUME, ready.copy(alarmVolume = 0)))
         assertEquals(ReadyState.CHECK, state(ReadyItem.BATTERY, ready.copy(ignoringBatteryOptimizations = false)))
@@ -109,13 +109,37 @@ class ReadinessTest {
     }
 
     @Test
-    fun aBlockedRingingChannelIsOff() {
+    fun theRingingChannelBlockedIsNotificationsOffAndBelowHighIsFullScreenOff() {
+        val blocked = Readiness.of(ready.copy(ringingChannelImportance = NotificationManager.IMPORTANCE_NONE))
+        assertEquals(listOf(ReadyItem.NOTIFICATIONS), blocked.issues)
+        assertEquals(setOf(ReadyItem.NOTIFICATIONS), blocked.byChannel)
+
+        // Shown, but Android opens no full-screen intent for a channel below high (and it does not pop on screen), on every version.
+        for (importance in listOf(NotificationManager.IMPORTANCE_DEFAULT, NotificationManager.IMPORTANCE_LOW, NotificationManager.IMPORTANCE_MIN)) {
+            val low = Readiness.of(ready.copy(ringingChannelImportance = importance))
+            assertEquals("importance $importance", listOf(ReadyItem.FULL_SCREEN), low.issues)
+            assertEquals(ReadyState.OFF, low.state(ReadyItem.FULL_SCREEN))
+            assertEquals(setOf(ReadyItem.FULL_SCREEN), low.byChannel)
+        }
+        assertEquals(emptyList<ReadyItem>(), Readiness.of(ready.copy(ringingChannelImportance = NotificationManager.IMPORTANCE_MAX)).issues)
+
+        // The full-screen permission off too: its own fix first; the channel's once it is back.
+        val both = Readiness.of(ready.copy(ringingChannelImportance = NotificationManager.IMPORTANCE_LOW, fullScreenAllowed = false))
+        assertEquals(ReadyState.OFF, both.state(ReadyItem.FULL_SCREEN))
+        assertEquals(emptySet<ReadyItem>(), both.byChannel)
+        // Notifications off for the app: that is their fix, not the channel's.
+        assertEquals(emptySet<ReadyItem>(), Readiness.of(ready.copy(ringingChannelImportance = NotificationManager.IMPORTANCE_NONE, notificationsEnabled = false)).byChannel)
+    }
+
+    @Test
+    fun theReaderReadsTheRingingChannelsImportance() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val notifications = app.getSystemService(NotificationManager::class.java)
-        notifications.createNotificationChannel(NotificationChannel(RingingNotifications.CHANNEL_RINGING, "Ringing", NotificationManager.IMPORTANCE_HIGH))
-        assertTrue(reader.read().ringingChannelOn)
-        notifications.createNotificationChannel(NotificationChannel(RingingNotifications.CHANNEL_RINGING, "Ringing", NotificationManager.IMPORTANCE_NONE))
-        assertFalse(reader.read().ringingChannelOn)
+        assertEquals("not made yet: what it is made with", NotificationManager.IMPORTANCE_HIGH, reader.read().ringingChannelImportance)
+        for (importance in listOf(NotificationManager.IMPORTANCE_HIGH, NotificationManager.IMPORTANCE_LOW, NotificationManager.IMPORTANCE_NONE)) {
+            notifications.createNotificationChannel(NotificationChannel(RingingNotifications.CHANNEL_RINGING, "Ringing", importance))
+            assertEquals(importance, reader.read().ringingChannelImportance)
+        }
         assertEquals(ReadyState.OFF, Readiness.of(reader.read()).state(ReadyItem.NOTIFICATIONS))
     }
 

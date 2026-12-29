@@ -63,7 +63,7 @@ internal fun ReadinessScreen(first: Boolean, onBack: () -> Unit, viewModel: Read
         if (item == ReadyItem.NOTIFICATIONS && readiness?.state(item) == ReadyState.ASK && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             viewModel.askingNotifications()
             ask.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else if (!context.openFirst(fixIntents(context.packageName, item))) {
+        } else if (!context.openFirst(fixIntents(context.packageName, item, byChannel = readiness?.byChannel.orEmpty().contains(item)))) {
             scope.launch { snackbar.showSnackbar(noScreen) }
         }
     })

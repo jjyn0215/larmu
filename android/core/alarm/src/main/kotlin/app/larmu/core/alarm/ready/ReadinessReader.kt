@@ -49,8 +49,9 @@ class SharedPreferencesReadinessStore @Inject constructor(@ApplicationContext co
 
 /**
  * The system's answers: exact alarms as the alarm core sees them ([OsAlarms.exactAllowed]); notifications and the ringing
- * channel ([RingingNotifications.CHANNEL_RINGING], not made yet: on); the full-screen intent (API 34+); the alarm stream's
- * volume; battery optimization and the person's battery restriction.
+ * channel's importance ([RingingNotifications.CHANNEL_RINGING], the channel of the notification with the full-screen intent; not
+ * made yet: high, what it is made with); the full-screen intent (API 34+); the alarm stream's volume; battery optimization and
+ * the person's battery restriction.
  */
 @Singleton
 class AndroidReadinessReader @Inject constructor(
@@ -66,7 +67,7 @@ class AndroidReadinessReader @Inject constructor(
         return ReadyFacts(
             exactAllowed = os.exactAllowed(),
             notificationsEnabled = notifications.areNotificationsEnabled(),
-            ringingChannelOn = channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE,
+            ringingChannelImportance = channel?.importance ?: NotificationManager.IMPORTANCE_HIGH,
             notificationsAskable = !granted && !store.notificationsAsked,
             fullScreenAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || notifications.canUseFullScreenIntent(),
             alarmVolume = context.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_ALARM),
