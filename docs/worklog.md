@@ -1648,3 +1648,12 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 넘겨받은 남은 이슈(따로 커밋): deploy/README "M3 복구 런북" 5·6과 일일 dump 복원 줄을 이미지별 순서로 고쳤다(Go: 복원 → `migrate` → `reapply-revocations` → `start-sync-generation`, 거부 때 끝 상태와 로그). 운영은 건드리지 않았다. `TestMaintenanceCommands`에 Owner 선택을 읽지 못하는 경우를 로그 경고(seq·종류만)부터 그룹 결과(보관, 읽힌 선택은 `TRANSFER`)까지 따라가는 경우를 더했다. 경고 줄을 끄는 변이가 잡혔다.
 - 롤백 게이트: 엄격 교차 시나리오 `rollback-gate`(`parity/g7_test.go`). 계획서 4.3의 대상 여섯 가지(동기화 로그·푸시 대기열 JSON, 봉인 영수증, 갱신 재생 암호문, 푸시 토큰 암호문·색인, 초대·QR·설치 키 HMAC, 철회 원장 파일)를 앞 서버가 쓰고 전환 뒤 다른 서버가 읽고 쓴다. 단계마다 기대 상태와 값을 적었다. README 'G7 롤백 게이트'에 대상별로 게이트 단계와 같은 방향을 보는 G3~G6 교차 시나리오를 표로 적었다. 계획서 4.3·4.2 7에 결과를 적었다.
 - 1단계 리뷰 반려 수정: PITR 복구 런북 5번의 Go `migrate` 줄이 `.env`의 `JDBC_URL`(compose `postgres`, 원래 볼륨)에 돌던 것을 고쳤다. 4번에서 복원 컨테이너 `<restored>`를 프로젝트 네트워크에 띄우고, 5·6번의 모든 명령이 그것을 가리키게 적었다(`migrate`는 `-e FLYWAY_URL=…<restored>…`, 서버 이미지 명령은 `-e JDBC_URL=…<restored>…`, 리허설 `pitr-rehearsal.sh`와 같은 방식). `migrate`는 G8에서 `compose.oracle.yaml`에 넣는 서비스 기준으로 고쳤다(지금은 없음). 일일 dump 복원은 운영 DB 자신이 대상이라 그대로 돌린다고 덧붙였다.
+
+## Go G7 2단계 앞부분: Kotlin 시험 범위표와 빈 곳 시나리오(2026-12-29, 브랜치 `server-go-g7`)
+
+- 범위표 `server-go/parity/coverage.md`: Kotlin 서버 `@Test` 284개마다 그 동작을 보는 비교 시나리오(`s:`)·Go 시험(`go:`)·2단계 뒷부분 시나리오(`g7:`)·해당 없음(`na`, 9줄: Gradle 경계 2, 스키마 이행 SQL 7)을 적었다. 1단계 기록의 "285개"는 284개가 맞다.
+- 검사 `TestCoverageTable`·`TestCheckCoverage`(`parity/coverage_test.go`): Kotlin 소스의 `@Test` 목록과 표가 한 줄씩 같은지, 적은 시나리오와 Go 시험이 있는지 본다. CI `parity` 잡의 `-run`에 넣었다. `g7:` 참조 13개(시나리오 11개)는 뒷부분 몫이다.
+- 빈 곳이던 Go 시험 5개: 비밀 같은 응답 필드의 봉인·허용 목록, 세대 파일을 못 쓸 때 되돌림, Firebase 네트워크 실패, Firebase 로그인 라우트, orb 계약 예시.
+- 빈 곳 비교 시나리오 26개(23개 교차, `parity/g7p2{,s,p,t}_test.go`): 기기·세션 9, 동기화·행동 7, QR·권리·그룹 6, 시간(DST, 울림 하한, 재적용 기간) 4. 알람 목록·같은 순간의 ring-plan이 알람 ID 순이라 고정된 낮은 ID와 만드는 순서로 기록을 결정적으로 했다. 색 없는 그룹의 orb는 무작위 ID에서 나와 Go 시험이 맡는다.
+- 변이 10개(로컬 Go끼리)가 모두 잡혔다. Go끼리 두 번 연속 26개 모두 통과.
+- README 'G7 2단계 앞부분'.

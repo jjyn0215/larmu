@@ -967,3 +967,66 @@ func TestFirebaseCancelled(t *testing.T) {
 		t.Errorf("retried after cancel: %d", l)
 	}
 }
+
+// TestFirebaseNetworkFailures (FirebaseRuntimeTest.kt publicKeyTimeoutIs503, userLookupNetworkFailureIs503,
+// userLookupTimeoutIs503): a key server or an Identity Toolkit that cannot be reached, or that does not answer within the
+// client's time limit (20 seconds in the server, a fraction here), is 503 AUTH_UNAVAILABLE; neither is retried, and the
+// log names neither the token nor the subject.
+func TestFirebaseNetworkFailures(t *testing.T) {
+	// It reads the body first: the server notices the client going away (and ends the request's context) only then.
+	hanging := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(hanging.Close)
+	for _, c := range []struct {
+		name         string
+		keys, lookup string // "" keeps the fake's
+	}{
+		{"keys refused", "http://127.0.0.1:1/certs", ""},
+		{"keys time out", hanging.URL + "/certs", ""},
+		{"lookup refused", "", "http://127.0.0.1:1/accounts:lookup"},
+		{"lookup times out", "", hanging.URL + "/accounts:lookup"},
+	} {
+		g := newFakeGoogle(t)
+		sa, err := ParseServiceAccount(serviceAccountJSON(g.srv.URL+"/token", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sleeps []time.Duration
+		logs := &bytes.Buffer{}
+		client := &http.Client{Timeout: 300 * time.Millisecond}
+		v, err := NewFirebase(FirebaseOptions{
+			ProjectID: project, Credentials: sa,
+			CertsURL: g.srv.URL + "/certs", LookupURL: g.srv.URL + "/v1/projects/" + project,
+			CertsClient: client, APIClient: client,
+			Now:   func() time.Time { return t0 },
+			Sleep: func(_ context.Context, d time.Duration) error { sleeps = append(sleeps, d); return nil },
+			Log:   slog.New(slog.NewTextHandler(logs, nil)),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.keys != "" {
+			v.keys.url = c.keys
+		}
+		if c.lookup != "" {
+			v.lookup.url = c.lookup
+		}
+		tok := token(nil, nil)
+		started := time.Now()
+		_, err = v.Verify(context.Background(), tok)
+		if got := outcome(err); got != unavail {
+			t.Errorf("%s: %s, want %s", c.name, got, unavail)
+		}
+		if took := time.Since(started); took > 5*time.Second {
+			t.Errorf("%s: took %s", c.name, took)
+		}
+		if len(sleeps) != 0 {
+			t.Errorf("%s: retried %v", c.name, sleeps)
+		}
+		if strings.Contains(logs.String(), tok) || strings.Contains(logs.String(), "uid-1") {
+			t.Errorf("%s: the log shows the token or the subject: %q", c.name, logs.String())
+		}
+	}
+}

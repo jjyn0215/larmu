@@ -1,7 +1,10 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -70,6 +73,46 @@ func TestOrbIndex(t *testing.T) {
 	} {
 		if got := orbIndex(c.color, c.id); got != c.want {
 			t.Errorf("orbIndex(%v, %q) = %d, want %d", c.color, c.id, got, c.want)
+		}
+	}
+}
+
+// TestOrbIndexMatchesTheContractExamples (S1d8Test.kt theOrbRuleMatchesTheContractExamples): orbIndex gives every example
+// of ui-contract/tokens.json's orb, and the rule is modulo the palette's six colours.
+func TestOrbIndexMatchesTheContractExamples(t *testing.T) {
+	b, err := os.ReadFile("../../../ui-contract/tokens.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tokens struct {
+		Orb struct {
+			Palette  []json.RawMessage `json:"palette"`
+			Examples []struct {
+				GroupID string `json:"groupId"`
+				Color   *int16 `json:"color"`
+				Index   *int   `json:"index"`
+			} `json:"examples"`
+		} `json:"orb"`
+	}
+	if err := json.Unmarshal(b, &tokens); err != nil {
+		t.Fatal(err)
+	}
+	if len(tokens.Orb.Palette) != 6 {
+		t.Fatalf("%d palette colours: the rule is modulo 6", len(tokens.Orb.Palette))
+	}
+	if len(tokens.Orb.Examples) == 0 {
+		t.Fatal("no examples")
+	}
+	for _, e := range tokens.Orb.Examples {
+		if e.Index == nil || e.GroupID == "" {
+			t.Fatalf("an example without its index or group: %+v", e)
+		}
+		if got := orbIndex(e.Color, e.GroupID); got != *e.Index {
+			color := "null"
+			if e.Color != nil {
+				color = fmt.Sprint(*e.Color)
+			}
+			t.Errorf("orbIndex(%s, %q) = %d, want %d", color, e.GroupID, got, *e.Index)
 		}
 	}
 }

@@ -63,12 +63,18 @@ func TestParseMaintenance(t *testing.T) {
 	}
 }
 
-// TestMaintenanceCommands runs each command as the process does (run → runMaintenance: configuration, command line,
-// schema check, then the command) on a database: exit statuses, what changed, and the log line with its numbers.
-func TestMaintenanceCommands(t *testing.T) {
-	if testing.Short() {
-		t.Skip("database test")
-	}
+// maintenanceEnv is a database with alice's account (event_seq 5, floor 0) and runMaintenance on it: command runs one
+// command line (exit code, JSON logs, stderr); exec and value run SQL on the database.
+type maintenanceEnv struct {
+	env     map[string]string
+	command func(args ...string) (int, string, string)
+	exec    func(q string, args ...any)
+	value   func(q string, args ...any) string
+	user    uuid.UUID
+}
+
+func newMaintenanceEnv(t *testing.T) maintenanceEnv {
+	t.Helper()
 	pg := testdb.Postgres(t)
 	jdbcURL, name := pg.NewDatabase(t)
 	pg.ApplySQL(t, name)
@@ -85,7 +91,7 @@ func TestMaintenanceCommands(t *testing.T) {
 		return code, logs.String(), stderr.String()
 	}
 	conn := pg.Connect(t, name)
-	defer conn.Close(context.Background())
+	t.Cleanup(func() { conn.Close(context.Background()) })
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := conn.Exec(context.Background(), q, args...); err != nil {
@@ -104,6 +110,55 @@ func TestMaintenanceCommands(t *testing.T) {
 	exec(`INSERT INTO users (id, auth_subject, display_name, ui_language, format_locale, display_zone_id, hour_cycle, age16_confirmed_at,
 		age_policy_version, terms_version, privacy_version, account_epoch, event_seq, event_floor, created_at, updated_at)
 		VALUES ($1, 'dev:alice', 'Alice', 'ko', 'ko-KR', 'Asia/Seoul', 'H23', now(), 'a', 't', 'p', 1, 5, 0, now(), now())`, user)
+	return maintenanceEnv{env: env, command: command, exec: exec, value: value, user: user}
+}
+
+// TestGenerationRollsBackWhenTheJournalCannotBeWritten (MaintenanceCommandTest.kt
+// startSyncGenerationRollsBackWhenTheJournalDirectoryCannotBeWritten): when the sync-generation file cannot be written
+// next to the journal, start-sync-generation fails (exit 1) and its database change is rolled back — the user's log as
+// it was, no file; once the directory is writable the next run starts generation 1, not 2.
+func TestGenerationRollsBackWhenTheJournalCannotBeWritten(t *testing.T) {
+	if testing.Short() {
+		t.Skip("database test")
+	}
+	if os.Geteuid() == 0 {
+		// root writes into a read-only directory anyway, so there the failure cannot be made: skipped, not passed.
+		t.Skip("needs a non-root user")
+	}
+	m := newMaintenanceEnv(t)
+	m.exec(`UPDATE users SET event_seq = 42, event_floor = 0`)
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	code, logs, _ := m.command("start-sync-generation", dir, "--after-restore")
+	if code != 1 || !strings.Contains(logs, `"msg":"start-sync-generation failed"`) || !strings.Contains(logs, "permission_denied") {
+		t.Fatalf("exit %d\n%s", code, logs)
+	}
+	if got := m.value(`SELECT event_seq || ' ' || event_floor FROM users`); got != "42 0" {
+		t.Errorf("the user's log after the failed run: %s", got)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("the journal directory after the failed run: %v %v", entries, err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, logs, _ := m.command("start-sync-generation", dir, "--after-restore"); code != 0 ||
+		!strings.Contains(logs, `"generation":1,"recorded-before":0`) {
+		t.Errorf("once writable: exit %d\n%s", code, logs)
+	}
+}
+
+// TestMaintenanceCommands runs each command as the process does (run → runMaintenance: configuration, command line,
+// schema check, then the command) on a database: exit statuses, what changed, and the log line with its numbers.
+func TestMaintenanceCommands(t *testing.T) {
+	if testing.Short() {
+		t.Skip("database test")
+	}
+	m := newMaintenanceEnv(t)
+	env, command, exec, value, user := m.env, m.command, m.exec, m.value, m.user
 
 	cfg, _, err := config.FromLookup(envOf(env))
 	if err != nil {

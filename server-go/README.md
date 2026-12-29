@@ -396,6 +396,26 @@ PRD 5.3·7.2의 보존 기간과 권리 작업을 도는 배경 작업. `interna
 - 끝난 DB의 암호문은 두 서버가 모두 열어 같은 평문이어야 한다(비교 시험 공통 판정). 그래서 위 암호문은 전환 뒤 쓰지 않은 행까지 양방향으로 확인된다.
 - 게이트가 보지 않는 것: 두 서버가 같은 DB에 동시에 쓰는 경우(4.1 원칙상 하지 않음), 운영 데이터(G8 리허설 4.2 2에서 읽기 경로만 비교), `SystemV/*` 등 알려진 차이 17의 저장 값(리허설 대조 뒤 결정).
 
+## G7 2단계 앞부분: Kotlin 시험 범위표 (계획서 4.2 1)
+
+계획서 4.2 1은 "Kotlin 시험 전부가 비교 시험이나 Go 시험으로 옮겨졌다"를 전환 조건으로 든다. 그것을 한 줄씩 적은 표가 `parity/coverage.md`다.
+
+- **표**: `server/src/test/kotlin/app/larmu/server/*Test.kt`의 `@Test` 284개마다 한 줄. 그 시험이 보는 동작을 Go 서버에서 무엇이 보는지 `s:<시나리오>`, `go:<Go 시험 함수>`, `g7:<2단계 뒷부분의 시나리오>`, `na`(해당 없음, 까닭을 비고에)로 적는다. `na`는 9줄이다: Gradle classpath 경계 2개(`BoundaryTest`), Kotlin이 실행하는 스키마 이행 SQL 7개(`DatabaseTest` v4~v12, S3에 따라 Go는 실행하지 않고, 운영 데이터의 이행 결과는 G8 리허설 4.2 2).
+- **검사**: `TestCoverageTable`(`parity/coverage_test.go`)이 Kotlin 소스에서 `@Test` 목록을 읽어 표와 한 줄씩 같은지(빠진 줄, 없는 시험의 줄, 두 번째 줄, 파일·줄 순서), 적은 시나리오가 `TestParity` 목록에 있는지(`/` 묶음은 앞부분), 적은 Go 시험 함수가 server-go 소스에 있는지, `na`에 비고가 있고 다른 참조와 섞이지 않았는지, `g7:` 이름이 이미 시나리오가 됐는데 남았는지 본다. `TestCheckCoverage`가 그 판정을 합성 표로 시험한다. 둘 다 CI `parity` 잡의 `-run`에 있다. 지금 `g7:` 참조는 13개, 시나리오로는 11개(2단계 뒷부분: 동시성 `race-*` 9가지, 권한 행렬 `authorization-matrix`, 20명 전파 `fanout-twenty`)이고, 뒷부분이 끝나면 검사가 `g7:`를 거부하게 바꾼다.
+- **새 Go 시험**(표를 채우며 빈 곳이던 것):
+  - `TestSecretLikeFieldsAreSealedOrAllowed`(`internal/api`, `ReceiptSecretsTest`): 응답 DTO와 오류 본문 가운데 이름이 token·link·url·secret·code(s)로 끝나는 문자열 멤버를 소스에서 모두 찾아, 봉인 목록이나 허용 목록에 정확히 있어야 한다.
+  - `TestGenerationRollsBackWhenTheJournalCannotBeWritten`(`cmd/server`, `MaintenanceCommandTest`): 세대 파일을 쓸 수 없으면 `start-sync-generation`이 1로 끝나고 DB 변경을 되돌린다. 쓸 수 있게 되면 다음 실행이 세대 1이다.
+  - `TestFirebaseNetworkFailures`·`TestFirebaseLoginRoutes`(`internal/auth`, `FirebaseRuntimeTest` 6개): 키 서버나 계정 조회가 닿지 않거나 늦으면 503 `AUTH_UNAVAILABLE`(재시도 없음, 로그에 토큰·subject 없음), 클레임이 틀리면 401과 그 코드(키를 받지 않음), 로그인 라우트 전부가 실패 때 토큰·상류 내용·쿠키 없이 답한다. 실제 라우트와 DB, 가짜 키 서버로 돈다(`auth.NewRig`, 시험 전용).
+  - `TestOrbIndexMatchesTheContractExamples`(`internal/service`, `S1d8Test` 2개): `ui-contract/tokens.json`의 orb 예시 전부와 6색 나머지 규칙.
+- **새 비교 시나리오 26개**(`parity/g7p2*_test.go`, 23개 교차). 각 시나리오가 맡은 Kotlin 시험은 표에 있다. 묶어 보면:
+  - 기기·세션(`g7p2_test.go`): 다시 로그인(`device-relogin`), 재설치 키(`device-install-keys`), 다른 계정용 요청(`expected-user`), 낮아진 기기 한도(`device-limit-lowered`), 기기·브라우저 이름(`device-names`·`web-names`), 웹 로그인 교체와 그 스트림 끝(`web-replace`, 스트림은 전환을 넘지 않아 교차 아님), 웹 세션 한도·끝난 세션 목록·플랜 변경(`web-session-limit`), `X-Forwarded-For` 위조로 속도 제한 피하기(`rate-limit-forwarded`, 버킷이 메모리라 교차 아님).
+  - 동기화·행동(`g7p2s_test.go`): 내 다른 폰의 높은 우선순위 정지와 울림 증거(`own-devices`), 늦은 그룹 행동(`group-action-late`), 웹 행동의 Origin과 사용자 경계(`web-actions-users`), 폰 행동이 웹 로그에 닿는 것(`web-log`), 데스크톱 행위자(`desktop-actor`), 기기 단위 연결 변경(`binding-sync`), 스트림이 깨울 때마다 멤버십과 세션을 다시 보는 것(`events-group-hints`, 교차 아님).
+  - QR·권리·그룹(`g7p2p_test.go`): 같은 PC를 다시 연결(`pairing-again`), refresh 재생과 세션 묶음(`refresh-bound`), QR 로그인과 웹 세션·기기 한도(`pairing-web-sessions`), 실패한 내보내기 작업이 실패로 답하는 것(`rights-export-failed`, 15분 내려받기 창의 나머지는 G6 `rights-export`), 마지막 편집자 이름(`latest-writer`), 초대 미리보기의 셈·색·본문·한도(`invite-preview`).
+  - 시간(`g7p2t_test.go`): DST 전환의 계획과 ring-plan 창(`plan-dst`, 2027-03-14·11-07 뉴욕의 시각은 손으로 계산), 가져오기·참여·울림 켜기 시각이 정하는 울림 하한과 250개 상한(`ring-bounds/imports`·`/members`), 철회 원장의 멤버십 기간·동의·기기 재적용(`ops-reapply-periods`).
+- **순서 제약**(기록이 바이트까지 같아야 해서): `GET /devices`는 DB 행 순서, 알람 목록·스냅숏·같은 순간의 ring-plan 항목은 알람 ID 순이다. 그래서 같은 사람의 무작위 ID 알람은 목록을 읽은 뒤에 만들거나, 고정된 낮은 ID(`00000000-0000-4000-9000-…`)로 가져온다. 색을 정하지 않은 그룹의 orb는 무작위 그룹 ID에서 나오므로 기록하지 않고 Go 시험이 맡는다.
+- **변이 확인**(로컬 Go끼리, 모두 실패로 잡힘, 되돌림): 울림 증거 30→60초(`own-devices`), 미리보기 시간당 한도 30→31(`invite-preview`), 설정 변경 때 참여 시각 유지 빼기·가져오기 하한 빼기·`optedInAt` 무시(`ring-bounds`), 교체된 세션의 `wasRinging`·기기 이름 빼기(`web-replace`·`pairing-web-sessions`), 그룹 전파 창 120→240초(`group-action-late`), 데스크톱 `alarmEnabled` 검사 빼기(`desktop-actor`), 연결 변경을 모든 기기에 투영(`binding-sync`).
+- **Kotlin에서 확인할 관측값**: 다음은 Go 실행에서 본 값을 기대값으로 적었고 CI의 Kotlin 실행이 같아야 통과한다. 다시 연결해 밀려난 첫 QR 세션 401 `UNAUTHENTICATED`(Kotlin 시험은 401만 봄), 첫 재적용 `applied` 4(`entries` 6), 2분 늦은 dismiss가 본인 상태만 남기는 `NONE:TOO_LATE`와 그 뒤 bob의 그룹 dismiss가 대상 0·건너뜀 2인 것, `Mars/Base`의 ring-plan 400 `INVALID_REQUEST`.
+
 ## 웹 계약 골든 (계획서 3.3, G4 4단계)
 
 Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응답을 `<Schema>[.<case>].json`으로 쓰고, `pnpm -C web test:contract`가 웹의 zod 스키마로 읽는다(빠진 필드, 틀린 타입, 웹 스키마가 모르는 필드는 실패). Go 쪽은 같은 단계를 비교 시험 시나리오 `web-contract`(`parity/g4p4_test.go`)로 옮겼다.

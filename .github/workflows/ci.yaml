@@ -254,7 +254,7 @@ jobs:
       - run: ./gradlew -PenableAndroid=false -PenableIos=false :server:parityClasspath
       - name: parity
         working-directory: server-go
-        run: go test -tags parity -count=1 -v -run '^(TestParity|TestContractGoldensAreWebContractTests|TestShardsCoverScenarios)$' ./parity
+        run: go test -tags parity -count=1 -v -run '^(TestParity|TestContractGoldensAreWebContractTests|TestShardsCoverScenarios|TestCoverageTable|TestCheckCoverage)$' ./parity
         env:
           PARITY_KOTLIN: required
           PARITY_SHARD: ${{ matrix.shard }}/2
