@@ -43,15 +43,18 @@ import java.util.UUID
  * now and then longer than [AlarmEngine.SLACK], refuses any request beyond its limit (a replacement too, before it removes
  * anything), lets an alarm go when it comes and the PendingIntent later or never, tells the next alarm clock of any app, and
  * drops the alarms at a force-stop (the PendingIntents too from Android 15) and a reboot. A request takes time, now and then
- * seconds, and so does reading the ledger. The process handles one broadcast at a time, now and then held back seconds behind
- * other apps' (older releases send the background broadcasts of every app down one queue), reconciles a second after a
- * trigger or an answer ([Reconciles.QUIET_MS]) and when a pass asks for a recheck, and ends at any time: idle, while a pass
- * asks (before or after AlarmManager took the request), as it takes a trigger (before its transaction commits, or after it
- * and before the ring rings). Someone opens the app now and then, within seconds or a few minutes of a process ending, and
- * now and then a few seconds before a late ring window ends. Some runs close the app from before a moment until seconds
- * before its window ends, or end the process seconds before a ring's deadline, and the trigger asked then likely goes with
- * a process that ends before recording it, opened again within seconds (the reviewer's case of the fourth review). A ring is
- * snoozed, dismissed or left to run out.
+ * seconds, and so do reading and writing the ledger: a pass asks AlarmManager only once it wrote the occurrence, now and then
+ * seconds after it judged it. For a while before some windows end, or as the app starts again after a trigger went with its
+ * process near the end, the device is busy: every write takes seconds, and alarms come seconds late (the reviewer's case of
+ * the fifth review). The process handles one broadcast at a time, now and then held back seconds behind other apps' (older
+ * releases send the background broadcasts of every app down one queue), reconciles a second after a trigger or an answer
+ * ([Reconciles.QUIET_MS]) and when a pass asks for a recheck, and ends at any time: idle, while a pass asks (before or after
+ * AlarmManager took the request), as it takes a trigger (before its transaction commits, or after it and before the ring
+ * rings). Someone opens the app now and then, within seconds or a few minutes of a process ending, and now and then a few
+ * seconds before a late ring window ends. Some runs close the app from before a moment until seconds before its window ends,
+ * or end the process seconds before a ring's deadline, and the trigger asked then likely goes with a process that ends before
+ * recording it, opened again within seconds (the reviewer's case of the fourth review). A ring is snoozed, dismissed or left
+ * to run out.
  *
  * What is checked, for every run:
  * - No double ring: a due moment (an occurrence's, a snooze's end) starts one ring at most, inside its late ring window, and
@@ -60,10 +63,13 @@ import java.util.UUID
  *   to come within [AlarmEngine.NEAR], whose trigger would ring a ring that is due, for one that comes later or not at all
  *   (one it asked for and could not record before the process ended aside: nothing tells of it), until the pass may take it
  *   for come: [AlarmEngine.SLACK] past the latest it comes (AlarmManager held it longer), or that near the end of the ring
- *   it is for (from the last moment a wait may last, ADR 0038 decision 10). Then the one asked comes before that end.
+ *   it is for (from the last moment a wait may last, ADR 0038 decision 10). Then the one asked comes before that end, and a
+ *   late or resumed ring is asked over it only while it could still ring in time once AlarmManager takes the request, until
+ *   [AlarmEngine.FUTURITY] and [AlarmEngine.SLACK] before the end (the deadline guard, read as AlarmManager is asked).
  * - No ring missed (alarm clocks): every due moment rings inside its window, and a ring cut short rings again before its
  *   deadline, unless no pass after the last fault before that end took the occurrence up while a late or resumed ring asked
- *   then could still ring in time ([AlarmEngine.FUTURITY] and [AlarmEngine.SLACK] before the end: the deadline guard), or
+ *   then could still ring in time ([AlarmEngine.FUTURITY] and [AlarmEngine.SLACK] before the end: the deadline guard, read
+ *   as it asks, once it wrote the ledger), or
  *   AlarmManager and the process took longer than [AlarmEngine.SLACK] with an alarm clock that was to ring it, or the last
  *   such pass left it for a recheck in time ([AlarmEngine.RECHECK_LAG] before the guard) whose pass took longer than that, or
  *   the broadcast queue held ours back over that end.
@@ -228,18 +234,27 @@ private class World(val seed: Long, private val config: Config) {
     /** When the broadcast queue held ours back: what it held could not ring sooner. */
     private val held = mutableListOf<LongRange>()
 
+    /**
+     * When the device is busy (a backup, an update): every write to the ledger takes seconds, so a pass asks that much after it
+     * judged, and AlarmManager lets alarms come seconds late.
+     */
+    private val busy = mutableListOf<LongRange>()
+
     /** A pass: when it began and ended, when it took each occurrence up ([at]), and the recheck it asked for. */
     private class PassRun(val start: Long) {
         var end = Long.MAX_VALUE
         var recheckAt: Long? = null
         /** When it first asked an alarm clock of an occurrence. */
         val asked = mutableMapOf<String, Long>()
+        /** When it began to write an occurrence to the ledger, which it does before it asks for it: when it judged it. */
+        val writing = mutableMapOf<String, Long>()
         /** When it last looked at whether AlarmManager holds an alarm of an occurrence. */
         val looked = mutableMapOf<String, Long>()
 
         /**
-         * When it judged [o]: as it asked its alarm clock, or as it last looked at its alarms (the deadline guard reads the
-         * clock as it finds a PendingIntent there; nothing goes by between that and asking in this model), or at its end.
+         * When it judged [o] by the deadline guard: as it asked its alarm clock, or as it last looked at its alarms (the guard
+         * reads the clock as it finds a PendingIntent there, right before asking, once the ledger is written; nothing goes by
+         * between that and asking in this model), or at its end.
          */
         fun at(o: String): Long = asked[o] ?: looked[o] ?: end
     }
@@ -286,7 +301,7 @@ private class World(val seed: Long, private val config: Config) {
          */
         inner class Pending(val id: String, val alarm: OsAlarm, val kind: TriggerKind, val at: Instant, val due: Long, val askedFrom: Long) {
             val took = elapsed
-            val fireAt = due + delay()
+            val fireAt = due + delay(due)
             val askedIn = passNo
             /** Asked by a process that ended before it recorded the request: nothing tells of it. */
             var orphan = false
@@ -335,7 +350,7 @@ private class World(val seed: Long, private val config: Config) {
             }
             val next = Pending(occurrenceId, alarm, kind, at, due(alarm, at), from)
             all += next
-            pending.put(key, next)?.let { displaced(it, next.due) }
+            pending.put(key, next)?.let { displaced(it, next) }
             if (broadcasts.any { it.id == occurrenceId }) went("model: asked while a trigger of it waits")
             note("  (AlarmManager takes ${alarm.name} ${short(occurrenceId)} $kind ${wall(at)}: comes ${time(next.fireAt)})")
             // A PendingIntent made for the request tells of it; one held is updated once the request is taken.
@@ -352,12 +367,14 @@ private class World(val seed: Long, private val config: Config) {
         }
 
         /**
-         * How late AlarmManager lets an alarm come, its own timing: mostly a moment, now and then seconds, now and then longer
-         * than [SLACK] (the alarm core then takes it for come and asks it again, a few seconds later).
+         * How late AlarmManager lets an alarm due at [due] come, its own timing: mostly a moment, now and then seconds, now and
+         * then longer than [SLACK] (the alarm core then takes it for come and asks it again, a few seconds later); seconds
+         * while the device is busy ([busy]: what holds the ledger back holds the system back too).
          */
-        private fun delay(): Long {
+        private fun delay(due: Long): Long {
             val roll = random.nextDouble()
             return when {
+                busy.any { due in it } -> 2_000L + random.nextInt(2_900)
                 roll < 0.7 -> random.nextInt(100).toLong()
                 roll < 0.94 -> 100L + random.nextInt(1_400)
                 roll < 0.98 -> 1_500L + random.nextInt(3_000)
@@ -450,10 +467,43 @@ private class World(val seed: Long, private val config: Config) {
         private fun drop(keys: List<Pair<String, OsAlarm>>) = keys.forEach { pending.remove(it)?.displacedAt = elapsed }
     }
 
-    /** Reading the ledger takes time: a pass reaches AlarmManager a while after it began. */
+    /**
+     * Reading and writing the ledger take time: a pass reaches AlarmManager a while after it began, and asks for an occurrence
+     * a while after it judged it (it writes the occurrence first). The writes a pass makes; a trigger's and an answer's take
+     * their time with the handling ([deliver]).
+     */
     private inner class SlowLedger(private val ledger: LedgerStore) : LedgerStore by ledger {
         override suspend fun reservations(): List<Reservation> = ledger.reservations().also {
             spend(if (random.nextDouble() < 0.1) 1_000L + random.nextInt(3_000) else random.nextInt(300).toLong())
+        }
+
+        override suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant) {
+            running?.writing?.putIfAbsent(occurrenceId, elapsed)
+            ledger.ensure(occurrenceId, alarmId, scheduleVersion, plannedAt, at)
+            wrote()
+        }
+
+        override suspend fun cancel(occurrenceId: String, reason: String, at: Instant) = ledger.cancel(occurrenceId, reason, at).also { wrote() }
+
+        override suspend fun finalize(occurrenceId: String, at: Instant) = ledger.finalize(occurrenceId, at).also { wrote() }
+
+        override suspend fun putReservation(reservation: Reservation) = ledger.putReservation(reservation).also { wrote() }
+
+        override suspend fun dropReservation(occurrenceId: String) = ledger.dropReservation(occurrenceId).also { wrote() }
+
+        override suspend fun setSentinelBoot(boot: Int?) = ledger.setSentinelBoot(boot).also { wrote() }
+
+        /** Mostly a moment, now and then seconds, longer than [SLACK] too; seconds every time while the device is busy ([busy]). */
+        private fun wrote() {
+            val roll = random.nextDouble()
+            spend(
+                when {
+                    busy.any { elapsed in it } -> 1_000L + random.nextInt(2_000)
+                    roll < 0.92 -> random.nextInt(20).toLong()
+                    roll < 0.98 -> 20L + random.nextInt(1_000)
+                    else -> 1_000L + random.nextInt(6_000)
+                },
+            )
         }
     }
 
@@ -520,9 +570,22 @@ private class World(val seed: Long, private val config: Config) {
 
     /** Now and then someone opens the app a few seconds before the late ring window of [due] ends. */
     private fun nearTheEnd(due: Instant) {
+        busyNear(due)
         if (random.nextDouble() >= NEAR_END_ODDS) return
         val at = elapsedOf(due.plus(AlarmRules.LATE_RING_WINDOW)) - (5_000L + random.nextInt(40_000))
         if (at > elapsed) at(at, "open the app near the end of the window of ${wall(due)}") { open("APP_START") }
+    }
+
+    /**
+     * Now and then the device is busy over the last seconds of the late ring window of [due]: an alarm clock comes seconds
+     * late, and a pass that takes it for come asks seconds after it judged it, maybe past the deadline guard while it is still
+     * on its way (the reviewer's case of the fifth review).
+     */
+    private fun busyNear(due: Instant) {
+        if (random.nextDouble() >= BUSY_NEAR_END_ODDS) return
+        val end = elapsedOf(due.plus(AlarmRules.LATE_RING_WINDOW))
+        busy += (end - (12_000L + random.nextInt(14_000)))..end
+        went("model: busy near the end of a window")
     }
 
     /**
@@ -622,7 +685,16 @@ private class World(val seed: Long, private val config: Config) {
         if (episode || random.nextDouble() < dieHandling) {
             // Before its transaction commits: nothing of it is recorded, and the broadcast is over.
             went(if (episode) "model: trigger rolled back near the end" else "model: trigger rolled back")
-            if (episode) quickNext = 6_000L
+            if (episode) {
+                quickNext = 6_000L
+                // Now and then the device is busy as the app starts again, until the ring ends: the late or resumed ring asked
+                // then comes seconds late, and the pass that takes it for come asks seconds after it judged it, maybe past
+                // the deadline guard while it is still on its way (the reviewer's case of the fifth review).
+                if (random.nextDouble() < BUSY_RESTART_ODDS) needOf(b.id, clock.instant())?.let {
+                    busy += elapsed..it.last
+                    went("model: busy as the app starts again near the end")
+                }
+            }
             kill("taking a trigger")
             deliverSoon()
             return
@@ -779,17 +851,19 @@ private class World(val seed: Long, private val config: Config) {
     // ---- The checks.
 
     /**
-     * An alarm clock AlarmManager held is taken out or put later ([newDue]; null: none), while its trigger would start or
-     * resume a ring the model waits for. Never past the last moment a trigger rings it, and not taken out within
-     * [AlarmEngine.NEAR]. Put later while the record the pass found tells of it (of this boot, its trigger not come, that
-     * moment) and it was to come within [AlarmEngine.NEAR], only once the pass may take it for come: [AlarmEngine.SLACK] past
-     * the latest it comes by the record (AlarmManager held it longer), or once a wait for it may last no longer, that near the
-     * end of the ring ([AlarmEngine.RECHECK_LAG] before the deadline guard). One the record does not tell of may be put later:
-     * one asked by a process that ended before recording it, a second one asked while the first was on its way (the record
-     * took the first's delivery), any after a force-stop until a pass has asked everything again (the sentinel tells only that
-     * one came).
+     * An alarm clock AlarmManager held is taken out or put later ([next], the one asked over it; null: none), while its
+     * trigger would start or resume a ring the model waits for. Never past the last moment a trigger rings it, never by a
+     * late or resumed ring asked once the deadline guard closed (from [GUARD] before that moment: the one asked might come
+     * after it and the one held in time), and not taken out within [AlarmEngine.NEAR]. Put later while the record the pass
+     * found tells of it (of this boot, its trigger not come, that moment) and it was to come within [AlarmEngine.NEAR], only
+     * once the pass may take it for come: [AlarmEngine.SLACK] past the latest it comes by the record (AlarmManager held it
+     * longer), or once a wait for it may last no longer, that near the end of the ring ([AlarmEngine.RECHECK_LAG] before the
+     * deadline guard). One the record does not tell of may be put later: one asked by a process that ended before recording
+     * it, a second one asked while the first was on its way (the record took the first's delivery), any after a force-stop
+     * until a pass has asked everything again (the sentinel tells only that one came).
      */
-    private fun displaced(old: ModelOs.Pending, newDue: Long?) {
+    private fun displaced(old: ModelOs.Pending, next: ModelOs.Pending?) {
+        val newDue = next?.due
         old.displacedAt = elapsed
         if (old.alarm != OsAlarm.ALARM_CLOCK) return
         if (newDue != null && newDue <= old.due) return
@@ -801,15 +875,18 @@ private class World(val seed: Long, private val config: Config) {
         val told = !old.orphan && !anewAtPass && record != null && record.deliveredAt == null && record.bootCount == os.boot &&
             record.api.alarmClock && record.triggerAt == old.at
         // The pass may take it for come SLACK past the latest it comes by the record (from the pass's start), or past that
-        // latest once a recheck could no longer ask in time (as it judged: when it asked).
+        // latest once a recheck could no longer ask in time (as it judged: when it began to write the occurrence it asked).
         val firesBy = record?.let { elapsedOf(it.firesBy()) }
         val start = running?.start
-        val judged = running?.asked?.get(old.id)
+        val judged = running?.asked?.get(old.id)?.let { running?.writing?.get(old.id) ?: it }
+        // A late or resumed ring asked once the deadline guard closed: it might come after the end, the one held in time.
+        val pastTheGuard = next != null && (next.kind == TriggerKind.LATE || next.kind == TriggerKind.RESUME) && next.askedFrom + GUARD > need.last
         val takenForCome = firesBy != null && start != null &&
             (start >= firesBy + SLACK || (start >= firesBy && judged != null && judged + RECHECK_LAG + GUARD > need.last))
         val now = newDue?.let(::time) ?: "none"
         when {
             newDue != null && newDue > need.last -> problem("pushed the alarm clock of ${short(old.id)} past the end of its ring ${time(need.last)}: from ${time(old.due)} to $now")
+            pastTheGuard -> problem("asked over the alarm clock of ${short(old.id)} due ${time(old.due)} once the deadline guard closed: its ring ends ${time(need.last)}")
             told && near && !takenForCome -> problem("pushed back the alarm clock of ${short(old.id)} its record tells of, due ${time(old.due)}: now $now")
             newDue == null && near -> problem("took out the alarm clock of ${short(old.id)} due ${time(old.due)}")
         }
@@ -936,6 +1013,10 @@ private class World(val seed: Long, private val config: Config) {
         const val NEAR_CUT_ODDS = 0.2
         /** How often the trigger asked in such an episode goes with a process that ends before recording it. */
         const val EPISODE_DIES = 0.7
+        /** How often the device is busy over the last seconds of a moment's window. */
+        const val BUSY_NEAR_END_ODDS = 0.5
+        /** How often the device is busy as the app starts again after a trigger in an episode went with its process. */
+        const val BUSY_RESTART_ODDS = 0.8
 
         /** The engine's events counted in [paths], by their `why`. */
         val COUNTED = setOf("REARM", "KEPT_DUE", "KEPT_REFUSED", "KEPT_DELIVERED", "ARM_FAILED", "OCCURRENCE_MISSED", "RING_TIMED_OUT", "DEFERRED")

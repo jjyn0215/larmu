@@ -466,6 +466,53 @@ class RingTriggerTest {
     }
 
     /**
+     * The deadline guard is read again right before AlarmManager is asked (the fifth review): the late ring of 07:00 asked
+     * 07:09:44 comes by 07:09:49, and AlarmManager still holds it then. A pass at 07:09:49 takes it for come (that near the end)
+     * and may still ask it again, a trigger asked then ringing by 07:09:59. But writing the ledger before the request takes
+     * three seconds: asked 07:09:52 it would come 07:09:57 at the earliest, and a few seconds of AlarmManager's own past the
+     * window's end. So nothing is asked, and the one it holds comes 07:09:53 and rings.
+     */
+    @Test
+    fun theDeadlineGuardIsReadAgainAsAlarmManagerIsAsked() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        // The alarm clock of 07:00 came, and the process ended before recording it. 07:09:44: the late ring is asked.
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        nextProcess()
+        clock.now = tue0700.plusSeconds(584)
+        engine.reconcileAll("APP_START")
+        val asked = clock.now
+        assertEquals(TriggerKind.LATE to asked, os.alarmClocks[tue])
+        val record = reservation(tue)
+        // 07:09:49: another process, whose ledger takes three seconds to write the occurrence before the request.
+        var wrote = false
+        val slow = object : LedgerStore by ledger {
+            override suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant) {
+                ledger.ensure(occurrenceId, alarmId, scheduleVersion, plannedAt, at)
+                if (occurrenceId == tue && !wrote) clock.now = clock.now.plusSeconds(3)
+                wrote = true
+            }
+        }
+        rings = ActiveRings()
+        engine = AlarmEngine(repository, slow, os, clock, NoLog, ReservationBudget.DEFAULT, rings)
+        clock.now = asked.plus(AlarmEngine.FUTURITY)
+        val calls = os.calls.size
+        engine.reconcileAll("APP_START")
+        assertTrue("the ledger was written", wrote)
+        assertEquals(emptyList<String>(), os.calls.drop(calls).filter { it.endsWith(tue) })
+        assertEquals(TriggerKind.LATE to asked, os.alarmClocks[tue])
+        assertEquals(emptyList<String>(), os.replaced)
+        assertEquals(record, reservation(tue))
+        // 07:09:53: it comes, and rings.
+        nextProcess()
+        clock.now = asked.plusSeconds(9)
+        os.deliver(tue)
+        assertTrue(trigger(tue, asked) is TriggerOutcome.Start)
+        assertEquals(1, started(tue).size)
+    }
+
+    /**
      * A wait for the rest of a moment ends early enough near the end of the window too: both late rings of 07:00 asked 07:09:30
      * came 07:09:35, a's went with a process that ended before recording it and b's, held back behind other apps', reached the
      * next one 07:09:42. A pass at 07:09:43 leaves a as it is while that moment keeps coming, and looks again 07:09:45, not

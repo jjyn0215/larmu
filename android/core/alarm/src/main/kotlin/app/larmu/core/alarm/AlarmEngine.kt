@@ -838,8 +838,10 @@ class AlarmEngine @Inject constructor(
             }
             // A late or resumed ring that a trigger asked now could reach only once it is due no longer: it would ring nothing,
             // and asked over a PendingIntent that is there it could only take the place of an alarm that may still come in time.
-            val tooLate by lazy { arm.dueAt?.invoke(this@AlarmEngine.clock.instant().plus(FUTURITY).plus(SLACK)) == false }
-            fun overOneThere(alarm: OsAlarm) = arm.dueAt != null && os.isArmed(alarm, arm.id) && tooLate
+            // Read by the clock as it is judged, and again right before AlarmManager is asked ([ask]): the ledger is written
+            // first, and that may take seconds.
+            fun tooLate() = arm.dueAt?.invoke(this@AlarmEngine.clock.instant().plus(FUTURITY).plus(SLACK)) == false
+            fun overOneThere(alarm: OsAlarm) = arm.dueAt != null && os.isArmed(alarm, arm.id) && tooLate()
             // The record is of this very trigger: each of its alarms is judged by itself, and none is cancelled.
             val told = record?.takeIf { why == null }
             if (told == null && OsAlarm.entries.any(::overOneThere)) {
@@ -870,10 +872,18 @@ class AlarmEngine @Inject constructor(
             var inLedger = false
             /** When AlarmManager last took a request of this pass for the occurrence: read once the call returned. */
             var askedAt: Instant? = null
-            suspend fun ask(alarm: OsAlarm): Boolean {
+            /**
+             * Asks AlarmManager for [alarm]: whether it took the request, or null when it was not asked, the deadline guard
+             * closed by then. That is read again right before the call: writing the ledger before it, or a request before
+             * (the alarm clock, then the inexact alarm), may have taken seconds, and asked then a late or resumed ring could
+             * only take the place of an alarm there that may still come in time. Asked anew and nothing taken yet, a request
+             * goes over both alarms there, as the guard before it: once it is taken the other one is cancelled.
+             */
+            suspend fun ask(alarm: OsAlarm): Boolean? {
                 // Before the OS is asked: a later change of the rule finds the occurrence and cancels it.
                 if (!inLedger) ledger.ensure(arm.id, arm.alarmId, arm.key.version, arm.key.plannedAt, now)
                 inLedger = true
+                if ((if (told == null && set.isEmpty()) OsAlarm.entries else listOf(alarm)).any(::overOneThere)) return null
                 val asked = os.arm(alarm, arm.id, arm.alarmId, arm.kind, at)
                 if (asked == Asked.SET) {
                     // Not before AlarmManager read the request: a trigger asked closer than FUTURITY comes that long after it.
@@ -884,7 +894,24 @@ class AlarmEngine @Inject constructor(
                 }
                 return asked == Asked.SET
             }
-            if (askClock) clock = ask(OsAlarm.ALARM_CLOCK)
+            /**
+             * The guard closed before [alarm] was asked. Asked anew and nothing taken yet: what is there stays as it is, as
+             * when the guard closes before the requests. Otherwise only that request is left out.
+             */
+            fun lateAsking(alarm: OsAlarm): Boolean {
+                if (told == null && set.isEmpty()) {
+                    log.event("KEPT_DUE", "cause" to cause, "occurrenceId" to arm.id, "why" to "TOO_LATE", "anew" to why, "asking" to alarm.name)
+                    if (record != null) stands(arm.id, record.api)
+                    return true
+                }
+                log.event("KEPT_DUE", "cause" to cause, "occurrenceId" to arm.id, "alarm" to alarm.name, "why" to "TOO_LATE", "asking" to alarm.name)
+                return false
+            }
+            if (askClock) {
+                val asked = ask(OsAlarm.ALARM_CLOCK)
+                if (asked == null && lateAsking(OsAlarm.ALARM_CLOCK)) return
+                clock = asked == true
+            }
             // The inexact alarm: instead of an alarm clock that does not stand, and beside it where the pair is kept.
             val paired = revocable && !arm.at.isAfter(pairUntil)
             if (!inexact && (!clock || paired)) {
@@ -901,7 +928,9 @@ class AlarmEngine @Inject constructor(
                         }
                         log.event("REARM", "cause" to cause, "occurrenceId" to arm.id, "alarm" to OsAlarm.INEXACT.name, "why" to gone)
                     }
-                    inexact = ask(OsAlarm.INEXACT)
+                    val asked = ask(OsAlarm.INEXACT)
+                    if (asked == null && lateAsking(OsAlarm.INEXACT)) return
+                    inexact = asked == true
                 }
             }
             val api = ReservationApi.of(alarmClock = clock, inexact = inexact)
