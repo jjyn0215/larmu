@@ -5,7 +5,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import app.larmu.core.alarm.ring.ActiveRings
+import app.larmu.core.alarm.ring.Ring
+import app.larmu.core.alarm.ring.RingScreen
+import app.larmu.core.data.RingMode
 import app.larmu.core.designsystem.format.AlarmFormats
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -21,15 +26,19 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowAlarmManager
 import org.robolectric.annotation.Config
+import java.time.Instant
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import javax.inject.Inject
 
 /**
  * R0: the app starts through Hilt (Activity and ViewModel injection) and Navigation Compose on the today destination, whose
  * title is a contract string from the generated resources (ui-contract/scripts/android-res.mjs) in each shipped language.
  * R2: an alarm made from the empty screen starts at the current minute, is stored, listed, registered with AlarmManager
- * (registered, not rung), and its snackbar stays up: scheduled, or 울림 준비 without the exact permission.
+ * (registered, not rung), and its snackbar stays up: scheduled, or 울림 준비 without the exact permission. While something
+ * rings, the app in front hands over to the ringing screen (PRD 6.3.5). 울림 준비 opens from 오늘's head and from the snackbar
+ * of a save registered without the exact permission, and closes back to 오늘.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -87,6 +96,41 @@ class MainActivityTest {
         compose.onNodeWithText("Check Ring readiness so it rings on time.").assertIsDisplayed()
         val alarms = shadowOf(compose.activity.getSystemService(AlarmManager::class.java))
         assertNull(alarms.scheduledAlarms.single().alarmClockInfo)
+
+        compose.onNodeWithText("Check ring readiness").performClick()
+        waitForText("Check permissions and volume so alarms ring on time.")
+        compose.onNodeWithText("Check ring readiness").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Open Exact alarms settings").assertIsDisplayed()
+    }
+
+    @Test
+    fun theHeadsEntryOpensRingReadinessAndCloseGoesBack() {
+        compose.onNodeWithContentDescription("Ring readiness:", substring = true).performClick()
+        waitForText("Check permissions and volume so alarms ring on time.")
+        compose.onNodeWithText("Ring readiness").assertIsDisplayed()
+        compose.onNodeWithText("Close").performClick()
+        waitForText("Today")
+        compose.onNodeWithText("Today").assertIsDisplayed()
+    }
+
+    @Inject lateinit var rings: ActiveRings
+
+    @Test
+    fun aRingWhileTheAppIsInFrontOpensTheRingingScreen() {
+        hilt.inject()
+        compose.waitForIdle()
+        assertNull(shadowOf(compose.activity).nextStartedActivity)
+        val at = Instant.parse("2026-12-21T22:00:00Z")
+        compose.runOnIdle {
+            rings.put(
+                Ring(
+                    occurrenceId = "o", alarmId = "a", cycleId = "c", title = "Wake", plannedAt = at, startedAt = at, until = at.plusSeconds(600),
+                    mode = RingMode.SOUND, soundId = "larmu_wind_chimes", snoozeMinutes = 5, snoozesLeft = 3, canSnooze = true,
+                ),
+            )
+        }
+        compose.waitForIdle()
+        assertEquals(RingScreen.ACTIVITY, shadowOf(compose.activity).nextStartedActivity?.component?.className)
     }
 
     @Test

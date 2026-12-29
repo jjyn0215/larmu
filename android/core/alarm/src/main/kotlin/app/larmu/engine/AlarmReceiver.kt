@@ -3,50 +3,69 @@ package app.larmu.engine
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.UserManager
-import app.larmu.core.alarm.AlarmEngine
 import app.larmu.core.alarm.AndroidOsAlarms
-import app.larmu.core.alarm.DeliveredTrigger
+import app.larmu.core.alarm.Arrivals
 import app.larmu.core.alarm.EngineLog
+import app.larmu.core.alarm.UserUnlock
 import app.larmu.core.alarm.di.AlarmScope
+import app.larmu.core.alarm.ring.RingController
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 /**
- * The trigger of a reservation (`app.larmu.engine.AlarmReceiver`, the old app's name and PendingIntent identity).
+ * The trigger of a reservation (`app.larmu.engine.AlarmReceiver`, the old app's name and PendingIntent identity; PRD 6.3.3·6.3.4).
  *
- * R2 part 1: it logs the trigger and reconciles (the next occurrences are registered from the plan), telling the reconcile
- * which occurrence was delivered and the moment the trigger was asked for: the reconcile records that on the reservation of
- * that moment, so the ring it was for is never asked for again. It does not ring yet: the ringing service, the Direct Boot
- * copy and fail-open come in part 2, so a trigger now is logged as `TRIGGER_NO_RING`.
+ * It hands the trigger to [RingController] and is done: the alarm core records the delivery on the reservation of the moment
+ * the trigger tells, decides from the occurrence's state whether it rings (never from the kind or moment the trigger tells),
+ * and records a ring it starts before anything else; the ringing service starts from here. The full reconcile runs after,
+ * together for every trigger of a burst ([app.larmu.core.alarm.Reconciles]): AlarmManager hands a process its triggers one at a
+ * time, each held until the receiver is done, so a reconcile per trigger held 100 triggers at 07:00 back by a second each.
+ *
+ * It takes the trigger in first ([Arrivals.arrive]: in hand, then when it came read): whether it is due is judged as of then,
+ * also when a pass under way holds the alarm core for seconds, and that pass leaves its occurrence to it. Should it have to
+ * wait for that pass, the broadcast ends before it does (the trigger is handled in the process all the same), so the triggers
+ * behind it reach the process and are judged as of when they came too. Otherwise the broadcast ends once the trigger is
+ * handled and its ring started. It is let go however its handling ends.
+ *
+ * Before the first unlock the ledger (credential-encrypted storage) cannot be read: such a trigger goes the same way, through
+ * the same hand and alarm core, which judge it by the Direct Boot copy then (ADR 0040 decision 8, ADR 0041).
  */
 @AndroidEntryPoint
 class AlarmReceiver : BroadcastReceiver() {
-    @Inject lateinit var engine: Lazy<AlarmEngine>
+    @Inject lateinit var controller: Lazy<RingController>
     @Inject lateinit var log: EngineLog
     @Inject @AlarmScope lateinit var scope: CoroutineScope
+    @Inject lateinit var arrivals: Arrivals
+    @Inject lateinit var unlock: UserUnlock
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != AndroidOsAlarms.ACTION_TRIGGER) return
         val occurrenceId = intent.data?.lastPathSegment ?: return
         val at = intent.getLongExtra(AndroidOsAlarms.EXTRA_AT, NO_MOMENT).takeIf { it != NO_MOMENT }?.let(Instant::ofEpochMilli)
-        val unlocked = context.getSystemService(UserManager::class.java).isUserUnlocked
+        // In hand before when it came is read: a pass that judges by a later clock leaves its occurrence to it.
+        val trigger = arrivals.arrive(occurrenceId, at)
         log.event(
-            "TRIGGER_NO_RING", "occurrenceId" to occurrenceId, "kind" to intent.getStringExtra(AndroidOsAlarms.EXTRA_KIND), "at" to at?.toString(),
-            "unlocked" to unlocked,
+            "TRIGGER", "occurrenceId" to occurrenceId, "kind" to intent.getStringExtra(AndroidOsAlarms.EXTRA_KIND), "at" to at?.toString(),
+            "unlocked" to unlock.unlocked(),
         )
-        // The ledger is in credential-encrypted storage: before the first unlock there is nothing to read yet (part 2: DE copy).
-        if (!unlocked) return
+        val alarmId = intent.getStringExtra(AndroidOsAlarms.EXTRA_ALARM)
         val pending = goAsync()
+        val finished = AtomicBoolean(false)
+        val finish = { if (finished.compareAndSet(false, true)) pending.finish() }
         scope.launch {
             try {
-                engine.get().reconcileAll("TRIGGER", delivered = DeliveredTrigger(occurrenceId, at))
+                controller.get().onTrigger(trigger, alarmId) {
+                    log.event("TRIGGER_WAITING", "occurrenceId" to occurrenceId)
+                    finish()
+                }
             } finally {
-                pending.finish()
+                arrivals.leave(trigger)
+                finish()
             }
         }
     }

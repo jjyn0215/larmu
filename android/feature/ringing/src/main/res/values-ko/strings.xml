@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="engine_channel_ringing">울리는 알람</string>
+    <string name="engine_channel_ringing_shown">울리는 알람(화면 표시 중)</string>
+    <string name="engine_channel_limited">제한 알림</string>
+    <string name="engine_channel_limited_sound">제한 알림(소리만)</string>
+    <string name="engine_channel_limited_vibrate">제한 알림(진동만)</string>
+</resources>

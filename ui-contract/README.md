@@ -29,7 +29,7 @@
 2. 키 이름: `영역.이름`(글자·숫자, 구분은 `.`·`-`만, `_` 금지). 플랫폼 하나만 쓰는 새 키는 `web.*`·`app.*`, 둘 다 쓰면 `common.*` 또는 화면 영역 접두. 서버 오류 문구는 서버 `messageKey`와 같은 키.
 3. 값: ko·en 둘 다 쓴다. 문장은 통째로 키 하나, 바뀌는 값은 `{이름}`(두 언어의 이름 집합이 같아야 함, 순서·반복은 달라도 됨). 앱 이름은 `Larmu`로 직접 쓴다(`{app}` 금지). `%1$s` 같은 문자열을 그대로 쓰지 않는다.
 4. 시안 키(i18n.js에 있는 키)의 문구는 바꾸지 않는다. 바꾸거나 지워야 하면 디자인 변경으로 보고, 오케스트레이터 결정 뒤 i18n.js 스냅샷과 같은 커밋에서 고친다.
-5. 엔진 알림·울림 Activity 문자열은 `androidApp/src/main/res/values*`에 둔다. 계약 키의 리소스 이름(`.`·`-` → `_`)이 그 이름과 겹치면 검사가 실패한다.
+5. 엔진 알림·울림 Activity 문자열(계약 밖, 옛 앱 문구)은 옛 앱은 `androidApp/src/main/res/values*`에, 새 앱은 `android/feature/ringing/src/main/res/values*`(알림 채널 이름, ADR 0038)에 둔다. 계약 키의 리소스 이름(`.`·`-` → `_`)이 그 이름과 겹치면 검사가 실패한다(옛 앱은 `strings.mjs --check`, 새 앱은 `android-res.mjs --check`).
 6. 정렬·검사·생성:
    ```sh
    node ui-contract/scripts/strings.mjs --format   # 정렬·한 줄 형식으로 다시 쓰고 검사

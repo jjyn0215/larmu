@@ -1,7 +1,21 @@
 package app.larmu.core.alarm.di
 
 import app.larmu.core.alarm.AndroidOsAlarms
+import app.larmu.core.alarm.AndroidUserUnlock
+import app.larmu.core.alarm.AtomicFileDirectBootStore
+import app.larmu.core.alarm.DirectBoot
+import app.larmu.core.alarm.DirectBootLedger
+import app.larmu.core.alarm.EngineLog
 import app.larmu.core.alarm.OsAlarms
+import app.larmu.core.alarm.PeriodicReconciles
+import app.larmu.core.alarm.RecoveryReconciles
+import app.larmu.core.alarm.Rechecks
+import app.larmu.core.alarm.Reconciles
+import app.larmu.core.alarm.ReservationBudget
+import app.larmu.core.alarm.UserUnlock
+import app.larmu.core.alarm.WorkManagerReconciles
+import app.larmu.core.alarm.ring.AndroidRinger
+import app.larmu.core.alarm.ring.Ringer
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -24,10 +38,38 @@ abstract class AlarmModule {
     @Binds
     abstract fun osAlarms(impl: AndroidOsAlarms): OsAlarms
 
+    @Binds
+    abstract fun ringer(impl: AndroidRinger): Ringer
+
+    @Binds
+    abstract fun unlock(impl: AndroidUserUnlock): UserUnlock
+
+    /** The reconciles a reconcile asks for once a doubt it left ends (ADR 0038 decision 10). */
+    @Binds
+    abstract fun rechecks(impl: Reconciles): Rechecks
+
+    /** The periodic reconcile (PRD 6.3.6): WorkManager. */
+    @Binds
+    abstract fun periodic(impl: WorkManagerReconciles): PeriodicReconciles
+
+    /** The recovery broadcasts' reconciles, run without holding the broadcast: WorkManager. */
+    @Binds
+    abstract fun recovery(impl: WorkManagerReconciles): RecoveryReconciles
+
     companion object {
         @Provides
         @Singleton
         @AlarmScope
         fun scope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+        /** The Direct Boot copy in device-protected storage, read by the alarm core before the first unlock (ADR 0041). */
+        @Provides
+        @Singleton
+        fun directBoot(unlock: UserUnlock, store: AtomicFileDirectBootStore, log: EngineLog): DirectBoot =
+            DirectBoot(unlock, DirectBootLedger(store, log))
+
+        /** ADR 0037: 480 alarms in AlarmManager, 400 of them for planned occurrences. */
+        @Provides
+        fun budget(): ReservationBudget = ReservationBudget.DEFAULT
     }
 }

@@ -80,19 +80,25 @@ dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":feature:today"))
     implementation(project(":feature:edit"))
+    implementation(project(":feature:ringing"))
+    implementation(project(":feature:readiness"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
+    implementation(libs.androidx.hilt.work) // LarmuApp's WorkManager configuration (HiltWorkerFactory)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.hilt.android.testing)
+    testImplementation(libs.androidx.room.runtime) // an in-memory ledger for the ringing flow test
     kspTest(libs.hilt.compiler)
+    testImplementation(libs.androidx.work.testing)
 }
 
 /** The release key from a properties file outside the repository; its values are never logged. */

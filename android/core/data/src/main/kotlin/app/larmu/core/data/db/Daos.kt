@@ -82,6 +82,9 @@ interface LedgerDao {
     @Query("SELECT * FROM os_reservation ORDER BY trigger_at, occurrence_id")
     suspend fun reservations(): List<ReservationEntity>
 
+    @Query("SELECT * FROM os_reservation WHERE occurrence_id = :occurrenceId")
+    suspend fun reservation(occurrenceId: String): ReservationEntity?
+
     @Query("SELECT * FROM os_reservation ORDER BY trigger_at, occurrence_id")
     fun observeReservations(): Flow<List<ReservationEntity>>
 
@@ -93,6 +96,9 @@ interface LedgerDao {
 
     @Query("UPDATE os_reservation SET delivered_at = :at WHERE occurrence_id = :occurrenceId AND trigger_at = :triggerAt AND delivered_at IS NULL")
     suspend fun markDelivered(occurrenceId: String, triggerAt: Long, at: Long): Int
+
+    @Query("UPDATE os_reservation SET delivered_at = :at WHERE occurrence_id = :occurrenceId AND trigger_at <= :at AND delivered_at IS NULL")
+    suspend fun markDue(occurrenceId: String, at: Long): Int
 
     @Query("SELECT value FROM engine_state WHERE name = :name")
     suspend fun state(name: String): Long?

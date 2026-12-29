@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The ringing screen (PRD 6.3.5): the old app's class name (android/README.md), a task of its own away from Recents, over
+     the lock screen, turning the screen on; it reads only what rings in memory, so it opens before the first unlock too. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="app.larmu.engine.AlarmActivity"
+            android:directBootAware="true"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:taskAffinity="app.larmu.ringing"
+            android:theme="@style/Theme.Larmu.Ringing"
+            android:turnScreenOn="true" />
+    </application>
+</manifest>

@@ -122,6 +122,9 @@ interface LedgerStore {
 
     suspend fun reservations(): List<Reservation>
 
+    /** The reservation of [occurrenceId]; null: none. */
+    suspend fun reservation(occurrenceId: String): Reservation?
+
     fun observeReservations(): Flow<List<Reservation>>
 
     suspend fun putReservation(reservation: Reservation)
@@ -133,6 +136,13 @@ interface LedgerStore {
      * another moment (it was asked again since that trigger left), there is none, or it was already.
      */
     suspend fun markDelivered(occurrenceId: String, triggerAt: Instant, at: Instant): Boolean
+
+    /**
+     * Records the reservation of [occurrenceId] as delivered when its trigger is not after [at] (once): a ring of the occurrence
+     * started then, so the ring that reservation was for is the one under way, whatever moment its trigger told (it may have
+     * left with the extras of the alarm it replaced). A reservation for a later moment (a snooze asked since) is left as it is.
+     */
+    suspend fun markDue(occurrenceId: String, at: Instant): Boolean
 
     /** The boot the alarm core's sentinel job was scheduled in; null when it was not since it was refused, or never. */
     suspend fun sentinelBoot(): Int?
@@ -170,6 +180,8 @@ class RoomLedgerStore @Inject constructor(private val database: Lazy<LarmuDataba
 
     override suspend fun reservations(): List<Reservation> = dao.reservations().map { it.toModel() }
 
+    override suspend fun reservation(occurrenceId: String): Reservation? = dao.reservation(occurrenceId)?.toModel()
+
     override fun observeReservations(): Flow<List<Reservation>> = flow { emitAll(dao.observeReservations()) }.map { rows -> rows.map { it.toModel() } }
 
     override suspend fun putReservation(reservation: Reservation) {
@@ -182,6 +194,8 @@ class RoomLedgerStore @Inject constructor(private val database: Lazy<LarmuDataba
 
     override suspend fun markDelivered(occurrenceId: String, triggerAt: Instant, at: Instant): Boolean =
         dao.markDelivered(occurrenceId, triggerAt.toEpochMilli(), at.toEpochMilli()) > 0
+
+    override suspend fun markDue(occurrenceId: String, at: Instant): Boolean = dao.markDue(occurrenceId, at.toEpochMilli()) > 0
 
     override suspend fun sentinelBoot(): Int? = dao.state(SENTINEL_BOOT)?.toInt()
 

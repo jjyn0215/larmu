@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window behind the ringing screen's Compose content (LarmuTheme draws the colours). -->
+    <style name="Theme.Larmu.Ringing" parent="android:Theme.Material.NoActionBar" />
+</resources>
