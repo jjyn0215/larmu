@@ -531,7 +531,9 @@ class AlarmEngine @Inject constructor(
      * of a boot the ledger holds none of (what a pass before the unlock asked, with the deliveries of its triggers); the
      * sentinel's boot. So a pass after it finds the rings started then as rung, and the alarms asked then as standing. Then the
      * copy is marked merged; a process that ends before that (or a copy that cannot be written) merges again, which takes
-     * nothing twice. Rings started from the copy take their alarm's title.
+     * nothing twice. Rings started from the copy take their alarm's title. A broken copy is empty once read ([DirectBootLedger]
+     * sets it aside): nothing to merge, and the ledger recovers. Should the ledger fail to write, this call fails and the next
+     * merges again.
      */
     private suspend fun merge() {
         if (!directBoot.copy.unmerged()) return

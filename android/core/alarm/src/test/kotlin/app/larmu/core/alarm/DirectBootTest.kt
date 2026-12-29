@@ -1,5 +1,6 @@
 package app.larmu.core.alarm
 
+import android.util.AtomicFile
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import app.larmu.core.alarm.ring.ActiveRings
@@ -22,9 +23,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 import java.time.DayOfWeek
@@ -64,8 +70,24 @@ class DirectBootTest {
     private val wed0700 = Instant.parse("2026-12-22T22:00:00Z")
     private val thu0700 = Instant.parse("2026-12-23T22:00:00Z")
 
+    @get:Rule
+    val folder = TemporaryFolder()
+
     @After
     fun close() = db.close()
+
+    /**
+     * An `AtomicFile` that loses its renames while [lose]: `finishWrite` returns as AOSP's does when the rename fails (it only
+     * logs), and the file keeps the old copy.
+     */
+    private class LosingAtomicFile(base: File) : AtomicFile(base) {
+        var lose = false
+
+        override fun finishWrite(str: FileOutputStream?) {
+            if (!lose) return super.finishWrite(str)
+            str?.close()
+        }
+    }
 
     /** [target] as the alarm core sees it: a call while [locked] is a read of credential-encrypted storage, and fails. */
     private inline fun <reified T : Any> guarded(target: T): T =
@@ -82,7 +104,11 @@ class DirectBootTest {
         } as T
 
     /** A new process: the OS keeps what it held, nothing rings in it yet, and the copy is read again from its store. */
-    private fun process(budget: ReservationBudget = ReservationBudget.DEFAULT, ledger: LedgerStore = this.ledger): AlarmEngine {
+    private fun process(
+        budget: ReservationBudget = ReservationBudget.DEFAULT,
+        ledger: LedgerStore = this.ledger,
+        store: DirectBootStore = this.store,
+    ): AlarmEngine {
         rings = ActiveRings()
         val copy = DirectBootLedger(store, log)
         return AlarmEngine(repository, ledger, os, clock, log, budget, rings, directBoot = DirectBoot(UserUnlock { !locked }, copy))
@@ -295,21 +321,148 @@ class DirectBootTest {
         assertFalse(copy().unmerged)
     }
 
-    /** A copy that cannot be read is an empty one: nothing rings from it, and the ledger is untouched. */
+    /**
+     * A copy that cannot be read is an empty one: nothing rings from it, and the ledger is untouched. Read but not a copy
+     * (broken), it is set aside; not read this time (an I/O error), the file is left for the next process.
+     */
     @Test
     fun anUnreadableCopyIsEmpty() = runTest {
         create()
+        for ((failure, setAside) in listOf(IllegalStateException("corrupt") to true, IOException("busy") to false)) {
+            lockedReboot()
+            var quarantined = false
+            engine = AlarmEngine(
+                repository, ledger, os, clock, log, ReservationBudget.DEFAULT, rings,
+                directBoot = DirectBoot(UserUnlock { !locked }, DirectBootLedger(object : DirectBootStore {
+                    override fun read(): DirectBootCopy = throw failure
+                    override fun write(copy: DirectBootCopy) = Unit
+                    override fun quarantine() {
+                        quarantined = true
+                    }
+                }, log)),
+            )
+            events.clear()
+            assertEquals(ReconcileReport(), engine.reconcileAll("LOCKED_BOOT").copy(recheckAt = null))
+            assertEquals(1, events.count { it.first == "DIRECT_BOOT_UNREADABLE" })
+            assertEquals(failure.javaClass.simpleName, setAside, quarantined)
+            assertEquals(emptyList<String>(), ceReads)
+            locked = false
+        }
+    }
+
+    /**
+     * A copy whose JSON parses but whose event does not convert (a ring started with no cycle, 2-2b-2 review) is broken: set
+     * aside whole, so the first call after the unlock merges nothing and the ledger recovers the alarms.
+     */
+    @Test
+    fun aCopyWithAnEventThatDoesNotConvertIsSetAsideAndTheLedgerRecovers() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        val wed = id(alarm, wed0700)
+        val broken = copy().let { c ->
+            c.copy(
+                unmerged = true,
+                entries = c.entries.map { if (it.occurrenceId == tue) it.copy(events = listOf(CopyEvent(CopyEvent.RING_STARTED, tue0700.toEpochMilli()))) else it },
+            )
+        }
+        store.copy = broken
+        os.reboot()
+        nextProcess()
+        assertEquals(setOf(tue, wed), engine.reconcileAll("BOOT").armed.toSet())
+        assertEquals(broken, store.quarantined)
+        assertEquals(1, events.count { it.first == "DIRECT_BOOT_QUARANTINED" })
+        assertEquals(0, events.count { it.first == "DIRECT_BOOT_MERGED" })
+        assertEquals(emptyList<MemberEvent>(), events(tue))
+        // The pass wrote a new copy from the ledger.
+        assertEquals(setOf(tue, wed), copy().entries.map { it.occurrenceId }.toSet())
+        assertFalse(copy().unmerged)
+    }
+
+    /**
+     * A broken copy before the first unlock (an alarm's settings no alarm can have): judged as an empty copy, so nothing rings
+     * until the unlock, and the first pass after it asks what the ledger holds (ADR 0041).
+     */
+    @Test
+    fun aBrokenCopyBeforeTheFirstUnlockRingsNothingAndTheUnlockRecoversFromTheLedger() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        val wed = id(alarm, wed0700)
+        val broken = copy().let { c -> c.copy(alarms = c.alarms.map { it.copy(snoozeMinutes = 7) }) }
+        store.copy = broken
         lockedReboot()
-        engine = AlarmEngine(
-            repository, ledger, os, clock, log, ReservationBudget.DEFAULT, rings,
-            directBoot = DirectBoot(UserUnlock { !locked }, DirectBootLedger(object : DirectBootStore {
-                override fun read(): DirectBootCopy = error("corrupt")
-                override fun write(copy: DirectBootCopy) = Unit
-            }, log)),
-        )
-        assertEquals(ReconcileReport(), engine.reconcileAll("LOCKED_BOOT").copy(recheckAt = null))
-        assertEquals(1, events.count { it.first == "DIRECT_BOOT_UNREADABLE" })
+        assertEquals(emptyList<String>(), engine.reconcileAll("LOCKED_BOOT").armed)
+        assertEquals(emptyMap<String, Pair<TriggerKind, Instant>>(), os.armed)
         assertEquals(emptyList<String>(), ceReads)
+        assertEquals(broken, store.quarantined)
+        locked = false
+        assertEquals(setOf(tue, wed), engine.reconcileAll("BOOT").armed.toSet())
+        assertEquals(setOf(tue, wed), copy().entries.map { it.occurrenceId }.toSet())
+        assertEquals(listOf(5), copy().alarms.map { it.snoozeMinutes })
+    }
+
+    /** The file store sets a broken copy aside (not JSON, or an event that does not convert), and the next write starts anew. */
+    @Test
+    fun theFileStoreSetsABrokenCopyAside() {
+        val base = File(folder.root, AtomicFileDirectBootStore.FILE_NAME)
+        val aside = File(folder.root, AtomicFileDirectBootStore.BROKEN_NAME)
+        val texts = listOf(
+            "{\"entries\":[{\"occurrenceId\":\"o\",\"alarmId\":\"a\",\"scheduleVersion\":1,\"plannedAtMs\":0,\"events\":[{\"type\":\"RING_STARTED\",\"atMs\":0}]}],\"unmerged\":true}",
+            "{\"entries\":[",
+        )
+        for (text in texts) {
+            base.writeText(text)
+            val fileStore = AtomicFileDirectBootStore { AtomicFile(base) }
+            val copy = DirectBootLedger(fileStore, log)
+            assertFalse(copy.unmerged())
+            assertFalse(base.exists())
+            assertEquals(text, aside.readText())
+            val next = DirectBootCopy(alarms = listOf(CopyAlarm.of("a", AlarmSettings())))
+            copy.replace(next)
+            assertEquals(next, fileStore.read())
+        }
+    }
+
+    /** `AtomicFile` only logs a rename that failed: the store reads the file back, and a copy not replaced is a failed write. */
+    @Test
+    fun aWriteWhoseRenameFailedIsAFailedWrite() {
+        val file = LosingAtomicFile(File(folder.root, AtomicFileDirectBootStore.FILE_NAME))
+        val fileStore = AtomicFileDirectBootStore { file }
+        val first = DirectBootCopy(alarms = listOf(CopyAlarm.of("a", AlarmSettings())))
+        fileStore.write(first)
+        assertEquals(first, fileStore.read())
+        file.lose = true
+        assertTrue(runCatching { fileStore.write(DirectBootCopy()) }.exceptionOrNull() is IOException)
+        assertEquals("the old copy stays", first, fileStore.read())
+        file.lose = false
+        fileStore.write(DirectBootCopy())
+        assertEquals(DirectBootCopy(), fileStore.read())
+    }
+
+    /**
+     * An alarm switched off as the file fails to be replaced (2-2b-2 review): the copy in memory stays what the file holds, so
+     * the next pass writes it again, and a locked reboot after it rings nothing of the alarm.
+     */
+    @Test
+    fun anAlarmSwitchedOffAsTheCopyIsNotReplacedIsWrittenByTheNextPass() = runTest {
+        val file = LosingAtomicFile(File(folder.root, AtomicFileDirectBootStore.FILE_NAME))
+        val fileStore = AtomicFileDirectBootStore { file }
+        engine = process(store = fileStore)
+        val alarm = create()
+        assertEquals(2, fileStore.read()?.entries?.size)
+        file.lose = true
+        LocalAlarms(repository, engine, clock).setEnabled(alarm, false)
+        assertEquals(emptyMap<String, Pair<TriggerKind, Instant>>(), os.armed)
+        assertTrue(events.any { it.first == "DIRECT_BOOT_NOT_WRITTEN" })
+        assertEquals("the old copy stays", 2, fileStore.read()?.entries?.size)
+        file.lose = false
+        engine.reconcileAll("PERIODIC")
+        assertEquals(emptyList<CopyEntry>(), fileStore.read()?.entries)
+
+        os.reboot()
+        locked = true
+        engine = process(store = fileStore)
+        assertEquals(emptyList<String>(), engine.reconcileAll("LOCKED_BOOT").armed)
+        assertEquals(emptyMap<String, Pair<TriggerKind, Instant>>(), os.armed)
     }
 
     /** A copy that cannot be written changes nothing else: the ledger stays the record, and the next pass writes it. */
@@ -319,9 +472,11 @@ class DirectBootTest {
         val failing = object : DirectBootStore {
             override fun read(): DirectBootCopy? = store.read()
             override fun write(copy: DirectBootCopy) {
-                if (fail) throw java.io.IOException("disk full")
+                if (fail) throw IOException("disk full")
                 store.write(copy)
             }
+
+            override fun quarantine() = store.quarantine()
         }
         engine = AlarmEngine(repository, ledger, os, clock, log, ReservationBudget.DEFAULT, rings, directBoot = DirectBoot(UserUnlock { !locked }, DirectBootLedger(failing, log)))
         val alarm = create()

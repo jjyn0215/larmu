@@ -168,21 +168,33 @@ data class CopyReservation(
 
 /** Where the copy is kept (device-protected storage on the device, memory in tests). */
 interface DirectBootStore {
-    /** The copy as last written; null: none was. Throws when it cannot be read. */
+    /**
+     * The copy as last written; null: none was. Throws [IOException] when it could not be read this time, anything else when
+     * what it read is not a copy.
+     */
     fun read(): DirectBootCopy?
 
-    /** Replaces the copy, whole or not at all. */
+    /** Replaces the copy, whole or not at all: it returns only once a read gets [copy] back, and throws otherwise. */
     fun write(copy: DirectBootCopy)
+
+    /** Sets the copy aside, broken (ADR 0041): no read gets it again, and the next write starts a new one. */
+    fun quarantine()
 }
 
 /**
  * The copy in one file of device-protected storage ([FILE_NAME], `AtomicFile`: written whole or not at all, and synced). A
  * name of its own: the old app's copy (`engine-direct-boot.json`) is of another shape (taking it over is R5's).
+ *
+ * `AtomicFile.finishWrite` logs a sync or a rename that failed and returns as if it had written: a write is read back, and is
+ * one only when the read gets what was written (ADR 0041). A broken copy is set aside as [BROKEN_NAME] (the last one only).
  */
 @Singleton
-class AtomicFileDirectBootStore @Inject constructor(@ApplicationContext private val context: Context) : DirectBootStore {
+class AtomicFileDirectBootStore internal constructor(open: () -> AtomicFile) : DirectBootStore {
+    @Inject
+    constructor(@ApplicationContext context: Context) : this({ AtomicFile(File(context.createDeviceProtectedStorageContext().filesDir, FILE_NAME)) })
+
     // Device-protected storage: readable before the first unlock. Reached when first read or written, not when built.
-    private val file by lazy { AtomicFile(File(context.createDeviceProtectedStorageContext().filesDir, FILE_NAME)) }
+    private val file by lazy(open)
 
     override fun read(): DirectBootCopy? {
         val bytes = try {
@@ -194,36 +206,62 @@ class AtomicFileDirectBootStore @Inject constructor(@ApplicationContext private 
     }
 
     override fun write(copy: DirectBootCopy) {
+        val bytes = CODEC.encodeToString(DirectBootCopy.serializer(), copy).encodeToByteArray()
         val out = file.startWrite()
         try {
-            out.write(CODEC.encodeToString(DirectBootCopy.serializer(), copy).encodeToByteArray())
-            file.finishWrite(out)
+            out.write(bytes)
         } catch (error: IOException) {
             file.failWrite(out)
             throw error
         }
+        file.finishWrite(out)
+        // What a later read gets: the old copy when the rename failed (or, before API 30, the backup left behind).
+        val back = try {
+            file.readFully()
+        } catch (error: IOException) {
+            throw IOException("the copy was not replaced", error)
+        }
+        if (!back.contentEquals(bytes)) throw IOException("the copy was not replaced")
+    }
+
+    override fun quarantine() {
+        val base = file.baseFile
+        val aside = File(base.parentFile, BROKEN_NAME)
+        aside.delete()
+        base.renameTo(aside)
+        // What is left (the copy itself when it could not be moved, an unfinished new file, a backup) goes.
+        file.delete()
     }
 
     companion object {
         const val FILE_NAME = "alarm-direct-boot-v1.json"
+        const val BROKEN_NAME = "$FILE_NAME.broken"
         val CODEC = Json { ignoreUnknownKeys = true }
     }
 }
 
-/** The copy in memory: tests. */
+/** The copy in memory: tests. [quarantined]: the last copy set aside. */
 class MemoryDirectBootStore(var copy: DirectBootCopy? = null) : DirectBootStore {
+    var quarantined: DirectBootCopy? = null
+
     override fun read(): DirectBootCopy? = copy
 
     override fun write(copy: DirectBootCopy) {
         this.copy = copy
+    }
+
+    override fun quarantine() {
+        quarantined = copy
+        copy = null
     }
 }
 
 /**
  * The copy as the alarm core's ledger before the first unlock ([LedgerStore], judged as the ledger is), and the copy the
  * passes write after it. It is read once, then kept in memory; every write outside a transaction is in the store before it
- * returns, and a transaction's at its end (all or nothing), as the ledger's are. A copy that cannot be read is an empty one:
- * the ledger stays the record, and only what would ring before the first unlock is lost until a pass writes it again.
+ * returns, and a transaction's at its end (all or nothing), as the ledger's are: memory takes a change only once the store
+ * has it, so a write that failed is written again by the next pass. A copy that cannot be read is an empty one ([load]): the
+ * ledger stays the record, and only what would ring before the first unlock is lost until a pass writes it again.
  *
  * Used under the alarm core's lock only. Written to while [journaling] (before the first unlock), the copy is [DirectBootCopy.unmerged].
  */
@@ -244,6 +282,11 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
         var unmerged: Boolean,
     ) {
         fun copy() = State(LinkedHashMap(alarms), LinkedHashMap(entries), LinkedHashMap(reservations), sentinelBoot, unmerged)
+
+        /** Throws unless every alarm's settings are ones an alarm can have (what the alarm core reads of them). */
+        fun check() {
+            alarms.values.forEach { it.settings() }
+        }
 
         fun toCopy() = DirectBootCopy(
             alarms = alarms.values.toList(),
@@ -266,15 +309,39 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
 
     private fun state(): State = state ?: load().also { state = it }
 
+    /**
+     * The copy as the store has it, read and turned into what the alarm core reads in one go (ADR 0041). Not read this time
+     * (an I/O error): empty for this process, the file left for the next. Read but broken (not JSON, another version, an
+     * event, a reservation or an alarm's settings that do not convert): empty, and set aside, so the ledger recovers once
+     * unlocked and nothing rings from it before then. None of a broken copy is used: an occurrence missing an event could ring
+     * again.
+     */
     private fun load(): State {
         val copy = try {
-            store.read()
-        } catch (error: Exception) {
+            store.read() ?: return State.of(DirectBootCopy())
+        } catch (error: IOException) {
             log.event("DIRECT_BOOT_UNREADABLE", "error" to error.javaClass.simpleName)
-            null
+            return State.of(DirectBootCopy())
+        } catch (error: Exception) {
+            return broken("error" to error.javaClass.simpleName)
         }
-        if (copy != null && copy.version != DirectBootCopy.VERSION) log.event("DIRECT_BOOT_UNREADABLE", "version" to copy.version)
-        return State.of(copy?.takeIf { it.version == DirectBootCopy.VERSION } ?: DirectBootCopy())
+        if (copy.version != DirectBootCopy.VERSION) return broken("version" to copy.version)
+        return try {
+            State.of(copy).also(State::check)
+        } catch (error: Exception) {
+            broken("error" to error.javaClass.simpleName)
+        }
+    }
+
+    private fun broken(why: Pair<String, Any?>): State {
+        log.event("DIRECT_BOOT_UNREADABLE", why, "broken" to true)
+        try {
+            store.quarantine()
+            log.event("DIRECT_BOOT_QUARANTINED")
+        } catch (error: Exception) {
+            log.event("DIRECT_BOOT_NOT_QUARANTINED", "error" to error.javaClass.simpleName)
+        }
+        return State.of(DirectBootCopy())
     }
 
     /**
