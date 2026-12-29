@@ -741,6 +741,7 @@ func TestFirebaseAccountLookup(t *testing.T) {
 		{"500 is not retried", []answer{{500, nil, ``}}, unavail, 1, nil, 1},
 		{"401: a new access token and a retry", []answer{{401, nil, ``}, user(``)}, ok, 2, nil, 2},
 		{"401 with a Bearer challenge without invalid_token", []answer{{401, map[string]string{"WWW-Authenticate": `Bearer realm="x"`}, ``}}, unavail, 1, nil, 1},
+		{"401 with a bare Bearer challenge", []answer{{401, map[string]string{"WWW-Authenticate": `Bearer`}, ``}}, unavail, 1, nil, 1},
 		{"401 with invalid_token", []answer{{401, map[string]string{"WWW-Authenticate": `Bearer realm="x", error="invalid_token"`}, ``}, user(``)}, ok, 2, nil, 2},
 		{"403 with invalid_token refreshes too", []answer{{403, map[string]string{"WWW-Authenticate": `Bearer error=invalid_token`}, ``}, user(``)}, ok, 2, nil, 2},
 		{"401 forever", []answer{{401, nil, ``}, {401, nil, ``}, {401, nil, ``}, {401, nil, ``}, {401, nil, ``}}, unavail, 5, nil, 5},

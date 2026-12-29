@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
@@ -21,11 +20,8 @@ import (
 // (ADR 0039). The SDK builds, checks and encodes the message and reads FCM's answer; the HTTP calls under it go through
 // auth.API, which retries as the Java SDK 9.11.0 does, so the outcome of a send is the Kotlin server's:
 //
-//   - The Go SDK retries a 503 and every transport error up to 4 times (0 s, 1 s, 2 s, 4 s); the Java SDK retries a 503
-//     only (0.5 s, 1 s, 2 s, 4 s, a Retry-After up to 60 s) and refreshes the access token after a 401. Both are a layer
-//     under the delivery worker's own retries. auth.API applies the Java rules within the SDK's first attempt; when its
-//     final answer is one the Go SDK would retry (a 503 or an error), the send's context is cancelled first, so the
-//     SDK's retry wait ends at once and it gives up: the SDK makes one attempt, the Java SDK's retries happen once.
+//   - The SDKs' own retries are a layer under the delivery worker's. The Go SDK's are settled after the Java SDK's ran
+//     once (auth.SDKCall, auth.SDKTransport): the SDK makes one attempt.
 //   - The answer is then classified as FcmPushSender does (classify).
 type FCM struct {
 	client *messaging.Client
@@ -47,7 +43,7 @@ func NewFCM(ctx context.Context, o FCMOptions) (*FCM, error) {
 	}
 	// option.WithHTTPClient: the SDK reads no credentials and adds no authorization of its own; auth.API does both.
 	app, err := firebase.NewApp(ctx, &firebase.Config{ProjectID: o.ProjectID},
-		option.WithHTTPClient(&http.Client{Transport: &sdkTransport{api: o.API}}))
+		option.WithHTTPClient(&http.Client{Transport: &auth.SDKTransport{API: o.API}}))
 	if err != nil {
 		return nil, err
 	}
@@ -60,12 +56,11 @@ func NewFCM(ctx context.Context, o FCMOptions) (*FCM, error) {
 
 // Send sends m once (with the Java SDK's retries) and classifies the answer. ctx bounds it (the worker's 10 s).
 func (f *FCM) Send(ctx context.Context, m Message) Result {
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	st := &sendState{cancel: cancel}
+	ctx, call, stop := auth.StartSDKCall(ctx)
+	defer stop()
 	// The SDK's own error is not used: classify reads the final answer as the Java SDK does.
-	_, _ = f.client.Send(context.WithValue(ctx, sendKey{}, st), Envelope(m))
-	return st.classify()
+	_, _ = f.client.Send(ctx, Envelope(m))
+	return classify(call)
 }
 
 // Envelope is fcmMessage: an FID goes in fid (the recommended target), anything else is a registration token from before
@@ -86,57 +81,6 @@ func Envelope(m Message) *messaging.Message {
 	return msg
 }
 
-// sendState is one Send's view of its HTTP call: the final answer auth.API came to, or its error.
-type sendState struct {
-	cancel   context.CancelCauseFunc
-	attempts int
-	answer   *auth.Answer
-	err      error
-}
-
-type sendKey struct{}
-
-// errSettled is what the SDK gets instead of an answer it would retry: the send's context is already cancelled.
-var errSettled = errors.New("fcm: the answer is final")
-
-// sdkTransport is the SDK's HTTP transport: each request goes through auth.API.
-type sdkTransport struct {
-	api *auth.API
-}
-
-func (t *sdkTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	var body []byte
-	if req.Body != nil {
-		b, err := io.ReadAll(req.Body)
-		_ = req.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		body = b
-	}
-	st, _ := req.Context().Value(sendKey{}).(*sendState)
-	if st == nil {
-		return nil, errors.New("fcm: a request outside Send")
-	}
-	st.attempts++
-	if st.attempts > 1 { // the SDK retried a settled answer: never sent twice
-		st.cancel(errSettled)
-		return nil, errSettled
-	}
-	answer, err := t.api.Do(req.Context(), req.Method, req.URL.String(), req.Header, body)
-	st.answer, st.err = answer, err
-	if err != nil || answer.Status == http.StatusServiceUnavailable {
-		// internal.retryNetworkAndHTTPErrors(503) would retry these; the Java rules already ran.
-		st.cancel(errSettled)
-		return nil, errSettled
-	}
-	return &http.Response{
-		Status: http.StatusText(answer.Status), StatusCode: answer.Status, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
-		Header: answer.Header, Body: io.NopCloser(bytes.NewReader(answer.Body)), ContentLength: int64(len(answer.Body)),
-		Request: req,
-	}, nil
-}
-
 // classify is FcmPushSender.send's mapping, on what the Java SDK makes of the same final answer:
 //
 //	2xx whose body Jackson reads as the send response   → Sent
@@ -149,23 +93,23 @@ func (t *sdkTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // The Java SDK turns every IOException into a FirebaseMessagingException without a messaging code
 // (ErrorHandlingHttpClient.send → handleIOException), so FcmPushSender's `catch (IOException) → Retry("IO")` is never
 // reached: a transport failure is FCM_ERROR there too. What the Go SDK made of the answer is not used.
-func (st *sendState) classify() Result {
+func classify(call *auth.SDKCall) Result {
 	switch {
-	case st.err != nil:
+	case call.Err != nil:
 		return Result{Outcome: Retry, Code: "FCM_ERROR"}
-	case st.answer == nil:
+	case call.Answer == nil:
 		// The SDK refused the message before sending (validateMessage: no address). The Java Message.Builder throws
 		// IllegalArgumentException instead; an address is 16–4096 characters (assignPushToken), so neither happens.
 		return Result{Outcome: Retry, Code: "FCM_ERROR"}
-	case st.answer.Status >= 200 && st.answer.Status <= 299:
+	case call.Answer.Status >= 200 && call.Answer.Status <= 299:
 		// ErrorHandlingHttpClient.parse: a body that does not parse is handleParseException, a FirebaseMessagingException
 		// whose code comes from the same body (none, as it did not parse).
-		if readsAsSendResponse(st.answer.Body) {
+		if readsAsSendResponse(call.Answer.Body) {
 			return Result{Outcome: Sent}
 		}
 		return Result{Outcome: Retry, Code: "FCM_ERROR"}
 	}
-	code, _ := MessagingErrorCode(st.answer.Body)
+	code, _ := MessagingErrorCode(call.Answer.Body)
 	switch code {
 	case "UNREGISTERED", "SENDER_ID_MISMATCH":
 		return Result{Outcome: Terminal, Code: code, TokenInvalid: true}

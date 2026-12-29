@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -227,6 +228,134 @@ func TestRenderNamesInviteTokens(t *testing.T) {
 	}
 	if c := NewNormalizer(master).Render(inviteRun(master, 1)); FirstDifference(a, c) == "" {
 		t.Fatal("accepting the other invite was normalised away")
+	}
+}
+
+// TestRenderNamesUnsealedInviteTokens: a receipt unseal-receipts opened keeps the invite's answer as a JSON string in its
+// row (row_to_json escapes it); the token there has the name it has in the answer, and another token stays apart.
+func TestRenderNamesUnsealedInviteTokens(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	run := func(receiptOf int) Observation {
+		o := inviteRun(master, 0)
+		tokens := []string{o.Exchanges[0].RespBody[10:32], o.Exchanges[1].RespBody[10:32]}
+		o.Tables["action_receipts"] = []string{`{"response_body":"{\"inviteId\":\"x\",\"token\":\"` + tokens[receiptOf] + `\",\"maxUses\":3}"}`}
+		return o
+	}
+	a, b := NewNormalizer(master).Render(run(1)), NewNormalizer(master).Render(run(1))
+	if d := FirstDifference(a, b); d != "" {
+		t.Fatalf("two runs of the same behaviour differ:\n%s\n%s", d, a)
+	}
+	if want := `{"response_body":"{\"inviteId\":\"x\",\"token\":\"invite#2\",\"maxUses\":3}"}`; !strings.Contains(a, want) {
+		t.Errorf("render lacks %s:\n%s", want, a)
+	}
+	if c := NewNormalizer(master).Render(run(0)); FirstDifference(a, c) == "" {
+		t.Fatal("the receipt of the other invite was normalised away")
+	}
+}
+
+// pairingRun makes two pairings, polls one with its secret and approves one by its QR token from another network: the
+// tokens are random, the row keeps the QR token's HMAC, the secret's SHA-256 and the network references, and which pairing
+// was polled and approved must stay visible.
+func pairingRun(master []byte, polled, approved int) Observation {
+	pairing, audit := subKey(master, "pairing-token"), subKey(master, "audit-ref")
+	token := func() string { return randomInviteToken() + randomInviteToken()[:21] }
+	qr, secret := [2]string{token(), token()}, [2]string{token(), token()}
+	created := func(i int) Exchange {
+		return Exchange{Label: "create", Method: "POST", Path: "/api/v1/pairings", Status: 201,
+			RespBody: `{"pairingId":"p` + fmt.Sprint(i) + `","qrToken":"` + qr[i] + `","pollSecret":"` + secret[i] + `","code":"42"}`}
+	}
+	row := func(i int) string {
+		return `{"n":` + fmt.Sprint(i) + `,"qr_token_hash":"` + hmacHex(pairing, qr[i]) + `","poll_secret_hash":"` + sha256Hex(secret[i]) +
+			`","requester_net_ref":"` + hmacHex(audit, "net:127.0.0.1")[:24] + `"}`
+	}
+	return Observation{
+		Exchanges: []Exchange{created(0), created(1),
+			{Label: "poll", Method: "GET", Path: "/api/v1/pairings/p", ReqHeaders: [][2]string{{"Authorization", "Pairing " + secret[polled]}}, Status: 200},
+			{Label: "approve", Method: "POST", Path: "/api/v1/pairings/approve", ReqHeaders: [][2]string{{"X-Forwarded-For", "203.0.113.7"}},
+				ReqBody: `{"qrToken":"` + qr[approved] + `","code":"42","alarmEnabled":false}`, Status: 200},
+		},
+		Tables: map[string][]string{
+			"device_pairings": {row(0), row(1)},
+			"audit_events":    {`{"result":"` + hmacHex(audit, "net:203.0.113.7")[:24] + `"}`, `{"result":"` + hmacHex(audit, "net:2001:db8:1:2::/64")[:24] + `"}`},
+		},
+	}
+}
+
+func TestRenderNamesPairingSecrets(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	a, b := NewNormalizer(master).Render(pairingRun(master, 0, 1)), NewNormalizer(master).Render(pairingRun(master, 0, 1))
+	if d := FirstDifference(a, b); d != "" {
+		t.Fatalf("two runs of the same behaviour differ:\n%s\n%s", d, a)
+	}
+	for _, want := range []string{`"qrToken":"qr#1","pollSecret":"poll#1"`, `"qrToken":"qr#2","pollSecret":"poll#2"`,
+		`> Authorization: Pairing poll#1`, `> {"qrToken":"qr#2","code":"42"`, `"qr_token_hash":"<hmac:pairing-token(qr#1)>"`,
+		`"poll_secret_hash":"<sha256(poll#2)>"`, `"requester_net_ref":"<ref:audit-ref(net:127.0.0.1)>"`,
+		`"result":"<ref:audit-ref(net:203.0.113.7)>"`} {
+		if !strings.Contains(a, want) {
+			t.Errorf("render lacks %s:\n%s", want, a)
+		}
+	}
+	// A network the run never showed keeps its raw reference.
+	if raw := hmacHex(subKey(master, "audit-ref"), "net:2001:db8:1:2::/64")[:24]; !strings.Contains(a, `"result":"`+raw+`"`) {
+		t.Errorf("an unseen network was renamed:\n%s", a)
+	}
+	for _, other := range []Observation{pairingRun(master, 1, 1), pairingRun(master, 0, 0)} {
+		if c := NewNormalizer(master).Render(other); FirstDifference(a, c) == "" {
+			t.Fatal("polling or approving the other pairing was normalised away")
+		}
+	}
+}
+
+// deletionRun requests two account deletions and reads one's status with its token: the tokens are random, the job row keeps
+// the token's SHA-256, and which job was read must stay visible.
+func deletionRun(read int) Observation {
+	token := func() string { return randomInviteToken() + randomInviteToken()[:10] }
+	tokens := [2]string{token(), token()}
+	accepted := func(i int) Exchange {
+		return Exchange{Label: "delete", Method: "POST", Path: "/api/v1/account/deletion", Status: 202,
+			RespBody: `{"jobId":"j` + fmt.Sprint(i) + `","status":"PENDING","statusToken":"` + tokens[i] + `","acceptedAt":"2026-12-01T00:00:00Z"}`}
+	}
+	row := func(i int) string {
+		return `{"n":` + fmt.Sprint(i) + `,"status_token_hash":"` + sha256Hex(tokens[i]) + `"}`
+	}
+	return Observation{
+		Exchanges: []Exchange{accepted(0), accepted(1),
+			{Label: "status", Method: "GET", Path: "/api/v1/account/deletion/j", ReqHeaders: [][2]string{{"X-Deletion-Token", tokens[read]}}, Status: 200},
+			{Label: "status with another token", Method: "GET", Path: "/api/v1/account/deletion/j", ReqHeaders: [][2]string{{"X-Deletion-Token", "wrong"}},
+				Status: 404},
+		},
+		Tables: map[string][]string{"deletion_jobs": {row(0), row(1)}},
+	}
+}
+
+func TestRenderNamesDeletionTokens(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	a, b := NewNormalizer(master).Render(deletionRun(1)), NewNormalizer(master).Render(deletionRun(1))
+	if d := FirstDifference(a, b); d != "" {
+		t.Fatalf("two runs of the same behaviour differ:\n%s\n%s", d, a)
+	}
+	for _, want := range []string{`"statusToken":"deletion#1"`, `"statusToken":"deletion#2"`, `> X-Deletion-Token: deletion#2`,
+		`> X-Deletion-Token: wrong`, `"status_token_hash":"<sha256(deletion#1)>"`, `"status_token_hash":"<sha256(deletion#2)>"`} {
+		if !strings.Contains(a, want) {
+			t.Errorf("render lacks %s:\n%s", want, a)
+		}
+	}
+	if c := NewNormalizer(master).Render(deletionRun(0)); FirstDifference(a, c) == "" {
+		t.Fatal("reading the other job was normalised away")
+	}
+}
+
+func TestNetworkOf(t *testing.T) {
+	for in, want := range map[string]string{"203.0.113.7": "203.0.113.7", "::ffff:203.0.113.7": "203.0.113.7",
+		"2001:db8:1:2:3:4:5:6": "20:01:0d:b8:00:01:00:02::/64", "::1": "00:00:00:00:00:00:00:00::/64"} {
+		if got, ok := networkOf(in); !ok || got != want {
+			t.Errorf("networkOf(%s) = %s %v, want %s", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"07", "Asia/Seoul", "fe80::1%eth0", ""} {
+		if got, ok := networkOf(in); ok {
+			t.Errorf("networkOf(%s) = %s", in, got)
+		}
 	}
 }
 

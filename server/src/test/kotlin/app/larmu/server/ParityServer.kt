@@ -1,5 +1,7 @@
 package app.larmu.server
 
+import app.larmu.server.auth.AuthAdmin
+import app.larmu.server.auth.FirebaseAuthAdmin
 import app.larmu.server.db.Db
 import app.larmu.server.push.FcmPushSender
 import app.larmu.server.push.PushMessage
@@ -7,8 +9,14 @@ import app.larmu.server.push.PushResult
 import app.larmu.server.push.PushSender
 import app.larmu.server.service.App
 import app.larmu.server.service.ReceiptSeal
+import app.larmu.server.service.Rights
 import app.larmu.server.worker.DeliveryWorker
+import app.larmu.server.worker.Housekeeping
 import app.larmu.server.worker.Listener
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.google.api.client.http.HttpTransport
 import com.google.api.client.http.LowLevelHttpRequest
 import com.google.api.client.http.LowLevelHttpResponse
@@ -36,6 +44,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.ByteArrayInputStream
@@ -44,11 +53,16 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
+import java.security.Provider
+import java.security.SecureRandom
+import java.security.SecureRandomSpi
+import java.security.Security
 import java.sql.DriverManager
 import java.util.Base64
 import java.util.Date
 import java.util.UUID
 import kotlin.system.exitProcess
+import org.slf4j.LoggerFactory
 
 /**
  * The parity harness's Kotlin side (docs/server-go-plan.md 3.2, server-go/parity): the frozen server's own wiring
@@ -66,8 +80,19 @@ import kotlin.system.exitProcess
  *  POST /_test/push-results {token: [result…]}  what the next sends to each address come to: SENT, RETRY:<code>,
  *                                    TERMINAL:<code> or DEAD_TOKEN:<code> (an invalid address); past the list, SENT
  *  POST /_test/fcm {answers}         from now until the next reset the worker's messages go to the production
- *                                    [FcmPushSender] over [FakeFcm], and these answers join its script
- *  POST /_test/fcm-requests          the requests [FakeFcm] got since the last call, in order (and forgets them) → {"requests", "left"}
+ *                                    [FcmPushSender] over a [FakeGoogle] FCM, and these answers join its script
+ *  POST /_test/fcm-requests          the requests that fake got since the last call, in order (and forgets them) → {"requests", "left"}
+ *  POST /_test/pairing-draws {draws}  the next draws of the pairing codes' random ([PairingDraws]), in order; a reset
+ *                                    forgets the ones left
+ *  POST /_test/housekeeping          one [Housekeeping.runOnce] at the scenario's clock (its journal directory is the reset's
+ *                                    journalDir) → {}
+ *  POST /_test/rights-jobs           the rights part of a housekeeping pass ([Housekeeping.runOnce]: completeExports, then
+ *                                    processDeletions) at the scenario's clock → {"exports", "deletions"}
+ *  POST /_test/auth-admin {answers}  from now until the next reset the account deletions go to the production
+ *                                    [FirebaseAuthAdmin] over a [FakeGoogle] Identity Toolkit, and these answers join its script
+ *  POST /_test/auth-admin-requests   the requests that fake got since the last call, in order (and forgets them) → {"requests", "left"}
+ *  POST /_test/command {args}        a maintenance command ([runCommand]) on the scenario's database → {"result": {name: number…}}
+ *                                    (the numbers it logs), or {"refused": message} for a require failure ([command])
  *
  * Every reset also starts the production [Listener] on that database (with a no-op outbox callback), so the event streams
  * wake as with WORKER_ENABLED; reset answers once it listens. The [DeliveryWorker] over a [RecordingPushSender] never runs in
@@ -88,13 +113,22 @@ object ParityServer {
     private var listener: Listener? = null
     private var listening: CoroutineScope? = null
     private var worker: DeliveryWorker? = null
+    private var rights: Rights? = null
+    /** This server's [Housekeeping] (a reset is a process start: its legacy receipt seal runs again). */
+    private var housekeeping: Housekeeping? = null
+    /** The scenario server's configuration and [Api] (for [command]). */
+    private var config: ServerConfig? = null
+    private var api: Api? = null
     private var sent: RecordingPushSender? = null
-    private var fcm: FakeFcm? = null
+    private var fcm: FakeGoogle? = null
     private var fcmApp: FirebaseApp? = null
+    private var admin: ForwardingAuthAdmin? = null
+    private var identity: FakeGoogle? = null
+    private var identityApp: FirebaseApp? = null
 
     /**
      * The parity build's [PushSender]: records each message and answers with the scripted result, or, once the harness
-     * switched it to FCM, hands the message to the production [FcmPushSender] over [FakeFcm] (hooks.go pushRecorder).
+     * switched it to FCM, hands the message to the production [FcmPushSender] over a [FakeGoogle] FCM (hooks.go pushRecorder).
      */
     private class RecordingPushSender : PushSender {
         private val sent = mutableListOf<JsonObject>()
@@ -138,11 +172,12 @@ object ParityServer {
     }
 
     /**
-     * The parity build's FCM: an [HttpTransport] under the production FirebaseApp's HTTP stack (credentials, retries,
-     * error handling all as in production) that records each request and answers from the harness's script, and past the
-     * script with 200 and a message name (hooks.go fakeFCM, same answers). Header names in lower case, repeated ones joined.
+     * The parity build's FCM and Identity Toolkit: an [HttpTransport] under the production FirebaseApp's HTTP stack
+     * (credentials, retries, error handling all as in production) that records each request and answers from the
+     * harness's script, and past the script with 200 and [usual] (hooks.go fakeGoogle, same answers). Header names in
+     * lower case, repeated ones joined.
      */
-    private class FakeFcm : HttpTransport() {
+    private class FakeGoogle(private val usual: String) : HttpTransport() {
         private val requests = mutableListOf<JsonObject>()
         private val answers = ArrayDeque<JsonObject>()
 
@@ -177,7 +212,7 @@ object ParityServer {
                 contentType?.let { headers["content-type"] = it }
                 contentEncoding?.let { headers["content-encoding"] = it }
                 val answer = record(method, url, headers, out.toByteArray().decodeToString())
-                    ?: return Answer(200, listOf("Content-Type" to JSON), """{"name":"projects/$PROJECT/messages/0"}""")
+                    ?: return Answer(200, listOf("Content-Type" to JSON), usual)
                 if (answer["io"]?.jsonPrimitive?.booleanOrNull == true) throw IOException("parity: the connection broke")
                 val given = (answer["headers"] as? JsonObject)?.mapValues { it.value.jsonPrimitive.content } ?: emptyMap()
                 val list = given.toList().toMutableList()
@@ -208,16 +243,21 @@ object ParityServer {
         }
     }
 
-    /** POST /_test/fcm: the production [FcmPushSender] over a FirebaseApp whose transport is [FakeFcm] (hooks.go useFCM). */
+    /** A FirebaseApp whose transport is [fake], with a fixed access token (2100: never refreshed). */
+    private fun fakeApp(fake: FakeGoogle, name: String): FirebaseApp {
+        val options = FirebaseOptions.builder()
+            .setCredentials(GoogleCredentials.create(AccessToken(FakeGoogle.TOKEN, Date(4_102_444_800_000L))))
+            .setProjectId(FakeGoogle.PROJECT)
+            .setHttpTransport(fake)
+            .build()
+        return FirebaseApp.initializeApp(options, name + "-" + UUID.randomUUID())
+    }
+
+    /** POST /_test/fcm: the production [FcmPushSender] over a FirebaseApp whose transport is a [FakeGoogle] (hooks.go useFCM). */
     private fun useFcm(req: JsonObject) {
         val recorder = checkNotNull(sent) { "no server" }
-        val fake = fcm ?: FakeFcm().also { fake ->
-            val options = FirebaseOptions.builder()
-                .setCredentials(GoogleCredentials.create(AccessToken(FakeFcm.TOKEN, Date(4_102_444_800_000L)))) // 2100: never refreshed
-                .setProjectId(FakeFcm.PROJECT)
-                .setHttpTransport(fake)
-                .build()
-            val app = FirebaseApp.initializeApp(options, "parity-fcm-" + UUID.randomUUID())
+        val fake = fcm ?: FakeGoogle("""{"name":"projects/${FakeGoogle.PROJECT}/messages/0"}""").also { fake ->
+            val app = fakeApp(fake, "parity-fcm")
             fcmApp = app
             fcm = fake
             recorder.fcm = FcmPushSender(app)
@@ -225,8 +265,30 @@ object ParityServer {
         fake.queue((req["answers"] as? JsonArray ?: JsonArray(emptyList())).map { it.jsonObject })
     }
 
+    /** The app's [AuthAdmin] in the parity build: the development one (Noop) until [useAuthAdmin] (hooks.go forwardingAdmin). */
+    private class ForwardingAuthAdmin(@Volatile var to: AuthAdmin) : AuthAdmin {
+        override suspend fun deleteUser(subject: String): Boolean = to.deleteUser(subject)
+    }
+
+    /**
+     * POST /_test/auth-admin: the production [FirebaseAuthAdmin] over a FirebaseApp whose transport is a [FakeGoogle]
+     * playing Identity Toolkit (hooks.go useAuthAdmin).
+     */
+    private fun useAuthAdmin(req: JsonObject) {
+        val forwarding = checkNotNull(admin) { "no server" }
+        val fake = identity ?: FakeGoogle("""{"kind":"identitytoolkit#DeleteAccountResponse"}""").also { fake ->
+            val app = fakeApp(fake, "parity-auth")
+            identityApp = app
+            identity = fake
+            forwarding.to = FirebaseAuthAdmin(app)
+        }
+        fake.queue((req["answers"] as? JsonArray ?: JsonArray(emptyList())).map { it.jsonObject })
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
+        // Before anything loads PairingsKt, whose SecureRandom is made when it is loaded.
+        Security.insertProviderAt(ParityRandomProvider(), 1)
         val env = System.getenv()
         if (env["TEST_HOOKS"] != "1") { System.err.println("TEST_HOOKS=1 is required"); exitProcess(2) }
         base = ServerConfig.fromEnvironment()
@@ -259,6 +321,33 @@ object ParityServer {
         }
         control.createContext("/_test/fcm") { ex -> handle(ex) { useFcm(it); null } }
         control.createContext("/_test/fcm-requests") { ex -> handle(ex) { checkNotNull(fcm) { "not on FCM" }.take() } }
+        control.createContext("/_test/auth-admin") { ex -> handle(ex) { useAuthAdmin(it); null } }
+        control.createContext("/_test/auth-admin-requests") { ex ->
+            handle(ex) { checkNotNull(identity) { "not on the production auth admin" }.take() }
+        }
+        control.createContext("/_test/housekeeping") { ex ->
+            handle(ex) {
+                runBlocking { checkNotNull(housekeeping) { "no server" }.runOnce() }
+                JsonObject(emptyMap())
+            }
+        }
+        control.createContext("/_test/command") { ex ->
+            handle(ex) { req -> command(req) }
+        }
+        control.createContext("/_test/rights-jobs") { ex ->
+            handle(ex) {
+                val r = checkNotNull(rights) { "no server" }
+                val exports = runBlocking { checkNotNull(db) { "no server" }.tx { with(r) { completeExports() } } }
+                val deletions = runBlocking { r.processDeletions() }
+                JsonObject(mapOf("exports" to JsonPrimitive(exports), "deletions" to JsonPrimitive(deletions)))
+            }
+        }
+        control.createContext("/_test/pairing-draws") { ex ->
+            handle(ex) { req ->
+                PairingDraws.add((req["draws"] as JsonArray).map { it.jsonPrimitive.content.toInt() })
+                null
+            }
+        }
         control.start()
         val tmp = File(addrFile.path + ".tmp")
         tmp.writeText("127.0.0.1:${control.address.port}")
@@ -287,22 +376,26 @@ object ParityServer {
 
     private fun field(o: JsonObject, name: String) = requireNotNull(o[name]) { "$name is required" }.jsonPrimitive.content
 
-    private fun configFor(jdbcUrl: String) = ServerConfig(
+    private fun configFor(jdbcUrl: String, journalDir: String?) = ServerConfig(
         "127.0.0.1", 0, jdbcUrl, base.dbUser, base.dbPassword, deployEnv = base.deployEnv, authVerifier = base.authVerifier,
         pushMode = base.pushMode, masterKey = masterKey, webOrigins = base.webOrigins, webCookieSecure = base.webCookieSecure,
-        revocationJournalDir = base.revocationJournalDir, workerEnabled = false, dbPoolSize = 4,
+        revocationJournalDir = journalDir, workerEnabled = false, dbPoolSize = 4,
         successionInactiveAfter = base.successionInactiveAfter,
     )
 
     private fun reset(req: JsonObject): JsonElement {
         stop()
+        PairingDraws.clear()
         clock.current = Instant.parse(field(req, "now"))
-        val config = configFor(field(req, "jdbcUrl"))
+        // The harness gives one journal directory per run (kept across a switch, as the production volume is across a rollback).
+        val config = configFor(field(req, "jdbcUrl"), req["journalDir"]?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() })
         val opened = Db.open(config, migrate = false)
         db = opened
         val built = buildApp(config, opened, clock)
         val recorder = RecordingPushSender()
-        val app = App(config, opened, clock, built.verifier, built.authAdmin, recorder)
+        val forwarding = ForwardingAuthAdmin(built.authAdmin)
+        admin = forwarding
+        val app = App(config, opened, clock, built.verifier, forwarding, recorder)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val l = Listener(config.jdbcUrl, config.dbUser, config.dbPassword, {}, app.hub)
         listening = scope
@@ -316,6 +409,10 @@ object ParityServer {
         sent = recorder
         worker = DeliveryWorker(app, parallelism = 1)
         val api = Api(app)
+        this.config = config
+        this.api = api
+        rights = api.rights
+        housekeeping = Housekeeping(app, api.rights, null)
         val started = embeddedServer(Netty, port = 0, host = "127.0.0.1") { module(api) }.start(wait = false)
         server = started
         val port = runBlocking { started.engine.resolvedConnectors().first().port }
@@ -329,12 +426,69 @@ object ParityServer {
         listening = null
         listener = null
         worker = null
+        rights = null
+        housekeeping = null
+        config = null
+        api = null
         sent = null
         fcm = null
         fcmApp?.delete()
         fcmApp = null
+        admin = null
+        identity = null
+        identityApp?.delete()
+        identityApp = null
         db?.close()
         db = null
+    }
+
+    /**
+     * A maintenance command on the scenario's database (hooks.go command). unseal-receipts and start-sync-generation are
+     * [runCommand] itself over this server's configuration (neither reads the clock), and their numbers are the `name={}`
+     * arguments of what it logs. reapply-revocations reads the clock (its revocation times) and runCommand runs it on an App
+     * over Clock.System, so here it is runCommand's lines for it over the scenario's app ([Db.open] there migrates; this
+     * database is migrated already). A require failure — the command line, or a sync generation out of range — answers
+     * {"refused": message}, as the Go hook answers its usage errors and that range error.
+     */
+    private fun command(req: JsonObject): JsonElement {
+        val args = requireNotNull(req["args"]) { "args is required" }.jsonArray.map { it.jsonPrimitive.content }.toTypedArray()
+        val config = checkNotNull(config) { "no server" }
+        val result = try {
+            if (args.firstOrNull() == "reapply-revocations") {
+                val dir = File(requireNotNull(args.getOrNull(1)) { "usage: reapply-revocations <journal-dir>" })
+                val a = checkNotNull(api) { "no server" }
+                val entries = a.rights.readJournal(dir)
+                val applied = runBlocking { checkNotNull(db) { "no server" }.tx { with(a.rights) { reapply(entries, a.accounts) } } }
+                mapOf("entries" to JsonPrimitive(entries.size), "applied" to JsonPrimitive(applied))
+            } else {
+                logged { check(runCommand(args, config)) { "not a command: ${args.firstOrNull()}" } }
+            }
+        } catch (e: IllegalArgumentException) {
+            return JsonObject(mapOf("refused" to JsonPrimitive(e.message)))
+        }
+        return JsonObject(mapOf("result" to JsonObject(result)))
+    }
+
+    /** The `name={}` arguments of what [block] logs on Application.kt's logger ("app.larmu.server" itself), in order. */
+    private fun logged(block: () -> Unit): Map<String, JsonElement> {
+        val logger = LoggerFactory.getLogger("app.larmu.server") as Logger
+        val level = logger.level
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.level = Level.INFO
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = level
+        }
+        val out = linkedMapOf<String, JsonElement>()
+        for (e in synchronized(appender) { appender.list.toList() }.filter { it.loggerName == "app.larmu.server" }) {
+            Regex("""(\S+)=\{}""").findAll(e.message).forEachIndexed { i, m ->
+                out[m.groupValues[1]] = JsonPrimitive(e.argumentArray[i] as Number)
+            }
+        }
+        return out
     }
 
     /** [ReceiptSeal] as this server seals: whether it would seal the body itself, and the body sealed for that row. */
@@ -368,5 +522,53 @@ object ParityServer {
             }
         }
         return JsonObject(out)
+    }
+}
+
+/**
+ * The pairing codes' draws (POST /_test/pairing-draws, hooks.go pairingDraws): Pairings.kt draws its codes from a file-level
+ * SecureRandom made when PairingsKt is loaded ([java.util.Random.nextInt] over `next(31)`, then
+ * [java.util.Collections.shuffle]). Each scripted draw is one `next(31)`: the four bytes that read back as that value, so
+ * both implementations make the same codes and choices from the same script. Past the script, the system's bytes.
+ */
+object PairingDraws {
+    private val queue = ArrayDeque<Int>()
+
+    @Synchronized fun add(draws: List<Int>) {
+        draws.forEach { require(it >= 0) { "a draw is 31 bits, not $it" } }
+        queue.addAll(draws)
+    }
+
+    @Synchronized fun clear() = queue.clear()
+
+    @Synchronized fun next(): Int? = queue.removeFirstOrNull()
+}
+
+/**
+ * The parity build's default SecureRandom ([ParityRandomProvider], first in the provider list): the system's DRBG, except the
+ * one PairingsKt's static initializer makes, which serves [PairingDraws] while there are any. Public with a no-argument
+ * constructor: the provider makes it by reflection.
+ */
+class ParityRandomSpi : SecureRandomSpi() {
+    private val system = SecureRandom.getInstance("DRBG", "SUN")
+    private val pairings = Throwable().stackTrace.any { it.className == "app.larmu.server.service.PairingsKt" && it.methodName == "<clinit>" }
+
+    override fun engineSetSeed(seed: ByteArray) = system.setSeed(seed)
+
+    override fun engineNextBytes(bytes: ByteArray) {
+        val draw = if (pairings) PairingDraws.next() else null
+        if (draw == null) return system.nextBytes(bytes)
+        check(bytes.size == 4) { "a pairing draw is next(31), four bytes, not ${bytes.size}" }
+        val v = draw shl 1
+        for (i in 0 until 4) bytes[i] = (v ushr (24 - 8 * i)).toByte()
+    }
+
+    override fun engineGenerateSeed(numBytes: Int): ByteArray = system.generateSeed(numBytes)
+}
+
+/** The provider of [ParityRandomSpi]: its one SecureRandom is the default of `SecureRandom()` once it is first. */
+class ParityRandomProvider : Provider("LarmuParityRandom", "1.0", "parity: scripted pairing draws") {
+    init {
+        putService(Service(this, "SecureRandom", "ParityDraws", ParityRandomSpi::class.java.name, null, null))
     }
 }

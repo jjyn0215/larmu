@@ -28,6 +28,8 @@ import (
 //   - The alarm IDs: lists, plans and ring plans go by alarm ID, so ann has one random alarm ID (Wake up). The personal
 //     alarm the web creates (AlarmDto.personal) is cat's; ann's personal alarm is the imported one (fixed ID), imported
 //     before the lists, and her web snooze is on it.
+//   - Housekeeping: WebContractTest runs a whole Housekeeping.runOnce between the export's statuses; here it is the rights
+//     part of a pass (S.RightsJobs: completeExports, then processDeletions), the part the steps read.
 //   - The steps on routes the Go server does not have yet are left out (contractNotYet, with the stage that brings them).
 var g4Part4 = []scenario{{name: "web-contract", run: webContractScenario}}
 
@@ -50,20 +52,7 @@ var contractGoldens = []string{
 // contractNotYet are the goldens the Go server cannot write yet, with why: each goes when its route comes (remove it then;
 // the run fails while a golden is both written and listed, or neither).
 var contractNotYet = map[string]string{
-	"PairingCreated":             "G6: QR sign-in (POST /pairings/web)",
-	"PairingStatus":              "G6: QR sign-in (GET /pairings/{id})",
-	"PairingStatus.approved":     "G6: QR sign-in (GET /pairings/{id})",
-	"WebSessionResponse.pairing": "G6: QR sign-in (POST /pairings/{id}/complete)",
-	"ApiError.pairingExpired":    "G6: QR sign-in (POST /pairings/{id}/complete)",
-	"ApiError.reauthRequired":    "G6: rights (GET /account/data)",
-	"AccountData":                "G6: rights (GET /account/data)",
-	"JobAccepted":                "G6: rights (POST /account/export)",
-	"JobStatus":                  "G6: rights (GET /account/export/{id}/status)",
-	"JobStatus.pending":          "G6: rights (GET /account/export/{id})",
-	"JobStatus.ready":            "G6: rights (housekeeping, GET /account/export/{id}/status)",
-	"JobAccepted.deletion":       "G6: rights (POST /account/deletion)",
-	"JobStatus.deletion":         "G6: rights (GET /account/deletion/{id})",
-	"ApiStatus":                  "not a server answer: the shared ApiStatus.of table the Kotlin test writes from shared code",
+	"ApiStatus": "not a server answer: the shared ApiStatus.of table the Kotlin test writes from shared code",
 }
 
 // contractDir is where the Go run writes the goldens; empty: nowhere.
@@ -189,6 +178,23 @@ func webContractScenario(s *S) {
 	s.golden("ProfileDto.preferences", s.Do("preferences", 200, patch("/account/preferences",
 		fmt.Sprintf(`{"hourCycle":"H12","baseRevision":%q}`, profile.Field("profileRevision")), wk(w)...)))
 	s.golden("DeviceList", s.Do("devices", 200, get("/devices", cookie(w.cookie))))
+	// web-qr: a browser signs in by QR (bob's phone approves); the completion answers as POST /sessions/web (cookie). The
+	// code is scripted (g6_test.go pairingDraws), so both servers write the same golden.
+	// The pairing rows keep the client's address references: sent as Caddy sends them (S.ForwardedFor).
+	s.ForwardedFor(pcAddress)
+	draws, _, _ := pairingDraws(1)
+	s.PairingDraws(draws...)
+	pr := s.golden("PairingCreated", s.Do("a browser's pairing", 201, post("/pairings/web", `{"deviceName":"Edge (Windows)"}`, H("Origin", origin))))
+	qr, pairingAuth := pr.Field("qrToken"), H("Authorization", "Pairing "+pr.Field("pollSecret"))
+	pairingPath := "/pairings/" + pr.Field("pairingId")
+	s.golden("PairingStatus", s.Do("the pairing's status", 200, get(pairingPath+"?wait=0", pairingAuth)))
+	s.Do("bob previews the pairing", 200, post("/pairings/preview", qrBody(qr), bob.auth))
+	s.Do("bob approves the pairing", 200, post("/pairings/approve", approveBody(qr, pr.Field("code"), false), bob.auth, k()))
+	s.golden("PairingStatus.approved", s.Do("the approved status", 200, get(pairingPath+"?wait=0&seen=SCANNED", pairingAuth)))
+	s.golden("WebSessionResponse.pairing", s.Do("the browser completes", 201, post(pairingPath+"/complete", "", H("Origin", origin), pairingAuth)))
+	s.golden("ApiError.pairingExpired", refuse("the browser completes again", 410, "PAIRING_EXPIRED",
+		post(pairingPath+"/complete", "", H("Origin", origin), pairingAuth)))
+	s.ForwardedFor("")
 
 	// Groups and invites, as the web manages them.
 	g := s.golden("GroupDto", s.Do("create Family", 201, post("/groups", `{"name":"Family","color":2}`, wk(w)...))).Field("groupId")
@@ -311,8 +317,23 @@ func webContractScenario(s *S) {
 	s.golden("ApiError.resyncWeb", refuse("resync the browser", 422, "WEB_CANNOT_RECEIVE_ALARMS", post("/devices/"+w.device+"/resync", "", wk(w)...)))
 	s.golden("DeviceDto", s.Do("phone receiving off", 200, patch("/devices/"+ann.device, `{"alarmEnabled":false}`, wk(w)...)))
 	s.golden("ApiError.resyncOff", refuse("resync the phone off", 422, "DEVICE_NOT_ALARM_ENABLED", post("/devices/"+ann.device+"/resync", "", wk(w)...)))
-	// Rights start with a recent sign-in (GET /account/data is G6); the re-authentication itself is here.
+	// Rights (D8: a recent sign-in first — a 401 the web answers with Google + /sessions/reauth, not a new session).
+	s.golden("ApiError.reauthRequired", refuse("data without a recent sign-in", 401, "REAUTH_REQUIRED", get("/account/data", cookie(w.cookie))))
 	s.golden("ReauthResponse", s.Do("reauth", 200, post("/sessions/reauth", `{"idToken":"dev:ann"}`, w.noKey()...)))
+	s.golden("AccountData", s.Do("data", 200, get("/account/data", cookie(w.cookie))))
+	job := s.golden("JobAccepted", s.Do("export", 202, post("/account/export", "", wk(w)...))).Field("jobId")
+	s.golden("JobStatus", s.Do("export status", 200, get("/account/export/"+job+"/status", cookie(w.cookie))))
+	s.golden("JobStatus.pending", s.Do("export, pending", 202, get("/account/export/"+job, cookie(w.cookie))))
+	s.RightsJobs("housekeeping", "1/0")
+	s.golden("JobStatus.ready", s.Do("export status, ready", 200, get("/account/export/"+job+"/status", cookie(w.cookie))))
+	if file := s.Do("download the export", 200, get("/account/export/"+job, cookie(w.cookie))); !strings.HasPrefix(file.Body, "{") {
+		s.t.Errorf("%s/%s export: %.80s", s.mode, s.current().name, file.Body)
+	}
+	// Deletion, last (it ends the sessions): the shown successor named; the status works with its token only.
+	deletion := s.golden("JobAccepted.deletion", s.Do("delete the account", 202, post("/account/deletion",
+		fmt.Sprintf(`{"confirm":true,"successors":[{"groupId":%q,"userId":%q}]}`, g, bob.id), wk(w)...)))
+	s.golden("JobStatus.deletion", s.Do("the deletion's status", 200, get("/account/deletion/"+deletion.Field("jobId"),
+		H("X-Deletion-Token", deletion.Field("statusToken")))))
 	finishContract(s)
 }
 

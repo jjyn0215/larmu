@@ -44,13 +44,16 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	log := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	if len(args) > 0 {
-		switch args[0] {
-		case "healthcheck":
+		switch {
+		case args[0] == "healthcheck":
 			return healthcheck(os.Getenv("SERVER_PORT"))
+		case isMaintenance(args):
+			return runMaintenance(args, log, stderr, os.Getenv)
 		default:
 			// Unlike the Kotlin main (an unknown word starts the service), a mistyped runbook command must not start a second
-			// server on the same database. The maintenance commands arrive with G6.
-			fmt.Fprintln(stderr, "usage: server [healthcheck]")
+			// server on the same database.
+			fmt.Fprintln(stderr, "usage: server [healthcheck | unseal-receipts | reapply-revocations <journal-dir> | "+
+				"start-sync-generation <journal-dir> "+afterRestore+"]")
 			return 2
 		}
 	}
@@ -76,16 +79,16 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	if hooks := testHooks(getenv); hooks != nil {
 		return hooks(ctx, log, cfg) // the parity build (-tags testhooks): per-scenario servers behind a control port
 	}
-	if cfg.WorkerEnabled {
-		log.Warn("WORKER_ENABLED: housekeeping is not in this build yet (server-go G6); LISTEN and the delivery worker are")
-	}
-
 	verifier, err := newVerifier(cfg, clock.System{}, log, getenv)
 	if err != nil {
 		return err
 	}
 	// Built whether or not this instance runs the worker, as buildApp does: a bad key file stops the start either way.
 	sender, err := newSender(ctx, cfg, log, getenv)
+	if err != nil {
+		return err
+	}
+	admin, err := newAuthAdmin(ctx, verifier)
 	if err != nil {
 		return err
 	}
@@ -105,6 +108,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	log.Info("database schema", "version", db.ExpectedSchemaVersion)
 
 	app := buildApp(cfg, pool, clock.System{}, verifier, log)
+	app.AuthAdmin = admin
 	// Application.kt main: LISTEN (with the worker and housekeeping) runs only with WORKER_ENABLED, and readiness then
 	// waits for it (ServerRuntime.ready).
 	ready := func() bool { return true }
@@ -117,6 +121,9 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		listener.OnOutbox = delivery.Wake // ServerRuntime: Listener(..., worker::wake, app.hub)
 		go delivery.Run(ctx)
 		go listener.Run(ctx)
+		// ServerRuntime.start: housekeeping (the rights jobs, the journal's export, retention) with the worker.
+		housekeeping := &service.Housekeeping{App: app, JournalDir: cfg.RevocationJournalDir}
+		go housekeeping.Run(ctx, housekeepingInterval)
 		ready = listener.Connected
 	}
 	handler := server.Handler(server.Deps{
@@ -133,7 +140,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		// No read/write timeout: the event stream and the QR sign-in long-poll stay open (G5/G6).
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
-	srv.RegisterOnShutdown(app.Hub.Shutdown) // open event streams end, so Shutdown does not wait out their clients
+	srv.RegisterOnShutdown(app.Hub.Shutdown)     // open event streams end, so Shutdown does not wait out their clients
+	srv.RegisterOnShutdown(app.StopPairingWaits) // and the QR long-polls answer the state they read
 	ln, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -154,6 +162,9 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	}
 	return nil
 }
+
+// housekeepingInterval is Housekeeping's 60 seconds; the end-to-end test shortens it.
+var housekeepingInterval = service.HousekeepingInterval
 
 // buildApp wires the service over the pool, clock source and ID-token verifier.
 func buildApp(cfg *config.Config, pool *pgxpool.Pool, src clock.Source, verifier auth.Verifier, log *slog.Logger) *service.App {
@@ -243,6 +254,20 @@ func firebaseAccount(cfg *config.Config, getenv func(string) string) (*auth.Serv
 		return nil, "", errors.New("no project ID (FIREBASE_PROJECT_ID, the key file's project_id, GOOGLE_CLOUD_PROJECT or GCLOUD_PROJECT)")
 	}
 	return account, project, nil
+}
+
+// newAuthAdmin is Application.kt:85: with the Firebase verifier, FirebaseAuthAdmin on its FirebaseApp (the Firebase
+// Admin Go SDK's auth client over the verifier's access tokens, ADR 0039); otherwise NoopAuthAdmin.
+func newAuthAdmin(ctx context.Context, verifier auth.Verifier) (service.AuthAdmin, error) {
+	f, ok := verifier.(*auth.Firebase)
+	if !ok {
+		return service.NoopAuthAdmin{}, nil
+	}
+	admin, err := f.Admin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("AUTH_VERIFIER=firebase: %w", err)
+	}
+	return admin, nil
 }
 
 // newSender is PUSH_SENDER (Application.kt buildApp): disabled, log, or FCM through the Firebase Admin Go SDK (ADR 0039)

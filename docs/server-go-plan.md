@@ -16,7 +16,7 @@
 ## 0. 요약
 
 - 지금 Ktor 서버는 본문 약 7.7천 줄(+ 서버가 쓰는 `shared` 도메인·프로토콜 약 4.1천 줄), 라우트 66개, 테스트 285개(8.7천 줄)다 [사실].
-- Go 구성(권장): 표준 `net/http` 라우터, `pgx` v5 + `sqlc`, 마이그레이션은 **지금 SQL 파일과 Flyway 기록을 그대로 쓰도록 Flyway CLI를 한 번 실행하는 컨테이너**, `log/slog`, 지금과 같은 환경 변수, Firebase ID 토큰 검증은 표준 라이브러리로 직접 작성([ADR 0036](adr/0036-firebase-id-token-verifier-stdlib.md)), FCM은 Firebase Admin Go SDK `messaging`([ADR 0039](adr/0039-fcm-sender-firebase-admin-go-sdk.md), 2026-12-29 사용자 결정), 계정 삭제는 Firebase Admin Go SDK(G6에서 다시 정함).
+- Go 구성(권장): 표준 `net/http` 라우터, `pgx` v5 + `sqlc`, 마이그레이션은 **지금 SQL 파일과 Flyway 기록을 그대로 쓰도록 Flyway CLI를 한 번 실행하는 컨테이너**, `log/slog`, 지금과 같은 환경 변수, Firebase ID 토큰 검증은 표준 라이브러리로 직접 작성([ADR 0036](adr/0036-firebase-id-token-verifier-stdlib.md)), FCM은 Firebase Admin Go SDK `messaging`([ADR 0039](adr/0039-fcm-sender-firebase-admin-go-sdk.md), 2026-12-29 사용자 결정), 계정 삭제도 Firebase Admin Go SDK `auth`(ADR 0039 덧붙임, G6 2단계).
 - 동등성: (1) Go fixture 러너, (2) 두 서버에 같은 HTTP 시나리오를 돌려 응답·DB 상태를 비교하는 **블랙박스 비교 시험**, (3) 웹 계약 골든을 Go 서버가 쓰고 기존 `test:contract`로 대조, (4) 실서버 대상 웹 스모크 e2e.
 - 전환: 같은 DB에서 `server` 서비스만 이미지를 바꿔 올린다(`--no-deps`). 스키마가 같으므로 롤백은 직전 release의 Kotlin 이미지로 `server`만 다시 올리는 것이다. 단 **Go가 DB에 쓴 JSON·암호문을 Kotlin이 읽을 수 있어야** 롤백이 성립한다(4.3절 게이트).
 - 메모리: 지금 `server` `mem_limit 2g`(`-Xmx1280m`). Go는 512MB 상한으로 시작하고 실측으로 정한다 [추정].
@@ -133,7 +133,7 @@
 | 마이그레이션 | **Flyway CLI 한 번 실행 컨테이너**(공식 이미지, digest 고정)가 지금 SQL 파일을 그대로 적용하고 서버보다 먼저 끝남(`depends_on: service_completed_successfully`). Go 서버는 기동 때 `flyway_schema_history`의 최신 버전이 기대값(13)인지만 확인하고 다르면 기동 거부 | 파일·체크섬·기록 테이블을 그대로 쓰므로 운영 DB와 바로 호환되고 Kotlin으로 롤백해도 기록이 같다. 7절 S3에 대안 |
 | 로깅 | 표준 `log/slog` JSON 핸들러, 요청 ID·사용자 참조(HMAC) 필드, 비밀은 출력하지 않음 | Docker 로그 크기 회전(ADR 0022)은 그대로 |
 | 설정 | 지금과 **같은 환경 변수 이름**, 표준 `os.Getenv` + 작은 파서. `JDBC_URL`(`jdbc:postgresql://host:port/db`)을 pgx DSN으로 변환 | `.env`를 바꾸지 않아 롤백 때 같은 파일을 쓴다 |
-| Firebase | ID 토큰 검증: **표준 라이브러리로 직접 작성**(`internal/auth`: Java SDK 9.11.0과 같은 형식·내용·서명 검사, Google 공개키 캐시, checkRevoked는 Identity Toolkit REST `accounts:lookup`). FCM: **Firebase Admin Go SDK** v4.23.0 `messaging`(`internal/push`). 키는 SDK에 넘기지 않고 `option.WithHTTPClient`로 `auth.API`(0036의 서비스 계정 토큰, Java SDK 재시도 규칙)를 거치게 하며, SDK 자체 재시도는 끈다. 계정 삭제(`DeleteUser`): Firebase Admin Go SDK(`firebase.google.com/go/v4`) | 검증: 2026-12-22 사용자 결정([ADR 0036](adr/0036-firebase-id-token-verifier-stdlib.md)). Go SDK로는 Java SDK와 같은 검사 순서·401/503 경계를 보장할 수 없고, 에뮬레이터로는 서명을 시험하지 못한다. FCM: 2026-12-29 사용자 결정([ADR 0039](adr/0039-fcm-sender-firebase-admin-go-sdk.md), 직접 작성 권장안을 설명한 뒤 SDK 선택). 삭제는 G6에서 다시 정한다 |
+| Firebase | ID 토큰 검증: **표준 라이브러리로 직접 작성**(`internal/auth`: Java SDK 9.11.0과 같은 형식·내용·서명 검사, Google 공개키 캐시, checkRevoked는 Identity Toolkit REST `accounts:lookup`). FCM: **Firebase Admin Go SDK** v4.23.0 `messaging`(`internal/push`). 키는 SDK에 넘기지 않고 `option.WithHTTPClient`로 `auth.API`(0036의 서비스 계정 토큰, Java SDK 재시도 규칙)를 거치게 하며, SDK 자체 재시도는 끈다. 계정 삭제(`DeleteUser`): **Firebase Admin Go SDK** `auth`(`internal/auth/admin.go`, FCM과 같은 `auth.SDKTransport`, 검증기의 `auth.API`를 함께 씀) | 검증: 2026-12-22 사용자 결정([ADR 0036](adr/0036-firebase-id-token-verifier-stdlib.md)). Go SDK로는 Java SDK와 같은 검사 순서·401/503 경계를 보장할 수 없고, 에뮬레이터로는 서명을 시험하지 못한다. FCM: 2026-12-29 사용자 결정([ADR 0039](adr/0039-fcm-sender-firebase-admin-go-sdk.md), 직접 작성 권장안을 설명한 뒤 SDK 선택). 삭제: G6 2단계(2026-12-29), 오케스트레이터 전달의 기본값(ADR 0039 덧붙임) |
 | 동시성 | goroutine + `context`. SSE는 `http.Flusher`, 깨우기는 shard별 채널 | |
 | 속도 제한 | 프로세스 메모리(지금과 같음), `golang.org/x/time/rate` 또는 고정 창 직접 구현 | 지금 키·한도·창을 그대로 |
 | 이미지 | distroless static nonroot(또는 같은 수준의 최소 이미지), healthcheck는 바이너리의 `healthcheck` 하위 명령 | 지금 healthcheck가 `curl`을 쓰므로 최소 이미지에는 대체가 필요 |
@@ -153,7 +153,7 @@
 
 ### 3.2 블랙박스 비교 시험(두 서버에 같은 시나리오)
 
-새 시험 묶음 `server-go/parity/`(Go `testing`, 별도 빌드 태그). 틀은 G3 1단계에서 만들었다(2026-12-22, 설계·CI 비용·정규화는 `server-go/README.md` '비교 시험'). LISTEN 연결과 그 알림 버리기 갈고리(`/_test/listener`)는 G5 2단계(2026-12-28)에서 더했고, 이벤트 스트림은 프레임 단위로 읽어 비교한다(README 'G5 2단계'). 워커 한 번 비우기(`/_test/worker`)·보낸 푸시 목록(`/_test/pushes`)과 송신 결과 대본(`/_test/push-results`)은 G5 3단계 앞부분(2026-12-28)에서 더했다(README 'G5 3단계 앞부분', 재시도 대기는 범위를 확인한 뒤 가린다). 가짜 FCM(`/_test/fcm`·`/_test/fcm-requests`: 두 서버의 운영 FCM 송신기를 각자 가짜 FCM에 붙여 wire·요청 수·분류를 비교)은 G5 3단계 뒷부분(2026-12-29)에서 더했다(README 'G5 3단계 뒷부분'). 정기 작업 한 번(3)은 G6에서 더한다.
+새 시험 묶음 `server-go/parity/`(Go `testing`, 별도 빌드 태그). 틀은 G3 1단계에서 만들었다(2026-12-22, 설계·CI 비용·정규화는 `server-go/README.md` '비교 시험'). LISTEN 연결과 그 알림 버리기 갈고리(`/_test/listener`)는 G5 2단계(2026-12-28)에서 더했고, 이벤트 스트림은 프레임 단위로 읽어 비교한다(README 'G5 2단계'). 워커 한 번 비우기(`/_test/worker`)·보낸 푸시 목록(`/_test/pushes`)과 송신 결과 대본(`/_test/push-results`)은 G5 3단계 앞부분(2026-12-28)에서 더했다(README 'G5 3단계 앞부분', 재시도 대기는 범위를 확인한 뒤 가린다). 가짜 FCM(`/_test/fcm`·`/_test/fcm-requests`: 두 서버의 운영 FCM 송신기를 각자 가짜 FCM에 붙여 wire·요청 수·분류를 비교)은 G5 3단계 뒷부분(2026-12-29)에서 더했다(README 'G5 3단계 뒷부분'). QR 로그인 코드 대본(`/_test/pairing-draws`: 두 서버의 코드·보기 난수를 같은 값으로 정함)은 G6 1단계(2026-12-29)에서 더했다(README 'G6 1단계'). 권리 작업 한 번(`/_test/rights-jobs`: 내보내기 만료와 계정 삭제 처리)과 가짜 Identity Toolkit(`/_test/auth-admin`·`/_test/auth-admin-requests`: 두 서버의 운영 Firebase 계정 삭제기를 각자 가짜 주소에 붙여 wire·요청 수·분류를 비교)은 G6 2단계(2026-12-29)에서 더했다(README 'G6 2단계'). 정기 작업 한 번(`/_test/housekeeping`: 그 서버의 `Housekeeping.runOnce`, 철회 원장 폴더는 실행마다 하나를 주고 전환해도 넘김)은 G6 3단계 앞부분(2026-12-29)에서 더했다(README 'G6 3단계 앞부분'). 운영 명령 한 번(`/_test/command`: 그 서버의 시나리오 앱으로 `unseal-receipts`·`reapply-revocations`·`start-sync-generation`을 돌려 로그의 수나 명령줄 거부 메시지를 돌려줌, 원장 폴더는 실행의 것)은 G6 3단계 뒷부분(2026-12-29)에서 더했다(README 'G6 3단계 뒷부분').
 
 1. 시나리오 = HTTP 요청 순서 + 시계 조작 + 워커·정기 작업 실행 + 기대(상태 코드, 본문, DB 상태). 기존 Kotlin 테스트 285개의 HTTP 흐름을 옮겨 적는다(`TestSupport.kt`의 `call`·`enroll`·`login`·`web` 도우미와 같은 모양).
 2. 같은 시나리오를 **Kotlin 서버와 Go 서버에 각각** 새 DB(같은 Flyway 마이그레이션)로 돌리고, 결과를 정규화해 비교한다.
@@ -190,7 +190,7 @@
 - 지금: `WebContractTest`가 실제 라우트 응답을 `server/build/web-contract/<Schema>[.<case>].json`으로 쓰고, `pnpm -C web test:contract`가 zod 스키마로 대조한다(골든이 소스보다 오래되면 실패) [사실].
 - Go: 같은 시나리오를 `server-go`의 계약 시험으로 옮겨 **같은 경로·이름**으로 골든을 쓴다(경로는 설정으로 바꿀 수 있게). CI에서 Kotlin 골든과 Go 골든을 3.2절 정규화로 비교하고, 웹 `test:contract`는 Go 골든으로도 돈다.
 - Kotlin 삭제 뒤에는 Go 골든만 남는다. AGENTS.md의 "`:server:test` 바로 뒤 `test:contract`" 줄은 Go 계약 시험으로 바뀐다.
-- 결과(G4 4단계, 2026-12-28): 비교 시험 시나리오 `web-contract`(`server-go/parity/g4p4_test.go`)가 `WebContractTest`의 단계를 Go에 있는 라우트로 두 서버에 보낸다. 비교 시험의 판정이 Kotlin·Go 골든의 대조이고, Go 실행이 같은 이름으로 `PARITY_WEB_CONTRACT_DIR`에 골든과 manifest(`"server":"go"`, 아직 라우트가 없는 스키마의 `pending`)를 쓴다. 웹 `test:contract`는 `LARMU_WEB_CONTRACT_DIR`로 그것을 읽고, Go manifest이면 없는 스키마가 `pending`과 정확히 같아야 한다(CI `parity` 잡). 아직 없는 골든은 QR 로그인·권리(G6)와 동기화(G5)의 것으로 그 단계에서 목록에서 지우고, 서버 응답이 아닌 `ApiStatus`는 목록에 계속 남는다(`server-go/README.md` '웹 계약 골든'). 동기화의 `SyncPage`·`ApiError.webAck`는 G5 1단계(2026-12-28)에서 더해 목록에서 지웠고, 남은 것은 G6의 것과 `ApiStatus`다.
+- 결과(G4 4단계, 2026-12-28): 비교 시험 시나리오 `web-contract`(`server-go/parity/g4p4_test.go`)가 `WebContractTest`의 단계를 Go에 있는 라우트로 두 서버에 보낸다. 비교 시험의 판정이 Kotlin·Go 골든의 대조이고, Go 실행이 같은 이름으로 `PARITY_WEB_CONTRACT_DIR`에 골든과 manifest(`"server":"go"`, 아직 라우트가 없는 스키마의 `pending`)를 쓴다. 웹 `test:contract`는 `LARMU_WEB_CONTRACT_DIR`로 그것을 읽고, Go manifest이면 없는 스키마가 `pending`과 정확히 같아야 한다(CI `parity` 잡). 아직 없는 골든은 QR 로그인·권리(G6)와 동기화(G5)의 것으로 그 단계에서 목록에서 지우고, 서버 응답이 아닌 `ApiStatus`는 목록에 계속 남는다(`server-go/README.md` '웹 계약 골든'). 동기화의 `SyncPage`·`ApiError.webAck`는 G5 1단계(2026-12-28)에서 더해 목록에서 지웠다(G5 몫은 이제 없음). QR 로그인 골든 5개는 G6 1단계(2026-12-29)에서 더해 지웠고, 권리 골든 8개는 G6 2단계(2026-12-29)에서 더해 지웠고, 이제 `ApiStatus`만 남는다.
 
 ### 3.4 웹 e2e
 
@@ -221,6 +221,8 @@
 5. **스누즈 끝이 없는 SNOOZED 본인 상태 대조**: 리허설 DB에서 `SELECT count(*) FROM member_states WHERE own_kind = 'SNOOZED' AND own_snooze_until IS NULL`의 행 수를 센다.
    DB는 이 조합을 막지 않는다(`V2__core.sql:196-197`). Go 도메인은 이런 본인 상태를 입력 오류로 거부한다(`OwnState.check`). 그래서 전파 후보 중 하나라도 이 상태면 그 행동의 전파 전체가 오류가 된다. 그 사용자 행의 투영(그룹 현황·기록)과 본인 행동 수락도 오류가 된다.
    Kotlin은 그 상태를 그대로 판정에 넣는다(`Member.kt` `OwnState`에 생성자 검사 없음). 0이 아니면 처리 방침(행 정리, Go가 그 행만 건너뜀 등)을 사용자와 정한 뒤 전환한다. 0이면 그 결과를 기록한다.
+6. **정기 작업이 운영 경로에서 도는지 확인**(G6 2단계 리뷰, 2026-12-29): 권리 작업(`CompleteExports`·`ProcessDeletions`)을 포함한 정기 작업(Kotlin `Housekeeping.runOnce`)이 Go 운영 바이너리의 `serve`에서 `WORKER_ENABLED`일 때 실제로 돌아야 한다. 연결되지 않은 채 전환하면 계정 삭제 요청이 처리되지 않고(데이터와 Firebase 계정이 남음), 내보내기 파일이 만들어지지 않으며, 보존 기간(개인정보 처리방침 4)이 지켜지지 않는다. 그래서 운영 빌드로 `serve`를 띄워 정기 작업이 돈 것을 확인하는 시험이 CI에서 초록이기 전에는 전환하지 않는다. 연결과 그 시험(`cmd/server` `TestServeHousekeeping`: `WORKER_ENABLED`면 내보내기·계정 삭제·원장 파일·90일 감사 정리가 돌고, 끄면 돌지 않음)은 G6 3단계 앞부분에서 넣었다. 전환 리허설에서는 운영 이미지의 로그에 `housekeeping` 줄이 1분마다 찍히는지도 본다.
+7. **복구 런북의 migrate 순서**(G6 3단계 뒷부분, 사용자 결정 2026-12-29): Kotlin 이미지의 `reapply-revocations`는 복원된 DB를 그 이미지의 스키마로 올리는 migrate를 먼저 하지만, Go 이미지는 운영 명령에서도 마이그레이션을 하지 않고 스키마가 V13인지 확인만 한다(아니면 1로 끝남, `server-go/README.md` 알려진 차이 27). 그래서 전환 전에 deploy/README "M3 복구 런북" 5·6과 일일 dump 복원 절차를 Go 이미지용으로 고친다: 복원 → `migrate` 서비스(Flyway CLI 일회성) → `reapply-revocations <journal-dir>` → `start-sync-generation <journal-dir> --after-restore` → 서비스 개방. 원장 폴더가 없거나 읽을 수 없는 줄이 있으면 Go는 아무것도 바꾸지 않고 1로 끝나므로(README 'G6 3단계 뒷부분'), 리허설에서 그 경우의 로그를 운영자가 읽고 조치하는 순서도 런북에 적는다.
 
 ### 4.3 운영 전환 절차(롤백 가능)
 
@@ -319,6 +321,6 @@ native-migration-plan 3.5절의 "Kotlin 서버를 서버 전용으로 좁히기"
 `server/src/main/resources/db/migration/`, `server/src/test/kotlin/app/larmu/server/`(`TestSupport.kt`, `WebContractTest.kt`, `SharedConformanceTest.kt`), `shared/src/commonMain/.../protocol/Serializers.kt`, `deploy/compose.yaml`, `deploy/README.md`,
 `deploy/server.Dockerfile`, `web/playwright.config.ts`, `desktopApp/.../auth/LoopbackOAuth.kt`, 커밋 `d8bef4f5`(V10 비움), worklog「같은 앱 재설치는 같은 기기(V11)」「멱등 영수증 비밀 봉인」「웹 QR 로그인」.
 
-외부 라이브러리(이름만, 버전은 착수 때 고정): Go 표준 `net/http`·`log/slog`·`encoding/json`·`crypto/*`·`time/tzdata`, pgx v5, sqlc, testcontainers-go, Firebase Admin Go SDK(`firebase.google.com/go/v4`, FCM: ADR 0039, 계정 삭제 후보, ID 토큰 검증에는 쓰지 않음: ADR 0036), Flyway CLI 공식 이미지.
+외부 라이브러리(이름만, 버전은 착수 때 고정): Go 표준 `net/http`·`log/slog`·`encoding/json`·`crypto/*`·`time/tzdata`, pgx v5, sqlc, testcontainers-go, Firebase Admin Go SDK(`firebase.google.com/go/v4`, FCM과 계정 삭제: ADR 0039, ID 토큰 검증에는 쓰지 않음: ADR 0036), Flyway CLI 공식 이미지.
 
 확인하지 못한 것: Go `encoding/json`과 kotlinx strict의 경계 동작 차이 전부(중복 키, 큰 수, 빈 객체·null 처리, 비교 시험으로 확인), Flyway CLI 이미지의 arm64 지원과 크기(착수 때 확인), Go 서버 실제 메모리(4.4는 추정).

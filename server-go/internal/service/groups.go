@@ -437,7 +437,7 @@ func (a *App) DeleteGroup(ctx context.Context, q *store.Queries, p Principal, gr
 	if err := a.archive(ctx, q, groupID, true); err != nil {
 		return err
 	}
-	if err := a.endMembership(ctx, q, groupID, p.UserID, groupDeleted, nil); err != nil {
+	if err := a.endMembership(ctx, q, groupID, p.UserID, groupDeleted, true, nil); err != nil {
 		return err
 	}
 	if err := a.EmitFetchHint(ctx, q, p.UserID, FetchResync, groupID, g.Revision+1,
@@ -912,7 +912,7 @@ func (a *App) LeaveGroup(ctx context.Context, q *store.Queries, p Principal, gro
 			return err
 		}
 	}
-	if err := a.endMembership(ctx, q, groupID, p.UserID, "LEFT", choice); err != nil {
+	if err := a.endMembership(ctx, q, groupID, p.UserID, "LEFT", true, choice); err != nil {
 		return err
 	}
 	return a.Audit(ctx, q, requestID, "MEMBER_LEAVE", &p.UserID, ptr("group"), ptr(groupID.String()), "OK")
@@ -1184,8 +1184,8 @@ func (a *App) archive(ctx context.Context, q *store.Queries, groupID uuid.UUID, 
 
 // endMembership is Groups.kt endMembership: a new epoch, sharing OFF, every participation in the group's alarms opted out with
 // both remote consents revoked, pending effects to the user revoked, and a closing PARTICIPATION_CHANGED with the old epoch;
-// the journal keeps the reason and an Owner's explicit choice.
-func (a *App) endMembership(ctx context.Context, q *store.Queries, groupID, userID uuid.UUID, reason string, choice *string) error {
+// the journal keeps the reason and an Owner's explicit choice (not when journaled is false: a restore re-applying the journal).
+func (a *App) endMembership(ctx context.Context, q *store.Queries, groupID, userID uuid.UUID, reason string, journaled bool, choice *string) error {
 	now := a.Now()
 	m, err := loadMembership(ctx, q, groupID, userID, true)
 	if err != nil || m == nil || m.RemovedAt != nil {
@@ -1226,14 +1226,37 @@ func (a *App) endMembership(ctx context.Context, q *store.Queries, groupID, user
 			return err
 		}
 	}
-	detail := reason
-	if choice != nil {
-		detail += " " + *choice
-	}
-	if err := a.Journal(ctx, q, "MEMBERSHIP_ENDED", userID, ptr(groupID.String()), &detail, ptr(m.MembershipEpoch+1)); err != nil {
-		return err
+	if journaled {
+		detail := reason
+		if choice != nil {
+			detail += " " + *choice
+		}
+		if err := a.Journal(ctx, q, "MEMBERSHIP_ENDED", userID, ptr(groupID.String()), &detail, ptr(m.MembershipEpoch+1)); err != nil {
+			return err
+		}
 	}
 	return notifyGroup(ctx, q, groupID)
+}
+
+// departAccount is Groups.kt departAccount: the account is going; an Owner of a group that is not archived hands it over
+// first (the chosen member while still valid, else the automatic rule, else archive), then the membership ends with
+// ACCOUNT_DELETED. Nothing when the group or the membership is gone.
+func (a *App) departAccount(ctx context.Context, q *store.Queries, groupID, userID uuid.UUID, chosen *uuid.UUID, journaled bool) error {
+	g, err := groupRow(ctx, q, groupID, true)
+	if err != nil || g == nil {
+		return err
+	}
+	m, err := lockedActiveMembership(ctx, q, groupID, userID)
+	if err != nil || m == nil {
+		return err
+	}
+	var choice *string
+	if memberRole(m) == api.RoleOwner && g.ArchivedAt == nil {
+		if choice, err = a.handOver(ctx, q, groupID, userID, chosen, false, false, true, ""); err != nil {
+			return err
+		}
+	}
+	return a.endMembership(ctx, q, groupID, userID, "ACCOUNT_DELETED", journaled, choice)
 }
 
 // ---------------------------------------------------------------- sharing (PRD 3.1, FR-012)

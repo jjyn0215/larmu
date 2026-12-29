@@ -111,13 +111,24 @@ func pageOf[T any](all []T, cursor, limit int) []T {
 func (a *App) History(ctx context.Context, p Principal, cursor, limit int) (api.HistoryPage, error) {
 	var out api.HistoryPage
 	err := a.ReadTx(ctx, func(q *store.Queries) error {
+		var err error
+		out, err = a.history(ctx, q, p.UserID, cursor, limit)
+		return err
+	})
+	return out, err
+}
+
+// history is Alarms.kt history in the caller's transaction (also the export's, Rights.kt buildExport).
+func (a *App) history(ctx context.Context, q *store.Queries, userID uuid.UUID, cursor, limit int) (api.HistoryPage, error) {
+	var out api.HistoryPage
+	err := func() error {
 		now := a.Now()
 		since := now.Add(-historyDays)
-		stated, err := q.StatedOccurrencesSince(ctx, store.StatedOccurrencesSinceParams{UserID: p.UserID, PlannedAt: since})
+		stated, err := q.StatedOccurrencesSince(ctx, store.StatedOccurrencesSinceParams{UserID: userID, PlannedAt: since})
 		if err != nil {
 			return err
 		}
-		targeted, err := q.EffectOccurrencesSince(ctx, store.EffectOccurrencesSinceParams{TargetUserID: p.UserID, CreatedAt: since})
+		targeted, err := q.EffectOccurrencesSince(ctx, store.EffectOccurrencesSinceParams{TargetUserID: userID, CreatedAt: since})
 		if err != nil {
 			return err
 		}
@@ -136,7 +147,7 @@ func (a *App) History(ctx context.Context, p Principal, cursor, limit int) (api.
 			}
 		}
 		slices.SortStableFunc(occurrences, func(x, y store.Occurrence) int { return y.PlannedAt.Compare(x.PlannedAt) })
-		memberships, err := q.ActiveMembershipsOfUser(ctx, p.UserID)
+		memberships, err := q.ActiveMembershipsOfUser(ctx, userID)
 		if err != nil {
 			return err
 		}
@@ -172,7 +183,7 @@ func (a *App) History(ctx context.Context, p Principal, cursor, limit int) (api.
 		views := make([]memberRow, len(page))
 		senders := map[sender]bool{}
 		for i, o := range page {
-			if views[i], err = memberView(ctx, q, o.ID, o.PlannedAt, p.UserID, now); err != nil {
+			if views[i], err = memberView(ctx, q, o.ID, o.PlannedAt, userID, now); err != nil {
 				return err
 			}
 			if g := groupOf[o.AlarmID]; g != nil {
@@ -183,7 +194,7 @@ func (a *App) History(ctx context.Context, p Principal, cursor, limit int) (api.
 				}
 			}
 		}
-		names, err := senderNames(ctx, q, p.UserID, senders)
+		names, err := senderNames(ctx, q, userID, senders)
 		if err != nil {
 			return err
 		}
@@ -206,7 +217,7 @@ func (a *App) History(ctx context.Context, p Principal, cursor, limit int) (api.
 			out.Items = append(out.Items, item)
 		}
 		return nil
-	})
+	}()
 	return out, err
 }
 

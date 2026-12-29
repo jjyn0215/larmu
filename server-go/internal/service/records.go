@@ -15,7 +15,7 @@ import (
 	"larmu.app/server/internal/store"
 )
 
-// Audit writes one security audit row with keyed, truncated references only (Core.kt audit, PRD 5.3).
+// Audit writes one security audit row with keyed, truncated references only (Core.kt audit, PRD 5.3); requestID "" is none.
 func (a *App) Audit(ctx context.Context, q *store.Queries, requestID, action string, actor *uuid.UUID, targetType, target *string, result string) error {
 	var actorRef, targetRef *string
 	if actor != nil {
@@ -26,7 +26,12 @@ func (a *App) Audit(ctx context.Context, q *store.Queries, requestID, action str
 		r := crypto.Ref(a.Keys.Audit, *target)
 		targetRef = &r
 	}
-	return q.InsertAudit(ctx, store.InsertAuditParams{At: a.Now(), RequestID: &requestID, Action: action, ActorRef: actorRef,
+	// No request (a job, Kotlin audit(app, null, …)): NULL, as there.
+	var request *string
+	if requestID != "" {
+		request = &requestID
+	}
+	return q.InsertAudit(ctx, store.InsertAuditParams{At: a.Now(), RequestID: request, Action: action, ActorRef: actorRef,
 		TargetType: targetType, TargetRef: targetRef, Result: result})
 }
 

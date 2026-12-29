@@ -1606,3 +1606,38 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - G5 3단계 앞부분 리뷰 남은 이슈: 재시도 대기 검사를 좁혔다. drain 앞뒤로 행을 읽어 바뀐 `next_attempt_at`을 그 drain과 그 행의 이번 시도 범위로만 확인하고(`checkRetries`), 확인한 값만 가린다. TIMEOUT 경계, NULL 해시, priority 값은 Kotlin과 같거나 DB CHECK로 닿지 않아 주석과 README 'G2~G7에서 다룰 항목'에만 적었다.
 - 결과: 실행 파일이 14.1MB에서 40.5MB로 커졌다(amd64, 기호 제거). SDK 최상위 패키지가 Firestore·Storage 클라이언트를 함께 링크한다. ADR 0039 결과에 적었다. README 알려진 차이 23(요청의 나머지 헤더, 토큰 캐시, 1MiB, 리디렉션, 문자열 아닌 `errorCode`, 재시도를 다 쓴 뒤의 401, 프로젝트 ID 없음).
 - 변이 12개(단위 시험)와 비교 시험의 `APNS_AUTH_ERROR` 변이 모두 잡힘.
+
+## Go G6 1단계: QR 로그인(2026-12-29, 브랜치 `server-go-g6`)
+
+- 첫 커밋(G5 3단계 뒷부분 리뷰 남은 이슈): 401의 `WWW-Authenticate`를 Java `HttpCredentialsAdapter`처럼 `Bearer` 접두어(공백 없이)로 본다. 매개변수 없는 `Bearer` challenge면 토큰을 새로 받지 않는다(`TestAPIRetries` 3건, `TestFirebaseSignature` 1건).
+- QR 로그인 라우트 7개를 `Pairings.kt`·`Routes.kt` pairingRoutes대로 옮겼다: 한도와 수명, 검사 순서, 틀린 코드의 커밋된 422, 승인 휴대폰 세션 확인, 한도가 찬 PC의 알람 없는 로그인, 브라우저 완료의 쿠키 세션, 감사 기록, 커밋 뒤 긴 대기 깨우기.
+- 코드 난수는 Kotlin `SecureRandom`(`twoDigits`, `Collections.shuffle`)과 같은 수식이다(JDK 17로 잰 표). 비교 시험에서는 두 서버가 대본(`/_test/pairing-draws`)대로 뽑는다. Kotlin은 시험 소스에서 `PairingsKt`의 `SecureRandom`만 바꾸는 보안 provider로 한다.
+- 정규화: QR 토큰·poll 비밀의 이름(`qr#n`, `poll#n`)과 그 HMAC·sha256, 네트워크 참조(`net:127.0.0.1`, `X-Forwarded-For`마다 `ip:`·`net:`), 거부 기록의 질의 뺀 경로.
+- 시나리오 6개(`parity/g6_test.go`)와 `web-contract`의 QR 단계를 넣었다. 웹 계약 골든 5개를 `contractNotYet`에서 지워 Go 골든이 56개가 됐다. G5 몫은 남지 않았다.
+- Go만의 변경: 종료 때 긴 대기를 바로 풀어 지금 상태로 답한다(README 알려진 차이 24). 그대로 두면 25초 대기가 종료 제한 10초를 넘는다.
+- 변이 11개 중 10개가 잡혔다. 잡히지 않은 하나(`seen`과 같을 때만 기다리기 빼기)는 결과가 같다.
+- 첫 CI(#127)의 Kotlin 비교에서 두 가지가 드러나 고쳤다. PC 취소의 204에 Kotlin은 `respondText("")`라 `content-type: text/plain; charset=UTF-8`가 붙는다(Go도 `WriteEmpty`). 그리고 `X-Forwarded-For`가 없으면 Kotlin은 호스트 이름으로 주소 참조를 만든다(알려진 차이 2). 그래서 페어링 시나리오는 Caddy처럼 그 머리글을 보낸다(`S.ForwardedFor`). 손으로 적은 상태·오류 코드와 코드 대본은 Kotlin에서도 그대로 맞았다.
+- 1단계 리뷰 남은 이슈(2단계 커밋에 함께): README의 상태 읽기 검사 순서 문장을 바로잡았다(경로 ID → `wait` → `seen`, 비밀은 서비스가 행을 읽은 뒤). 승인 라우트는 커밋이 성공했을 때만 긴 대기를 깨운다(Kotlin은 예외가 나서 깨우기에 닿지 않음).
+
+## Go G6 2단계: 권리와 Firebase 계정 삭제(2026-12-29, 브랜치 `server-go-g6`)
+
+- 권리 라우트 6개를 `Rights.kt`·`Routes.kt` 252-286대로 옮겼다: 데이터 열람, 내보내기 작업과 15분 받기 창, 승계 선택이 있는 계정 삭제, 일회용 토큰으로 읽는 삭제 상태(주소마다 1분 30회). 정기 작업의 권리 부분(`completeExports`, `processDeletions`)은 `App.CompleteExports`·`App.ProcessDeletions`이고 두 비교 시험 서버의 `/_test/rights-jobs`로 돈다(운영 고리는 3단계).
+- `endMembership`에 Kotlin의 `journaled` 인자를 더하고 `departAccount`를 옮겼다(G4 2단계 리뷰 남은 이슈). 감사 기록의 빈 참조는 NULL로 고쳤다(Kotlin과 같게).
+- Firebase 계정 삭제는 오케스트레이터가 전달한 기본값대로 Firebase Admin Go SDK v4.23.0의 `auth.Client.DeleteUser`다(ADR 0039 덧붙임, 계획서 §2 고침). SDK에는 키 대신 검증기의 `auth.API`를 쓰는 transport를 준다(같은 키·프로젝트·토큰). 쓰지 않는 토큰 소스를 함께 줘서 SDK가 Application Default Credentials를 찾으며 GCE 메타데이터를 부르지 않게 했다(FIFO 시험으로 확인). `FIREBASE_AUTH_EMULATOR_HOST`가 있으면 기동을 거부한다.
+- Java SDK의 재시도를 하고 Go SDK의 재시도를 막는 처리를 FCM 송신기에서 `auth.SDKCall`·`auth.SDKTransport`로 옮겨 둘이 함께 쓴다. 답의 분류는 Java SDK 9.11.0 `AuthErrorHandler`를 바이트코드로 읽어 맞췄다(Jackson, 멤버마다 채우다 구문 오류에서 멈춤, `message`의 `:` 앞을 trim, `USER_NOT_FOUND`면 완료, 검사 예외가 아닌 예외는 경고 로그).
+- 시나리오 `rights-export`·`rights-deletion`(교차), `deletion-status-limit`, `auth-deletion`(가짜 Identity Toolkit, 경우 20개, 요청 wire·요청 수·작업 결과)과 `web-contract`의 권리 단계를 넣었다. 권리 골든 8개를 `contractNotYet`에서 지워 Go 골든이 64개가 됐고 `ApiStatus`만 남았다.
+- 변이 16개 모두 잡혔다(내보내기 만료 빼기는 처음에 잡히지 않아 `rights-export`에 행 단언을 더함). README 알려진 차이 25(요청마다 20초, 나머지 헤더, 1MiB·charset·Jackson 한도, 리디렉션, 128자 넘는 subject, 401과 토큰 캐시).
+
+## Go G6 3단계: 비교 시험 샤드, 정기 작업·운영 명령(2026-12-29, 브랜치 `server-go-g6`)
+
+- 비교 시험 잡을 샤드 두 개로 나눴다(`PARITY_SHARD`, `server-go/parity/shard.go`, 따로 커밋). G6 2단계 CI #131에서 잡 하나가 10분으로 가장 긴 잡이 됐기 때문이다. 시나리오는 목록 순서대로 번갈아 나누고(#131 시간으로 177초 대 177초), `web-contract`와 영수증 봉인 규칙은 웹 검사를 하는 첫 샤드에 고정한다. 각 시나리오는 한 샤드에서 전부, 전과 같은 순서로 돈다. 아티팩트는 `parity-1`·`parity-2`.
+- 샤드 결과(CI #132): 비교 시험 1/2 5분 18초, 2/2 4분 17초(전에는 잡 하나 10분 4초). 잡 로그로 확인한 시나리오는 50개와 47개, 합 97개로 #131과 같은 집합이고 겹치지 않는다. `web-contract`와 영수증 봉인 규칙은 첫 샤드에서만 돈다.
+- 앞부분(정기 작업): `internal/service/housekeeping.go`가 Kotlin `Housekeeping.runOnce`를 같은 순서로 옮겼다. 권리 작업, 철회 원장 내보내기(UTC 날짜별 JSONL, `Instant.toString` 표기), 옛 영수증 봉인(프로세스마다 한 번), 보존 문장 16개, 원장 파일 정리(링크·폴더는 남김), 페어링 만료·삭제, 한도 정리. 운영 `serve`가 `WORKER_ENABLED`일 때 60초마다 돌린다. G6 2단계 리뷰의 남은 이슈대로 운영 경로에 연결했고, `cmd/server` `TestServeHousekeeping`(운영 빌드 `serve`, 주기 50ms)으로 확인한다. 계획서 4.2 6(전환 조건)에 결과를 적었다.
+- 비교 시험 갈고리 `/_test/housekeeping`(두 서버)과 reset의 `journalDir`(실행마다 폴더 하나, 전환해도 넘김)을 더했다. 시나리오 7개(모두 교차, `parity/g6p3_test.go`): 보존 규칙마다 행을 남기는 마지막 순간과 1ms 뒤를 돌리고(`edge`), 셈과 원장 폴더 내용을 교환으로 기록해 중간 상태도 비교한다. 기대는 규칙에서 손으로 정했다(끝나야 할 행은 앞에서 남고 뒤에서 0, 남을 행은 그대로, 원장 줄의 `at`과 파일 이름).
+- 변이 12개(로컬)가 모두 잡혔다. 전달 상태 조건 빼기는 처음에 살아남아, 같은 순간에 들어간 재시도 대기 행을 시나리오에 더했다.
+- README: 'G6 3단계 앞부분', 갈고리 목록, 알려진 차이 26(정기 작업 로그 모양), 차이 6 문장 갱신. `auth-deletion` 경우 수를 21개로 바로잡고 경우마다 결과를 다시 적었다(G6 2단계 리뷰).
+- 뒷부분(운영 명령): `cmd/server/commands.go`(`unseal-receipts`, `reapply-revocations <dir>`, `start-sync-generation <dir> --after-restore`, 끝 상태 0·1·2)와 `internal/service/ops.go`(영수증 봉인 해제, 원장 읽기·다시 적용과 큐 정리, 동기화 세대와 그 파일), `queries/ops.sql`. 명령줄 메시지·효과 문구·로그의 수는 Kotlin `runCommand`와 같다. 마이그레이션 대신 스키마 확인(사용자 결정), 남는 인자·없는 폴더 거부, 원장의 붙은 줄 수리는 Go만의 동작이라 README 알려진 차이 27에 적었다.
+- 3단계 앞부분 리뷰 남은 이슈: `TestShardsCoverScenarios`를 CI parity 잡의 `-run`에 넣었다. 정기 작업 주기를 Kotlin처럼 실행이 끝난 뒤 60초 쉬게 바꿨다(`restEvery`, `TestRestEvery`, Ticker로 되돌리면 실패). 원장 읽기 규칙을 정했다: 잘린 조각 뒤에 온전한 항목이 붙은 줄은 읽히는 항목만 쓰고 경고(잘린 항목은 표시되지 않아 다음 내보내기가 다시 씀), 그 밖의 읽을 수 없는 줄은 파일·줄로 명령 전체 거부(Kotlin은 어느 경우든 실패). 인스턴스가 여럿이면 `ProcessDeletions` 감사가 두 번 남을 수 있음을 README에 한 줄 적었다.
+- 비교 시험: 갈고리 `/_test/command`(두 서버), 시나리오 4개(모두 교차, `parity/g6p3b_test.go`): 봉인 해제, 세대와 명령줄 거부, 손으로 쓴 원장 24항목의 다시 적용, 내보낸 원장으로 복원 뒤 다시 적용. 정규화에 row JSON 안의 초대 토큰(`\"token\":\"…\"`, 봉인 해제한 영수증)을 더했다(`TestRenderNamesUnsealedInviteTokens`).
+- 변이 11개 중 10개가 잡혔다. 멤버십 끝의 `GREATEST`를 값 그대로로 바꾼 것은 같은 결과(앞의 epoch 검사 때문에 원장 epoch를 넘을 수 없음). 계획서 4.2 7에 Go 이미지 복구 런북의 migrate 순서를 적었다.
+- 3단계 뒷부분 리뷰 반영(병합 전 수정): 원장의 잘린 조각은 `{"seq":N,`까지 온전하고 그 seq의 온전한 항목이 원장 어딘가에 있을 때만 버린다. seq를 읽을 수 없거나 온전한 항목이 없으면 명령 전체를 거부한다(늦게 커밋된 작은 seq가 잘린 항목을 다음 500개 묶음 밖으로 밀고 DB를 잃는 경우, `TestReadJournalRepairs`). 정규형이 아닌 원장 UUID로 항목을 건너뛰거나 Owner 선택을 무시할 때 seq와 종류만 경고로 남긴다. 변이 6개가 모두 잡혔다. 세대 파일이 깨지면 0으로 읽는 것은 Kotlin과 같아 그대로 둔다.

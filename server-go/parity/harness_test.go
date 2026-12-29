@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -41,6 +42,8 @@ import (
 // Without the Kotlin classpath (a local run), Go runs against itself: the normalization must then find nothing random left.
 // PARITY_KOTLIN=required (CI) makes a missing classpath a failure. PARITY_OUT keeps every run's rendering and the servers'
 // logs (a CI artifact); they hold only values the test made up.
+//
+// PARITY_SHARD=i/n (CI) runs one part of the scenarios (Shard.Assign); each scenario still runs whole and in the same order.
 
 var start = time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
 
@@ -179,11 +182,11 @@ func (i *impl) call(t *testing.T, path string, body any) []byte {
 	return out
 }
 
-func (i *impl) reset(t *testing.T, jdbcURL string, now time.Time) string {
+func (i *impl) reset(t *testing.T, jdbcURL string, now time.Time, journalDir string) string {
 	var r struct {
 		BaseURL string `json:"baseUrl"`
 	}
-	if err := json.Unmarshal(i.call(t, "/_test/reset", map[string]string{"jdbcUrl": jdbcURL, "now": instant(now)}), &r); err != nil {
+	if err := json.Unmarshal(i.call(t, "/_test/reset", map[string]string{"jdbcUrl": jdbcURL, "now": instant(now), "journalDir": journalDir}), &r); err != nil {
 		t.Fatal(err)
 	}
 	return r.BaseURL
@@ -203,9 +206,21 @@ type scenario struct {
 }
 
 func TestParity(t *testing.T) {
+	shard, err := ParseShard(os.Getenv("PARITY_SHARD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, len(scenarios))
+	for i, sc := range scenarios {
+		names[i] = sc.name
+	}
+	assigned := shard.Assign(names)
 	h := newHarness(t)
 	h.checkCipherSchema(t)
-	for _, sc := range scenarios {
+	for i, sc := range scenarios {
+		if !shard.Runs(assigned[i]) {
+			continue
+		}
 		t.Run(sc.name, func(t *testing.T) {
 			if sc.known != nil {
 				h.checkKnown(t, sc)
@@ -214,7 +229,9 @@ func TestParity(t *testing.T) {
 			}
 		})
 	}
-	t.Run("receipt-seal-rule", func(t *testing.T) { h.checkSealRule(t) })
+	if shard.Runs(1) {
+		t.Run("receipt-seal-rule", func(t *testing.T) { h.checkSealRule(t) })
+	}
 }
 
 func (h *harness) check(t *testing.T, sc scenario) {
@@ -314,12 +331,15 @@ func (h *harness) runOnce(t *testing.T, sc scenario, mode string, order []*impl,
 	h.exec(t, "postgres", "CREATE DATABASE "+name+" TEMPLATE parity_template")
 	defer h.exec(t, "postgres", "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
 	jdbc := h.pg.JDBCURL(name)
-	s := &S{t: t, mode: mode, order: order, jdbc: jdbc, now: start, Value: value, h: h, connect: func() *pgx.Conn { return h.pg.Connect(t, name) }, client: &http.Client{
+	// One revocation journal directory per run (REVOCATION_JOURNAL_DIR), made by the server's first export and kept across
+	// a switch, as the production volume is across a rollback.
+	journal := filepath.Join(t.TempDir(), "revocations")
+	s := &S{t: t, mode: mode, order: order, jdbc: jdbc, now: start, Value: value, h: h, journal: journal, connect: func() *pgx.Conn { return h.pg.Connect(t, name) }, client: &http.Client{
 		Timeout:       30 * time.Second,
 		Transport:     &http.Transport{DisableCompression: true, DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
-	s.base = order[0].reset(t, jdbc, s.now)
+	s.base = order[0].reset(t, jdbc, s.now, journal)
 	sc.run(s)
 	s.current().call(t, "/_test/stop", map[string]string{})
 
@@ -438,7 +458,16 @@ type S struct {
 	goldens []string
 	// retries are the retry waits the drains wrote and checkRetries checked (worker_test.go), by delivery_outbox id.
 	retries map[int64]time.Time
+	// forwardedFor, when set, is the X-Forwarded-For of every request that sends none (ForwardedFor).
+	forwardedFor string
+	// journal is the run's revocation journal directory (REVOCATION_JOURNAL_DIR of both servers).
+	journal string
 }
+
+// ForwardedFor sends address as X-Forwarded-For on every later request that sends none ("" stops), as Caddy does in
+// production: for the scenarios whose rows keep the client's address reference. Without the header the Kotlin server reads
+// the peer's host name ("localhost") and Go its IP (README known difference 2).
+func (s *S) ForwardedFor(address string) { s.forwardedFor = address }
 
 // Stored is one text value the run's database holds now (query with $1… args), "<null>" for NULL, "<no row>" without a
 // row: for the scenarios that assert what a server kept, which the comparison alone cannot (both modes may start on the
@@ -505,7 +534,7 @@ func (s *S) Switch() {
 	if s.cur+1 < len(s.order) {
 		s.cur++
 	}
-	s.base = s.current().reset(s.t, s.jdbc, s.now)
+	s.base = s.current().reset(s.t, s.jdbc, s.now, s.journal)
 }
 
 // Advance moves the clock of the current implementation.
@@ -568,6 +597,47 @@ var transport = map[string]bool{"date": true, "content-length": true, "connectio
 // implementations failing alike would still compare equal).
 func (s *S) Do(label string, want int, r Req) Resp {
 	s.t.Helper()
+	e, resp, err := s.exchange(label, r)
+	if err != nil {
+		s.t.Fatalf("%s/%s %s: %v", s.mode, s.current().name, label, err)
+	}
+	return s.record(e, resp, want)
+}
+
+// Async sends r now and records it when the returned function is called (a long-poll another request answers): the
+// exchange takes its place in the transcript at the call, so every mode's transcript keeps one order.
+func (s *S) Async(label string, want int, r Req) func() Resp {
+	type result struct {
+		e    Exchange
+		resp Resp
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		e, resp, err := s.exchange(label, r)
+		done <- result{e, resp, err}
+	}()
+	return func() Resp {
+		s.t.Helper()
+		res := <-done
+		if res.err != nil {
+			s.t.Fatalf("%s/%s %s: %v", s.mode, s.current().name, label, res.err)
+		}
+		return s.record(res.e, res.resp, want)
+	}
+}
+
+func (s *S) record(e Exchange, resp Resp, want int) Resp {
+	s.t.Helper()
+	s.log = append(s.log, e)
+	if want != 0 && resp.Status != want {
+		s.t.Errorf("%s/%s %s: status %d, want %d: %s", s.mode, s.current().name, e.Label, resp.Status, want, resp.Body)
+	}
+	return resp
+}
+
+// exchange sends r to the current implementation; it touches nothing of s but reads, so Async may run it aside.
+func (s *S) exchange(label string, r Req) (Exchange, Resp, error) {
 	path := r.Path
 	if !strings.HasPrefix(path, "/api/") {
 		path = "/api/v1" + path
@@ -578,17 +648,21 @@ func (s *S) Do(label string, want int, r Req) Resp {
 	}
 	req, err := http.NewRequest(r.Method, s.base+path, body)
 	if err != nil {
-		s.t.Fatal(err)
+		return Exchange{}, Resp{}, err
 	}
 	if r.Body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	for _, h := range r.Headers {
+	headers := r.Headers
+	if s.forwardedFor != "" && !slices.ContainsFunc(headers, func(h [2]string) bool { return strings.EqualFold(h[0], "X-Forwarded-For") }) {
+		headers = append(slices.Clone(headers), H("X-Forwarded-For", s.forwardedFor))
+	}
+	for _, h := range headers {
 		req.Header.Add(h[0], h[1])
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		s.t.Fatalf("%s/%s %s: %v", s.mode, s.current().name, label, err)
+		return Exchange{}, Resp{}, err
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
@@ -606,16 +680,19 @@ func (s *S) Do(label string, want int, r Req) Resp {
 			hdr = append(hdr, [2]string{strings.ToLower(k), v})
 		}
 	}
-	logged := r.Headers
+	logged := headers
 	if r.Logged != nil {
 		logged = r.Logged
 	}
-	s.log = append(s.log, Exchange{Label: label, Method: r.Method, Path: path, ReqHeaders: logged, ReqBody: r.Body,
-		Status: resp.StatusCode, RespHeader: hdr, RespBody: string(b)})
-	if want != 0 && resp.StatusCode != want {
-		s.t.Errorf("%s/%s %s: status %d, want %d: %s", s.mode, s.current().name, label, resp.StatusCode, want, b)
-	}
-	return Resp{Status: resp.StatusCode, Body: string(b), Header: resp.Header}
+	return Exchange{Label: label, Method: r.Method, Path: path, ReqHeaders: logged, ReqBody: r.Body, Status: resp.StatusCode,
+		RespHeader: hdr, RespBody: string(b)}, Resp{Status: resp.StatusCode, Body: string(b), Header: resp.Header}, nil
+}
+
+// PairingDraws scripts the next draws of the current implementation's pairing codes (POST /_test/pairing-draws), each one
+// SecureRandom.next(31): the same script makes the same codes and choices on both.
+func (s *S) PairingDraws(draws ...int32) {
+	s.t.Helper()
+	s.current().call(s.t, "/_test/pairing-draws", map[string][]int32{"draws": draws})
 }
 
 // Refuse is Do for a refusal: the answer must be status with the error code (the Kotlin server's, by hand), so a run
@@ -631,3 +708,33 @@ func (s *S) Refuse(label string, status int, code string, r Req) Resp {
 
 // H is a header.
 func H(name, value string) [2]string { return [2]string{name, value} }
+
+// TestShardsCoverScenarios: the scenario names are unique, each pinned name is a scenario, and two shards split the list
+// with nothing left out or run twice.
+func TestShardsCoverScenarios(t *testing.T) {
+	seen := map[string]bool{}
+	names := make([]string, len(scenarios))
+	for i, sc := range scenarios {
+		if seen[sc.name] {
+			t.Errorf("scenario %s twice", sc.name)
+		}
+		seen[sc.name] = true
+		names[i] = sc.name
+	}
+	for name := range shardPinned {
+		if !seen[name] {
+			t.Errorf("pinned %s is no scenario", name)
+		}
+	}
+	one, two := Shard{1, 2}.Assign(names), Shard{2, 2}.Assign(names)
+	if !slices.Equal(one, two) {
+		t.Fatal("the assignment depends on the shard asking")
+	}
+	count := map[int]int{}
+	for _, s := range one {
+		count[s]++
+	}
+	if count[1]+count[2] != len(names) || count[1] == 0 || count[2] == 0 {
+		t.Errorf("shards %v of %d", count, len(names))
+	}
+}

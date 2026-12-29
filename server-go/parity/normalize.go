@@ -14,6 +14,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"sort"
 	"strings"
@@ -68,6 +69,12 @@ func DeriveSubKeys(master []byte) []SubKey {
 //
 //	"token":"…"     an invite token as JSON carries it (Crypto.token(16): 22 base64url characters, the route's body and
 //	                answer, a sealed receipt): the value is named invite#n, its key stays
+//	\"token\":\"…\" the same in a row's JSON string (a receipt unseal-receipts opened, G6 3b): the same name
+//	"qrToken":"…"   a pairing's QR token and poll secret (Crypto.token(32): 43 characters) as JSON carries them, and the
+//	"pollSecret":"…" poll secret in `Authorization: Pairing …`: named qr#n and poll#n, the key or scheme stays (secretForms)
+//	Pairing …
+//	"statusToken":"…" an account deletion's status token (Crypto.token(24): 32 characters) in the deletion's answer (and its
+//	X-Deletion-Token: … sealed receipt) and in the status read's header: named deletion#n, the key or header name stays
 //	\\x…            a bytea in row_to_json text (a ciphertext; its nonce is random)
 //	sealed:vN:…     a sealed receipt body
 //	las_…           a session token (las_ + 32 random bytes, base64url)
@@ -77,11 +84,21 @@ func DeriveSubKeys(master []byte) []SubKey {
 //	UPPER-CASE UUID a client's upper-case copy of a named or recomputed id (Http.kt parseUuid takes either case):
 //	                upper(uuid4#n), upper(<uuid5:…>); one whose lower-case form has no name stays as it is
 //	hex run         a 64-character one is a SHA-256 or HMAC, a 24-character one an audit reference; others stay
-var token = regexp.MustCompile(`"token":"[A-Za-z0-9_-]{22}"|\\\\x[0-9a-f]*|sealed:v[0-9]+:[A-Za-z0-9+/=]*|las_[A-Za-z0-9_-]{43}|web-[A-Za-z0-9_-]{16}|` +
+var token = regexp.MustCompile(`"token":"[A-Za-z0-9_-]{22}"|\\"token\\":\\"[A-Za-z0-9_-]{22}\\"|"qrToken":"[A-Za-z0-9_-]{43}"|"pollSecret":"[A-Za-z0-9_-]{43}"|Pairing [A-Za-z0-9_-]{43}|` +
+	`"statusToken":"[A-Za-z0-9_-]{32}"|X-Deletion-Token: [A-Za-z0-9_-]{32}|\\\\x[0-9a-f]*|sealed:v[0-9]+:[A-Za-z0-9+/=]*|las_[A-Za-z0-9_-]{43}|web-[A-Za-z0-9_-]{16}|` +
 	`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}|[0-9a-f]+`)
 
-// invitePrefix is the JSON member an invite token travels in.
-const invitePrefix = `"token":"`
+// secretForms are the forms a named secret travels in (a JSON member, an Authorization scheme): the form keeps its prefix
+// and suffix, the value inside gets the name, and the bare value (what a hash is over) has the name too.
+var secretForms = []struct{ prefix, suffix, kind string }{
+	{`"token":"`, `"`, "invite"},
+	{`\"token\":\"`, `\"`, "invite"},
+	{`"qrToken":"`, `"`, "qr"},
+	{`"pollSecret":"`, `"`, "poll"},
+	{`Pairing `, ``, "poll"},
+	{`"statusToken":"`, `"`, "deletion"},
+	{`X-Deletion-Token: `, ``, "deletion"},
+}
 
 var (
 	uuidShape  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -119,11 +136,12 @@ func (n *Normalizer) AddSource(s string) {
 }
 
 func (n *Normalizer) kindOf(m string) string {
+	if f, ok := secretFormOf(m); ok {
+		return f.kind
+	}
 	switch {
 	case strings.HasPrefix(m, `\\x`), strings.HasPrefix(m, "sealed:"):
 		return ""
-	case strings.HasPrefix(m, invitePrefix):
-		return "invite"
 	case strings.HasPrefix(m, "las_"):
 		return "token"
 	case strings.HasPrefix(m, "web-"):
@@ -132,6 +150,16 @@ func (n *Normalizer) kindOf(m string) string {
 		return "uuid4"
 	}
 	return ""
+}
+
+// secretFormOf is the form m (a token match) is in, if it is a named secret's.
+func secretFormOf(m string) (struct{ prefix, suffix, kind string }, bool) {
+	for _, f := range secretForms {
+		if strings.HasPrefix(m, f.prefix) && strings.HasSuffix(m, f.suffix) && len(m) > len(f.prefix)+len(f.suffix) {
+			return f, true
+		}
+	}
+	return struct{ prefix, suffix, kind string }{}, false
 }
 
 // scan names the random values of text that have no name yet, in order.
@@ -144,16 +172,22 @@ func (n *Normalizer) scan(text string) {
 		if _, ok := n.alias[m]; ok {
 			continue
 		}
-		n.counter[kind]++
-		name := fmt.Sprintf("%s#%d", kind, n.counter[kind])
-		if kind == "invite" {
-			// The member keeps its key; the bare value (what the HMAC is over) has the name too.
-			raw := m[len(invitePrefix) : len(m)-1]
-			n.alias[raw] = name
-			n.alias[m] = invitePrefix + name + `"`
-			n.AddSource(raw)
+		if f, ok := secretFormOf(m); ok {
+			// The form keeps its key or scheme; the bare value (what a hash is over) has the name too, the same in every
+			// form it travels in (a poll secret in an answer, then in a header).
+			raw := m[len(f.prefix) : len(m)-len(f.suffix)]
+			name, named := n.alias[raw]
+			if !named {
+				n.counter[kind]++
+				name = fmt.Sprintf("%s#%d", kind, n.counter[kind])
+				n.alias[raw] = name
+				n.AddSource(raw)
+			}
+			n.alias[m] = f.prefix + name + f.suffix
 			continue
 		}
+		n.counter[kind]++
+		name := fmt.Sprintf("%s#%d", kind, n.counter[kind])
 		n.alias[m] = name
 		n.AddSource(m)
 	}
@@ -332,7 +366,13 @@ func (n *Normalizer) derive() {
 			}
 		}
 	}
-	inputs = append(inputs, "ip:127.0.0.1", "net:127.0.0.0/24", "ip:0:0:0:0:0:0:0:1")
+	inputs = append(inputs, "ip:127.0.0.1", "net:127.0.0.1", "ip:0:0:0:0:0:0:0:1")
+	// A client address the scenario sent (X-Forwarded-For): its reference and its network's (QR sign-in's same network).
+	for _, s := range n.sources {
+		if network, ok := networkOf(s); ok {
+			inputs = append(inputs, "ip:"+s, "net:"+network)
+		}
+	}
 	for _, s := range inputs {
 		sum := sha256.Sum256([]byte(s))
 		put(hex.EncodeToString(sum[:]), "sha256", s)
@@ -381,8 +421,12 @@ func (n *Normalizer) apply(text string) string {
 func (n *Normalizer) Render(o Observation) string {
 	// Sources: everything the client sent.
 	for _, e := range o.Exchanges {
-		// An audit row's target can be the route (a refused request), a receipt's hash is over "METHOD path\nbody".
+		// An audit row's target can be the route (a refused request: the path without its query), a receipt's hash is
+		// over "METHOD path\nbody".
 		n.AddSource(e.Path)
+		if route, _, ok := strings.Cut(e.Path, "?"); ok {
+			n.AddSource(route)
+		}
 		n.AddSource(e.Method + " " + e.Path + "\n" + e.ReqBody)
 		for _, h := range e.ReqHeaders {
 			n.AddSource(h[1])
@@ -511,4 +555,22 @@ func FirstDifference(a, b string) string {
 		fmt.Fprintf(&out, "+ %s\n", lb[j])
 	}
 	return out.String()
+}
+
+// networkOf is the network of an address literal as the servers key it (Routes.kt networkOf): an IPv4 address as it is, an
+// IPv6 one as its first 64 bits, eight two-digit hex bytes joined by ':' and then "::/64"; false for anything else.
+func networkOf(address string) (string, bool) {
+	a, err := netip.ParseAddr(address)
+	if err != nil || a.Zone() != "" {
+		return "", false
+	}
+	if a.Is4() || a.Is4In6() {
+		return a.Unmap().String(), true
+	}
+	b := a.As16()
+	parts := make([]string, 8)
+	for i := range parts {
+		parts[i] = fmt.Sprintf("%02x", b[i])
+	}
+	return strings.Join(parts, ":") + "::/64", true
 }
