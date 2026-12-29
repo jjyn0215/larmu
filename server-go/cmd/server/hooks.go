@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,6 +62,7 @@ func testHooks(getenv func(string) string) func(context.Context, *slog.Logger, *
 		mux.HandleFunc("POST /_test/push-results", h.pushResults)
 		mux.HandleFunc("POST /_test/fcm", h.useFCM)
 		mux.HandleFunc("POST /_test/fcm-requests", h.fcmRequests)
+		mux.HandleFunc("POST /_test/pairing-draws", h.pairingDraws)
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			return err
@@ -95,6 +97,8 @@ type hooks struct {
 	worker   *worker.Worker
 	sent     *pushRecorder
 	fcm      *fakeFCM
+	// draws are the pairing codes' scripted draws (POST /_test/pairing-draws), taken in order.
+	draws []int32
 }
 
 type resetRequest struct {
@@ -135,6 +139,7 @@ func (h *hooks) reset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app := buildApp(&cfg, pool, h.clock, verifier, h.log)
+	app.PairingRandom = h.nextDraw
 	// The LISTEN connection, as with WORKER_ENABLED, so the event streams wake; the server answers once it listens.
 	listener, err := newListener(&cfg, app, h.log)
 	if err != nil {
@@ -170,6 +175,7 @@ func (h *hooks) reset(w http.ResponseWriter, r *http.Request) {
 	delivery := worker.New(app, sent, h.log, worker.Options{Parallelism: 1})
 	h.mu.Lock()
 	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.sent = srv, pool, listener, unlisten, delivery, sent
+	h.draws = nil
 	h.mu.Unlock()
 	writeHookJSON(w, map[string]string{"baseUrl": "http://" + ln.Addr().String()})
 }
@@ -462,6 +468,40 @@ func (h *hooks) fcmRequests(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writeHookJSON(w, fake.take())
+}
+
+// pairingDraws is POST /_test/pairing-draws {draws}: the next draws of the pairing codes, in order, each one
+// SecureRandom.next(31) as the Kotlin side reads it (ParityServer.kt PairingDraws); a reset forgets the ones left.
+func (h *hooks) pairingDraws(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Draws []int32 `json:"draws"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	for _, d := range req.Draws {
+		if d < 0 {
+			http.Error(w, fmt.Sprintf("a draw is 31 bits, not %d", d), http.StatusBadRequest)
+			return
+		}
+	}
+	h.mu.Lock()
+	h.draws = append(h.draws, req.Draws...)
+	h.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// nextDraw is the scenario's App.PairingRandom: the next scripted draw, past the script a random one.
+func (h *hooks) nextDraw() int32 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.draws) == 0 {
+		return int32(binary.BigEndian.Uint32(crypto.RandomBytes(4)) >> 1)
+	}
+	d := h.draws[0]
+	h.draws = h.draws[1:]
+	return d
 }
 
 func scriptedResult(s string) (push.Result, error) {

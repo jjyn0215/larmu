@@ -133,7 +133,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		// No read/write timeout: the event stream and the QR sign-in long-poll stay open (G5/G6).
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
-	srv.RegisterOnShutdown(app.Hub.Shutdown) // open event streams end, so Shutdown does not wait out their clients
+	srv.RegisterOnShutdown(app.Hub.Shutdown)     // open event streams end, so Shutdown does not wait out their clients
+	srv.RegisterOnShutdown(app.StopPairingWaits) // and the QR long-polls answer the state they read
 	ln, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)

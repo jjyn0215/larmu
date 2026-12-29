@@ -36,15 +36,20 @@ type App struct {
 	Hub *hub.Hub
 	// NewID makes row IDs (UUID version 4, as java.util.UUID.randomUUID).
 	NewID func() uuid.UUID
+	// PairingRandom, when set, draws the pairing codes instead of crypto/rand (one SecureRandom.next(31) draw each): the
+	// parity build's script (POST /_test/pairing-draws). Nil in production.
+	PairingRandom func() int32
 	// previews keeps succession preview answers (Groups.kt previews); a fresh App starts with none.
 	previews successionPreviews
+	// pairings are the QR sign-in long-polls' wake-ups (Core.kt pairingWaits).
+	pairings *pairingWaits
 }
 
 // NewApp wires an App on the server clock over src.
 func NewApp(cfg *config.Config, pool *pgxpool.Pool, src clock.Source, verifier auth.Verifier, log *slog.Logger) *App {
 	c := clock.NewServer(src)
 	return &App{Cfg: cfg, Pool: pool, Clock: c, Keys: cfg.Keys, Verifier: verifier, Limiter: ratelimit.New(c), Plans: DefaultPlans(),
-		Log: log, Hub: hub.New(), NewID: uuid.New}
+		Log: log, Hub: hub.New(), NewID: uuid.New, pairings: newPairingWaits(config.MaxPairingWaits)}
 }
 
 // maxAttempts is Db.kt's retry of serialization failures and deadlocks (40001, 40P01): three attempts in all.

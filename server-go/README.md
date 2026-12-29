@@ -1,7 +1,7 @@
 # server-go
 
 Larmu API 서버의 Go 재작성(ADR [0031](../docs/adr/0031-native-apps-with-per-platform-logic.md), [server-go-plan](../docs/server-go-plan.md)).
-병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태), **G4 2단계**(그룹·초대·멤버·역할·승계·공유), **G4 3단계**(계획·today·ring-plan과 그 라벨(아래 '라벨'), 회차 행동·기록·그룹 회차 조회), **G4 4단계**(웹 계약 골든, 아래 '웹 계약 골든'), **G5 1단계**(REST 동기화: `GET /sync`, `GET /sync/snapshot`, `POST /sync/acks`의 이벤트 ACK·울림 보고·적용 보고와 그룹 도달 응답)이다. 나머지는 G5 2·3단계(SSE `/events`·LISTEN 깨우기, 전달 워커·FCM)와 G6(권리·QR 로그인·운영 명령).
+병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태), **G4 2단계**(그룹·초대·멤버·역할·승계·공유), **G4 3단계**(계획·today·ring-plan과 그 라벨(아래 '라벨'), 회차 행동·기록·그룹 회차 조회), **G4 4단계**(웹 계약 골든, 아래 '웹 계약 골든'), **G5 1단계**(REST 동기화: `GET /sync`, `GET /sync/snapshot`, `POST /sync/acks`의 이벤트 ACK·울림 보고·적용 보고와 그룹 도달 응답), **G5 2·3단계**(SSE `/events`·LISTEN 깨우기, 전달 워커·FCM), **G6 1단계**(QR 로그인, 아래 'G6 1단계')이다. 나머지는 G6 2·3단계(권리 작업, 정기 작업·보존·철회 원장·운영 명령).
 
 ## 명령
 
@@ -133,6 +133,7 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
   - `POST /_test/reset {jdbcUrl, now}`: 그 DB 위에 새 API 서버(포트 0)를 띄우고 시계를 맞춘다. 메모리 상태(속도 제한)는 새로 시작한다.
   - `POST /_test/clock`, `POST /_test/stop`, `POST /_test/plaintexts {jdbcUrl}`(그 DB의 암호문을 자기 키·형식으로 열어 돌려줌).
   - `POST /_test/seal-receipt {userId, idemKey, body}`: 그 영수증 본문을 자기 키·형식으로 봉인한 값과, 자기라면 봉인할 본문인지(`needsSeal`).
+  - `POST /_test/pairing-draws {draws}`(G6 1단계): QR 로그인 코드·보기를 뽑는 다음 난수(`SecureRandom.next(31)` 값)를 정한다. reset 때 비운다(아래 'G6 1단계').
   - 운영 바이너리에는 없다(`hooks_off.go`, 시험 `TestNoTestHooksInProductionBuild`). `DEPLOY_ENV=production`이면 둘 다 기동을 거부한다. Kotlin 쪽은 이미지에 들어가지 않는 시험 소스다.
 - **DB**: PostgreSQL 17.5 컨테이너 하나, Flyway CLI 이미지로 만든 템플릿 DB, 실행마다 `CREATE DATABASE … TEMPLATE`으로 새 사본.
 - **마스터 키**: 시험이 실행마다 무작위로 만들어 두 서버에 같이 준다(원문은 어디에도 찍지 않는다). 그래서 파생 키·HMAC·암호문을 서로 비교할 수 있다.
@@ -151,7 +152,7 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
 - **LISTEN**(G5 2단계): 두 시험 서버 모두 reset마다 운영과 같은 LISTEN 연결을 그 DB에 띄우고, 연결된 뒤에 답한다(Kotlin은 운영 `Listener`에 빈 outbox 콜백, Go는 `hub.Listener`). `POST /_test/listener {"drop":true|false}`는 그 연결이 받은 알림을 버리게 한다(Kotlin `dropNotifications`, PRD 9.1 NOTIFY 유실).
 - **전달 워커와 보낸 푸시**(G5 3단계, 계획서 3.2 3): 시험 서버는 워커를 백그라운드로 돌리지 않는다. 시나리오가 정한 때에 `POST /_test/worker`가 운영과 같은 워커(Kotlin `DeliveryWorker(app, parallelism = 1)`의 `drain()`, Go `worker.New(…, Parallelism: 1)`의 `Drain`)를 그 서버의 시계로 한 번 비운다. 동시 1개라 꺼낸 순서대로 보낸다. 그 서버의 송신기는 보낸 메시지(주소·data·priority·TTL ms·eventType)를 기록하고 `POST /_test/pushes`가 꺼내 간다. `POST /_test/push-results {주소: [결과…]}`는 그 주소의 다음 보내기 결과를 차례로 정한다(`SENT`, `RETRY:코드`, `TERMINAL:코드`, `DEAD_TOKEN:코드`(주소도 지움), 정하지 않으면 `SENT`). 기록과 대본은 서버 메모리라 `Switch()` 때 새로 시작한다. `S.Drain`은 꺼낸 수와 보낸 메시지(키를 정렬한 JSON, Kotlin의 data 맵은 넣은 순서라서)를 기록의 한 교환으로 남긴다.
 - **재시도 대기**: 두 구현 모두 시드할 수 없는 난수다(`kotlin.random.Random`, `math/rand/v2`). 그래서 덤프의 `next_attempt_at`은 그 실행의 어느 drain 시각 + 백오프 범위 안인지 확인한 뒤 `<backoff>`로 바꾼다(`parity/backoff.go`). 재시도 행은 지금 시도 뒤의 범위, 끝난 행(sent·dead는 이 열을 두므로 마지막 재시도의 값이 남음)은 앞 시도들 뒤의 범위다. 한 번도 미뤄지지 않은 행(`created_at`과 같음)은 그대로 둔다. 범위 밖이면 실패로 보고한다(`TestMaskBackoff`).
-- **아직 없는 것**: 정기 작업 갈고리(계획서 3.2 3)는 G6.
+- **아직 없는 것**: 정기 작업 갈고리(계획서 3.2 3)는 G6 3단계.
 
 G3 2단계 시나리오(`parity/g3p2_test.go`, 모두 교차):
 
@@ -272,6 +273,29 @@ G5 3단계 뒷부분(ADR 0039, 2026-12-29 사용자 결정): FCM 송신기(`inte
 - **Go만 보는 시험**: `internal/auth` `TestAPIRetries`·`TestAPIFailures`(표의 Java 규칙 20가지와 실패 경로, 응답 1MiB 경계, 호출자의 헤더·클라이언트를 바꾸지 않음), `internal/push` `TestFCMWire`(URL·헤더·본문), `TestFCMClassify`(30가지: 요청 수·대기 수, 503 다섯 번이 4번 기다림, 전송 오류 요청 1, 토큰 없으면 요청 0, 500ms 안에 끝남), `TestFCMDeadline`(긴 `Retry-After`를 기한이 끊음), `TestMessagingErrorCode`(첫 값만, 같은 키는 마지막 값, 대소문자 구분, 문자열 아닌 코드), `cmd/server` `TestNewSender`(자격 증명 오류마다 기동 거부, 로그에 키 없음), `parity` `TestRenderFCM`·`TestCheckRetries`·`TestMaskBackoff`.
 - **변이**(로컬): 단위 시험으로 12개 모두 잡혔다. SDK가 503을 스스로 다시 보내게 둠, 500 재시도, `APNS_AUTH_ERROR`를 다른 코드로, 마지막 FcmError가 정함, 전송 오류를 `IO`로, TTL을 밀리초로 자르지 않음, FID와 토큰 바꿈, 대기 범위를 한 시도 낮게, `Retry-After` 상한 120초, 토큰을 새로 받지 못하면 오류로 끝냄, 가릴 때 확인한 값 요구 빼기. 비교 시험(Go끼리)에서도 `APNS_AUTH_ERROR` 변이를 시나리오 단언이 잡았다.
 
+## G6 1단계: QR 로그인 (`Pairings.kt`, `Routes.kt` pairingRoutes)
+
+PC(`POST /pairings`)나 브라우저(`POST /pairings/web`, web-qr)가 QR을 띄우고, 로그인한 휴대폰이 읽어 승인하면 그 계정으로 로그인한다. 라우트 7개(`POST /pairings`·`/pairings/web`, `GET /pairings/{id}`, `POST /pairings/preview`·`/pairings/approve`·`/pairings/{id}/complete`·`/pairings/{id}/cancel`), `internal/service/pairings.go`, `internal/server/pairings.go`, `internal/store/queries/pairings.sql`.
+
+- **따른 것**:
+  - 한도와 수명(`PairingPolicy`): 수명 2분, 네트워크마다 10분에 10개 만들기·동시에 열린 것 3개·PC 요청 300회, 승인하는 계정 10분에 10회, 한 페어링 읽기 120회(수명+1분), 긴 대기는 최대 25초·페어링마다 2개·서버 전체 `MAX_PAIRING_WAITS`·5초마다 다시 읽기.
+  - 검사 순서: 라우트는 비밀(`Pairing ` 머리글) → 본문 → 경로 ID → `wait`(Kotlin `toIntOrNull`, 0..25)·`seen`(enum 이름 그대로), 서비스는 한도 → 플랫폼 → 기기 필드 → 열기. 승인은 상태 → 같은 계정 → 코드 → 설치·한도.
+  - 코드가 틀리면 페어링을 닫고(REJECTED `CODE_MISMATCH`) 그 422를 커밋한 영수증으로 답한다. 승인한 휴대폰 세션이 끝나면 완료는 410, 승인 뒤 한도가 찬 PC는 알람 없이 로그인한다(`overLimitSignsInOff`). 브라우저는 알람을 받지 않는다. 감사 기록과 결과 값, 커밋 뒤 긴 대기 깨우기(미리보기, 승인, 취소)도 같다.
+- **코드 난수**: 두 자리 코드와 보기 3개는 Kotlin(`twoDigits`, `codeChoices`의 `shuffled(random)`, 곧 `Collections.shuffle`)과 같은 수식으로 뽑는다(`javaNextInt`, `codeChoices`). 운영은 crypto/rand의 31비트 값이다. JDK 17로 잰 표를 단위 시험으로 둔다(`TestCodeChoices`).
+- **비교 시험의 대본**: 코드는 두 자리라 페어링끼리 겹치므로 정규화로 이름을 붙일 수 없다. 그래서 두 시험 서버가 `POST /_test/pairing-draws`로 받은 값을 차례로 뽑는다. Go는 `App.PairingRandom`(운영은 nil)을 쓴다. Kotlin은 시험 소스 `ParityServer.kt`가 맨 앞에 넣은 보안 provider(`ParityRandomProvider`)가 `PairingsKt`가 만든 `SecureRandom`만 대본으로 바꾸고(만드는 자리를 스택으로 판별), 나머지는 DRBG에 맡긴다. 대본이 떨어지면 무작위다. 시나리오는 페어링마다 대본을 먼저 보낸다(`pairingDraws`).
+- **정규화**: `"qrToken":"…"`은 `qr#n`, `"pollSecret":"…"`와 `Pairing …` 머리글은 `poll#n`이고, 같은 값은 같은 이름이다. 그래서 `qr_token_hash`는 `<hmac:pairing-token(qr#1)>`, `poll_secret_hash`는 `<sha256(poll#1)>`이 된다. 네트워크 참조는 `net:127.0.0.1`과, 보낸 `X-Forwarded-For`마다 `ip:X`·`net:<Kotlin networkOf>`(IPv6는 /64)로 다시 계산한다. 거부 기록의 경로 참조는 질의를 뺀 경로로도 다시 계산한다(`GET /pairings/{id}?wait=0`의 429). 시험은 `TestRenderNamesPairingSecrets`, `TestNetworkOf`.
+- **시나리오**(`parity/g6_test.go`):
+  - `pairing-desktop`(교차): 만들기 거부(휴대폰 플랫폼, 설치 ID, 계획 알고리즘, 모르는 멤버, 기능 33개), 기본 플랫폼과 버전 자르기, 상태 읽기 거부(비밀 없음·다름·짧음·Bearer, 모르는 페어링, 잘못된 ID, `wait` 26·-1·글자, 소문자 `seen`), 미리보기(잘못된·모르는 토큰, 브라우저 403, 다른 네트워크와 같은 네트워크, 다른 계정 409), 승인(완료가 먼저면 409, 다른 계정 409, 키 없음, 빠진 멤버, 다시 승인, 재생), 다른 서버에서 완료(DESKTOP 세션, 그 뒤 모든 경로 410), 남긴 행.
+  - `pairing-rejections`(교차): 스캔 전 승인 409, 틀린 코드 422(커밋, 재생), 그 뒤 410이고 취소는 204, PC 취소, 휴대폰 거절(다른 계정 404, 브라우저 403, 모르는 페어링, 키 없음, 재생), 닫힌 이유.
+  - `pairing-web`(교차): Origin 403 두 가지, 빈 본문·빈 이름, 알람을 켜고 승인해도 브라우저는 받지 않음, 완료의 Origin(비밀이 먼저), 승인 전 409, 쿠키 세션과 기기 목록.
+  - `pairing-approval-checks`(교차): 휴대폰 설치를 쓴 PC는 409 `PLATFORM_MISMATCH`, 한도가 찬 계정은 422 뒤 알람 없이 승인·로그인, 승인 뒤 한도가 차면 알람 없이 로그인, 승인한 휴대폰이 로그아웃하면 410.
+  - `pairing-polls`: 다른 상태면 바로, 바뀌지 않으면 대기 뒤, 미리보기·승인이 깨우면 2초 안에 답(다시 읽기 5초보다 짧게), 2분 뒤 410(취소는 204), 121번째 읽기 429(만들기와 비밀이 틀린 읽기는 세지 않음).
+  - `pairing-limits`: 네트워크마다 동시 3개(다른 네트워크는 따로, 취소하면 다시 열림), 10분에 10개(브라우저도), 10분 뒤 다시, 승인 계정 10회(미리보기·승인·거절 모두).
+  - 긴 대기와 한도 시나리오는 교차하지 않는다. 대기와 한도는 서버 메모리라 `Switch()`는 새로 시작할 뿐이다.
+  - `web-contract`에 `WebContractTest`의 QR 단계를 넣었다(아래 '웹 계약 골든').
+- **Go만 보는 시험**: `TestCodeChoices`(JDK 표)·`TestCodeChoicesShape`, `TestPairingState`, `TestIsPairingToken`, `TestPairingWaits`(시간 초과, 깨우기, 페어링마다 2개, 서버 한도, 취소, 대기 0), `TestPairingWaitsStop`(종료, 알려진 차이 24).
+- **변이**(로컬, Go끼리와 단위 시험): 11개 가운데 10개가 잡혔다. 미리보기 뒤 깨우기 빼기, 승인 뒤 깨우기 빼기, 아무 코드나 받기, 동시 4개, 읽기 121회, 승인 휴대폰 세션 검사 빼기, 한도가 찬 완료를 거부, 브라우저 알람 켜기, 정규화의 `pollSecret` 이름 빼기, 종료 때 대기 풀기 빼기. 잡히지 않은 하나(`seen`과 같을 때만 기다리기 빼기)는 결과가 같다. 대기가 먼저 한 번 읽고, 상태가 바뀌어 있으면 바로 끝나기 때문이다.
+
 ## 웹 계약 골든 (계획서 3.3, G4 4단계)
 
 Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응답을 `<Schema>[.<case>].json`으로 쓰고, `pnpm -C web test:contract`가 웹의 zod 스키마로 읽는다(빠진 필드, 틀린 타입, 웹 스키마가 모르는 필드는 실패). Go 쪽은 같은 단계를 비교 시험 시나리오 `web-contract`(`parity/g4p4_test.go`)로 옮겼다.
@@ -279,7 +303,7 @@ Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응�
 - **K·G 대조**: 시나리오가 두 서버에 같은 단계를 보내므로, 비교 시험의 판정(정규화한 기록이 글자까지 같음, 3.2)이 곧 Kotlin 골든과 Go 골든의 대조다. 단계마다 기대 상태와 거부 코드(Kotlin 기준)를 적어 둔다.
 - **Go 골든 쓰기**: G 실행이 그 응답 본문을 `PARITY_WEB_CONTRACT_DIR`(없으면 쓰지 않음)에 `WebContractTest`와 같은 이름으로 쓰고, 마지막에 `manifest.json`(파일 목록, 시각, `"server":"go"`, `pending`)을 쓴다.
 - **웹 검사**: `LARMU_WEB_CONTRACT_DIR=<그 폴더> pnpm -C web test:contract`. Go manifest이면 골든이 없는 스키마가 `pending`과 정확히 같아야 하고, 소스 신선도는 `server-go/{cmd,internal,parity,go.mod}`로 본다(`web/src/api/contract.golden.test.ts`). `ApiStatus.json`은 서버 응답이 아니라 공용 Kotlin `ApiStatus.of` 표라 Go는 쓰지 않는다.
-- **아직 없는 골든**(`contractNotYet`, 라우트가 생기는 단계에서 지운다): QR 로그인(`PairingCreated`, `PairingStatus`·`.approved`, `WebSessionResponse.pairing`, `ApiError.pairingExpired`, G6), 권리(`ApiError.reauthRequired`, `AccountData`, `JobAccepted`·`.deletion`, `JobStatus`·`.pending`·`.ready`·`.deletion`, G6), `ApiStatus`. 시나리오는 쓴 골든과 이 목록을 합치면 `WebContractTest`의 골든 65개(`ApiStatus` 포함)와 정확히 같은지 본다(둘 다이거나 둘 다 아니면 실패). 그래서 지금 Go 골든은 51개이고(G5 1단계에서 `SyncPage`·`ApiError.webAck`를 더함), 스키마 단위로는 `AccountData`·`ApiStatus`·`JobAccepted`·`JobStatus`·`PairingCreated`·`PairingStatus`가 `pending`이다.
+- **아직 없는 골든**(`contractNotYet`, 라우트가 생기는 단계에서 지운다): 권리(`ApiError.reauthRequired`, `AccountData`, `JobAccepted`·`.deletion`, `JobStatus`·`.pending`·`.ready`·`.deletion`, G6 2단계), `ApiStatus`. 동기화(G5)의 것은 G5 1단계에서, QR 로그인의 것 5개는 G6 1단계에서 지웠다. 시나리오는 쓴 골든과 이 목록을 합치면 `WebContractTest`의 골든 65개(`ApiStatus` 포함)와 정확히 같은지 본다(둘 다이거나 둘 다 아니면 실패). 그래서 지금 Go 골든은 56개이고(G5 1단계에서 `SyncPage`·`ApiError.webAck`를, G6 1단계에서 `PairingCreated`, `PairingStatus`·`.approved`, `WebSessionResponse.pairing`, `ApiError.pairingExpired`를 더함), 스키마 단위로는 `AccountData`·`ApiStatus`·`JobAccepted`·`JobStatus`가 `pending`이다. QR 단계의 코드는 대본으로 정한다(아래 'G6 1단계').
 - **`WebContractTest`와 다른 점**: 플랜 한도(Kotlin 시험은 FREE에 웹 세션 2·울림 1, 비교 시험 서버는 운영 표라 ann을 DB에서 PAID(3·3)로 두고, 두 번째 울림 거부는 FREE로 내려서, 교체는 네 번째 브라우저로), 날짜(시작 2026-12-22, 매일 서울 07:30), 알람 ID(목록·계획·ring-plan이 알람 ID 순이라 ann의 무작위 ID 알람은 하나만: `AlarmDto.personal`은 cat이 만든 것, ann의 개인 알람은 고정 ID로 가져온 것이고 목록보다 먼저 가져오며 웹 스누즈도 그것), resync는 빈 본문.
 - **확인**: 로컬 Go끼리와 웹 검사 통과(51개, `ApiStatus` 건너뜀). 웹 검사는 `pending`에서 하나 빼기·하나 더하기, `server` 빼기, 오래된 시각, 모르는 필드, 골든 하나 지우기에서 실패하고, 시나리오는 골든 하나를 쓰지 않으면 실패한다.
 - **CI**: `parity` 잡에서 비교 시험 뒤 같은 잡에서 웹 검사(`./.github/actions/web`).
@@ -371,6 +395,7 @@ Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응�
     - 재시도를 모두 쓴 뒤의 401: Java는 마지막 시도가 401이어도 토큰을 새로 받고(`HttpCredentialsAdapter`가 먼저 돈다) 그 결과와 상관없이 그 답으로 끝내고, Go는 새로 받지 않고 끝낸다. 보낸 요청과 분류는 같다.
     - 프로젝트 ID가 없으면(키 파일에도 `GOOGLE_CLOUD_PROJECT`류에도 없음) Go는 기동을 거부하고(`PUSH_SENDER=fcm: …`), Kotlin은 첫 보내기에서 실패한다.
     - 비교 시험에서 Kotlin은 고정 액세스 토큰(`GoogleCredentials.create(AccessToken)`)을 써서 토큰을 새로 받을 수 없다. 그래서 401은 `invalid_token`이 없는 Bearer challenge와 함께만 비교하고, challenge 없는 401(둘 다 토큰을 새로 받아 다시 보냄)은 Go 단위 시험(`TestFCMClassify`)만 본다.
+24. QR 로그인 긴 대기와 서버 종료(G6 1단계, Kotlin은 소스로 확인, 재지 않음): Go는 종료할 때 기다리는 `GET /pairings/{id}`를 바로 풀어, 그때 읽은 상태로 답한다(`StopPairingWaits`, `TestPairingWaitsStop`). Kotlin은 `server.stop(1_000, 10_000)`(`Application.kt:166`)이라 남은 요청을 그 제한 안에서 끊는다. PC는 어느 쪽이든 다시 읽는다. Go가 대기를 그대로 두면 최대 25초 대기가 종료 제한 10초(`shutdownTimeout`)를 넘어 Shutdown이 실패한다.
 
 ## 도메인과 fixture 러너 (G2)
 

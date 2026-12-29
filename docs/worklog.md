@@ -1606,3 +1606,13 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - G5 3단계 앞부분 리뷰 남은 이슈: 재시도 대기 검사를 좁혔다. drain 앞뒤로 행을 읽어 바뀐 `next_attempt_at`을 그 drain과 그 행의 이번 시도 범위로만 확인하고(`checkRetries`), 확인한 값만 가린다. TIMEOUT 경계, NULL 해시, priority 값은 Kotlin과 같거나 DB CHECK로 닿지 않아 주석과 README 'G2~G7에서 다룰 항목'에만 적었다.
 - 결과: 실행 파일이 14.1MB에서 40.5MB로 커졌다(amd64, 기호 제거). SDK 최상위 패키지가 Firestore·Storage 클라이언트를 함께 링크한다. ADR 0039 결과에 적었다. README 알려진 차이 23(요청의 나머지 헤더, 토큰 캐시, 1MiB, 리디렉션, 문자열 아닌 `errorCode`, 재시도를 다 쓴 뒤의 401, 프로젝트 ID 없음).
 - 변이 12개(단위 시험)와 비교 시험의 `APNS_AUTH_ERROR` 변이 모두 잡힘.
+
+## Go G6 1단계: QR 로그인(2026-12-29, 브랜치 `server-go-g6`)
+
+- 첫 커밋(G5 3단계 뒷부분 리뷰 남은 이슈): 401의 `WWW-Authenticate`를 Java `HttpCredentialsAdapter`처럼 `Bearer` 접두어(공백 없이)로 본다. 매개변수 없는 `Bearer` challenge면 토큰을 새로 받지 않는다(`TestAPIRetries` 3건, `TestFirebaseSignature` 1건).
+- QR 로그인 라우트 7개를 `Pairings.kt`·`Routes.kt` pairingRoutes대로 옮겼다: 한도와 수명, 검사 순서, 틀린 코드의 커밋된 422, 승인 휴대폰 세션 확인, 한도가 찬 PC의 알람 없는 로그인, 브라우저 완료의 쿠키 세션, 감사 기록, 커밋 뒤 긴 대기 깨우기.
+- 코드 난수는 Kotlin `SecureRandom`(`twoDigits`, `Collections.shuffle`)과 같은 수식이다(JDK 17로 잰 표). 비교 시험에서는 두 서버가 대본(`/_test/pairing-draws`)대로 뽑는다. Kotlin은 시험 소스에서 `PairingsKt`의 `SecureRandom`만 바꾸는 보안 provider로 한다.
+- 정규화: QR 토큰·poll 비밀의 이름(`qr#n`, `poll#n`)과 그 HMAC·sha256, 네트워크 참조(`net:127.0.0.1`, `X-Forwarded-For`마다 `ip:`·`net:`), 거부 기록의 질의 뺀 경로.
+- 시나리오 6개(`parity/g6_test.go`)와 `web-contract`의 QR 단계를 넣었다. 웹 계약 골든 5개를 `contractNotYet`에서 지워 Go 골든이 56개가 됐다. G5 몫은 남지 않았다.
+- Go만의 변경: 종료 때 긴 대기를 바로 풀어 지금 상태로 답한다(README 알려진 차이 24). 그대로 두면 25초 대기가 종료 제한 10초를 넘는다.
+- 변이 11개 중 10개가 잡혔다. 잡히지 않은 하나(`seen`과 같을 때만 기다리기 빼기)는 결과가 같다.

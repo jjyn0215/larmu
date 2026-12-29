@@ -44,6 +44,10 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetSocketAddress
+import java.security.Provider
+import java.security.SecureRandom
+import java.security.SecureRandomSpi
+import java.security.Security
 import java.sql.DriverManager
 import java.util.Base64
 import java.util.Date
@@ -68,6 +72,8 @@ import kotlin.system.exitProcess
  *  POST /_test/fcm {answers}         from now until the next reset the worker's messages go to the production
  *                                    [FcmPushSender] over [FakeFcm], and these answers join its script
  *  POST /_test/fcm-requests          the requests [FakeFcm] got since the last call, in order (and forgets them) → {"requests", "left"}
+ *  POST /_test/pairing-draws {draws}  the next draws of the pairing codes' random ([PairingDraws]), in order; a reset
+ *                                    forgets the ones left
  *
  * Every reset also starts the production [Listener] on that database (with a no-op outbox callback), so the event streams
  * wake as with WORKER_ENABLED; reset answers once it listens. The [DeliveryWorker] over a [RecordingPushSender] never runs in
@@ -227,6 +233,8 @@ object ParityServer {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        // Before anything loads PairingsKt, whose SecureRandom is made when it is loaded.
+        Security.insertProviderAt(ParityRandomProvider(), 1)
         val env = System.getenv()
         if (env["TEST_HOOKS"] != "1") { System.err.println("TEST_HOOKS=1 is required"); exitProcess(2) }
         base = ServerConfig.fromEnvironment()
@@ -259,6 +267,12 @@ object ParityServer {
         }
         control.createContext("/_test/fcm") { ex -> handle(ex) { useFcm(it); null } }
         control.createContext("/_test/fcm-requests") { ex -> handle(ex) { checkNotNull(fcm) { "not on FCM" }.take() } }
+        control.createContext("/_test/pairing-draws") { ex ->
+            handle(ex) { req ->
+                PairingDraws.add((req["draws"] as JsonArray).map { it.jsonPrimitive.content.toInt() })
+                null
+            }
+        }
         control.start()
         val tmp = File(addrFile.path + ".tmp")
         tmp.writeText("127.0.0.1:${control.address.port}")
@@ -296,6 +310,7 @@ object ParityServer {
 
     private fun reset(req: JsonObject): JsonElement {
         stop()
+        PairingDraws.clear()
         clock.current = Instant.parse(field(req, "now"))
         val config = configFor(field(req, "jdbcUrl"))
         val opened = Db.open(config, migrate = false)
@@ -368,5 +383,53 @@ object ParityServer {
             }
         }
         return JsonObject(out)
+    }
+}
+
+/**
+ * The pairing codes' draws (POST /_test/pairing-draws, hooks.go pairingDraws): Pairings.kt draws its codes from a file-level
+ * SecureRandom made when PairingsKt is loaded ([java.util.Random.nextInt] over `next(31)`, then
+ * [java.util.Collections.shuffle]). Each scripted draw is one `next(31)`: the four bytes that read back as that value, so
+ * both implementations make the same codes and choices from the same script. Past the script, the system's bytes.
+ */
+object PairingDraws {
+    private val queue = ArrayDeque<Int>()
+
+    @Synchronized fun add(draws: List<Int>) {
+        draws.forEach { require(it >= 0) { "a draw is 31 bits, not $it" } }
+        queue.addAll(draws)
+    }
+
+    @Synchronized fun clear() = queue.clear()
+
+    @Synchronized fun next(): Int? = queue.removeFirstOrNull()
+}
+
+/**
+ * The parity build's default SecureRandom ([ParityRandomProvider], first in the provider list): the system's DRBG, except the
+ * one PairingsKt's static initializer makes, which serves [PairingDraws] while there are any. Public with a no-argument
+ * constructor: the provider makes it by reflection.
+ */
+class ParityRandomSpi : SecureRandomSpi() {
+    private val system = SecureRandom.getInstance("DRBG", "SUN")
+    private val pairings = Throwable().stackTrace.any { it.className == "app.larmu.server.service.PairingsKt" && it.methodName == "<clinit>" }
+
+    override fun engineSetSeed(seed: ByteArray) = system.setSeed(seed)
+
+    override fun engineNextBytes(bytes: ByteArray) {
+        val draw = if (pairings) PairingDraws.next() else null
+        if (draw == null) return system.nextBytes(bytes)
+        check(bytes.size == 4) { "a pairing draw is next(31), four bytes, not ${bytes.size}" }
+        val v = draw shl 1
+        for (i in 0 until 4) bytes[i] = (v ushr (24 - 8 * i)).toByte()
+    }
+
+    override fun engineGenerateSeed(numBytes: Int): ByteArray = system.generateSeed(numBytes)
+}
+
+/** The provider of [ParityRandomSpi]: its one SecureRandom is the default of `SecureRandom()` once it is first. */
+class ParityRandomProvider : Provider("LarmuParityRandom", "1.0", "parity: scripted pairing draws") {
+    init {
+        putService(Service(this, "SecureRandom", "ParityDraws", ParityRandomSpi::class.java.name, null, null))
     }
 }

@@ -153,7 +153,7 @@
 
 ### 3.2 블랙박스 비교 시험(두 서버에 같은 시나리오)
 
-새 시험 묶음 `server-go/parity/`(Go `testing`, 별도 빌드 태그). 틀은 G3 1단계에서 만들었다(2026-12-22, 설계·CI 비용·정규화는 `server-go/README.md` '비교 시험'). LISTEN 연결과 그 알림 버리기 갈고리(`/_test/listener`)는 G5 2단계(2026-12-28)에서 더했고, 이벤트 스트림은 프레임 단위로 읽어 비교한다(README 'G5 2단계'). 워커 한 번 비우기(`/_test/worker`)·보낸 푸시 목록(`/_test/pushes`)과 송신 결과 대본(`/_test/push-results`)은 G5 3단계 앞부분(2026-12-28)에서 더했다(README 'G5 3단계 앞부분', 재시도 대기는 범위를 확인한 뒤 가린다). 가짜 FCM(`/_test/fcm`·`/_test/fcm-requests`: 두 서버의 운영 FCM 송신기를 각자 가짜 FCM에 붙여 wire·요청 수·분류를 비교)은 G5 3단계 뒷부분(2026-12-29)에서 더했다(README 'G5 3단계 뒷부분'). 정기 작업 한 번(3)은 G6에서 더한다.
+새 시험 묶음 `server-go/parity/`(Go `testing`, 별도 빌드 태그). 틀은 G3 1단계에서 만들었다(2026-12-22, 설계·CI 비용·정규화는 `server-go/README.md` '비교 시험'). LISTEN 연결과 그 알림 버리기 갈고리(`/_test/listener`)는 G5 2단계(2026-12-28)에서 더했고, 이벤트 스트림은 프레임 단위로 읽어 비교한다(README 'G5 2단계'). 워커 한 번 비우기(`/_test/worker`)·보낸 푸시 목록(`/_test/pushes`)과 송신 결과 대본(`/_test/push-results`)은 G5 3단계 앞부분(2026-12-28)에서 더했다(README 'G5 3단계 앞부분', 재시도 대기는 범위를 확인한 뒤 가린다). 가짜 FCM(`/_test/fcm`·`/_test/fcm-requests`: 두 서버의 운영 FCM 송신기를 각자 가짜 FCM에 붙여 wire·요청 수·분류를 비교)은 G5 3단계 뒷부분(2026-12-29)에서 더했다(README 'G5 3단계 뒷부분'). QR 로그인 코드 대본(`/_test/pairing-draws`: 두 서버의 코드·보기 난수를 같은 값으로 정함)은 G6 1단계(2026-12-29)에서 더했다(README 'G6 1단계'). 정기 작업 한 번(3)은 G6 3단계에서 더한다.
 
 1. 시나리오 = HTTP 요청 순서 + 시계 조작 + 워커·정기 작업 실행 + 기대(상태 코드, 본문, DB 상태). 기존 Kotlin 테스트 285개의 HTTP 흐름을 옮겨 적는다(`TestSupport.kt`의 `call`·`enroll`·`login`·`web` 도우미와 같은 모양).
 2. 같은 시나리오를 **Kotlin 서버와 Go 서버에 각각** 새 DB(같은 Flyway 마이그레이션)로 돌리고, 결과를 정규화해 비교한다.
@@ -190,7 +190,7 @@
 - 지금: `WebContractTest`가 실제 라우트 응답을 `server/build/web-contract/<Schema>[.<case>].json`으로 쓰고, `pnpm -C web test:contract`가 zod 스키마로 대조한다(골든이 소스보다 오래되면 실패) [사실].
 - Go: 같은 시나리오를 `server-go`의 계약 시험으로 옮겨 **같은 경로·이름**으로 골든을 쓴다(경로는 설정으로 바꿀 수 있게). CI에서 Kotlin 골든과 Go 골든을 3.2절 정규화로 비교하고, 웹 `test:contract`는 Go 골든으로도 돈다.
 - Kotlin 삭제 뒤에는 Go 골든만 남는다. AGENTS.md의 "`:server:test` 바로 뒤 `test:contract`" 줄은 Go 계약 시험으로 바뀐다.
-- 결과(G4 4단계, 2026-12-28): 비교 시험 시나리오 `web-contract`(`server-go/parity/g4p4_test.go`)가 `WebContractTest`의 단계를 Go에 있는 라우트로 두 서버에 보낸다. 비교 시험의 판정이 Kotlin·Go 골든의 대조이고, Go 실행이 같은 이름으로 `PARITY_WEB_CONTRACT_DIR`에 골든과 manifest(`"server":"go"`, 아직 라우트가 없는 스키마의 `pending`)를 쓴다. 웹 `test:contract`는 `LARMU_WEB_CONTRACT_DIR`로 그것을 읽고, Go manifest이면 없는 스키마가 `pending`과 정확히 같아야 한다(CI `parity` 잡). 아직 없는 골든은 QR 로그인·권리(G6)와 동기화(G5)의 것으로 그 단계에서 목록에서 지우고, 서버 응답이 아닌 `ApiStatus`는 목록에 계속 남는다(`server-go/README.md` '웹 계약 골든'). 동기화의 `SyncPage`·`ApiError.webAck`는 G5 1단계(2026-12-28)에서 더해 목록에서 지웠고, 남은 것은 G6의 것과 `ApiStatus`다.
+- 결과(G4 4단계, 2026-12-28): 비교 시험 시나리오 `web-contract`(`server-go/parity/g4p4_test.go`)가 `WebContractTest`의 단계를 Go에 있는 라우트로 두 서버에 보낸다. 비교 시험의 판정이 Kotlin·Go 골든의 대조이고, Go 실행이 같은 이름으로 `PARITY_WEB_CONTRACT_DIR`에 골든과 manifest(`"server":"go"`, 아직 라우트가 없는 스키마의 `pending`)를 쓴다. 웹 `test:contract`는 `LARMU_WEB_CONTRACT_DIR`로 그것을 읽고, Go manifest이면 없는 스키마가 `pending`과 정확히 같아야 한다(CI `parity` 잡). 아직 없는 골든은 QR 로그인·권리(G6)와 동기화(G5)의 것으로 그 단계에서 목록에서 지우고, 서버 응답이 아닌 `ApiStatus`는 목록에 계속 남는다(`server-go/README.md` '웹 계약 골든'). 동기화의 `SyncPage`·`ApiError.webAck`는 G5 1단계(2026-12-28)에서 더해 목록에서 지웠다(G5 몫은 이제 없음). QR 로그인 골든 5개는 G6 1단계(2026-12-29)에서 더해 지웠고, 남은 것은 권리(G6 2단계)의 것과 `ApiStatus`다.
 
 ### 3.4 웹 e2e
 

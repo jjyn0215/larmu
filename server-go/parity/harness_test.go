@@ -568,6 +568,47 @@ var transport = map[string]bool{"date": true, "content-length": true, "connectio
 // implementations failing alike would still compare equal).
 func (s *S) Do(label string, want int, r Req) Resp {
 	s.t.Helper()
+	e, resp, err := s.exchange(label, r)
+	if err != nil {
+		s.t.Fatalf("%s/%s %s: %v", s.mode, s.current().name, label, err)
+	}
+	return s.record(e, resp, want)
+}
+
+// Async sends r now and records it when the returned function is called (a long-poll another request answers): the
+// exchange takes its place in the transcript at the call, so every mode's transcript keeps one order.
+func (s *S) Async(label string, want int, r Req) func() Resp {
+	type result struct {
+		e    Exchange
+		resp Resp
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		e, resp, err := s.exchange(label, r)
+		done <- result{e, resp, err}
+	}()
+	return func() Resp {
+		s.t.Helper()
+		res := <-done
+		if res.err != nil {
+			s.t.Fatalf("%s/%s %s: %v", s.mode, s.current().name, label, res.err)
+		}
+		return s.record(res.e, res.resp, want)
+	}
+}
+
+func (s *S) record(e Exchange, resp Resp, want int) Resp {
+	s.t.Helper()
+	s.log = append(s.log, e)
+	if want != 0 && resp.Status != want {
+		s.t.Errorf("%s/%s %s: status %d, want %d: %s", s.mode, s.current().name, e.Label, resp.Status, want, resp.Body)
+	}
+	return resp
+}
+
+// exchange sends r to the current implementation; it touches nothing of s but reads, so Async may run it aside.
+func (s *S) exchange(label string, r Req) (Exchange, Resp, error) {
 	path := r.Path
 	if !strings.HasPrefix(path, "/api/") {
 		path = "/api/v1" + path
@@ -578,7 +619,7 @@ func (s *S) Do(label string, want int, r Req) Resp {
 	}
 	req, err := http.NewRequest(r.Method, s.base+path, body)
 	if err != nil {
-		s.t.Fatal(err)
+		return Exchange{}, Resp{}, err
 	}
 	if r.Body != "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -588,7 +629,7 @@ func (s *S) Do(label string, want int, r Req) Resp {
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		s.t.Fatalf("%s/%s %s: %v", s.mode, s.current().name, label, err)
+		return Exchange{}, Resp{}, err
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
@@ -610,12 +651,15 @@ func (s *S) Do(label string, want int, r Req) Resp {
 	if r.Logged != nil {
 		logged = r.Logged
 	}
-	s.log = append(s.log, Exchange{Label: label, Method: r.Method, Path: path, ReqHeaders: logged, ReqBody: r.Body,
-		Status: resp.StatusCode, RespHeader: hdr, RespBody: string(b)})
-	if want != 0 && resp.StatusCode != want {
-		s.t.Errorf("%s/%s %s: status %d, want %d: %s", s.mode, s.current().name, label, resp.StatusCode, want, b)
-	}
-	return Resp{Status: resp.StatusCode, Body: string(b), Header: resp.Header}
+	return Exchange{Label: label, Method: r.Method, Path: path, ReqHeaders: logged, ReqBody: r.Body, Status: resp.StatusCode,
+		RespHeader: hdr, RespBody: string(b)}, Resp{Status: resp.StatusCode, Body: string(b), Header: resp.Header}, nil
+}
+
+// PairingDraws scripts the next draws of the current implementation's pairing codes (POST /_test/pairing-draws), each one
+// SecureRandom.next(31): the same script makes the same codes and choices on both.
+func (s *S) PairingDraws(draws ...int32) {
+	s.t.Helper()
+	s.current().call(s.t, "/_test/pairing-draws", map[string][]int32{"draws": draws})
 }
 
 // Refuse is Do for a refusal: the answer must be status with the error code (the Kotlin server's, by hand), so a run

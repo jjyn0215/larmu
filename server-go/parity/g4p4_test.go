@@ -50,20 +50,15 @@ var contractGoldens = []string{
 // contractNotYet are the goldens the Go server cannot write yet, with why: each goes when its route comes (remove it then;
 // the run fails while a golden is both written and listed, or neither).
 var contractNotYet = map[string]string{
-	"PairingCreated":             "G6: QR sign-in (POST /pairings/web)",
-	"PairingStatus":              "G6: QR sign-in (GET /pairings/{id})",
-	"PairingStatus.approved":     "G6: QR sign-in (GET /pairings/{id})",
-	"WebSessionResponse.pairing": "G6: QR sign-in (POST /pairings/{id}/complete)",
-	"ApiError.pairingExpired":    "G6: QR sign-in (POST /pairings/{id}/complete)",
-	"ApiError.reauthRequired":    "G6: rights (GET /account/data)",
-	"AccountData":                "G6: rights (GET /account/data)",
-	"JobAccepted":                "G6: rights (POST /account/export)",
-	"JobStatus":                  "G6: rights (GET /account/export/{id}/status)",
-	"JobStatus.pending":          "G6: rights (GET /account/export/{id})",
-	"JobStatus.ready":            "G6: rights (housekeeping, GET /account/export/{id}/status)",
-	"JobAccepted.deletion":       "G6: rights (POST /account/deletion)",
-	"JobStatus.deletion":         "G6: rights (GET /account/deletion/{id})",
-	"ApiStatus":                  "not a server answer: the shared ApiStatus.of table the Kotlin test writes from shared code",
+	"ApiError.reauthRequired": "G6: rights (GET /account/data)",
+	"AccountData":             "G6: rights (GET /account/data)",
+	"JobAccepted":             "G6: rights (POST /account/export)",
+	"JobStatus":               "G6: rights (GET /account/export/{id}/status)",
+	"JobStatus.pending":       "G6: rights (GET /account/export/{id})",
+	"JobStatus.ready":         "G6: rights (housekeeping, GET /account/export/{id}/status)",
+	"JobAccepted.deletion":    "G6: rights (POST /account/deletion)",
+	"JobStatus.deletion":      "G6: rights (GET /account/deletion/{id})",
+	"ApiStatus":               "not a server answer: the shared ApiStatus.of table the Kotlin test writes from shared code",
 }
 
 // contractDir is where the Go run writes the goldens; empty: nowhere.
@@ -189,6 +184,20 @@ func webContractScenario(s *S) {
 	s.golden("ProfileDto.preferences", s.Do("preferences", 200, patch("/account/preferences",
 		fmt.Sprintf(`{"hourCycle":"H12","baseRevision":%q}`, profile.Field("profileRevision")), wk(w)...)))
 	s.golden("DeviceList", s.Do("devices", 200, get("/devices", cookie(w.cookie))))
+	// web-qr: a browser signs in by QR (bob's phone approves); the completion answers as POST /sessions/web (cookie). The
+	// code is scripted (g6_test.go pairingDraws), so both servers write the same golden.
+	draws, _, _ := pairingDraws(1)
+	s.PairingDraws(draws...)
+	pr := s.golden("PairingCreated", s.Do("a browser's pairing", 201, post("/pairings/web", `{"deviceName":"Edge (Windows)"}`, H("Origin", origin))))
+	qr, pairingAuth := pr.Field("qrToken"), H("Authorization", "Pairing "+pr.Field("pollSecret"))
+	pairingPath := "/pairings/" + pr.Field("pairingId")
+	s.golden("PairingStatus", s.Do("the pairing's status", 200, get(pairingPath+"?wait=0", pairingAuth)))
+	s.Do("bob previews the pairing", 200, post("/pairings/preview", qrBody(qr), bob.auth))
+	s.Do("bob approves the pairing", 200, post("/pairings/approve", approveBody(qr, pr.Field("code"), false), bob.auth, k()))
+	s.golden("PairingStatus.approved", s.Do("the approved status", 200, get(pairingPath+"?wait=0&seen=SCANNED", pairingAuth)))
+	s.golden("WebSessionResponse.pairing", s.Do("the browser completes", 201, post(pairingPath+"/complete", "", H("Origin", origin), pairingAuth)))
+	s.golden("ApiError.pairingExpired", refuse("the browser completes again", 410, "PAIRING_EXPIRED",
+		post(pairingPath+"/complete", "", H("Origin", origin), pairingAuth)))
 
 	// Groups and invites, as the web manages them.
 	g := s.golden("GroupDto", s.Do("create Family", 201, post("/groups", `{"name":"Family","color":2}`, wk(w)...))).Field("groupId")
