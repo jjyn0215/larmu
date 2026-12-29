@@ -108,6 +108,7 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
   요청이 거절되면 결과(`NOT_ALLOWED`: 정확 권한 없음, `REFUSED`: 한도 등)로 돌려주고, 그 요청 때문에 새로 생긴 PendingIntent는 지운다(없는 알람이 있는 것처럼 보이지 않게). 취소(`disarm`)는 둘 다 지운다. 실패하면 저장은 남기고 `예약 실패`로 알린다.
   PendingIntent가 이미 있으면 그것으로 먼저 요청하고, 받아들여진 뒤에만 extras(`kind`·`at`)를 새 트리거로 고쳐 쓴다. 거절된 교체는 갖고 있던 알람도, 그 트리거가 싣고 올 내용도 바꾸지 않는다.
 - 트리거(`AlarmReceiver`, ADR 0038): 수신기는 회차 ID와 요청 시각(extra `at`)을 `RingController`에 넘기고 끝낸다(`goAsync`). `AlarmEngine.onTrigger`가 그 회차의 알람 하나만 읽는다.
+  - 판정 시각은 수신기가 맨 먼저 읽은 받은 때다(`receivedAt`, ADR 0040 결정 6). 돌고 있던 대사가 알람 코어를 몇 초 붙잡아도 창이 그만큼 닫히지 않는다. 와서 기다리는 트리거가 있으면 새 대사는 시작하지 않는다. 기다려야 하는 트리거는 방송을 먼저 마쳐(`TRIGGER_WAITING`) 뒤 트리거가 바로 닿게 한다.
   - 그 시각으로 요청한 예약에 전달 시각(`delivered_at`)을 적는다. 한 회차에 트리거가 두 번 올 수 있다(쌍, 곁에 더한 부정확 알람). 전달, 판정, 그 트리거가 시작한 울림은 한 트랜잭션이다. 그 사이에 프로세스가 끝나면 아무것도 남지 않고, 대사가 늦은 울림을 묻는다.
   - 울릴지는 트리거가 싣고 온 종류·시각이 아니라 회차의 지금 상태로 정한다(`Reconciler`): 늦은 울림이 맞으면(제 시각이나 스누즈 끝이 지났고 늦은 울림 창 안) 새 울림이다. 그 울림(`RingStarted`)을 울리기 전에 원장에 적고, 그 회차에서 트리거 시각이 지금 이전인 예약도 전달로 적는다(`markDue`: extras가 대체된 알람의 것이어도). 그 뒤 판정은 재개·시간 초과라서 같은 회차의 새 늦은 울림은 다시 묻지 않는다.
   - 원장에 울림이 있고 이 프로세스가 울리고 있지 않으면 같은 울림을 다시 울린다(재개). 울리고 있으면 아무것도 하지 않는다(쌍의 다른 쪽). 그 밖(스누즈 중, 꺼진 알람, 아직 시각 전)은 울리지 않는다(`TRIGGER_NO_RING`, 판정 이름).
@@ -117,7 +118,7 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
   - 첫 잠금 해제 전에는 원장을 읽지 못해 로그만 남긴다(DE 사본은 2-2b-2).
 - 복구(ADR 0040, PRD 6.3.6·6.3.7·6.3.9): 대사를 부르는 곳은 편집, 앱 시작(`MainActivity.onStart`), 트리거·답(묶음), 재확인, 그리고 아래 둘이다. 모두 같은 `reconcileAll`이고 판정은 같다(ADR 0038 결정 10).
   - 복구 수신기(`app.larmu.engine.RecoveryReceiver`, 옛 이름): `BOOT_COMPLETED`(잠금 해제 뒤 옴), `LOCKED_BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, `TIME_SET`, `TIMEZONE_CHANGED`, `SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED`(API 31+, 허용될 때만 옴).
-    잠금 해제 뒤면 `goAsync` 안에서 대사를 끝까지 돌리고 방송을 마친다(묶음 1초를 쓰지 않음: 방송이 끝나면 프로세스가 곧 끝날 수 있다). 예약만 한다. 지금 울려야 할 회차는 대사가 늦은 울림으로 묻고 그 트리거가 울림 FGS를 시작한다. 첫 잠금 해제 전에는 로그만(`RECOVERY_LOCKED`). `USER_UNLOCKED`는 실행 중 등록한 수신기에만 와서 매니페스트에 넣지 않는다.
+    잠금 해제 뒤면 대사를 WorkManager 작업(`ReconcileWorker`, 원인 입력, 태그 `larmu.recover`, API 31+ expedited)으로 넘기고, 작업이 적히면 방송을 마친다. WorkManager가 프로세스 안에서 곧바로 돌리고 그 job이 끝날 때까지 프로세스를 붙잡는다. WorkManager가 실패하면 프로세스 안 묶음으로 돈다. 방송을 대사 끝까지 붙잡으면 그 뒤 트리거가 같은 프로세스의 방송 대기열에서 기다렸다(2-2b-1 첫 리뷰). 예약만 한다. 지금 울려야 할 회차는 대사가 늦은 울림으로 묻고 그 트리거가 울림 FGS를 시작한다. 첫 잠금 해제 전에는 로그만(`RECOVERY_LOCKED`). `USER_UNLOCKED`는 실행 중 등록한 수신기에만 와서 매니페스트에 넣지 않는다.
   - 주기 대사(`app.larmu.engine.ReconcileWorker`, 고유 작업 `larmu.reconcile`, 둘 다 옛 이름): 15분마다(첫 실행도 15분 뒤), 이미 있으면 그대로(`KEEP`), 실패하면 WorkManager 백오프. 앱 시작과 복구 수신기가 예약한다. OS가 늦출 수 있고 정시를 맡지 않는다. 트리거가 없을 때 대기 회차(ADR 0037), 끊긴 울림의 재개, 프로세스와 함께 사라진 재확인을 채운다.
     WorkManager는 데이터베이스가 자격 증명 암호화 저장소에 있어 첫 잠금 해제 뒤 필요할 때 시작한다: 매니페스트에서 시작 초기화를 빼고 `LarmuApp`이 설정(Hilt 작업 팩토리, JobScheduler ID 1000~99999, 감시 작업 ID 아래)을 준다. 잠금 해제 전에는 부르지 않는다.
 - 울림(ADR 0016·0038): 정확 권한이 있으면 울림 FGS 하나(`AlarmRingingService`)가 모든 울림을 맡는다. `startForegroundService` 뒤에는 늘 `startForeground`를 부르고, 유형은 API 34+ `systemExempted`(소리가 있으면 `mediaPlayback` 더함), 29~33 `mediaPlayback`(진동만이면 없음).
