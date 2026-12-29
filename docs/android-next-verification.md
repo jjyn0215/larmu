@@ -851,4 +851,17 @@ LXC(자동):
 | 구현 중 시험이 찾은 것 | 잠금 해제 뒤 합친 프로세스가 다시 잠금 중 호출을 보면, 그 뒤 잠금 해제 호출이 합치지 않았다(합친 표시가 남음). 기기에서는 생기지 않는 순서(첫 잠금 해제는 부팅마다 한 번)지만, 잠금 중 호출이 표시를 지우게 고쳤다 |
 | 다시 돌리지 않음 | 감시 작업 시험을 더한 뒤로는 `DirectBootTest`(12), 그 변이, 2000시드 모델 시험만 돌렸다(시험 하나만 더해 엔진 코드는 같다). `:core:alarm` 전체와 `:app`은 그 전에 돌렸다. `:feature:*` 시험은 로컬에서 돌리지 않았다(CI) |
 
+redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext` 디버그 APK, 2026-12-29 20:33~20:40):
+
+| 단계 | 결과 |
+|---|---|
+| 설치하고 처음 열기 | Android 15가 앱을 처음 열 때 `LOCKED_BOOT_COMPLETED`·`BOOT_COMPLETED`를 보냈다. 둘 다 `unlocked: true`로 WorkManager 작업을 적고 끝났다. 첫 대사가 감시 작업을 걸고 사본을 썼다(`DIRECT_BOOT_COPIED entries 0`) |
+| 시험용 수신기로 알람 5개(20:37에 3개, 20:39, 20:41) | 알람 시계 10개, `DIRECT_BOOT_COPIED entries 10`. 사본 `/data/user_de/0/app.larmu.next.debug/files/alarm-direct-boot-v1.json`(4296바이트, 권한 600): 회차 10, 예약 10, 알람마다 스누즈 간격·소리·울림 방식. 제목(`Load n`)은 없다 |
+| 20:36:36에 `docker restart`(20:37의 3개는 재부팅 중 지나감) | `RECOVERY LOCKED_BOOT unlocked: true`(20:37:04.3) → `RECOVERY_SCHEDULED`. redroid에는 잠금 암호가 없어 잠금 중 job 경로는 돌지 않았다. `LOCKED_BOOT` 대사가 늦은 울림 3개와 계획 10개를 물었다(464 ms, 감시 작업 `UNSET` → 다시 걸기). 합칠 것이 없어 `DIRECT_BOOT_MERGED`는 없다. 이어서 `BOOT` 대사 `armed 0` |
+| 늦은 울림 | 20:37:10.5~10.6에 트리거 3개, 회차마다 `RING_STARTED` 한 번(FGS 경로). 포커스 거부 뒤 20:37:13.6에 소리 재생 시작 로그 |
+| 재부팅 뒤 정시 트리거 | 20:39:00.003 트리거, 20:39:00.026 `RING_STARTED`. 대사가 다음 회차를 채우고 사본을 다시 썼다(`entries 14`) |
+| 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, deviceidle 비활성, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+**울림 시작과 재생 시작 로그까지 본 것이다. 실제 소리·진동은 확인하지 않았다.** 잠금 중 경로(사본으로 판정, 잠금 중 job, 합치기)는 redroid에서 돌지 않는다. 단위 시험, 앱 시험, 모델 시험으로만 확인했다.
+
 매트릭스 A 부팅 행을 에이전트 몫과 사용자 몫으로 나눠 고쳤다(1절). redroid에는 잠금 암호가 없어 잠금 중 경로를 돌릴 수 없다. 실제 잠금 중 울림은 사용자 실기기 몫이다.
