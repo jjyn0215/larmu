@@ -1678,3 +1678,9 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 로컬(Go 서버를 호스트에서, Caddy 컨테이너 앞에 둠): 통과 약 9초. 변이 두 개(스트림 envelope 프레임 빼기, 쿠키 `Path` 바꾸기)가 각각 울림 단계와 로그인 단계에서 잡혔고 되돌렸다.
 - 2b 리뷰 남은 이슈: 동시성 셈 요약 네 곳(`race-own-snooze`·`race-remote-snooze`·`race-invite`·`race-web-sign-in`)이 `payload`·`response_body`를 통째로 빼지 않고 이긴 쪽에 따라 달라지는 값만 가린다(`maskedValues`·`maskedKeys`·`onlyWhere`, web-sign-in은 가릴 것이 없어 그대로 비교). 새 교차 시나리오 `race-group-full`(멤버 19명 그룹의 마지막 자리를 넷이 동시에 수락: `200 ×1, 422 GROUP_FULL ×3`), 수락의 그룹 행 잠금을 빼면 이 시나리오만 잡는다(`race-invite`는 통과). README 동등 변이 1이 `race-invite`에서만 성립한다고 밝혔다. `DrainSorted`의 uuid 가림은 그대로.
 - README 'G7 3단계', 'G7 2단계 뒷부분' 갱신, 계획서 3.4 결과 줄, AGENTS.md 검증 목록 한 줄.
+
+## Go G7 3단계 리뷰 뒤 정리와 CI checkout 제한(2026-12-30, 브랜치 `server-go-g7`)
+
+- README 'G7 3단계': 스트림 없이 다시 읽는 때를 바로잡았다(15분 주기와, 스트림이 닫힌 뒤 30초 `EVENTS_RETRY_MS`, 둘 다 10초 창 밖). 스모크의 휴대폰 역할 요청도 5xx면 그 자리에서 실패한다.
+- CI: `ci.yaml` 12곳과 `package.yaml` 1곳의 `actions/checkout`에 단계 제한 10분. 지난 CI 40번(checkout 1022번)에서 끝난 것 가운데 가장 느린 것이 301초였고 거의 다 35초 아래였다. 멈춘 fetch 4번(27~40분, 셋은 잡 제한에 끊김)은 이제 10분에 실패해 그 잡만 다시 돌린다. 재시도 래퍼는 넣지 않았다.
+
