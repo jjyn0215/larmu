@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import app.larmu.core.alarm.SaveNotice
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -34,6 +35,8 @@ class NoticeSnackbarTest {
     private val now = Instant.parse("2026-12-21T03:00:00Z")
     private val notices = MutableStateFlow<SaveNotice?>(null)
     private val consumed = mutableListOf<SaveNotice>()
+    private var offers: (SaveNotice) -> Boolean = { false }
+    private var actions = 0
 
     private fun show(first: SaveNotice) {
         notices.value = first
@@ -51,6 +54,8 @@ class NoticeSnackbarTest {
                     consumed += it
                     notices.compareAndSet(it, null)
                 },
+                action = { if (offers(it)) "Check ring readiness" else null },
+                onAction = { actions++ },
             )
             SnackbarHost(snackbar)
         }
@@ -90,5 +95,28 @@ class NoticeSnackbarTest {
         compose.onAllNodesWithText("Check Ring readiness so it rings on time.").assertCountEquals(0)
         compose.mainClock.advanceTimeBy(10_000)
         assertEquals(listOf<SaveNotice>(failed), consumed)
+    }
+
+    @Test
+    fun aSaveThatOffersReadinessOpensItFromTheSnackbar() {
+        val limited = SaveNotice.Saved("a", Instant.parse("2026-12-22T07:00:00Z"), limited = true)
+        offers = { it == limited }
+        show(limited)
+        compose.onNodeWithText("Check Ring readiness so it rings on time.").assertIsDisplayed()
+        // Longer than a snackbar without a button (4 seconds).
+        compose.mainClock.advanceTimeBy(5_000)
+        compose.onNodeWithText("Check ring readiness").assertIsDisplayed().performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(listOf<SaveNotice>(limited), consumed)
+        assertEquals(1, actions)
+        compose.onAllNodesWithText("Check Ring readiness so it rings on time.").assertCountEquals(0)
+    }
+
+    @Test
+    fun aSaveThatOffersNothingHasNoButton() {
+        show(SaveNotice.Saved("a", Instant.parse("2026-12-22T07:00:00Z"), limited = false))
+        compose.onAllNodesWithText("Check ring readiness").assertCountEquals(0)
+        compose.mainClock.advanceTimeBy(10_000)
+        assertEquals(0, actions)
     }
 }

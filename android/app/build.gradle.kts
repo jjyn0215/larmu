@@ -81,6 +81,7 @@ dependencies {
     implementation(project(":feature:today"))
     implementation(project(":feature:edit"))
     implementation(project(":feature:ringing"))
+    implementation(project(":feature:readiness"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)

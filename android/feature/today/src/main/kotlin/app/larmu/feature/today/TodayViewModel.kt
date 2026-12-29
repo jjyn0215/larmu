@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import app.larmu.core.alarm.LocalAlarms
 import app.larmu.core.alarm.di.AlarmScope
 import app.larmu.core.alarm.SaveNotice
+import app.larmu.core.alarm.ready.Readiness
+import app.larmu.core.alarm.ready.ReadinessMonitor
 import app.larmu.core.data.AlarmRepository
 import app.larmu.core.data.LocalAlarm
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -23,12 +25,16 @@ import java.time.LocalTime
 import java.time.ZoneId
 import javax.inject.Inject
 
-/** The local alarms as 오늘 lists them; "now" moves every minute so the time left stays right. */
+/**
+ * The local alarms as 오늘 lists them; "now" moves every minute so the time left stays right. With them 울림 준비 as the system
+ * answers it, read again each time 오늘 is back in front.
+ */
 @HiltViewModel
 class TodayViewModel @Inject constructor(
     repository: AlarmRepository,
     private val localAlarms: LocalAlarms,
     private val clock: Clock,
+    private val readinessMonitor: ReadinessMonitor,
     // The switch's write and reconcile finish even when the screen goes away meanwhile.
     @AlarmScope private val writes: CoroutineScope,
 ) : ViewModel() {
@@ -51,6 +57,28 @@ class TodayViewModel @Inject constructor(
     }
 
     fun consume(notice: SaveNotice) = localAlarms.consume(notice)
+
+    val readiness: StateFlow<Readiness?> = readinessMonitor.readiness
+
+    fun refreshReadiness() {
+        readinessMonitor.refresh()
+    }
+
+    /**
+     * Whether [notice]'s snackbar offers 울림 준비 확인: a refused save (`app.toast.onFailed`) and one registered without the
+     * exact permission (`res.risk`) always; the editor's first save that finds something to check, once (design: the result
+     * of the first save). Not a switch, nor a save that does not ring.
+     */
+    fun offersReadiness(notice: SaveNotice): Boolean = when (notice) {
+        is SaveNotice.Failed -> true
+        is SaveNotice.Deleted -> false
+        is SaveNotice.Saved -> when {
+            notice.nextAt == null -> false
+            notice.limited -> true
+            notice.switched -> false
+            else -> readinessMonitor.offerOnSave(limited = false)
+        }
+    }
 }
 
 sealed interface TodayUiState {
