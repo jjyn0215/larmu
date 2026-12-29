@@ -892,3 +892,50 @@ LXC(자동):
 | 변이 6개 | 모두 시험에 걸린다(모델의 주입 조건을 고치기 전에 돌림). 끝난 뒤 소스 해시로 원래 상태인지 대조했다.<br>- 변환을 읽기 예외 처리 밖으로(3건 실패) / 알람 설정 검사를 뺌(1건) / 격리하지 않음(4건)<br>- I/O 오류도 격리(1건) / 쓴 뒤 다시 읽지 않음(2건) / 실패한 교체도 메모리에 반영(2건. 모델은 잡지 못함) |
 
 redroid: 돌리지 않았다. 깨진 사본과 rename 실패는 기기에서 만들 수 없고(rename 실패는 저장소 오류), 잠금 중 경로는 redroid에 잠금 암호가 없어 돌지 않는다.
+
+### R2 2부 2단계 뒷부분 3(울림 준비 화면, 다시 잠그면 이름을 가림), 2026-12-29
+
+브랜치 `android-r2b-ready`(`android-r2b` `3437699b`에서 갈라짐, ② 수정과 따로). 엔진·사본·판정 코드(`AlarmEngine`, `DirectBoot`, `Arrivals`, `RingController`, 수신기)는 건드리지 않았다.
+
+앞 push의 CI:
+
+| 실행 | 커밋 | 결과 |
+|---|---|---|
+| [#144](https://github.com/jjyn0215/larmu/actions/runs/52521367876) | 원격 `918a76d2`(문서 `3437699b`) | 18개 잡 모두 초록. 첫 시도에서 `android (new app)`이 30분 제한으로 취소됐다(시험 전, 기능 모듈 3개의 KSP가 시작된 뒤 27분 동안 출력 없음). 그 잡만 다시 돌려 통과했다 |
+
+바뀐 것:
+- 울림 준비(`core:alarm` `ready/`, 새 `:feature:readiness`): 정확한 알람, 알림(울림 채널 포함), 전체 화면 알림, 알람 음량, 배터리 최적화와 백그라운드 제한. 정상이 아니면 이유와 `설정 열기`(시스템 화면, 없으면 다음 화면). 아직 묻지 않은 알림 권한은 Android 권한 창을 한 번 띄운다. 앞에 올 때마다 다시 읽는다.
+- 오늘: 머리의 방패(늘), 확인할 것이 있을 때만 띠, 저장 스낵바의 `울림 준비 확인`(정확 권한 없이 예약, 예약 실패, 첫 저장에 확인할 것이 있을 때 한 번).
+- 울림 화면: 다시 잠그면 이름을 가린다(`rememberHiddenByLock`). 화면이 꺼지는 순간 가리고, 켜질 때·잠금 해제 때·시작할 때·1초마다 다시 읽는다. 전에는 다른 이유로 다시 그릴 때만 잠금을 읽어서 다시 잠가도 이름이 남을 수 있었다.
+- 새 계약 문구는 없다. 백그라운드 제한은 배터리 행의 `제한됨`(`rstate.limited`)과 기존 이유(`ready.why.battery`)로 보인다. ja가 shipped라 새 키는 번역 없이 넣을 수 없다(ui-contract 규칙).
+
+LXC(자동, 커밋 `444f20d4`):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm` `ReadinessTest` | 7 통과. 모두 허용이면 정상, 검사마다 제 상태(음량 0, 배터리 제한됨·확인 필요 포함), 확인할 것은 시안 순서, 읽기가 시스템에 물음(Robolectric), 묻지 않은 알림은 허용 필요이고 물은 뒤 거부면 꺼짐, 울림 채널이 막히면 꺼짐, 저장은 확인할 것이 있을 때 한 번만 제안하고 제한된 예약은 늘 제안 |
+| `:feature:readiness` `ReadinessScreenTest` | 7 통과. 모든 검사가 보이고 정상이 아닌 것만 버튼, 꺼진 알림은 필수 표시와 이유, 제한된 배터리는 `Limited`, 저장에서 열면 첫 저장 제목, 검사마다 시스템 화면(먼저 맞는 것부터), 화면이 없으면 다음 화면, 묻지 않은 알림은 권한 창(가짜 `ActivityResultRegistry`). 화면이 하나도 없을 때의 스낵바는 시험하지 않았다 |
+| `:feature:today` | 10 통과. `TodayReadinessTest` 4(확인할 것이 있으면 띠와 이름들, 하나면 단수, 모두 정상이면 방패만(낭독 `all good`), 아직 읽지 않았으면 띠 없음. 띠와 방패를 누르면 열림), `NoticeSnackbarTest` 6(버튼 있는 스낵바, 누르면 열고 소비) |
+| `:feature:ringing` | 9 통과. 새 `HiddenByLockTest` 4(화면이 꺼지면 바로 가림, 켜지고 잠금이면 계속 가림, 잠금 해제면 보임, 방송 없이도 1초 안에 다시 읽음) |
+| `:app` | 새 `AlarmActivityLockTest` 1(울림 화면이 열린 채 다시 잠그면 일반 이름, 잠금 해제하면 이름), `MainActivityTest` 7(정확 권한 없는 저장의 스낵바 버튼이 울림 준비를 엶, 머리의 방패가 열고 닫기가 돌아감) |
+| 변이 13개 | 모두 시험에 걸린다. 끝난 뒤 소스 해시로 원래 상태인지 대조했다.<br>- 울림 화면이 잠금을 한 번만 읽음 / 화면 꺼짐에 바로 가리지 않음 / 1초마다 읽지 않음<br>- 제한된 배터리를 확인 필요로 / 알림을 물었다는 기록을 잊음 / 첫 저장 제안을 매번 / 울림 채널을 읽지 않음<br>- 권한 창을 띄우지 않음 / 정확한 알람 화면이 없음 / 다음 화면으로 넘어가지 않음<br>- 띠를 늘 보임 / 스낵바에 버튼이 없음 / 울림 준비 경로를 잇지 않음 |
+| 전체 실행(커밋 뒤 한 번 더, `--max-workers=1`) | `:core:alarm` 208(201에서 늘어남), `:app` 28(26에서 늘어남), `:feature:readiness` 7, `:feature:today` 10, `:feature:ringing` 9 모두 통과 |
+| 계약 생성물 | `node ui-contract/scripts/android-res.mjs --check` 최신 |
+
+redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext` 디버그 APK(`444f20d4`), 2026-12-29 22:35~22:44):
+
+| 단계 | 결과 |
+|---|---|
+| `-g` 없이 설치하고 열기 | 오늘에 띠 `Check 2 alarm settings` / `Notifications, Battery optimization — tap to fix`, 방패는 오류 색, 화면 낭독 `Ring readiness: 2 to check` |
+| 방패 → 울림 준비 | 정확한 알람 정상(API 35는 `USE_EXACT_ALARM`), 알림 `Needs permission`(필수), 전체 화면 정상, 음량 정상, 배터리 `Check` |
+| 알림 `Open settings` | Android 권한 창(`Allow Larmu to send you notifications?`). 거부하면 행이 `Off`가 되고, 다시 누르면 `AppNotificationSettingsActivity`가 열림 |
+| `appops`로 전체 화면 인텐트 거부, 백그라운드 실행 제한 | 앱으로 돌아오자 전체 화면 `Off`, 배터리 `Limited`. 전체 화면 `Open settings`는 앱의 `Full-screen notifications` 화면, 배터리 `Open settings`는 앱 정보 |
+| 권한 되돌림, 알림 허용, 배터리 최적화 예외 | 모두 `OK`, 닫으면 오늘의 띠가 없어지고 방패 낭독 `Ring readiness: all good` |
+| 알람 음량 0 | 만들 수 없었다. 이 기기의 알람 음량 범위가 1~7이다(`cmd media_session volume --stream 4 --set 0` 거부). 단위 시험으로만 확인했다 |
+| 첫 저장(데이터 지운 뒤, 확인할 것 2개) | 스낵바 `Scheduled for Tomorrow 22:38` + `Check ring readiness`, 누르면 제목 `Check ring readiness`의 울림 준비. 같은 기기에서 다음 저장은 버튼 없이 `Scheduled for …`만(한 번만 제안) |
+| 다시 잠그기(`locksettings set-pin`으로 임시 PIN) | 시험용 수신기의 `Load 0`(22:42)이 잠금 해제 상태로 울려 울림 화면에 `Load 0`. `KEYCODE_SLEEP` → `KEYCODE_WAKEUP`(키가드 표시)하자 같은 울림 화면에 `Alarm`과 `Unlock to see details`. PIN으로 잠금 해제하자 다시 `Load 0`. 그동안 울림은 이어졌다(스누즈·해제 없음, `VIBRATION_RESTARTED`) |
+| 정리 | `끄기`, `locksettings clear`(잠금 없음으로 되돌림), `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, deviceidle 비활성, 알람 음량 6, 잠금 없음, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+**화면과 로그까지 본 것이다. 실제 소리·진동은 확인하지 않았다.** redroid는 `locksettings set-pin`으로 키가드를 띄울 수 있었다(키가드 위 울림 화면 확인). 파일 기반 암호화로 CE 저장소가 실제로 잠기는지는 보지 않았다.
+
+사용자 실기기 몫: 제조사 화면(삼성 배터리 사용 화면, 앱 정보의 배터리 항목 위치)으로 `설정 열기`가 맞게 가는지, 알람 음량 0이 되는 기기에서 `Off`, 전원 버튼으로 다시 잠갔을 때 이름이 가려지는지(4대).
