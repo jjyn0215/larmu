@@ -15,6 +15,7 @@ import app.larmu.core.data.LedgerEntry
 import app.larmu.core.data.LedgerStore
 import app.larmu.core.data.MemberEvent
 import app.larmu.core.data.Reservation
+import app.larmu.core.data.ReservationApi
 import app.larmu.core.data.RingMode
 import app.larmu.core.data.RoomAlarmRepository
 import app.larmu.core.data.RoomLedgerStore
@@ -23,6 +24,7 @@ import app.larmu.core.data.db.AlarmEntity
 import app.larmu.core.data.db.LarmuDatabase
 import app.larmu.core.data.db.ScheduleVersionEntity
 import app.larmu.core.logic.AlarmRules
+import app.larmu.core.logic.plan.OccurrenceIds
 import app.larmu.core.logic.sound.AlarmSounds
 import dagger.Lazy
 import kotlinx.coroutines.CancellableContinuation
@@ -98,10 +100,12 @@ import kotlin.coroutines.CoroutineContext
  * is a JobScheduler job (run again in the next process should this one end first), the triggers come and rings are answered
  * as before, and the alarm core reads the Direct Boot copy ([World.ModelDirectBootStore], written whole or not at all, kept
  * across processes and the reboot). Once unlocked, the first call merges what the copy took into the ledger, and
- * `BOOT_COMPLETED` follows. Reading the ledger or the alarms before the unlock is a problem. Now and then a write of the
- * ledger's copy does not take (a rename `AtomicFile` only logged: the store reads it back and throws, the copy stays as it
- * was, behind the ledger until a pass writes it), and a reboot finds the copy a pass wrote broken (an event or a version it
- * cannot read: set aside, an empty copy).
+ * `BOOT_COMPLETED` follows. Reading the ledger or the alarms before the unlock is a problem. The copy's store fails now and
+ * then, on its own or for a while ([World.CopyFault], before and after the unlock): a write not replaced (a rename
+ * `AtomicFile` only logged: the read back gets the old copy), a write whose read back fails (it is in place), a read that
+ * fails (an I/O error). A reboot now and then finds the copy a pass wrote broken: an event or a version it cannot read, an
+ * occurrence that is no occurrence or not of its own ID (set aside, an empty copy), or an occurrence of an alarm the ledger
+ * does not hold, not merged yet (it passes the copy's own checks, and the merge drops it).
  *
  * What is checked, for every run:
  * - No double ring: a due moment (an occurrence's, a snooze's end) starts one ring at most, inside its late ring window (but
@@ -129,6 +133,12 @@ import kotlin.coroutines.CoroutineContext
  * - The Direct Boot copy at a reboot holds every occurrence the model waits to ring, as of the last pass, when that pass ran
  *   to its end unlocked and wrote it; before the unlock, a ring the copy did not hold may be missed (nothing else is known
  *   then), the other promises hold as unlocked.
+ * - The copy's store failing (ADR 0041): a write it did not confirm never fails the alarm core, nor is it undone (no ring an
+ *   answer ended resumes); a write it did not take is written again within [RETRY_BOUND] of the failing's end while the
+ *   process lives; a copy no read got is never written over by that process; a call fails only for a copy not read, before
+ *   the unlock (a trigger then rings fail-open, the job runs again); an occurrence of an alarm the ledger does not hold never
+ *   gets into it. What only a write the store did not take held, read by a process before the unlock (the one that wrote it
+ *   ended, a reboot), or held by a copy not read once unlocked, is lost (accepted): its occurrence is not checked after.
  *
  * Run more seeds with `LARMU_MODEL_SEEDS=<count>`, one with `LARMU_MODEL_SEED=<seed>` (its trace is printed when it fails);
  * with `LARMU_MODEL_ALL` set every seed runs and the failure tells how many failed (a mutation's reach).
@@ -236,13 +246,20 @@ private class World(val seed: Long, private val config: Config) {
     private val deStore = ModelDirectBootStore()
     /** Between a reboot and the first unlock after it: the alarm core reads the copy ([Process.de]), nothing opens the app. */
     private var locked = false
-    /**
-     * Since a write of the copy did not take, until a pass after the unlock writes it whole: the copy is behind the ledger
-     * (ADR 0041, accepted).
-     */
-    private var copyBehind = false
-    /** From a locked reboot with the copy behind ([copyBehind]) until that ends: the copy read meanwhile may ring what rang. */
-    private val behindSpans = mutableListOf<LongRange>()
+    /** The copy's store failing this run (ADR 0041), drawn of its own seed so the rest of a run is as without them. */
+    private val copyRandom = Random(seed * 31 + 17)
+    /** How often a write or a read of the copy fails on its own (each kind). */
+    private val copyFaultOdds = if (copyRandom.nextBoolean()) copyRandom.nextDouble() * COPY_FAULT_ODDS else 0.0
+    /** When every write or read of a kind fails ([CopyFault]). */
+    private val copyFaultSpans = mutableListOf<Pair<LongRange, CopyFault>>()
+    /** How many passes wrote the copy whole after the unlock (`DIRECT_BOOT_COPIED`). */
+    private var copiedCount = 0
+    /** The occurrences of the copy no merge may put in the ledger: their alarm is not there ([breakCopy]). */
+    private val orphans = mutableSetOf<String>()
+    /** The occurrences whose trigger the alarm core failed, the copy not read before the first unlock: they ring fail-open. */
+    private val failOpenOk = mutableSetOf<String>()
+    /** When the device last rebooted. */
+    private var bootAt = Long.MIN_VALUE
     /** Whether this run's reboot, if any, stays locked a while (drawn in [setUp]: a seed's first draws are much alike for seeds next to each other). */
     private var lockedBoot = false
     /** The reservations as the pass running found them. */
@@ -289,12 +306,15 @@ private class World(val seed: Long, private val config: Config) {
                 "RECONCILED" -> passDone(field["recheckAt"] as String?, field["cause"] as String?)
                 "DIRECT_BOOT_COPIED" -> {
                     lastDone?.copied = true
-                    if (!locked && copyBehind) {
-                        copyBehind = false
-                        behindSpans.lastOrNull()?.takeIf { it.last == Long.MAX_VALUE }?.let { behindSpans[behindSpans.lastIndex] = it.first..elapsed }
-                    }
+                    if (!locked) copiedCount++
                 }
-                "DIRECT_BOOT_MERGED" -> went("model: merged after the unlock")
+                "DIRECT_BOOT_MERGED" -> {
+                    went("model: merged after the unlock")
+                    if ((field["dropped"] as Int? ?: 0) > 0) went("model: what does not fit the ledger dropped at the merge")
+                }
+                "DIRECT_BOOT_NOT_MERGED" -> if (field["why"] == "UNREADABLE") unreadAfterTheUnlock()
+                "DIRECT_BOOT_NOT_CONFIRMED" -> went("model: a write of the copy not confirmed, kept")
+                "DIRECT_BOOT_RETRY" -> went("model: the copy written again soon")
                 "DIRECT_BOOT_QUARANTINED" -> went("model: a broken copy set aside")
                 "RING_ACTION" -> if (field["applied"] == true) (field["snoozeUntil"] as String?)?.let { snoozed(field["occurrenceId"] as String, Instant.parse(it)) }
                 "RING_STARTED" -> receipt?.outcome = "START"
@@ -307,7 +327,14 @@ private class World(val seed: Long, private val config: Config) {
                     receipt?.outcome = "NO_RING $RING_OVER"
                     ringOver()
                 }
-                in FAILURES -> problem("the alarm core failed: $name ${field["error"]}")
+                in FAILURES -> if (locked && field["error"] == UNREAD) {
+                    // Before the first unlock nothing is judged without the copy: a trigger rings fail-open, a pass runs again.
+                    went("model: the alarm core failed, the copy not read")
+                    faults += elapsed
+                    if (name == "TRIGGER_FAILED") failOpenOk += field["occurrenceId"] as String
+                } else {
+                    problem("the alarm core failed: $name ${field["error"]}")
+                }
             }
         }
     }
@@ -428,8 +455,11 @@ private class World(val seed: Long, private val config: Config) {
 
     // ---- The occurrences, as the model expects them to ring.
 
-    private class Due(val at: Instant) {
+    /** A due moment; [knownAt]: since when the alarm core knows of it (a snooze's end: the answer), [Long.MIN_VALUE] from the start. */
+    private class Due(val at: Instant, val knownAt: Long = Long.MIN_VALUE) {
         var rang = false
+        /** Rung by a ring the alarm core does not know of (fail-open, the copy not read): the alarm core may ring it once more. */
+        var failOpen = false
     }
 
     private class Cut(val at: Long, val deadline: Instant)
@@ -440,6 +470,9 @@ private class World(val seed: Long, private val config: Config) {
 
         /** When triggers of it were received that were handled once the ring they were for was over (`RING_OVER`). */
         val overReceipts = mutableListOf<Long>()
+
+        /** What the alarm core held of it is lost ([markStale], ADR 0041, accepted): not checked from then on. */
+        var stale = false
     }
 
     private val occurrences = linkedMapOf<String, Occ>()
@@ -572,9 +605,12 @@ private class World(val seed: Long, private val config: Config) {
         override fun start(ring: Ring): RingPath {
             alive()
             val o = ring.occurrenceId
-            if (ring.failOpen) problem("${short(o)} rang fail-open: the alarm core failed on its trigger")
+            if (ring.failOpen && o !in failOpenOk) problem("${short(o)} rang fail-open: the alarm core failed on its trigger")
             if (!wall(elapsed).isBefore(ring.until)) problem("${short(o)} sounded ${time(elapsed)}, its ring over at ${wall(ring.until)}")
-            sounding[o]?.let { problem("${short(o)} sounded again while it sounds in this process (cycle ${it.cycleId.take(8)}, then ${ring.cycleId.take(8)})") }
+            sounding[o]?.let {
+                // A ring the alarm core does not know of (fail-open) may sound as it rings the same moment, once it read the copy.
+                if (it.failOpen) went("model: rang over a fail-open ring") else problem("${short(o)} sounded again while it sounds in this process (cycle ${it.cycleId.take(8)}, then ${ring.cycleId.take(8)})")
+            }
             val occ = occurrences[o]
             if (occ != null && random.nextDouble() < dieAfterCommit) {
                 // The ring is recorded and never rang.
@@ -957,43 +993,175 @@ private class World(val seed: Long, private val config: Config) {
         }
     }
 
+    /** How the copy's store fails (ADR 0041). */
+    private enum class CopyFault {
+        /** A write not replaced: the rename failed (`AtomicFile` only logs it), the read back gets the old copy. */
+        NOT_REPLACED,
+
+        /** A write in place whose read back fails: nothing tells it took. */
+        NOT_CONFIRMED,
+
+        /** A read that fails (an I/O error). */
+        UNREAD,
+    }
+
+    /**
+     * When the store stops failing writes, from [t] on: the end of the spans of writes not replaced or not confirmed that run on
+     * from [t] (one after the other), or [t]. Until then no write of the copy is confirmed, so none is known to have taken.
+     */
+    private fun writesFailUntil(t: Long): Long {
+        var end = t
+        while (true) {
+            val next = copyFaultSpans.filter { it.second != CopyFault.UNREAD && end in it.first }.maxOfOrNull { it.first.last } ?: return end
+            if (next <= end) return end
+            end = next
+        }
+    }
+
+    /** Whether the store fails a call of [kind] now: in a span of it, or on its own. */
+    private fun copyFails(kind: CopyFault): Boolean =
+        copyFaultSpans.any { it.second == kind && elapsed in it.first } || (copyFaultOdds > 0 && copyRandom.nextDouble() < copyFaultOdds)
+
     /**
      * The Direct Boot copy's file: a write takes a moment, now and then longer (it is synced), and is whole or not at all
      * (`AtomicFile`): a process that ends while it writes leaves the copy as it was. It blocks ([hold]): only the broadcasts
-     * reach the process meanwhile.
+     * reach the process meanwhile. It fails as [copyFails] tells, and checks that no process writes over what it never read.
      */
     private inner class ModelDirectBootStore : DirectBootStore {
         var copy: DirectBootCopy? = null
+        /** The last copy the alarm core asked it to write ([markStale]); null: none since it was set aside. */
+        var attempted: DirectBootCopy? = null
+        /** How many writes took (the file in place), confirmed or not. */
+        var landed = 0
+        /** The processes that read it since they began (it, none, or a broken one): only they may write it. */
+        val readBy = mutableSetOf<Int>()
+        /** How many writes the store did not take; the check that the alarm core writes it again is the last one's ([notTaken]). */
+        var notTakenNo = 0
 
-        override fun read(): DirectBootCopy? = copy
+        override fun read(): DirectBootCopy? {
+            if (copyFails(CopyFault.UNREAD)) {
+                went("model: a read of the copy failed")
+                throw IOException("model: the copy could not be read")
+            }
+            current?.let { readBy += it.id }
+            return copy
+        }
 
         override fun write(copy: DirectBootCopy) {
+            val p = current
+            if (p != null && p.id !in readBy) problem("process ${p.id} wrote the Direct Boot copy over without having read it: what it held is lost")
+            attempted = copy
             hold(if (random.nextDouble() < 0.05) 50L + random.nextInt(400) else 1L + random.nextInt(15))
-            // A write of the ledger's copy only: what the alarm core writes before the first unlock (the copy is its ledger then,
-            // [DirectBootCopy.unmerged]) fails what wrote it, and a pass begun locked may write so after the person unlocks.
-            if (!copy.unmerged && random.nextDouble() < WRITE_FAIL_ODDS) {
-                went("model: a copy write that did not take")
-                copyBehind = true
-                throw IOException("the copy was not replaced")
+            when {
+                copyFails(CopyFault.NOT_REPLACED) -> {
+                    went("model: a write of the copy not replaced")
+                    notTaken(p)
+                    throw IOException("model: the copy was not replaced")
+                }
+                copyFails(CopyFault.NOT_CONFIRMED) -> {
+                    this.copy = copy
+                    landed++
+                    went("model: a write of the copy whose read back failed")
+                    throw IOException("model: the copy written could not be read back")
+                }
+                else -> {
+                    this.copy = copy
+                    landed++
+                }
             }
-            this.copy = copy
         }
 
         override fun quarantine() {
             copy = null
+            attempted = null
+            current?.let { readBy += it.id }
+        }
+
+        /**
+         * A write [p] asked that the store did not take: the alarm core writes the copy again within [RETRY_BOUND] of the end of
+         * the failing (ADR 0041) while [p] lives: before the unlock any write of it that takes (it is the alarm core's ledger, and
+         * written whole), after it a pass's.
+         */
+        private fun notTaken(p: Process?) {
+            p ?: return
+            val no = ++notTakenNo
+            val wasLocked = locked
+            val landedThen = landed
+            val copiedThen = copiedCount
+            val from = elapsed
+            val end = writesFailUntil(elapsed)
+            at(end + RETRY_BOUND, "model: the copy the store did not take ${time(from)} written again by now?", whileDown = true) {
+                if (no != notTakenNo || p.dead || process !== p) return@at
+                val again = if (wasLocked && locked) landed > landedThen else copiedCount > copiedThen || (wasLocked && landed > landedThen)
+                if (!again) problem("the Direct Boot copy the store did not take ${time(from)} was not written again within ${RETRY_BOUND / 1_000} s of ${time(end)}")
+                else went("model: the copy the store did not take written again in time")
+            }
         }
     }
 
-    /** The copy a pass wrote is found broken at a reboot: an event it cannot read, or (holding none) another version. */
+    /**
+     * The copy a pass wrote is found broken at a reboot: an event it cannot read, an occurrence that is no occurrence (version
+     * 0) or not of its own ID, or (holding none) another version: set aside whole. Or an occurrence of an alarm the ledger does
+     * not hold, with its ring and its reservation, not merged yet: it passes the copy's checks, and the merge drops it.
+     */
     private fun breakCopy() {
         val c = deStore.copy ?: return
         val first = c.entries.firstOrNull()
-        deStore.copy = if (first != null) {
-            c.copy(entries = listOf(first.copy(events = first.events + CopyEvent(CopyEvent.RING_STARTED, 0L))) + c.entries.drop(1))
-        } else {
-            c.copy(version = DirectBootCopy.VERSION + 1)
+        val how = if (first == null) 4 else copyRandom.nextInt(4)
+        deStore.copy = when (how) {
+            0 -> c.copy(entries = listOf(checkNotNull(first).copy(events = first.events + CopyEvent(CopyEvent.RING_STARTED, 0L))) + c.entries.drop(1))
+            1 -> c.copy(entries = listOf(checkNotNull(first).copy(scheduleVersion = 0)) + c.entries.drop(1))
+            2 -> c.copy(entries = listOf(checkNotNull(first).copy(occurrenceId = UUID.nameUUIDFromBytes("not-$seed".toByteArray()).toString())) + c.entries.drop(1))
+            3 -> {
+                val stranger = UUID.nameUUIDFromBytes("larmu-model-stranger-$seed".toByteArray()).toString()
+                val at = Instant.ofEpochSecond(wall(elapsed).minusSeconds(60).epochSecond)
+                val orphan = OccurrenceIds.occurrenceId(stranger, 1, at)
+                orphans += orphan
+                c.copy(
+                    entries = c.entries + CopyEntry(orphan, stranger, 1, at.toEpochMilli(), events = listOf(CopyEvent(CopyEvent.RING_STARTED, at.toEpochMilli(), cycleId = "stranger"))),
+                    reservations = c.reservations + CopyReservation(
+                        orphan, stranger, TriggerKind.PLANNED, at.toEpochMilli(), api = ReservationApi.ALARM_CLOCK, bootCount = os.boot,
+                        registeredAtMs = wall(elapsed).minusSeconds(600).toEpochMilli(),
+                    ),
+                    unmerged = true,
+                )
+            }
+            else -> c.copy(version = DirectBootCopy.VERSION + 1)
         }
-        went("model: a broken copy at a reboot")
+        went("model: a broken copy at a reboot ($how)")
+    }
+
+    /**
+     * Before a process reads the copy before the first unlock (the one that wrote it ended, a reboot): what the alarm core wrote
+     * last and the store did not take is lost (ADR 0041, accepted). Each occurrence it held otherwise than the store does is not
+     * checked from then on: a moment of it may ring again or be missed, a ring of it cut short or answered may resume or not.
+     */
+    private fun markStale(why: String) {
+        val wrote = deStore.attempted ?: return
+        val held = deStore.copy ?: DirectBootCopy()
+        val entries = held.entries.associateBy { it.occurrenceId }
+        val reservations = held.reservations.associateBy { it.occurrenceId }
+        val lost = wrote.entries.filter { entries[it.occurrenceId] != it }.map { it.occurrenceId } +
+            wrote.reservations.filter { reservations[it.occurrenceId] != it }.map { it.occurrenceId } +
+            held.entries.filter { e -> wrote.entries.none { it.occurrenceId == e.occurrenceId } }.map { it.occurrenceId }
+        if (lost.isEmpty()) return
+        went("model: a copy behind what was written, read again ($why)")
+        lost.forEach { occurrences[it]?.stale = true }
+        note("  (lost with the copy not taken: ${lost.distinct().joinToString { short(it) }})")
+    }
+
+    /**
+     * After the unlock the copy could not be read: the ledger goes on without what the copy took before the unlock (ADR 0041,
+     * accepted), until a call reads it and merges it. Each occurrence it took something of then is not checked from then on.
+     */
+    private fun unreadAfterTheUnlock() {
+        val c = deStore.copy?.takeIf { it.unmerged && bootAt != Long.MIN_VALUE } ?: return
+        val since = wall(bootAt).toEpochMilli()
+        val took = c.entries.filter { e -> e.events.any { it.atMs >= since } }.map { it.occurrenceId } +
+            c.reservations.filter { (it.deliveredAtMs ?: Long.MIN_VALUE) >= since }.map { it.occurrenceId }
+        if (took.isEmpty()) return
+        went("model: the copy not read after the unlock, what it took not merged yet")
+        took.forEach { occurrences[it]?.stale = true }
     }
 
     // ---- The run.
@@ -1096,6 +1264,14 @@ private class World(val seed: Long, private val config: Config) {
         if (random.nextDouble() < REBOOT_ODDS) at(minutes(random.nextInt(if (lockedBoot) 40 else 90)), "reboot") { reboot() }
         if (random.nextDouble() < UPDATE_ODDS) at(minutes(random.nextInt(90)), "the app is updated") { if (!locked) update() }
         if (config.revocable && random.nextDouble() < 0.3) at(minutes(random.nextInt(90)), "the exact permission is taken back") { if (!locked) revoke() }
+        // The copy's store failing a while: writes not taken or not confirmed, reads that fail (ADR 0041).
+        if (copyRandom.nextDouble() < COPY_FAULT_RUN_ODDS) repeat(1 + copyRandom.nextInt(3)) {
+            val from = (copyRandom.nextDouble() * END).toLong()
+            val length = if (copyRandom.nextDouble() < 0.7) 1_000L + copyRandom.nextInt(20_000) else 20_000L + copyRandom.nextInt(4 * 60_000)
+            val kind = CopyFault.entries[copyRandom.nextInt(CopyFault.entries.size)]
+            copyFaultSpans += (from..from + length) to kind
+            note("(the copy's store fails ${time(from)} to ${time(from + length)}: $kind)")
+        }
     }
 
     /** Now and then someone opens the app a few seconds before the late ring window of [due] ends. */
@@ -1186,14 +1362,23 @@ private class World(val seed: Long, private val config: Config) {
         deliverSoon()
     }
 
-    private fun work(cause: String, after: Long) {
+    private fun work(cause: String, after: Long, retryIn: Long = JOB_BACKOFF) {
         at(elapsed + after, "the recovery reconcile ($cause) starts") {
             if (stopped) return@at
             val p = live()
             went(if (p.works.isEmpty() && after < 5_000L) "model: recovery reconcile" else "model: recovery reconcile run again")
             p.works += cause
             p.scope.launch {
-                p.engine.reconcileAll(cause)
+                try {
+                    p.engine.reconcileAll(cause)
+                } catch (error: IOException) {
+                    // Before the first unlock a pass that could not read the copy fails its job, and JobScheduler runs it again.
+                    if (!locked || error.javaClass.simpleName != UNREAD) throw error
+                    went("model: the locked reconcile run again, the copy not read")
+                    p.works -= cause
+                    work(cause, retryIn, retryIn * 2)
+                    return@launch
+                }
                 p.works -= cause
             }
         }
@@ -1305,7 +1490,7 @@ private class World(val seed: Long, private val config: Config) {
         val occ = occurrences[o] ?: return problem("a ring of an occurrence the model does not know: $o")
         if (ring.resumed) {
             went("model: ring resumed")
-            if (occ.cut == null) problem("${short(o)} resumed a ring nothing cut short")
+            if (occ.cut == null && !occ.stale) problem("${short(o)} resumed a ring nothing cut short")
             occ.cut = null
         } else {
             admit(occ, ring)
@@ -1350,11 +1535,17 @@ private class World(val seed: Long, private val config: Config) {
         val now = ring.startedAt
         val due = occ.dues.lastOrNull { !it.at.isAfter(now) && !now.isAfter(it.at.plus(AlarmRules.LATE_RING_WINDOW)) }
         when {
-            due == null -> problem("${short(occ.id)} rang at ${wall(now)}, outside every due window")
-            due.rang && behindSpans.any { elapsedOf(now) in it } ->
-                went("model: rang again before the unlock, the copy behind the ledger")
+            due == null -> if (!occ.stale) problem("${short(occ.id)} rang at ${wall(now)}, outside every due window")
+            due.rang && occ.stale -> went("model: rang again, what the copy held lost")
+            due.rang && due.failOpen -> {
+                due.failOpen = false
+                went("model: rang again, the first ring fail-open")
+            }
             due.rang -> problem("${short(occ.id)} rang twice for ${wall(due.at)}")
-            else -> due.rang = true
+            else -> {
+                due.rang = true
+                if (ring.failOpen) due.failOpen = true
+            }
         }
     }
 
@@ -1371,7 +1562,7 @@ private class World(val seed: Long, private val config: Config) {
     }
 
     private fun snoozed(o: String, until: Instant) {
-        occurrences[o]?.dues?.add(Due(until))
+        occurrences[o]?.dues?.add(Due(until, elapsed))
         nearTheEnd(until)
     }
 
@@ -1393,6 +1584,8 @@ private class World(val seed: Long, private val config: Config) {
         p.dead = true
         faults += elapsed
         note("  process ${p.id} ends ($why)")
+        // Before the first unlock the next process reads the copy: what this one wrote and the store did not take is lost.
+        if (locked) markStale("the process ends before the unlock")
         running?.let { run ->
             os.pending.values.filter { it.askedIn == passNo && (it.id to passNo) !in recorded }.forEach { it.orphan = true }
             run.end = elapsed
@@ -1402,6 +1595,8 @@ private class World(val seed: Long, private val config: Config) {
         receipts.filter { it.process === p && !it.done }.forEach { it.lost = elapsed }
         // A ring past its deadline is over, its timer only not run yet (the process was busy): nothing resumes it.
         p.rings.rings.value.filter { elapsedOf(it.until) > elapsed }.forEach { ring ->
+            // Fail-open: nothing recorded it, nothing resumes it (the alarm core may ring its moment once more).
+            if (ring.failOpen) return@forEach went("model: a fail-open ring cut")
             went("model: ring cut while it rang")
             val occ = occurrences[ring.occurrenceId] ?: return@forEach
             // Recorded and in the rings, never sounded (the process ended before the ring controller had it): it took its due
@@ -1450,7 +1645,9 @@ private class World(val seed: Long, private val config: Config) {
     private fun reboot() {
         kill("reboot", retryWorks = false)
         checkCopy()
+        if (lockedBoot) markStale("a reboot that stays locked")
         if (deStore.copy?.unmerged == false && random.nextDouble() < BROKEN_ODDS) breakCopy()
+        bootAt = elapsed
         os.reboot()
         dropBroadcasts()
         stopped = false
@@ -1463,7 +1660,12 @@ private class World(val seed: Long, private val config: Config) {
             return
         }
         locked = true
-        if (copyBehind) behindSpans += elapsed..Long.MAX_VALUE
+        if (copyRandom.nextDouble() < UNREAD_AT_BOOT_ODDS) {
+            // The store cannot be read for a while after the boot: the locked reconcile and the triggers fail until it can.
+            val until = downUntil + 2_000L + copyRandom.nextInt(3 * 60_000)
+            copyFaultSpans += (elapsed..until) to CopyFault.UNREAD
+            note("(the copy cannot be read until ${time(until)})")
+        }
         unlockAt = downUntil + 15_000L + random.nextInt(40 * 60_000)
         went("model: locked boot")
         at(downUntil + 1_000L + random.nextInt(9_000), "locked boot: the recovery broadcast") { recoverLocked("LOCKED_BOOT") }
@@ -1472,6 +1674,9 @@ private class World(val seed: Long, private val config: Config) {
 
     /** When the device that rebooted locked is unlocked ([locked]). */
     private var unlockAt = Long.MAX_VALUE
+
+    /** Whether the device was locked at [t]: from the reboot that stayed locked until the person unlocked it. */
+    private fun lockedAt(t: Long): Boolean = lockedBoot && bootAt != Long.MIN_VALUE && t >= bootAt && t < unlockAt
 
     /** The first unlock since the reboot: `BOOT_COMPLETED` follows, and now and then the person opens the app at once. */
     private fun unlock() {
@@ -1566,7 +1771,7 @@ private class World(val seed: Long, private val config: Config) {
     private fun inTime(r: Receipt) {
         val outcome = r.outcome ?: return
         if (!outcome.startsWith("NO_RING") || outcome == "NO_RING $RING_OVER") return
-        val occ = occurrences[r.id] ?: return
+        val occ = occurrences[r.id]?.takeIf { !it.stale } ?: return
         val at = wall(r.receivedAt)
         val due = occ.dues.firstOrNull { !it.rang && at.isAfter(it.at) && !at.isAfter(it.at.plus(AlarmRules.LATE_RING_WINDOW)) }
         val cut = r.cut?.takeIf { occ.cut === it && at.isBefore(it.deadline) }
@@ -1576,14 +1781,18 @@ private class World(val seed: Long, private val config: Config) {
     }
 
     private fun finish() {
+        for (o in orphans) {
+            if (runBlocking { records.entry(o) } != null) problem("${short(o)}: an occurrence of an alarm the ledger does not hold was merged into it")
+        }
         if (config.missesChecked) {
             for (occ in occurrences.values) {
+                if (occ.stale) continue
                 for (due in occ.dues) {
                     val end = due.at.plus(AlarmRules.LATE_RING_WINDOW)
                     if (due.rang || elapsedOf(end) > END - 60_000) continue
                     if (revokedAt?.let { elapsedOf(due.at) >= it - AlarmEngine.NEAR.toMillis() } == true) continue
                     if (occ.overReceipts.any { it in elapsedOf(due.at)..elapsedOf(end) }) continue
-                    if (!excused(occ.id, elapsedOf(due.at), elapsedOf(end))) problem("${short(occ.id)} missed ${wall(due.at)} (its window ends ${wall(end)})")
+                    if (!excused(occ.id, elapsedOf(due.at), elapsedOf(end), due.knownAt)) problem("${short(occ.id)} missed ${wall(due.at)} (its window ends ${wall(end)})")
                 }
                 occ.cut?.let { cut ->
                     val over = occ.overReceipts.any { it >= cut.at && it < elapsedOf(cut.deadline) }
@@ -1608,7 +1817,7 @@ private class World(val seed: Long, private val config: Config) {
      * process ending at or after the end (it waited behind a pass: ADR 0040, the waiting trigger), is a fault nothing could
      * help after.
      */
-    private fun excused(o: String, from: Long, last: Long): Boolean {
+    private fun excused(o: String, from: Long, last: Long, known: Long = Long.MIN_VALUE): Boolean {
         if (held.any { it.first < last && it.last > last - HELD_REACH }) return true
         if (receipts.any { it.id == o && it.receivedAt in from..last && (it.lost ?: Long.MIN_VALUE) >= last }) return true
         // Before the first unlock the alarm core knows only the Direct Boot copy (ADR 0041): after a pass whose copy did not
@@ -1619,7 +1828,12 @@ private class World(val seed: Long, private val config: Config) {
             return true
         }
         val fault = (faults.filter { it < last } + closedSpans.filter { it.first < last }.map { minOf(it.last, last - 1) }).maxOrNull() ?: return false
-        if (fault < from - 3 * 60_000) return false
+        // Unlocked, the app is opened again within minutes of a process ending ([kill]): a fault long before the moment excuses
+        // nothing (what the alarm core asked before it still comes). Before the first unlock nothing opens it, and no periodic
+        // reconcile runs (ADR 0041, accepted): a moment no pass ran to its end for since it was known (a snooze whose pass the
+        // process ended in) waits for a trigger or the job.
+        val waits = lockedAt(fault) && runs.none { it.done && it.start > known && it.end <= fault && it.knows(o) }
+        if (fault < from - 3 * 60_000 && !waits) return false
         val chance = runs.lastOrNull { it.start > fault && it.knows(o) && it.at(o) <= last - GUARD } ?: return true
         val slow = os.all.any {
             it.id == o && it.alarm == OsAlarm.ALARM_CLOCK && (it.displacedAt ?: Long.MAX_VALUE) >= last && (it.over ?: Long.MAX_VALUE) > fault &&
@@ -1742,8 +1956,21 @@ private class World(val seed: Long, private val config: Config) {
         const val LOCKED_ODDS = 0.6
         /** How often a reboot finds the copy a pass wrote broken (ADR 0041). */
         const val BROKEN_ODDS = 0.2
-        /** How often a write of the copy does not take while unlocked (ADR 0041). */
-        const val WRITE_FAIL_ODDS = 0.03
+        /** How often, at most, a write or a read of the copy fails on its own in a run that has such faults (ADR 0041). */
+        const val COPY_FAULT_ODDS = 0.08
+        /** How often a run has the copy's store failing a while. */
+        const val COPY_FAULT_RUN_ODDS = 0.6
+        /** How often a reboot that stays locked cannot read the copy for a while. */
+        const val UNREAD_AT_BOOT_ODDS = 0.3
+        /**
+         * How soon after its store stops failing a copy it did not take is written again (ADR 0041: a pass 5 seconds after, then
+         * as long after as it failed, at most a minute apart, and the pass's own time).
+         */
+        const val RETRY_BOUND = 120_000L
+        /** JobScheduler's first backoff for a job that asks to run again. */
+        const val JOB_BACKOFF = 30_000L
+        /** The alarm core's failure for a copy not read (`CopyUnreadable`). */
+        const val UNREAD = "CopyUnreadable"
 
         /** The engine's events counted in [paths], by their `why`. */
         val COUNTED = setOf(

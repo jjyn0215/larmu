@@ -12,6 +12,7 @@ import app.larmu.core.data.ReservationApi
 import app.larmu.core.data.RingMode
 import app.larmu.core.data.TriggerKind
 import app.larmu.core.logic.ActionType
+import app.larmu.core.logic.plan.OccurrenceIds
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -174,19 +175,33 @@ interface DirectBootStore {
      */
     fun read(): DirectBootCopy?
 
-    /** Replaces the copy, whole or not at all: it returns only once a read gets [copy] back, and throws otherwise. */
+    /**
+     * Replaces the copy, whole or not at all: it returns only once a read gets [copy] back. Otherwise it throws an [IOException]:
+     * [CopyNotReplaced] when the store kept what it held (a read gets that), [CopyNotConfirmed] when the read that was to tell
+     * failed (it holds [copy] or what it held, ADR 0041).
+     */
     fun write(copy: DirectBootCopy)
 
     /** Sets the copy aside, broken (ADR 0041): no read gets it again, and the next write starts a new one. */
     fun quarantine()
 }
 
+/** A write of the copy the store did not take: it holds what it held (a read gets that). */
+class CopyNotReplaced(cause: Throwable? = null) : IOException("the copy was not replaced", cause)
+
+/** A write of the copy no read could confirm: the store holds it, or what it held. */
+class CopyNotConfirmed(cause: Throwable) : IOException("the copy written could not be read back", cause)
+
+/** The copy could not be read this time (an I/O error): nothing is judged by it, and nothing written over it (ADR 0041). */
+class CopyUnreadable(cause: Throwable) : IOException("the Direct Boot copy could not be read", cause)
+
 /**
  * The copy in one file of device-protected storage ([FILE_NAME], `AtomicFile`: written whole or not at all, and synced). A
  * name of its own: the old app's copy (`engine-direct-boot.json`) is of another shape (taking it over is R5's).
  *
  * `AtomicFile.finishWrite` logs a sync or a rename that failed and returns as if it had written: a write is read back, and is
- * one only when the read gets what was written (ADR 0041). A broken copy is set aside as [BROKEN_NAME] (the last one only).
+ * one only when the read gets what was written (ADR 0041). The read gets the old copy (or none) when the rename failed: not
+ * replaced; a read that fails tells nothing (not confirmed). A broken copy is set aside as [BROKEN_NAME] (the last one only).
  */
 @Singleton
 class AtomicFileDirectBootStore internal constructor(open: () -> AtomicFile) : DirectBootStore {
@@ -207,21 +222,28 @@ class AtomicFileDirectBootStore internal constructor(open: () -> AtomicFile) : D
 
     override fun write(copy: DirectBootCopy) {
         val bytes = CODEC.encodeToString(DirectBootCopy.serializer(), copy).encodeToByteArray()
-        val out = file.startWrite()
+        val out = try {
+            file.startWrite()
+        } catch (error: IOException) {
+            throw CopyNotReplaced(error)
+        }
         try {
             out.write(bytes)
         } catch (error: IOException) {
             file.failWrite(out)
-            throw error
+            throw CopyNotReplaced(error)
         }
         file.finishWrite(out)
-        // What a later read gets: the old copy when the rename failed (or, before API 30, the backup left behind).
+        // What a later read gets: the old copy when the rename failed (or, before API 30, the backup left behind), none when
+        // there was none.
         val back = try {
             file.readFully()
+        } catch (error: FileNotFoundException) {
+            throw CopyNotReplaced(error)
         } catch (error: IOException) {
-            throw IOException("the copy was not replaced", error)
+            throw CopyNotConfirmed(error)
         }
-        if (!back.contentEquals(bytes)) throw IOException("the copy was not replaced")
+        if (!back.contentEquals(bytes)) throw CopyNotReplaced()
     }
 
     override fun quarantine() {
@@ -258,10 +280,20 @@ class MemoryDirectBootStore(var copy: DirectBootCopy? = null) : DirectBootStore 
 
 /**
  * The copy as the alarm core's ledger before the first unlock ([LedgerStore], judged as the ledger is), and the copy the
- * passes write after it. It is read once, then kept in memory; every write outside a transaction is in the store before it
- * returns, and a transaction's at its end (all or nothing), as the ledger's are: memory takes a change only once the store
- * has it, so a write that failed is written again by the next pass. A copy that cannot be read is an empty one ([load]): the
- * ledger stays the record, and only what would ring before the first unlock is lost until a pass writes it again.
+ * passes write after it. It is read once, then kept in memory ([state]); every write outside a transaction goes to the store
+ * before it returns, and a transaction's at its end (all or nothing), as the ledger's do.
+ *
+ * The copy here is what the alarm core goes by: it never goes back to what the store held before (ADR 0041). A write the
+ * store does not confirm, not replaced or its read back failed, is written again at once ([ATTEMPTS] in all); still not
+ * confirmed, the copy here stays as it is ([unsynced]) and the store is written whole again by every write after it, a pass's
+ * [flush] too, until a read confirms one: the alarm core asks for that pass ([AlarmEngine]). So an answer or a ring the store
+ * may hold is never undone here, and one it may not hold is written again; until it is, a reboot or a process that ends
+ * finds the copy as the store holds it.
+ *
+ * A copy not read (an I/O error) is no copy: every call that needs it fails ([CopyUnreadable]) and reads it again, and nothing
+ * is written over it, so a read error never turns what the store holds into an empty copy. One read but broken (not JSON,
+ * another version, an event, an alarm's settings or an occurrence the alarm core cannot judge) is set aside and is an empty
+ * copy ([load]).
  *
  * Used under the alarm core's lock only. Written to while [journaling] (before the first unlock), the copy is [DirectBootCopy.unmerged].
  */
@@ -274,6 +306,14 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
     @Volatile
     var journaling = false
 
+    /**
+     * Whether the store may not hold the copy as it is here: a write it did not confirm. Every write until one is confirmed
+     * writes the whole copy ([flush] too, with nothing changed).
+     */
+    @Volatile
+    var unsynced = false
+        private set
+
     private class State(
         val alarms: LinkedHashMap<String, CopyAlarm>,
         val entries: LinkedHashMap<String, LedgerEntry>,
@@ -283,9 +323,16 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
     ) {
         fun copy() = State(LinkedHashMap(alarms), LinkedHashMap(entries), LinkedHashMap(reservations), sentinelBoot, unmerged)
 
-        /** Throws unless every alarm's settings are ones an alarm can have (what the alarm core reads of them). */
+        /**
+         * Throws unless the alarm core can read and judge all of it: every alarm's settings ones an alarm can have, every
+         * occurrence's ID the one of its alarm, version and moment (`OccurrenceIds`: a version below 1, a moment off the second or
+         * out of range is no occurrence, and would fail every pass that judges it, here and in the ledger once merged).
+         */
         fun check() {
             alarms.values.forEach { it.settings() }
+            for ((id, e) in entries) {
+                if (e.occurrenceId != id || OccurrenceIds.occurrenceId(e.alarmId, e.scheduleVersion, e.plannedAt) != id) error("an occurrence whose ID is not its own")
+            }
         }
 
         fun toCopy() = DirectBootCopy(
@@ -310,64 +357,85 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
     private fun state(): State = state ?: load().also { state = it }
 
     /**
-     * The copy as the store has it, read and turned into what the alarm core reads in one go (ADR 0041). Not read this time
-     * (an I/O error): empty for this process, the file left for the next. Read but broken (not JSON, another version, an
-     * event, a reservation or an alarm's settings that do not convert): empty, and set aside, so the ledger recovers once
-     * unlocked and nothing rings from it before then. None of a broken copy is used: an occurrence missing an event could ring
-     * again.
+     * The copy as the store has it, read and turned into what the alarm core reads in one go (ADR 0041). Not read (an I/O
+     * error, [ATTEMPTS] times): [CopyUnreadable], nothing kept, so the next call reads it again and nothing is written over it.
+     * Read but broken (not JSON, another version, an event, a reservation, an alarm's settings or an occurrence that does not
+     * convert or check): empty, and set aside, so the ledger recovers once unlocked and nothing rings from it before then. None
+     * of a broken copy is used: an occurrence missing an event could ring again.
      */
     private fun load(): State {
-        val copy = try {
-            store.read() ?: return State.of(DirectBootCopy())
-        } catch (error: IOException) {
-            log.event("DIRECT_BOOT_UNREADABLE", "error" to error.javaClass.simpleName)
-            return State.of(DirectBootCopy())
-        } catch (error: Exception) {
-            return broken("error" to error.javaClass.simpleName)
+        var unread: IOException? = null
+        repeat(ATTEMPTS) {
+            val copy = try {
+                store.read() ?: return State.of(DirectBootCopy())
+            } catch (error: IOException) {
+                unread = error
+                return@repeat
+            } catch (error: Exception) {
+                return broken("error" to error.javaClass.simpleName)
+            }
+            if (copy.version != DirectBootCopy.VERSION) return broken("version" to copy.version)
+            return try {
+                State.of(copy).also(State::check)
+            } catch (error: Exception) {
+                broken("error" to error.javaClass.simpleName)
+            }
         }
-        if (copy.version != DirectBootCopy.VERSION) return broken("version" to copy.version)
-        return try {
-            State.of(copy).also(State::check)
-        } catch (error: Exception) {
-            broken("error" to error.javaClass.simpleName)
-        }
+        val error = checkNotNull(unread)
+        log.event("DIRECT_BOOT_UNREADABLE", "error" to error.javaClass.simpleName)
+        throw CopyUnreadable(error)
     }
 
     private fun broken(why: Pair<String, Any?>): State {
         log.event("DIRECT_BOOT_UNREADABLE", why, "broken" to true)
-        try {
+        return setAside()
+    }
+
+    /** Sets what the store holds aside: an empty copy from now on, the store's once a write takes it. */
+    private fun setAside(): State {
+        unsynced = try {
             store.quarantine()
             log.event("DIRECT_BOOT_QUARANTINED")
+            false
         } catch (error: Exception) {
+            // Still there: written over by the next write (it was read, and is broken).
             log.event("DIRECT_BOOT_NOT_QUARANTINED", "error" to error.javaClass.simpleName)
+            true
         }
         return State.of(DirectBootCopy())
     }
 
     /**
-     * Applies [change] to the copy, and writes it to the store unless inside a transaction (that writes at its end). Should the
-     * write fail the change is undone. A change that changes nothing writes nothing.
+     * Applies [change] to the copy, and writes it to the store unless inside a transaction (that writes at its end). A change
+     * that changes nothing writes nothing. False: the store did not confirm it ([persist]); the change stands here all the same.
      */
-    private fun change(change: State.() -> Boolean) {
+    private fun change(change: State.() -> Boolean): Boolean {
         val s = state()
-        if (depth > 0) {
-            if (s.change() && journaling) s.unmerged = true
-            return
-        }
-        val before = s.copy()
-        if (!s.change()) return
+        if (!s.change()) return true
         if (journaling) s.unmerged = true
-        try {
-            persist(s)
-        } catch (error: Throwable) {
-            state = before
-            throw error
-        }
+        return depth > 0 || persist(s)
     }
 
-    private fun persist(s: State) {
-        store.write(s.toCopy())
+    /**
+     * Writes [s], the copy here, to the store: up to [ATTEMPTS] times until one is confirmed. False when none was: [unsynced],
+     * the store holding [s] or what it held (ADR 0041).
+     */
+    private fun persist(s: State): Boolean {
         observed.value = s.reservations.values.sortedWith(RESERVATION_ORDER)
+        val copy = s.toCopy()
+        var failure: Exception? = null
+        repeat(ATTEMPTS) {
+            try {
+                store.write(copy)
+                unsynced = false
+                return true
+            } catch (error: Exception) {
+                failure = error
+            }
+        }
+        unsynced = true
+        log.event("DIRECT_BOOT_NOT_CONFIRMED", "error" to failure?.javaClass?.simpleName, "attempts" to ATTEMPTS)
+        return false
     }
 
     // ---- What the alarm core reads besides the ledger.
@@ -382,37 +450,50 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
     /** The copy as it is. */
     fun snapshot(): DirectBootCopy = state().toCopy()
 
-    /** Replaces the copy with [copy] (written from the ledger by a pass); nothing written when it is the same. */
-    fun replace(copy: DirectBootCopy) {
+    /**
+     * Replaces the copy with [copy] (written from the ledger by a pass). True once the store holds it: nothing is written when
+     * it is the same and the store holds it. Not read, the copy is not written over ([CopyUnreadable]).
+     */
+    fun replace(copy: DirectBootCopy): Boolean {
         check(depth == 0) { "a copy replaced inside a transaction" }
-        val next = State.of(copy)
         val s = state()
-        if (next.toCopy() == s.toCopy()) return
-        persist(next)
+        val next = State.of(copy)
+        if (!unsynced && next.toCopy() == s.toCopy()) return true
         state = next
+        return persist(next)
+    }
+
+    /** Writes the copy again should the store not hold it ([unsynced]): the pass's, before the first unlock. True: it holds it. */
+    fun flush(): Boolean {
+        check(depth == 0) { "a copy flushed inside a transaction" }
+        val s = state ?: return true
+        return !unsynced || persist(s)
     }
 
     /** What was written before the first unlock is in the ledger: the copy stays as it is, not to be merged again. */
-    fun merged() {
-        change { (unmerged).also { unmerged = false } }
+    fun merged(): Boolean = change { (unmerged).also { unmerged = false } }
+
+    /** What the copy holds goes into the ledger no more (a merge that keeps failing, ADR 0041): set aside, an empty copy. */
+    fun giveUp() {
+        check(depth == 0) { "a copy given up inside a transaction" }
+        state = setAside()
+        observed.value = emptyList()
     }
 
     /**
      * [entry] and its [reservation] (null: none) as the ledger has them now, with how its alarm rings ([alarm]): put in the
-     * copy, in the place of what it held of that occurrence (an answer, a ring started, a timeout).
+     * copy, in the place of what it held of that occurrence (an answer, a ring started, a timeout). False: not confirmed.
      */
-    fun refresh(entry: LedgerEntry, reservation: Reservation?, alarm: CopyAlarm) {
-        change {
-            var changed = false
-            if (alarms[alarm.id] != alarm) { alarms[alarm.id] = alarm; changed = true }
-            if (entries[entry.occurrenceId] != entry) { entries[entry.occurrenceId] = entry; changed = true }
-            val held = reservations[entry.occurrenceId]
-            if (held != reservation) {
-                if (reservation == null) reservations.remove(entry.occurrenceId) else reservations[entry.occurrenceId] = reservation
-                changed = true
-            }
-            changed
+    fun refresh(entry: LedgerEntry, reservation: Reservation?, alarm: CopyAlarm): Boolean = change {
+        var changed = false
+        if (alarms[alarm.id] != alarm) { alarms[alarm.id] = alarm; changed = true }
+        if (entries[entry.occurrenceId] != entry) { entries[entry.occurrenceId] = entry; changed = true }
+        val held = reservations[entry.occurrenceId]
+        if (held != reservation) {
+            if (reservation == null) reservations.remove(entry.occurrenceId) else reservations[entry.occurrenceId] = reservation
+            changed = true
         }
+        changed
     }
 
     // ---- LedgerStore.
@@ -422,28 +503,36 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
 
     override suspend fun entry(occurrenceId: String): LedgerEntry? = state().entries[occurrenceId]
 
-    override suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant) = change {
-        if (occurrenceId in entries) return@change false
-        entries[occurrenceId] = LedgerEntry(occurrenceId, alarmId, scheduleVersion, plannedAt, false, null, false, emptyList())
-        true
+    override suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant) {
+        change {
+            if (occurrenceId in entries) return@change false
+            entries[occurrenceId] = LedgerEntry(occurrenceId, alarmId, scheduleVersion, plannedAt, false, null, false, emptyList())
+            true
+        }
     }
 
-    override suspend fun cancel(occurrenceId: String, reason: String, at: Instant) = change {
-        val e = entries[occurrenceId]?.takeIf { !it.cancelled } ?: return@change false
-        entries[occurrenceId] = e.copy(cancelled = true, cancelReason = reason)
-        true
+    override suspend fun cancel(occurrenceId: String, reason: String, at: Instant) {
+        change {
+            val e = entries[occurrenceId]?.takeIf { !it.cancelled } ?: return@change false
+            entries[occurrenceId] = e.copy(cancelled = true, cancelReason = reason)
+            true
+        }
     }
 
-    override suspend fun finalize(occurrenceId: String, at: Instant) = change {
-        val e = entries[occurrenceId]?.takeIf { !it.finalized } ?: return@change false
-        entries[occurrenceId] = e.copy(finalized = true)
-        true
+    override suspend fun finalize(occurrenceId: String, at: Instant) {
+        change {
+            val e = entries[occurrenceId]?.takeIf { !it.finalized } ?: return@change false
+            entries[occurrenceId] = e.copy(finalized = true)
+            true
+        }
     }
 
-    override suspend fun append(occurrenceId: String, event: MemberEvent) = change {
-        val e = checkNotNull(entries[occurrenceId]) { "an event of an occurrence the copy does not hold" }
-        entries[occurrenceId] = e.copy(events = e.events + event)
-        true
+    override suspend fun append(occurrenceId: String, event: MemberEvent) {
+        change {
+            val e = checkNotNull(entries[occurrenceId]) { "an event of an occurrence the copy does not hold" }
+            entries[occurrenceId] = e.copy(events = e.events + event)
+            true
+        }
     }
 
     override suspend fun reservations(): List<Reservation> = state().reservations.values.sortedWith(RESERVATION_ORDER)
@@ -452,11 +541,13 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
 
     override fun observeReservations(): Flow<List<Reservation>> = observed.asStateFlow()
 
-    override suspend fun putReservation(reservation: Reservation) = change {
-        (reservations[reservation.occurrenceId] != reservation).also { if (it) reservations[reservation.occurrenceId] = reservation }
+    override suspend fun putReservation(reservation: Reservation) {
+        change { (reservations[reservation.occurrenceId] != reservation).also { if (it) reservations[reservation.occurrenceId] = reservation } }
     }
 
-    override suspend fun dropReservation(occurrenceId: String) = change { reservations.remove(occurrenceId) != null }
+    override suspend fun dropReservation(occurrenceId: String) {
+        change { reservations.remove(occurrenceId) != null }
+    }
 
     override suspend fun markDelivered(occurrenceId: String, triggerAt: Instant, at: Instant): Boolean {
         var marked = false
@@ -480,9 +571,14 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
 
     override suspend fun sentinelBoot(): Int? = state().sentinelBoot
 
-    override suspend fun setSentinelBoot(boot: Int?) = change { (sentinelBoot != boot).also { sentinelBoot = boot } }
+    override suspend fun setSentinelBoot(boot: Int?) {
+        change { (sentinelBoot != boot).also { sentinelBoot = boot } }
+    }
 
-    /** One transaction: what [block] writes is in the store at its end, or none of it (an exception undoes it). */
+    /**
+     * One transaction: what [block] writes goes to the store at its end, whole ([persist]: the store may not confirm it, and it
+     * stands here all the same), or none of it (an exception undoes it here; nothing reached the store).
+     */
     override suspend fun <T> transaction(block: suspend () -> T): T {
         val start = if (depth == 0) state().copy() else null
         depth++
@@ -490,7 +586,7 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
             val result = block()
             if (start != null) {
                 val s = state()
-                if (s.toCopy() != start.toCopy()) persist(s)
+                if (unsynced || s.toCopy() != start.toCopy()) persist(s)
             }
             return result
         } catch (error: Throwable) {
@@ -501,8 +597,11 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
         }
     }
 
-    private companion object {
-        val RESERVATION_ORDER: Comparator<Reservation> = compareBy({ it.triggerAt }, { it.occurrenceId })
+    companion object {
+        /** How many times a read or a write of the store is tried before it counts as failed. */
+        const val ATTEMPTS = 3
+
+        private val RESERVATION_ORDER: Comparator<Reservation> = compareBy({ it.triggerAt }, { it.occurrenceId })
     }
 }
 

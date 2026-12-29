@@ -10,6 +10,8 @@ import app.larmu.core.data.AlarmRepository
 import app.larmu.core.data.AlarmSettings
 import app.larmu.core.data.LedgerStore
 import app.larmu.core.data.MemberEvent
+import app.larmu.core.data.Reservation
+import app.larmu.core.data.ReservationApi
 import app.larmu.core.data.RoomAlarmRepository
 import app.larmu.core.data.RoomLedgerStore
 import app.larmu.core.data.TriggerKind
@@ -38,7 +40,9 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The Direct Boot copy (PRD 6.3.7, ADR 0041): before the first unlock the alarm core reads the copy for the ledger (judged
@@ -89,6 +93,19 @@ class DirectBootTest {
         }
     }
 
+    /**
+     * An `AtomicFile` whose reads fail while [blind] (an I/O error): a write is renamed in place all the same, and the read that
+     * is to confirm it fails.
+     */
+    private class BlindAtomicFile(base: File) : AtomicFile(base) {
+        var blind = false
+
+        override fun readFully(): ByteArray {
+            if (blind) throw IOException("EIO")
+            return super.readFully()
+        }
+    }
+
     /** [target] as the alarm core sees it: a call while [locked] is a read of credential-encrypted storage, and fails. */
     private inline fun <reified T : Any> guarded(target: T): T =
         Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, args ->
@@ -108,10 +125,11 @@ class DirectBootTest {
         budget: ReservationBudget = ReservationBudget.DEFAULT,
         ledger: LedgerStore = this.ledger,
         store: DirectBootStore = this.store,
+        rechecks: Rechecks = Rechecks.NONE,
     ): AlarmEngine {
         rings = ActiveRings()
         val copy = DirectBootLedger(store, log)
-        return AlarmEngine(repository, ledger, os, clock, log, budget, rings, directBoot = DirectBoot(UserUnlock { !locked }, copy))
+        return AlarmEngine(repository, ledger, os, clock, log, budget, rings, rechecks, directBoot = DirectBoot(UserUnlock { !locked }, copy))
     }
 
     private fun nextProcess(budget: ReservationBudget = ReservationBudget.DEFAULT) {
@@ -322,27 +340,37 @@ class DirectBootTest {
     }
 
     /**
-     * A copy that cannot be read is an empty one: nothing rings from it, and the ledger is untouched. Read but not a copy
-     * (broken), it is set aside; not read this time (an I/O error), the file is left for the next process.
+     * A copy read but not a copy (broken) is set aside and is an empty one: nothing rings from it, and the ledger is untouched.
+     * One not read this time (an I/O error) is no copy: the pass fails (its job runs again), nothing is set aside or written over
+     * it, and the next call reads it again (ADR 0041).
      */
     @Test
-    fun anUnreadableCopyIsEmpty() = runTest {
+    fun aBrokenCopyIsSetAsideAndOneNotReadIsLeftAsItIs() = runTest {
         create()
         for ((failure, setAside) in listOf(IllegalStateException("corrupt") to true, IOException("busy") to false)) {
             lockedReboot()
             var quarantined = false
+            var written = 0
             engine = AlarmEngine(
                 repository, ledger, os, clock, log, ReservationBudget.DEFAULT, rings,
                 directBoot = DirectBoot(UserUnlock { !locked }, DirectBootLedger(object : DirectBootStore {
                     override fun read(): DirectBootCopy = throw failure
-                    override fun write(copy: DirectBootCopy) = Unit
+                    override fun write(copy: DirectBootCopy) {
+                        written++
+                    }
                     override fun quarantine() {
                         quarantined = true
                     }
                 }, log)),
             )
             events.clear()
-            assertEquals(ReconcileReport(), engine.reconcileAll("LOCKED_BOOT").copy(recheckAt = null))
+            val pass = runCatching { engine.reconcileAll("LOCKED_BOOT") }
+            if (setAside) {
+                assertEquals(ReconcileReport(), pass.getOrThrow().copy(recheckAt = null))
+            } else {
+                assertTrue("the pass fails: ${pass.exceptionOrNull()}", pass.exceptionOrNull() is IOException)
+                assertEquals("nothing written over it", 0, written)
+            }
             assertEquals(1, events.count { it.first == "DIRECT_BOOT_UNREADABLE" })
             assertEquals(failure.javaClass.simpleName, setAside, quarantined)
             assertEquals(emptyList<String>(), ceReads)
@@ -553,5 +581,288 @@ class DirectBootTest {
         engine.reconcileAll("BOOT")
         assertEquals(listOf(cycle), events(tue).filterIsInstance<MemberEvent.RingStarted>().map { it.cycleId })
         assertEquals("Wake", rings[tue]?.title)
+    }
+    /**
+     * A copy the store did not take (2-2b-2 second review): a pass writes it again within seconds, not the next periodic one,
+     * and again further apart while it fails, at most a minute apart; once written, a reboot that stays locked rings nothing
+     * of the alarm switched off.
+     */
+    @Test
+    fun aCopyTheStoreDidNotTakeIsWrittenAgainSoon() = runTest {
+        val file = LosingAtomicFile(File(folder.root, AtomicFileDirectBootStore.FILE_NAME))
+        val fileStore = AtomicFileDirectBootStore { file }
+        val asked = CopyOnWriteArrayList<Instant>()
+        engine = process(store = fileStore, rechecks = Rechecks { asked += it })
+        val alarm = create()
+        assertEquals(2, fileStore.read()?.entries?.size)
+        file.lose = true
+        LocalAlarms(repository, engine, clock).setEnabled(alarm, false)
+        assertEquals("the old copy stays", 2, fileStore.read()?.entries?.size)
+        assertEquals(1, asked.size)
+        assertTrue("asked ${asked.single()}", !asked.single().isAfter(clock.now.plusSeconds(5)))
+        var before = Duration.ZERO
+        repeat(6) {
+            clock.now = asked.last()
+            engine.reconcileAll("RECHECK")
+            val wait = Duration.between(clock.now, asked.last())
+            assertTrue("then in $wait", wait >= before && wait <= Duration.ofMinutes(1))
+            before = wait
+        }
+        file.lose = false
+        clock.now = asked.last()
+        engine.reconcileAll("RECHECK")
+        assertEquals(emptyList<CopyEntry>(), fileStore.read()?.entries)
+        val after = asked.size
+        engine.reconcileAll("PERIODIC")
+        assertEquals("written: nothing more asked", after, asked.size)
+
+        os.reboot()
+        locked = true
+        engine = process(store = fileStore)
+        assertEquals(emptyList<String>(), engine.reconcileAll("LOCKED_BOOT").armed)
+        assertEquals(emptyMap<String, Pair<TriggerKind, Instant>>(), os.armed)
+    }
+
+    /**
+     * A pass that fails (the ledger failing too) while a copy the store did not take waits to be written again: it asks for the
+     * next pass all the same, so the copy is written once both recover, not by whatever reconcile comes next.
+     */
+    @Test
+    fun aPassThatFailsStillAsksForTheCopyNotTaken() = runTest {
+        val file = LosingAtomicFile(File(folder.root, AtomicFileDirectBootStore.FILE_NAME))
+        val fileStore = AtomicFileDirectBootStore { file }
+        val asked = CopyOnWriteArrayList<Instant>()
+        var failing = false
+        val failingLedger = object : LedgerStore by ledger {
+            override suspend fun reservations(): List<Reservation> = if (failing) throw IOException("disk") else ledger.reservations()
+        }
+        engine = process(ledger = failingLedger, store = fileStore, rechecks = Rechecks { asked += it })
+        val alarm = create()
+        file.lose = true
+        LocalAlarms(repository, engine, clock).setEnabled(alarm, false)
+        assertEquals(1, asked.size)
+        failing = true
+        repeat(2) {
+            clock.now = asked.last()
+            assertTrue(runCatching { engine.reconcileAll("RECHECK") }.isFailure)
+            assertEquals("asked again", it + 2, asked.size)
+        }
+        failing = false
+        file.lose = false
+        clock.now = asked.last()
+        engine.reconcileAll("RECHECK")
+        assertEquals(emptyList<CopyEntry>(), fileStore.read()?.entries)
+        val after = asked.size
+        engine.reconcileAll("PERIODIC")
+        assertEquals("written: nothing more asked", after, asked.size)
+    }
+
+    /**
+     * A dismissal before the first unlock whose write is renamed in place and whose read back fails (2-2b-2 second review): not
+     * known not to be in the store, it is not undone. The answer stands, the pass after it does not resume the ring, and the
+     * copy is written again; a process after it reads the dismissal too.
+     */
+    @Test
+    fun aDismissalTheStoreCouldNotConfirmIsNotUndone() = runTest {
+        val file = BlindAtomicFile(File(folder.root, AtomicFileDirectBootStore.FILE_NAME))
+        val fileStore = AtomicFileDirectBootStore { file }
+        engine = process(store = fileStore)
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        os.reboot()
+        locked = true
+        engine = process(store = fileStore)
+        engine.reconcileAll("LOCKED_BOOT")
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        val ring = (trigger(tue, tue0700) as TriggerOutcome.Start).ring
+        file.blind = true
+        // As the ring controller does: the ring stops whatever the answer came to, and a pass follows.
+        val outcome = runCatching { engine.act(tue, ring.cycleId, RingAction.DISMISS) }
+        rings.remove(tue, ring.cycleId)
+        runCatching { engine.reconcileAll("RING_ACTION") }
+        assertTrue("the answer stands: $outcome", outcome.getOrNull() is ActOutcome.Applied)
+        assertFalse("not resumed: ${os.armed[tue]}", os.armed[tue]?.first == TriggerKind.RESUME)
+        assertTrue(events.any { it.first == "DIRECT_BOOT_NOT_CONFIRMED" })
+        file.blind = false
+        val written = checkNotNull(fileStore.read()).entries.single { it.occurrenceId == tue }
+        assertEquals(listOf(CopyEvent.RING_STARTED, CopyEvent.LOCAL_ACTION), written.events.map { it.type })
+
+        engine = process(store = fileStore)
+        engine.reconcileAll("LOCKED")
+        assertFalse(os.armed[tue]?.first == TriggerKind.RESUME)
+        assertEquals(emptyList<String>(), ceReads)
+    }
+
+    /**
+     * A write whose read back fails is written again at once and, still not confirmed, stands in the copy here: the next write
+     * writes the whole copy, even the same one, until a read confirms it.
+     */
+    @Test
+    fun aWriteThatCouldNotBeConfirmedStandsAndIsWrittenAgain() {
+        val file = BlindAtomicFile(File(folder.root, AtomicFileDirectBootStore.FILE_NAME))
+        val fileStore = AtomicFileDirectBootStore { file }
+        val writes = AtomicInteger()
+        val counting = object : DirectBootStore by fileStore {
+            override fun write(copy: DirectBootCopy) {
+                writes.incrementAndGet()
+                fileStore.write(copy)
+            }
+        }
+        val copy = DirectBootLedger(counting, log)
+        val first = DirectBootCopy(alarms = listOf(CopyAlarm.of("a", AlarmSettings())))
+        // Read first (none yet): a copy not read is not written.
+        assertEquals(DirectBootCopy(), copy.snapshot())
+        file.blind = true
+        runCatching { copy.replace(first) }
+        assertEquals("written again at once", 3, writes.get())
+        assertEquals("not undone", first, copy.snapshot())
+        file.blind = false
+        copy.replace(first)
+        assertEquals("the same copy, written again", 4, writes.get())
+        assertEquals(first, fileStore.read())
+        copy.replace(first)
+        assertEquals("confirmed: nothing to write", 4, writes.get())
+    }
+
+    /**
+     * An occurrence in the copy, not in the ledger yet, whose alarm is one the ledger does not hold (2-2b-2 second review): it
+     * is dropped, with its reservation, and the rest of the copy is merged.
+     */
+    @Test
+    fun aCopiedOccurrenceOfAnAlarmTheLedgerDoesNotHoldIsDroppedAndTheRestMerged() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        lockedReboot()
+        engine.reconcileAll("LOCKED_BOOT")
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        val ring = (trigger(tue, tue0700) as TriggerOutcome.Start).ring
+        val stranger = UUID.randomUUID().toString()
+        val orphan = OccurrenceIds.occurrenceId(stranger, 1, wed0700)
+        store.copy = copy().let { c ->
+            c.copy(
+                entries = c.entries + CopyEntry(orphan, stranger, 1, wed0700.toEpochMilli(), events = listOf(CopyEvent(CopyEvent.RECOVERY_MISSED, tue0700.toEpochMilli()))),
+                reservations = c.reservations + CopyReservation(
+                    orphan, stranger, TriggerKind.PLANNED, wed0700.toEpochMilli(), api = ReservationApi.ALARM_CLOCK, bootCount = os.boot,
+                    registeredAtMs = clock.now.toEpochMilli(),
+                ),
+            )
+        }
+        nextProcess()
+        locked = false
+        val merged = runCatching { engine.reconcileAll("BOOT") }
+        assertTrue("the merge and the pass after it: ${merged.exceptionOrNull()}", merged.isSuccess)
+        assertNull("not merged", ledger.entry(orphan))
+        assertNull(ledger.reservation(orphan))
+        assertEquals(listOf(ring.cycleId), events(tue).filterIsInstance<MemberEvent.RingStarted>().map { it.cycleId })
+        // That ring went with its process: resumed.
+        assertEquals(TriggerKind.RESUME, os.armed[tue]?.first)
+        assertEquals(2, events.last { it.first == "DIRECT_BOOT_MERGED" }.second["dropped"])
+        assertFalse(copy().unmerged)
+    }
+
+    /**
+     * A copy whose occurrence is no occurrence (version 0: the old check read only the alarms' settings, and once merged it
+     * failed every pass): broken, set aside, so no pass fails before the unlock or after it, and the ledger recovers.
+     */
+    @Test
+    fun aCopyWhoseOccurrenceIsNoOccurrenceIsSetAsideAndTheLedgerRecovers() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        val wed = id(alarm, wed0700)
+        lockedReboot()
+        engine.reconcileAll("LOCKED_BOOT")
+        val broken = copy().let { c -> c.copy(entries = c.entries.map { if (it.occurrenceId == wed) it.copy(scheduleVersion = 0) else it }) }
+        store.copy = broken
+        nextProcess()
+        val before = runCatching { engine.reconcileAll("LOCKED") }
+        assertTrue("the pass before the unlock: ${before.exceptionOrNull()}", before.isSuccess)
+        assertEquals(broken, store.quarantined)
+        locked = false
+        val unlocked = runCatching { engine.reconcileAll("BOOT") }
+        assertTrue("the pass after the unlock: ${unlocked.exceptionOrNull()}", unlocked.isSuccess)
+        assertEquals(setOf(tue, wed), os.armed.keys)
+        nextProcess()
+        assertTrue(runCatching { engine.reconcileAll("APP_START") }.isSuccess)
+    }
+
+    /**
+     * A merge the ledger keeps failing (what the copy holds it does not take): the call fails once and the next merges again;
+     * failing again, the copy is given up, set aside, and the ledger recovers without it. No call fails for it after that.
+     */
+    @Test
+    fun aMergeThatKeepsFailingIsGivenUpAndTheLedgerRecovers() = runTest {
+        var poison: String? = null
+        val failing = object : LedgerStore by ledger {
+            override suspend fun append(occurrenceId: String, event: MemberEvent) {
+                if (event is MemberEvent.RingStarted && event.cycleId == poison) throw IllegalStateException("the ledger does not take it")
+                ledger.append(occurrenceId, event)
+            }
+        }
+        engine = process(ledger = failing)
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        os.reboot()
+        locked = true
+        engine = process(ledger = failing)
+        engine.reconcileAll("LOCKED_BOOT")
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        poison = (trigger(tue, tue0700) as TriggerOutcome.Start).ring.cycleId
+        val unmerged = copy()
+        locked = false
+        assertTrue("the first fails", runCatching { engine.reconcileAll("BOOT") }.isFailure)
+        val again = runCatching { engine.reconcileAll("APP_START") }
+        assertTrue("the next recovers: ${again.exceptionOrNull()}", again.isSuccess)
+        assertEquals(unmerged, store.quarantined)
+        assertTrue(runCatching { engine.reconcileAll("PERIODIC") }.isSuccess)
+        assertTrue(tue in os.armed.keys)
+    }
+
+    /**
+     * A copy that could not be read is never written over (2-2b-2 second review): before the first unlock the pass fails (its
+     * job runs again) and writes nothing; read again by the next call. After the unlock, the ledger goes on without it, and it
+     * is neither merged nor written over until a call reads it; that call merges it.
+     */
+    @Test
+    fun aCopyThatCouldNotBeReadIsNeverWrittenOver() = runTest {
+        var blind = false
+        val blinding = object : DirectBootStore {
+            override fun read(): DirectBootCopy? = if (blind) throw IOException("EIO") else store.read()
+            override fun write(copy: DirectBootCopy) = store.write(copy)
+            override fun quarantine() = store.quarantine()
+        }
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        val wed = id(alarm, wed0700)
+        val good = copy()
+        os.reboot()
+        locked = true
+        engine = process(store = blinding)
+        blind = true
+        val failed = runCatching { engine.reconcileAll("LOCKED_BOOT") }
+        assertTrue("the pass fails: ${failed.exceptionOrNull()}", failed.exceptionOrNull() is IOException)
+        assertEquals("not written over", good, store.copy)
+        assertEquals(emptyMap<String, Pair<TriggerKind, Instant>>(), os.armed)
+        blind = false
+        assertEquals(setOf(tue, wed), engine.reconcileAll("LOCKED_BOOT").armed.toSet())
+
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        trigger(tue, tue0700)
+        answer(tue, RingAction.DISMISS)
+        val unmerged = copy()
+        assertTrue(unmerged.unmerged)
+        locked = false
+        engine = process(store = blinding)
+        blind = true
+        assertTrue(runCatching { engine.reconcileAll("BOOT") }.isSuccess)
+        assertEquals("not written over", unmerged, store.copy)
+        assertTrue(events.any { it.first == "DIRECT_BOOT_NOT_MERGED" })
+        blind = false
+        engine.reconcileAll("APP_START")
+        assertTrue(events(tue).any { it is MemberEvent.LocalAction })
+        assertFalse(copy().unmerged)
     }
 }

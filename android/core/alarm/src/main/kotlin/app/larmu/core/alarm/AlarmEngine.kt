@@ -218,6 +218,12 @@ class AlarmEngine @Inject constructor(
     /** Whether a call found the device unlocked and merged what the copy took, since the last call that found it locked ([openBook]; [mutex]). */
     private var mergeLooked = false
 
+    /** How many merges of the copy in a row failed in this process ([merge]; [mutex]). */
+    private var mergeFailures = 0
+
+    /** Since when the Direct Boot copy has not been written, in this process ([copyRetry]; [mutex]); null: it was, last time. */
+    private var copyFailingSince: Instant? = null
+
     /** Whether a pass of this process has read the sentinel (guarded by [mutex]); no force-stop comes after: it ends the process. */
     private var sentinelRead = false
 
@@ -269,10 +275,16 @@ class AlarmEngine @Inject constructor(
                 log.event("SENTINEL_ARMED", "cause" to cause, "ok" to ok)
             }
             if (sentinel != Sentinel.UNKNOWN) sentinelRead = true
-            // Not before the first unlock: the copy is the ledger then, and holds what is to be merged.
-            if (!book.pinned) copy(pass)
+            // Before the first unlock the copy is the ledger, written as the pass went (and again here should the store not have
+            // confirmed it); after it, written from the ledger.
+            copyRetry(if (book.pinned) directBoot.copy.flush() else copy(pass))
             report.recheckAt?.let(rechecks::at)
             return report
+        } catch (error: Throwable) {
+            // A pass that fails writes no copy. Before the first unlock nothing is judged without the copy (not read), and a copy
+            // the store has not taken is still to be written: either way a pass soon tries again (ADR 0041).
+            if (error is CopyUnreadable || copyFailingSince != null || directBoot.copy.unsynced) copyRetry(written = false)
+            throw error
         } finally {
             mutex.unlock()
         }
@@ -360,6 +372,7 @@ class AlarmEngine @Inject constructor(
         val id = trigger.occurrenceId
         var delivered = false
         var due = false
+        var copied: Boolean? = null
         // One transaction: the delivery and the ring it starts are written together or not at all. A process that ends before
         // it commits leaves the reservation as it was, its trigger not recorded: the alarm clock came, and the next process's
         // reconcile asks the late ring (an inexact alarm may still be to come: it is kept within NEAR).
@@ -403,7 +416,7 @@ class AlarmEngine @Inject constructor(
             }.also { judged ->
                 // In the same transaction: the copy is never behind what the ledger commits of a ring (ADR 0041).
                 val alarm = read
-                if (!book.pinned && alarm != null && (delivered || due || judged is TriggerOutcome.Start)) refreshCopy(id, alarm)
+                if (!book.pinned && alarm != null && (delivered || due || judged is TriggerOutcome.Start)) copied = refreshCopy(id, alarm)
             }
         }
         // Ringing here before the alarm core takes the next trigger. Not once its end came while it was recorded (a slow write):
@@ -413,6 +426,7 @@ class AlarmEngine @Inject constructor(
         } else {
             outcome
         }
+        afterCopy(copied)
         if (delivered) log.event("DELIVERED", "cause" to "TRIGGER", "occurrenceId" to id, "at" to trigger.at.toString())
         if (due) log.event("DELIVERED", "cause" to "RING_STARTED", "occurrenceId" to id)
         return result
@@ -440,22 +454,24 @@ class AlarmEngine @Inject constructor(
             RingAction.SNOOZE -> MemberEvent.LocalAction(UUID.randomUUID().toString(), ActionType.SNOOZE, minutes, now)
             RingAction.DISMISS -> MemberEvent.LocalAction(UUID.randomUUID().toString(), ActionType.DISMISS, null, now)
         }
+        var copied: Boolean? = null
         ledger.transaction {
             val member = checkNotNull(ledger.entry(occurrenceId)).memberOrNew()
             val outcome = event.applyTo(member)
             if (outcome.result == ApplyResult.APPLIED) {
                 ledger.append(occurrenceId, event)
-                if (!book.pinned && alarm != null) refreshCopy(occurrenceId, alarm)
+                if (!book.pinned && alarm != null) copied = refreshCopy(occurrenceId, alarm)
                 ActOutcome.Applied(if (action == RingAction.SNOOZE) now.plus(Duration.ofMinutes(minutes.toLong())) else null)
             } else {
                 ActOutcome.Refused(outcome.reason ?: outcome.result.name)
             }
-        }
+        }.also { afterCopy(copied) }
     }
 
     /** The ring [cycleId] of [occurrenceId] ran out unanswered: missed, not dismissed. False when the ledger did not take it. */
     suspend fun timedOut(occurrenceId: String, cycleId: String): Boolean = mutex.withLock {
         openBook()
+        var copied: Boolean? = null
         ledger.transaction {
             val entry = ledger.entry(occurrenceId) ?: return@transaction false
             val member = entry.memberOrNew()
@@ -463,9 +479,9 @@ class AlarmEngine @Inject constructor(
             (event.applyTo(member).result == ApplyResult.APPLIED).also { applied ->
                 if (!applied) return@also
                 ledger.append(occurrenceId, event)
-                if (!book.pinned) book.alarm(entry.alarmId)?.let { refreshCopy(occurrenceId, it) }
+                if (!book.pinned) book.alarm(entry.alarmId)?.let { copied = refreshCopy(occurrenceId, it) }
             }
-        }
+        }.also { afterCopy(copied) }
     }
 
     /** The cycle of the latest ring the ledger recorded for the occurrence (the current one while it rings). */
@@ -507,7 +523,7 @@ class AlarmEngine @Inject constructor(
      * Direct Boot copy before the first unlock (judged as the ledger is, pinned). The first call of a process, or after one that
      * found the device locked, that finds it unlocked merges into the ledger what the copy took before ([merge]): every call
      * after it reads the ledger only, so each trigger is judged by the copy before the merge or by the ledger after it, never by
-     * both.
+     * both. A copy that cannot be read is merged by the first call that reads it; the ledger goes on meanwhile.
      */
     private suspend fun openBook() {
         if (!directBoot.unlock.unlocked()) {
@@ -520,8 +536,7 @@ class AlarmEngine @Inject constructor(
         directBoot.copy.journaling = false
         book = ledgerBook
         if (mergeLooked) return
-        merge()
-        mergeLooked = true
+        mergeLooked = merge()
     }
 
     /**
@@ -530,82 +545,155 @@ class AlarmEngine @Inject constructor(
      * timeout, a miss: a replay or one the ledger came to by itself is not taken again); its tombstone and end; the reservations
      * of a boot the ledger holds none of (what a pass before the unlock asked, with the deliveries of its triggers); the
      * sentinel's boot. So a pass after it finds the rings started then as rung, and the alarms asked then as standing. Then the
-     * copy is marked merged; a process that ends before that (or a copy that cannot be written) merges again, which takes
-     * nothing twice. Rings started from the copy take their alarm's title. A broken copy is empty once read ([DirectBootLedger]
-     * sets it aside): nothing to merge, and the ledger recovers. Should the ledger fail to write, this call fails and the next
-     * merges again.
+     * copy is marked merged; a process that ends before that (or a copy whose mark is not confirmed) merges again, which takes
+     * nothing twice. Rings started from the copy take their alarm's title.
+     *
+     * Only what fits the ledger is merged (ADR 0041): an occurrence of an alarm the ledger holds, the one the ledger holds of that
+     * ID if any, and the reservations of those, of their alarm; the rest is dropped, and the ledger goes by what it holds. An
+     * event older than the latest the ledger holds of its occurrence is not taken either: the ledger went on without it (a copy
+     * merged late). A broken copy is empty once read ([DirectBootLedger] sets it aside): nothing to merge.
+     *
+     * False: the copy could not be read, so nothing is merged yet and nothing written over it; the ledger goes on, and the next
+     * call reads it again. Should the ledger fail to write, this call fails and the next merges again; failing [MERGE_ATTEMPTS]
+     * times in this process, the copy is given up (set aside) so the ledger recovers without it.
      */
-    private suspend fun merge() {
-        if (!directBoot.copy.unmerged()) return
+    private suspend fun merge(): Boolean {
+        val unmerged = try {
+            directBoot.copy.unmerged()
+        } catch (error: CopyUnreadable) {
+            log.event("DIRECT_BOOT_NOT_MERGED", "why" to "UNREADABLE")
+            return false
+        }
+        if (!unmerged) return true
         val taken = directBoot.copy.snapshot()
         val now = clock.instant()
         var events = 0
         var reservations = 0
-        records.transaction {
-            for (copied in taken.entries) {
-                records.ensure(copied.occurrenceId, copied.alarmId, copied.scheduleVersion, Instant.ofEpochMilli(copied.plannedAtMs), now)
-                val held = checkNotNull(records.entry(copied.occurrenceId))
-                val member = held.memberOrNew()
-                val known = held.events.toSet()
-                for (event in copied.events.map { it.event() }) {
-                    if (event in known || event.applyTo(member).result != ApplyResult.APPLIED) continue
-                    records.append(copied.occurrenceId, event)
-                    events++
-                }
-                if (copied.cancelled && !held.cancelled) records.cancel(copied.occurrenceId, copied.cancelReason ?: "CANCELLED", now)
-                if (copied.finalized && !held.finalized) records.finalize(copied.occurrenceId, now)
-            }
-            for (copied in taken.reservations.map { it.reservation() }) {
-                val held = records.reservation(copied.occurrenceId)
-                if (held != null && held.bootCount == copied.bootCount) continue
-                records.putReservation(copied)
-                reservations++
-            }
-            taken.sentinelBoot?.let { if (records.sentinelBoot() != it) records.setSentinelBoot(it) }
-        }
+        var dropped = 0
         try {
-            directBoot.copy.merged()
+            records.transaction {
+                val kept = mutableMapOf<String, String>()
+                for (copied in taken.entries) {
+                    val plannedAt = Instant.ofEpochMilli(copied.plannedAtMs)
+                    val held = records.entry(copied.occurrenceId)
+                    val fits = repository.alarm(copied.alarmId) != null &&
+                        (held == null || held.alarmId == copied.alarmId && held.scheduleVersion == copied.scheduleVersion && held.plannedAt == plannedAt)
+                    if (!fits) {
+                        dropped++
+                        continue
+                    }
+                    kept[copied.occurrenceId] = copied.alarmId
+                    records.ensure(copied.occurrenceId, copied.alarmId, copied.scheduleVersion, plannedAt, now)
+                    val entry = held ?: checkNotNull(records.entry(copied.occurrenceId))
+                    val member = entry.memberOrNew()
+                    val known = entry.events.toSet()
+                    val latest = entry.events.maxOfOrNull { it.at }
+                    for (event in copied.events.map { it.event() }) {
+                        if (event in known || latest != null && event.at.isBefore(latest)) continue
+                        if (event.applyTo(member).result != ApplyResult.APPLIED) continue
+                        records.append(copied.occurrenceId, event)
+                        events++
+                    }
+                    if (copied.cancelled && !entry.cancelled) records.cancel(copied.occurrenceId, copied.cancelReason ?: "CANCELLED", now)
+                    if (copied.finalized && !entry.finalized) records.finalize(copied.occurrenceId, now)
+                }
+                for (copied in taken.reservations.map { it.reservation() }) {
+                    if (kept[copied.occurrenceId] != copied.alarmId) {
+                        dropped++
+                        continue
+                    }
+                    val held = records.reservation(copied.occurrenceId)
+                    if (held != null && held.bootCount == copied.bootCount) continue
+                    records.putReservation(copied)
+                    reservations++
+                }
+                taken.sentinelBoot?.let { if (records.sentinelBoot() != it) records.setSentinelBoot(it) }
+            }
         } catch (error: Exception) {
-            // In the ledger all the same: the next process merges again, which takes nothing twice, and a pass's copy ends it.
             RingController.failedUnlessCancelled(error)
-            log.event("DIRECT_BOOT_NOT_WRITTEN", "error" to error.javaClass.simpleName)
+            mergeFailures++
+            log.event("DIRECT_BOOT_NOT_MERGED", "why" to "FAILED", "error" to error.javaClass.simpleName, "failures" to mergeFailures)
+            if (mergeFailures < MERGE_ATTEMPTS) throw error
+            // It fails whatever the ledger: what it holds goes in no more, and the ledger recovers without it.
+            directBoot.copy.giveUp()
+            mergeFailures = 0
+            return true
         }
-        log.event("DIRECT_BOOT_MERGED", "entries" to taken.entries.size, "events" to events, "reservations" to reservations)
+        mergeFailures = 0
+        // In the ledger all the same: the next process merges again, which takes nothing twice, and a pass's copy ends it.
+        val marked = directBoot.copy.merged()
+        if (!marked) log.event("DIRECT_BOOT_NOT_WRITTEN", "why" to "MERGED")
+        copyRetry(marked)
+        log.event("DIRECT_BOOT_MERGED", "entries" to taken.entries.size, "events" to events, "reservations" to reservations, "dropped" to dropped)
         for (ring in rings.rings.value) {
             if (ring.title != null || ring.failOpen) continue
             repository.alarm(ring.alarmId)?.let { rings.retitle(ring.occurrenceId, ring.cycleId, it.title) }
         }
+        return true
     }
 
     /**
      * Writes the Direct Boot copy from the ledger after [pass] (ADR 0041), replacing it: what the pass leaves to ring
-     * ([Pass.copy]). A failure is logged and changes nothing else: the ledger stays the record, and the next pass writes it.
+     * ([Pass.copy]). True once the store holds it. A failure is logged and changes nothing else: the ledger stays the record,
+     * and a pass soon writes it again ([copyRetry]).
      */
-    private suspend fun copy(pass: Pass) {
+    private suspend fun copy(pass: Pass): Boolean {
         val started = System.nanoTime()
-        try {
+        return try {
             val copy = pass.copy(ledger.reservations())
-            directBoot.copy.replace(copy)
-            log.event("DIRECT_BOOT_COPIED", "entries" to copy.entries.size, "tookMs" to (System.nanoTime() - started) / 1_000_000)
+            val written = directBoot.copy.replace(copy)
+            log.event(
+                if (written) "DIRECT_BOOT_COPIED" else "DIRECT_BOOT_NOT_WRITTEN", "entries" to copy.entries.size,
+                "tookMs" to (System.nanoTime() - started) / 1_000_000,
+            )
+            written
         } catch (error: Exception) {
             RingController.failedUnlessCancelled(error)
             log.event("DIRECT_BOOT_NOT_WRITTEN", "error" to error.javaClass.simpleName)
+            false
         }
     }
 
     /**
      * Puts [occurrenceId] as the ledger has it now in the Direct Boot copy, with its reservation and how [alarm] rings: called in
      * the ledger's transaction that changed it (a ring started, a delivery, an answer, a timeout), so the copy is never behind
-     * what the ledger commits. A failure is logged and changes nothing else (the next pass writes the copy again).
+     * what the ledger commits. True once the store holds it; a failure is logged and changes nothing else ([afterCopy]).
      */
-    private suspend fun refreshCopy(occurrenceId: String, alarm: BookAlarm) {
-        try {
-            val entry = ledger.entry(occurrenceId) ?: return
-            directBoot.copy.refresh(entry, ledger.reservation(occurrenceId), CopyAlarm.of(alarm.id, alarm.settings))
-        } catch (error: Exception) {
-            RingController.failedUnlessCancelled(error)
-            log.event("DIRECT_BOOT_NOT_WRITTEN", "occurrenceId" to occurrenceId, "error" to error.javaClass.simpleName)
+    private suspend fun refreshCopy(occurrenceId: String, alarm: BookAlarm): Boolean = try {
+        val entry = ledger.entry(occurrenceId)
+        (entry == null || directBoot.copy.refresh(entry, ledger.reservation(occurrenceId), CopyAlarm.of(alarm.id, alarm.settings))).also {
+            if (!it) log.event("DIRECT_BOOT_NOT_WRITTEN", "occurrenceId" to occurrenceId)
         }
+    } catch (error: Exception) {
+        RingController.failedUnlessCancelled(error)
+        log.event("DIRECT_BOOT_NOT_WRITTEN", "occurrenceId" to occurrenceId, "error" to error.javaClass.simpleName)
+        false
+    }
+
+    /**
+     * After a trigger, an answer or a timeout: before the first unlock the copy is its ledger, and the store confirmed what it
+     * wrote or not ([DirectBootLedger.unsynced]); after it, [written] tells of the copy it refreshed (null: none).
+     */
+    private fun afterCopy(written: Boolean?) {
+        if (book.pinned) copyRetry(!directBoot.copy.unsynced) else written?.let(::copyRetry)
+    }
+
+    /**
+     * After a write of the Direct Boot copy ([written]: whether the store holds it now). One not written (not confirmed, or the
+     * copy not read) is written again by a pass [COPY_RETRY] after it, then as long after as it has been failing, at most
+     * [COPY_RETRY_MAX] apart, while the process lives (ADR 0041): until then a reboot that stays locked, or a process that ends
+     * before the first unlock, finds the copy as the store holds it. A process after this one writes it with its first pass.
+     */
+    private fun copyRetry(written: Boolean) {
+        val now = clock.instant()
+        if (written) {
+            copyFailingSince = null
+            return
+        }
+        val since = copyFailingSince ?: now.also { copyFailingSince = it }
+        val wait = Duration.between(since, now).coerceIn(COPY_RETRY, COPY_RETRY_MAX)
+        log.event("DIRECT_BOOT_RETRY", "inMs" to wait.toMillis())
+        rechecks.at(now.plus(wait))
     }
 
     /** What a call of the alarm core reads: a ledger, judged [pinned] or not, and its alarms. */
@@ -655,6 +743,15 @@ class AlarmEngine @Inject constructor(
 
         /** Why a trigger due when it came rings nothing: the ring it would start was over by the time it was handled. */
         const val RING_OVER = "RING_OVER"
+
+        /** How soon a pass writes again a Direct Boot copy the store did not take ([copyRetry], ADR 0041). */
+        val COPY_RETRY: Duration = Duration.ofSeconds(5)
+
+        /** How far apart those passes may be at most, while it keeps failing. */
+        val COPY_RETRY_MAX: Duration = Duration.ofMinutes(1)
+
+        /** How many merges of the copy in a row may fail in a process before it is given up ([merge]). */
+        const val MERGE_ATTEMPTS = 2
     }
 
     /**
