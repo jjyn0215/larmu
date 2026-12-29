@@ -73,10 +73,15 @@ dependencies {
     implementation(project(":core:logic"))
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
+    // The periodic reconcile (PRD 6.3.6): a unique periodic work whose worker Hilt builds (androidx.hilt).
+    api(libs.androidx.work.runtime)
+    implementation(libs.androidx.hilt.work)
+    ksp(libs.androidx.hilt.compiler)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.androidx.room.runtime)
+    testImplementation(libs.androidx.work.testing)
 }

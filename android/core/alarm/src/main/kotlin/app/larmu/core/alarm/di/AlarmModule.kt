@@ -2,9 +2,11 @@ package app.larmu.core.alarm.di
 
 import app.larmu.core.alarm.AndroidOsAlarms
 import app.larmu.core.alarm.OsAlarms
+import app.larmu.core.alarm.PeriodicReconciles
 import app.larmu.core.alarm.Rechecks
 import app.larmu.core.alarm.Reconciles
 import app.larmu.core.alarm.ReservationBudget
+import app.larmu.core.alarm.WorkManagerReconciles
 import app.larmu.core.alarm.ring.AndroidRinger
 import app.larmu.core.alarm.ring.Ringer
 import dagger.Binds
@@ -35,6 +37,10 @@ abstract class AlarmModule {
     /** The reconciles a reconcile asks for once a doubt it left ends (ADR 0038 decision 10). */
     @Binds
     abstract fun rechecks(impl: Reconciles): Rechecks
+
+    /** The periodic reconcile (PRD 6.3.6): WorkManager. */
+    @Binds
+    abstract fun periodic(impl: WorkManagerReconciles): PeriodicReconciles
 
     companion object {
         @Provides

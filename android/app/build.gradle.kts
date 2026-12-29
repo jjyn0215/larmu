@@ -88,6 +88,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
+    implementation(libs.androidx.hilt.work) // LarmuApp's WorkManager configuration (HiltWorkerFactory)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
@@ -96,6 +97,7 @@ dependencies {
     testImplementation(libs.hilt.android.testing)
     testImplementation(libs.androidx.room.runtime) // an in-memory ledger for the ringing flow test
     kspTest(libs.hilt.compiler)
+    testImplementation(libs.androidx.work.testing)
 }
 
 /** The release key from a properties file outside the repository; its values are never logged. */

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- R0: the application and its launcher only. The old app's component names, permissions and notification channels come
-     with the steps that need them (android/README.md 「옛 앱 위 업데이트」, native-migration-plan 2.2, R2·R5). -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<!-- The application and its launcher. The old app's component names, permissions and notification channels come with the
+     steps that need them (android/README.md 「옛 앱 위 업데이트」, native-migration-plan 2.2, R2·R5); the alarm core's are in
+     :core:alarm. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <application
         android:name=".LarmuApp"
         android:allowBackup="false"
@@ -16,5 +17,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- WorkManager keeps its database in credential-encrypted storage: it is started on demand after the first unlock
+             (LarmuApp's configuration), not by the startup provider at process start. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data android:name="androidx.work.WorkManagerInitializer" android:value="androidx.startup" tools:node="remove" />
+        </provider>
     </application>
 </manifest>

@@ -9,6 +9,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.larmu.core.alarm.AlarmEngine
 import app.larmu.core.alarm.EngineLog
+import app.larmu.core.alarm.PeriodicReconciles
 import app.larmu.core.alarm.di.AlarmScope
 import app.larmu.core.alarm.ring.ActiveRings
 import app.larmu.core.alarm.ring.RingScreen
@@ -32,6 +33,7 @@ class MainActivity : ComponentActivity() {
     @Inject @AlarmScope lateinit var scope: CoroutineScope
     @Inject lateinit var rings: ActiveRings
     @Inject lateinit var log: EngineLog
+    @Inject lateinit var periodic: PeriodicReconciles
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -57,5 +59,6 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // PRD 6.3.9 self-heal: every time the app comes to the front (the Activity runs only after the first unlock).
         scope.launch { engine.get().reconcileAll("APP_START") }
+        periodic.ensure()
     }
 }
