@@ -8,6 +8,7 @@ import app.larmu.core.data.AlarmDraft
 import app.larmu.core.data.AlarmSettings
 import app.larmu.core.data.LedgerStore
 import app.larmu.core.data.MemberEvent
+import app.larmu.core.data.Reservation
 import app.larmu.core.data.ReservationApi
 import app.larmu.core.data.RoomAlarmRepository
 import app.larmu.core.data.RoomLedgerStore
@@ -15,8 +16,11 @@ import app.larmu.core.data.TriggerKind
 import app.larmu.core.data.db.LarmuDatabase
 import app.larmu.core.logic.plan.OccurrenceIds
 import dagger.Lazy
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -977,6 +981,107 @@ class RingTriggerTest {
         assertEquals(100, rings.rings.value.size)
         val asked = os.calls.drop(calls).filter { it.startsWith("alarm clock") || it.startsWith("inexact") }
         assertEquals("only the late ring of the one held back, and the next occurrences", listOf("alarm clock $last"), asked.filter { c -> ids.any { c.endsWith(it) } })
+    }
+
+    /**
+     * After a reboot at 07:05 a new process's pass begins 07:09:53 and asks the late ring of 07:00 (its window ends 07:10:00);
+     * the ledger then holds it, with the alarm core, until [release]. Returns the occurrence, the moment it was asked, and the
+     * pass under way.
+     */
+    private suspend fun kotlinx.coroutines.CoroutineScope.aBootPassHeldAfterItAskedTheLateRing(
+        release: CompletableDeferred<Unit>,
+    ): Triple<String, Instant, Deferred<ReconcileReport>> {
+        val tue = id(create(), tue0700)
+        clock.now = tue0700.plusSeconds(300)
+        os.reboot()
+        val held = CompletableDeferred<Unit>()
+        val holding = object : LedgerStore by ledger {
+            override suspend fun putReservation(reservation: Reservation) {
+                ledger.putReservation(reservation)
+                if (reservation.occurrenceId == tue && held.complete(Unit)) release.await()
+            }
+        }
+        rings = ActiveRings()
+        engine = AlarmEngine(repository, holding, os, clock, NoLog, ReservationBudget.DEFAULT, rings)
+        val asked = tue0700.plusSeconds(593)
+        clock.now = asked
+        val pass = async { engine.reconcileAll("BOOT") }
+        held.await()
+        assertEquals(TriggerKind.LATE to asked, os.alarmClocks[tue])
+        return Triple(tue, asked, pass)
+    }
+
+    /**
+     * The 2-2b-1 review: the late ring asked 07:09:53 comes 07:09:58 while the pass that asked it still holds the alarm core,
+     * until 07:10:05, past the window. The trigger is judged as of when it came, and rings; the receiver is told it waits
+     * (it ends its broadcast then, so the triggers behind it reach the process).
+     */
+    @Test
+    fun aTriggerIsJudgedAsOfWhenItCameNotOnceThePassAheadOfItLetsItIn() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val (tue, asked, pass) = aBootPassHeldAfterItAskedTheLateRing(release)
+        val came = asked.plus(AlarmEngine.FUTURITY)
+        clock.now = came
+        os.deliver(tue)
+        var waited = 0
+        val handled = async(start = CoroutineStart.UNDISPATCHED) { engine.onTrigger(DeliveredTrigger(tue, asked)) { waited++ } }
+        assertFalse(handled.isCompleted)
+        assertEquals(1, waited)
+        clock.now = tue0700.plusSeconds(605)
+        release.complete(Unit)
+        pass.await()
+        val start = handled.await() as TriggerOutcome.Start
+        assertEquals(came, start.ring.startedAt)
+        assertEquals(listOf(came), started(tue).map { it.at })
+        assertEquals(1, waited)
+    }
+
+    /**
+     * A pass asked for while the one under way holds the alarm core (a recheck at 07:09:55) waits for the trigger that came
+     * after it: begun first at 07:10:05, it would find the occurrence's window closed and record it missed, and the trigger
+     * that came in time would ring nothing.
+     */
+    @Test
+    fun aTriggerThatCameGoesBeforeAPassNotBegunYet() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val (tue, asked, pass) = aBootPassHeldAfterItAskedTheLateRing(release)
+        clock.now = asked.plusSeconds(2)
+        val recheck = async(start = CoroutineStart.UNDISPATCHED) { engine.reconcileAll("RECHECK") }
+        clock.now = asked.plus(AlarmEngine.FUTURITY)
+        os.deliver(tue)
+        val handled = async(start = CoroutineStart.UNDISPATCHED) { engine.onTrigger(DeliveredTrigger(tue, asked)) }
+        clock.now = tue0700.plusSeconds(605)
+        release.complete(Unit)
+        pass.await()
+        assertTrue(handled.await() is TriggerOutcome.Start)
+        recheck.await()
+        assertEquals(1, started(tue).size)
+        assertTrue(checkNotNull(ledger.entry(tue)).events.none { it is MemberEvent.RecoveryMissed })
+    }
+
+    /** The moment the receiver tells it came is the one judged by, not when the alarm core gets the trigger. */
+    @Test
+    fun aTriggerIsJudgedAsOfTheMomentTheReceiverReadWhenItCame() = runTest {
+        val release = CompletableDeferred<Unit>().apply { complete(Unit) }
+        val (tue, asked, pass) = aBootPassHeldAfterItAskedTheLateRing(release)
+        pass.await()
+        val came = asked.plus(AlarmEngine.FUTURITY)
+        os.deliver(tue)
+        clock.now = tue0700.plusSeconds(605)
+        val start = engine.onTrigger(DeliveredTrigger(tue, asked, receivedAt = came)) as TriggerOutcome.Start
+        assertEquals(came, start.ring.startedAt)
+        assertEquals(listOf(came), started(tue).map { it.at })
+    }
+
+    /** A trigger the alarm core takes at once does not say it waits: its broadcast ends once its ring started. */
+    @Test
+    fun aTriggerThatNeedNotWaitSaysNothingOfWaiting() = runTest {
+        val tue = id(create(), tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        var waited = false
+        assertTrue(engine.onTrigger(DeliveredTrigger(tue, tue0700)) { waited = true } is TriggerOutcome.Start)
+        assertFalse(waited)
     }
 }
 

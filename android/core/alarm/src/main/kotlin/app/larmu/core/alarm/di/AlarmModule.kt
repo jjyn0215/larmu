@@ -3,6 +3,7 @@ package app.larmu.core.alarm.di
 import app.larmu.core.alarm.AndroidOsAlarms
 import app.larmu.core.alarm.OsAlarms
 import app.larmu.core.alarm.PeriodicReconciles
+import app.larmu.core.alarm.RecoveryReconciles
 import app.larmu.core.alarm.Rechecks
 import app.larmu.core.alarm.Reconciles
 import app.larmu.core.alarm.ReservationBudget
@@ -41,6 +42,10 @@ abstract class AlarmModule {
     /** The periodic reconcile (PRD 6.3.6): WorkManager. */
     @Binds
     abstract fun periodic(impl: WorkManagerReconciles): PeriodicReconciles
+
+    /** The recovery broadcasts' reconciles, run without holding the broadcast: WorkManager. */
+    @Binds
+    abstract fun recovery(impl: WorkManagerReconciles): RecoveryReconciles
 
     companion object {
         @Provides

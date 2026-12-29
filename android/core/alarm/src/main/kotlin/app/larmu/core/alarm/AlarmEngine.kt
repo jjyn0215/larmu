@@ -20,6 +20,9 @@ import app.larmu.core.logic.ring.ReconcileAction
 import app.larmu.core.logic.ring.MemberReducer
 import app.larmu.core.logic.ring.OccurrenceStatus
 import app.larmu.core.logic.ring.Reconciler
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Clock
@@ -49,8 +52,12 @@ data class ReconcileReport(
     val recheckAt: Instant? = null,
 )
 
-/** A trigger the receiver is handling: its occurrence and the moment it was asked for (null: the trigger does not tell). */
-data class DeliveredTrigger(val occurrenceId: String, val at: Instant?)
+/**
+ * A trigger the receiver is handling: its occurrence, the moment it was asked for (null: the trigger does not tell), and when
+ * it reached this process ([receivedAt], read first thing by the receiver; null: when the alarm core gets it). It is judged as
+ * of then ([AlarmEngine.onTrigger]), not once a pass ahead of it lets it in.
+ */
+data class DeliveredTrigger(val occurrenceId: String, val at: Instant?, val receivedAt: Instant? = null)
 
 /** What a trigger leads to ([AlarmEngine.onTrigger]): decided by the occurrence's state now, never by what the trigger tells. */
 sealed interface TriggerOutcome {
@@ -160,7 +167,7 @@ sealed interface ActOutcome {
  * and reported (예약 실패), and every pass asks for it again.
  *
  * A trigger is handled by [onTrigger]: the moment it was asked for is recorded on the reservation asked for that moment, and
- * the occurrence's state decides whether it rings; a ring it starts is recorded before it rings, in the same transaction as
+ * the occurrence's state as of when the trigger reached this process decides whether it rings; a ring it starts is recorded before it rings, in the same transaction as
  * the delivery, and the reservation whose trigger is not after now with it. That moment again (the clock set back) is never
  * asked again, by this process or a later one, after a reboot or a force-stop; a late ring is asked while one is due and
  * none is recorded, so a delivery that rang nothing does not keep it from ringing. The other alarm of a pair comes for the
@@ -194,6 +201,9 @@ class AlarmEngine @Inject constructor(
      */
     private val momentsHere = ConcurrentHashMap<Instant, Instant>()
 
+    /** Triggers that came and wait for the alarm core ([onTrigger]); a pass begins only once there are none ([lockAfterTriggers]). */
+    private val triggersWaiting = MutableStateFlow(0)
+
     /** What the sentinel job tells the first pass of a process. */
     private enum class Sentinel {
         /** It is there: no force-stop since it was scheduled, after a pass that asked for everything. */
@@ -212,21 +222,45 @@ class AlarmEngine @Inject constructor(
         UNKNOWN,
     }
 
-    suspend fun reconcileAll(cause: String): ReconcileReport = mutex.withLock {
-        val started = System.nanoTime()
-        val boot = os.bootCount()
-        val sentinel = if (sentinelRead) Sentinel.STANDING else readSentinel(boot)
-        val report = Pass(cause, boot, sentinel, started).run()
-        if (sentinel == Sentinel.GONE || sentinel == Sentinel.UNSET) {
-            // Only after the pass: while it is missing everything is asked again, so it stands again only once everything was.
-            // A refusal clears the record: its absence then proves nothing.
-            val ok = os.armSentinel()
-            ledger.setSentinelBoot(if (ok) boot else null)
-            log.event("SENTINEL_ARMED", "cause" to cause, "ok" to ok)
+    /**
+     * The reconcile: one pass over every alarm ([Pass]). It begins only once no trigger that came is waiting for the alarm core
+     * ([lockAfterTriggers]).
+     */
+    suspend fun reconcileAll(cause: String): ReconcileReport {
+        lockAfterTriggers()
+        try {
+            val started = System.nanoTime()
+            val boot = os.bootCount()
+            val sentinel = if (sentinelRead) Sentinel.STANDING else readSentinel(boot)
+            val report = Pass(cause, boot, sentinel, started).run()
+            if (sentinel == Sentinel.GONE || sentinel == Sentinel.UNSET) {
+                // Only after the pass: while it is missing everything is asked again, so it stands again only once everything was.
+                // A refusal clears the record: its absence then proves nothing.
+                val ok = os.armSentinel()
+                ledger.setSentinelBoot(if (ok) boot else null)
+                log.event("SENTINEL_ARMED", "cause" to cause, "ok" to ok)
+            }
+            if (sentinel != Sentinel.UNKNOWN) sentinelRead = true
+            report.recheckAt?.let(rechecks::at)
+            return report
+        } finally {
+            mutex.unlock()
         }
-        if (sentinel != Sentinel.UNKNOWN) sentinelRead = true
-        report.recheckAt?.let(rechecks::at)
-        report
+    }
+
+    /**
+     * Takes the alarm core for a pass once no trigger that came is waiting for it ([triggersWaiting]): a trigger is judged as of
+     * when it came ([DeliveredTrigger.receivedAt]), and a pass that began after that and before it is handled could judge its
+     * occurrence by a later clock (missed, its window closed meanwhile) and leave it nothing to ring. Only the pass under way
+     * when a trigger comes is ahead of it.
+     */
+    private suspend fun lockAfterTriggers() {
+        while (true) {
+            triggersWaiting.first { it == 0 }
+            mutex.lock()
+            if (triggersWaiting.value == 0) return
+            mutex.unlock()
+        }
     }
 
     /**
@@ -242,14 +276,34 @@ class AlarmEngine @Inject constructor(
      * Only this occurrence's alarm is read: the full reconcile runs after it ([Reconciles]), so a burst of triggers is not held
      * back behind one reconcile each. Its moment is noted first and once it is handled ([momentsHere]): the rest of that
      * moment are on their way here.
+     *
+     * "Now" is when the trigger reached this process ([DeliveredTrigger.receivedAt]), not when it is handled: a pass under way
+     * holds the alarm core for as long as it reads every alarm (seconds with hundreds), and a late ring it asked near the end
+     * of its window may come meanwhile. It waits behind that pass alone: no pass begins while a trigger that came waits
+     * ([lockAfterTriggers]). [waiting] is called before it waits, so the receiver can end its broadcast and the next trigger
+     * reach the process (AlarmManager hands a process its triggers one at a time, each once the receiver before is done).
      */
-    suspend fun onTrigger(trigger: DeliveredTrigger): TriggerOutcome {
+    suspend fun onTrigger(trigger: DeliveredTrigger, waiting: () -> Unit = {}): TriggerOutcome {
+        val received = trigger.receivedAt ?: clock.instant()
         // Before the lock: a pass running meanwhile knows the rest of this moment is on its way here. Again once handled: the
         // next of it comes then.
         trigger.at?.let(::hadHere)
+        triggersWaiting.update { it + 1 }
+        var counted = true
         try {
-            return mutex.withLock { handle(trigger) }
+            if (!mutex.tryLock()) {
+                waiting()
+                mutex.lock()
+            }
+            try {
+                triggersWaiting.update { it - 1 }
+                counted = false
+                return handle(trigger, received)
+            } finally {
+                mutex.unlock()
+            }
         } finally {
+            if (counted) triggersWaiting.update { it - 1 }
             trigger.at?.let(::hadHere)
         }
     }
@@ -262,8 +316,8 @@ class AlarmEngine @Inject constructor(
     /** Whether triggers of [moment] are still coming to this process at [now]: one came or was handled here at most [SLACK] before. */
     private fun comingHere(moment: Instant, now: Instant): Boolean = momentsHere[moment]?.plus(SLACK)?.isBefore(now) == false
 
-    private suspend fun handle(trigger: DeliveredTrigger): TriggerOutcome {
-        val now = clock.instant()
+    /** [trigger] judged as of [now], when it reached this process. */
+    private suspend fun handle(trigger: DeliveredTrigger, now: Instant): TriggerOutcome {
         val id = trigger.occurrenceId
         var delivered = false
         var due = false

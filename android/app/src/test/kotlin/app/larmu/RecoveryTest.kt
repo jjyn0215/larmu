@@ -1,15 +1,14 @@
 package app.larmu
 
 import android.app.AlarmManager
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Bundle
 import android.os.UserManager
 import android.provider.Settings
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
@@ -42,22 +41,17 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAlarmManager
-import org.robolectric.shadows.ShadowBroadcastPendingResult
-import org.robolectric.util.ReflectionHelpers
-import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.time.DayOfWeek
 import java.time.LocalTime
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import javax.inject.Inject
 
 /**
  * Recovery (PRD 6.3.6·6.3.7·6.3.9): each broadcast that may have taken the app's alarms or moved their moments runs the
- * reconcile every other start runs, and the receiver ends only once it is done (`goAsync`); before the first unlock nothing
- * touches the ledger or WorkManager. The periodic reconcile is one unique work, scheduled by recovery and app start alike.
+ * reconcile every other start runs, as a WorkManager work, and the receiver ends once that work is written, not once the
+ * reconcile is done (it would hold back the triggers behind it); before the first unlock nothing touches the ledger or
+ * WorkManager. The periodic reconcile is one unique work, scheduled by recovery and app start alike.
  */
 @HiltAndroidTest
 @UninstallModules(EngineLogModule::class)
@@ -69,10 +63,13 @@ class RecoveryTest {
 
     private val events = CopyOnWriteArrayList<Pair<String, Map<String, Any?>>>()
 
+    @Volatile private var gate: PassGate? = null
+
     @BindValue
     @JvmField
     val log: EngineLog = object : EngineLog {
         override fun event(name: String, vararg fields: Pair<String, Any?>) {
+            gate?.hold(name, fields.toMap())
             events += name to fields.toMap()
         }
     }
@@ -93,31 +90,29 @@ class RecoveryTest {
     }
 
     /** Hands [action] to a receiver as the system would, and waits until it finishes the broadcast (null: it did not). */
-    private fun receive(action: String): RecoveryReceiver? {
-        val receiver = RecoveryReceiver()
-        val pending = ReflectionHelpers.callStaticMethod<BroadcastReceiver.PendingResult>(
-            ShadowBroadcastPendingResult::class.java, "create",
-            ClassParameter.from(Int::class.javaPrimitiveType, 0),
-            ClassParameter.from(String::class.java, null),
-            ClassParameter.from(Bundle::class.java, null),
-            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
-        )
-        ReflectionHelpers.callInstanceMethod<Unit>(receiver, "setPendingResult", ClassParameter.from(BroadcastReceiver.PendingResult::class.java, pending))
-        receiver.onReceive(context, Intent(action))
-        return try {
-            Shadow.extract<ShadowBroadcastPendingResult>(pending).future.get(5, TimeUnit.SECONDS)
-            receiver
-        } catch (_: TimeoutException) {
-            null
-        }
+    private fun receive(action: String, timeoutMs: Long = 5_000): RecoveryReceiver? =
+        RecoveryReceiver().takeIf { it.receiveAndAwaitFinish(Intent(action), timeoutMs) }
+
+    /** Waits for a reconcile of [cause]: recovery runs it as a WorkManager work, after the broadcast ended. */
+    private fun awaitReconciled(cause: String) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (cause !in reconciled() && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertTrue("reconciled for $cause", cause in reconciled())
     }
 
     private fun reconciled(): List<String> = events.filter { it.first == "RECONCILED" }.map { it.second["cause"] as String }
 
     private fun uniqueWork(): List<WorkInfo> = WorkManager.getInstance(context).getWorkInfosForUniqueWork(WorkManagerReconciles.UNIQUE_NAME).get()
 
+    private fun recoveryWork(): List<WorkInfo> = WorkManager.getInstance(context).getWorkInfosByTag(WorkManagerReconciles.RECOVERY_TAG).get()
+
+    /**
+     * The 2-2b-1 review: a broadcast held until its reconcile is done holds back the triggers behind it (AlarmManager hands a
+     * process one at a time), a late ring that reconcile asked among them. Each recovery broadcast ends once the reconcile is
+     * written as a WorkManager work, while that reconcile still holds the alarm core; it then runs to its end.
+     */
     @Test
-    fun everyRecoveryBroadcastRunsAReconcileBeforeItEnds() {
+    fun everyRecoveryBroadcastEndsWithoutWaitingForItsReconcile() {
         val expected = mapOf(
             Intent.ACTION_BOOT_COMPLETED to "BOOT",
             Intent.ACTION_MY_PACKAGE_REPLACED to "PACKAGE_REPLACED",
@@ -127,12 +122,48 @@ class RecoveryTest {
         )
         for ((action, cause) in expected) {
             events.clear()
-            val receiver = receive(action)
-            assertNotNull("$action finished", receiver)
-            assertTrue("$action went async", shadowOf(receiver!!).wentAsync())
-            // The reconcile was done by the time the broadcast finished.
+            val held = PassGate(cause).also { gate = it }
+            val receiver = RecoveryReceiver()
+            val finished = receiver.receiveAndAwaitFinish(Intent(action), timeoutMs = 3_000)
+            assertTrue("$action went async", shadowOf(receiver).wentAsync())
+            assertTrue("$action: its reconcile runs", held.awaitReached())
+            assertTrue("$action finished while its reconcile held the alarm core", finished)
+            assertEquals(action, emptyList<String>(), reconciled())
+            assertEquals(action, cause, events.single { it.first == "RECOVERY_SCHEDULED" }.second["cause"])
+            held.release()
+            gate = null
+            awaitReconciled(cause)
             assertEquals(action, listOf(cause), reconciled())
         }
+        val deadline = System.currentTimeMillis() + 5_000
+        while (recoveryWork().any { !it.state.isFinished } && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertEquals(List(expected.size) { WorkInfo.State.SUCCEEDED }, recoveryWork().map { it.state })
+    }
+
+    /**
+     * The recovery work starts at once without constraints (WorkManager runs it in the process and its job keeps the process
+     * alive), expedited from API 31; below, an ordinary job (expedited work would be a foreground service there).
+     */
+    @Test
+    fun aRecoveryReconcileIsAWorkStartedAtOnceExpeditedFromApi31() {
+        val request = WorkManagerReconciles.recoveryRequest("BOOT", 31)
+        assertTrue(request.workSpec.expedited)
+        assertEquals(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST, request.workSpec.outOfQuotaPolicy)
+        assertEquals("BOOT", request.workSpec.input.getString(ReconcileWorker.KEY_CAUSE))
+        assertEquals(0L, request.workSpec.initialDelay)
+        assertFalse(request.workSpec.hasConstraints())
+        assertTrue(WorkManagerReconciles.RECOVERY_TAG in request.tags)
+        assertEquals(ReconcileWorker::class.java.name, request.workSpec.workerClassName)
+        assertFalse(WorkManagerReconciles.recoveryRequest("BOOT", 30).workSpec.expedited)
+    }
+
+    /** Should WorkManager fail (its database), the reconcile runs in the process all the same. */
+    @Test
+    fun shouldWorkManagerFailTheReconcileRunsInTheProcess() {
+        WorkManagerTestInitHelper.closeWorkDatabase()
+        assertNotNull(receive(Intent.ACTION_TIME_CHANGED))
+        assertEquals("TIME_SET", events.single { it.first == "RECOVERY_IN_PROCESS" }.second["cause"])
+        awaitReconciled("TIME_SET")
     }
 
     @Test
@@ -151,6 +182,7 @@ class RecoveryTest {
         val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
         Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, boot + 1)
         receive(Intent.ACTION_BOOT_COMPLETED)
+        awaitReconciled("BOOT")
         assertEquals(listOf("BOOT"), reconciled().takeLast(1))
         assertEquals(2, alarms.scheduledAlarms.count { it.isAlarmClock() })
     }
@@ -169,6 +201,7 @@ class RecoveryTest {
         assertEquals(emptyList<String>(), reconciled())
         assertEquals(RecoveryReceiver.CAUSES.size, events.count { it.first == "RECOVERY_LOCKED" })
         assertEquals(emptyList<WorkInfo>(), uniqueWork())
+        assertEquals(emptyList<WorkInfo>(), recoveryWork())
         periodic.ensure()
         assertEquals(emptyList<WorkInfo>(), uniqueWork())
     }
@@ -184,6 +217,7 @@ class RecoveryTest {
     @Test
     fun thePeriodicReconcileIsOneUniqueWorkThatReconciles() {
         receive(Intent.ACTION_BOOT_COMPLETED)
+        awaitReconciled("BOOT")
         val first = uniqueWork().single().id
         // Asked again (app start, the next broadcast) it is kept as it is, its next run where it was.
         periodic.ensure()

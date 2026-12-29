@@ -65,10 +65,13 @@ class RingController @Inject constructor(
     /** The timer of the ring under way of each occurrence. */
     private val timers = ConcurrentHashMap<String, Job>()
 
-    /** A trigger of [trigger]'s occurrence came; [alarmId] is what it tells (only fail-open uses it). */
-    suspend fun onTrigger(trigger: DeliveredTrigger, alarmId: String?) {
+    /**
+     * A trigger of [trigger]'s occurrence came; [alarmId] is what it tells (only fail-open uses it). [waiting] is called if it
+     * has to wait for a pass under way ([AlarmEngine.onTrigger]).
+     */
+    suspend fun onTrigger(trigger: DeliveredTrigger, alarmId: String?, waiting: () -> Unit = {}) {
         val outcome = try {
-            engine.get().onTrigger(trigger)
+            engine.get().onTrigger(trigger, waiting)
         } catch (error: Exception) {
             failedUnlessCancelled(error)
             log.event("TRIGGER_FAILED", "occurrenceId" to trigger.occurrenceId, "error" to error.javaClass.simpleName)

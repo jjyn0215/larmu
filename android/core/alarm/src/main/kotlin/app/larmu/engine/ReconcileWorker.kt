@@ -12,7 +12,8 @@ import dagger.assisted.AssistedInject
 
 /**
  * The periodic reconcile's work (`app.larmu.engine.ReconcileWorker`, the old app's class name, so work it left scheduled runs
- * this): one reconcile ([AlarmEngine.reconcileAll], judged as every other). A failure is retried with WorkManager's backoff.
+ * this), and a recovery broadcast's ([app.larmu.core.alarm.RecoveryReconciles], its cause in [KEY_CAUSE]): one reconcile
+ * ([AlarmEngine.reconcileAll], judged as every other). A failure is retried with WorkManager's backoff.
  */
 @HiltWorker
 class ReconcileWorker @AssistedInject constructor(
@@ -21,16 +22,23 @@ class ReconcileWorker @AssistedInject constructor(
     private val engine: AlarmEngine,
     private val log: EngineLog,
 ) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result = try {
-        engine.reconcileAll(CAUSE)
-        Result.success()
-    } catch (error: Exception) {
-        RingController.failedUnlessCancelled(error)
-        log.event("RECONCILE_FAILED", "cause" to CAUSE, "error" to error.javaClass.simpleName)
-        Result.retry()
+    override suspend fun doWork(): Result {
+        val cause = inputData.getString(KEY_CAUSE) ?: CAUSE
+        return try {
+            engine.reconcileAll(cause)
+            Result.success()
+        } catch (error: Exception) {
+            RingController.failedUnlessCancelled(error)
+            log.event("RECONCILE_FAILED", "cause" to cause, "error" to error.javaClass.simpleName)
+            Result.retry()
+        }
     }
 
     companion object {
+        /** The periodic reconcile's cause: the work tells none. */
         const val CAUSE = "PERIODIC"
+
+        /** The input that tells a recovery reconcile's cause. */
+        const val KEY_CAUSE = "cause"
     }
 }

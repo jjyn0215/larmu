@@ -1,11 +1,18 @@
 package app.larmu
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
+import android.provider.Settings
+import androidx.hilt.work.HiltWorkerFactory
 import androidx.room.Room
+import androidx.work.Configuration
+import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.WorkManagerTestInitHelper
+import app.larmu.core.alarm.AlarmEngine
 import app.larmu.core.alarm.AndroidOsAlarms
 import app.larmu.core.alarm.EngineLog
 import app.larmu.core.alarm.LocalAlarms
@@ -27,6 +34,7 @@ import app.larmu.core.logic.ActionType
 import app.larmu.engine.AlarmActionReceiver
 import app.larmu.engine.AlarmReceiver
 import app.larmu.engine.AlarmRingingService
+import app.larmu.engine.RecoveryReceiver
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -53,6 +61,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
 import java.time.Clock
 import java.time.DayOfWeek
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -76,19 +85,33 @@ class RingingFlowTest {
 
     private val events = CopyOnWriteArrayList<Pair<String, Map<String, Any?>>>()
 
+    @Volatile private var gate: PassGate? = null
+
     @BindValue
     @JvmField
     val log: EngineLog = object : EngineLog {
         override fun event(name: String, vararg fields: Pair<String, Any?>) {
+            gate?.hold(name, fields.toMap())
             events += name to fields.toMap()
         }
     }
 
-    /** Wall time the test moves: Monday 18:00 in Seoul to start with. */
+    /** Wall time the test moves: Monday 18:00 in Seoul to start with. [stepAfterNextRead] moves it on right after one read. */
     private class TestClock(@Volatile var now: Instant) : Clock() {
+        @Volatile var stepAfterNextRead: Duration? = null
+
         override fun getZone(): ZoneId = ZoneOffset.UTC
         override fun withZone(zone: ZoneId?): Clock = this
-        override fun instant(): Instant = now
+
+        @Synchronized
+        override fun instant(): Instant {
+            val read = now
+            stepAfterNextRead?.let {
+                now = read.plus(it)
+                stepAfterNextRead = null
+            }
+            return read
+        }
     }
 
     private val testClock = TestClock(Instant.parse("2026-12-21T09:00:00Z"))
@@ -117,6 +140,8 @@ class RingingFlowTest {
     @Inject lateinit var ledger: LedgerStore
 
     @Inject lateinit var rings: ActiveRings
+
+    @Inject lateinit var workerFactory: HiltWorkerFactory
 
     private val app get() = RuntimeEnvironment.getApplication()
     private val seoul = ZoneId.of("Asia/Seoul")
@@ -235,6 +260,69 @@ class RingingFlowTest {
         until { rings.rings.value.isEmpty() }
         val answered = runBlocking { checkNotNull(ledger.entry(occurrence)).events }
         assertEquals(listOf(ActionType.SNOOZE, ActionType.DISMISS), answered.filterIsInstance<MemberEvent.LocalAction>().map { it.type })
+    }
+
+    /**
+     * The 2-2b-1 review, end to end: a reboot at 07:05 took the alarms. The boot broadcast's reconcile (a WorkManager work)
+     * asks the late ring of 07:00 at 07:09:53 and holds the alarm core until 07:10:05, past the window; the broadcast ended at
+     * once. The late ring comes 07:09:58, its broadcast ends as it waits, and it rings as of when it came.
+     */
+    @Test
+    fun aLateRingThatComesWhileTheBootReconcileStillRunsRings() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        hilt.inject()
+        val configuration = Configuration.Builder().setWorkerFactory(workerFactory).setExecutor(SynchronousExecutor()).build()
+        WorkManagerTestInitHelper.initializeTestWorkManager(app, configuration)
+        val first = runBlocking {
+            local.create(AlarmDraft("Wake", LocalTime.of(7, 0), DayOfWeek.entries.toSet(), AlarmSettings()), seoul)
+            ledger.reservations().minBy { it.triggerAt }
+        }
+        val manager = app.getSystemService(AlarmManager::class.java)
+        val alarms = shadowOf(manager)
+        until { alarms.scheduledAlarms.size >= 2 }
+        // 07:05: a reboot drops every alarm and PendingIntent, and counts one boot more.
+        alarms.scheduledAlarms.toList().forEach { alarm -> alarm.operation?.let { manager.cancel(it); it.cancel() } }
+        val boot = Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, 0)
+        Settings.Global.putInt(app.contentResolver, Settings.Global.BOOT_COUNT, boot + 1)
+        val asked = first.triggerAt.plusSeconds(593)
+        testClock.now = asked
+        val held = PassGate("BOOT").also { gate = it }
+        assertTrue("the boot broadcast ended at once", RecoveryReceiver().receiveAndAwaitFinish(Intent(Intent.ACTION_BOOT_COMPLETED), 3_000))
+        assertTrue(held.awaitReached())
+        val late = alarms.scheduledAlarms.single { it.alarmClockInfo != null && it.triggerAtTime == asked.toEpochMilli() }
+        val intent = Intent(shadowOf(late.operation).savedIntent)
+        assertEquals(first.occurrenceId, intent.data?.lastPathSegment)
+        // 07:09:58 it comes, while the pass goes on.
+        val came = asked.plus(AlarmEngine.FUTURITY)
+        testClock.now = came
+        assertTrue("its broadcast ended as it waited", AlarmReceiver().receiveAndAwaitFinish(intent, 3_000))
+        assertTrue(events.any { it.first == "TRIGGER_WAITING" })
+        testClock.now = first.triggerAt.plusSeconds(605)
+        held.release()
+        gate = null
+        until { events.any { it.first == "RING_STARTED" } }
+        val started = runBlocking { checkNotNull(ledger.entry(first.occurrenceId)).events.filterIsInstance<MemberEvent.RingStarted>() }
+        assertEquals(listOf(came), started.map { it.at })
+        assertEquals(came, rings[first.occurrenceId]?.startedAt)
+    }
+
+    /**
+     * The receiver reads when the trigger came first thing, and that is what it is judged by: 07:09:58 for the 07:00 ring,
+     * though the clock reads 07:10:05, its window closed, by the time the alarm core has it.
+     */
+    @Test
+    fun aTriggerIsJudgedAsOfWhenTheReceiverGotIt() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val (occurrence, at) = dueAlarm()
+        val came = at.plusSeconds(598)
+        testClock.now = came
+        testClock.stepAfterNextRead = Duration.ofSeconds(7)
+        val intent = Intent(app, AlarmReceiver::class.java).setAction(AndroidOsAlarms.ACTION_TRIGGER)
+            .setData(AndroidOsAlarms.occurrenceUri(occurrence)).putExtra(AndroidOsAlarms.EXTRA_AT, at.toEpochMilli())
+        assertTrue(AlarmReceiver().receiveAndAwaitFinish(intent))
+        assertEquals(at.plusSeconds(605), testClock.now)
+        until { events.any { it.first == "RING_STARTED" } }
+        assertEquals(came, rings[occurrence]?.startedAt)
     }
 
     @Test

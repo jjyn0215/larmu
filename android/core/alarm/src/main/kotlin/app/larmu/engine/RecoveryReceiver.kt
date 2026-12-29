@@ -8,9 +8,9 @@ import android.os.UserManager
 import app.larmu.core.alarm.AlarmEngine
 import app.larmu.core.alarm.EngineLog
 import app.larmu.core.alarm.PeriodicReconciles
+import app.larmu.core.alarm.RecoveryReconciles
 import app.larmu.core.alarm.di.AlarmScope
 import app.larmu.core.alarm.ring.RingController
-import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -21,9 +21,15 @@ import javax.inject.Inject
  * taken the app's alarms or moved their moments — a reboot (`BOOT_COMPLETED`, sent once the user unlocked), an update
  * (`MY_PACKAGE_REPLACED`), the clock or the time zone set (`TIME_SET`, `TIMEZONE_CHANGED`), the exact permission given
  * (`SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED`, API 31+; taking it back ends the process and tells nothing). It only
- * schedules: the reconcile is the one every other start runs ([AlarmEngine.reconcileAll], judged the same), it asks what
- * should ring now as a late ring whose trigger starts the ringing service, and the receiver ends once it is done (`goAsync`).
- * It also makes sure the periodic reconcile is scheduled.
+ * schedules: the reconcile is the one every other start runs ([AlarmEngine.reconcileAll], judged the same), and it asks what
+ * should ring now as a late ring whose trigger starts the ringing service. It also makes sure the periodic reconcile is
+ * scheduled.
+ *
+ * The broadcast is not held for the reconcile: it ends once the reconcile is sure to run ([RecoveryReconciles], a WorkManager
+ * work, which keeps the process alive for it). AlarmManager hands a process its triggers one at a time, each once the
+ * receiver before is done, so a broadcast held for a pass (seconds with hundreds of alarms) held back a late ring that pass
+ * asked near the end of its window until the window closed. The trigger is judged as of when it came
+ * ([app.larmu.core.alarm.DeliveredTrigger.receivedAt]), also while that pass still runs.
  *
  * Before the first unlock the ledger (credential-encrypted storage) cannot be read: `LOCKED_BOOT_COMPLETED` and anything else
  * then is only logged (the Direct Boot copy comes with the next part of R2 part 2 step 2), and `BOOT_COMPLETED` follows the
@@ -31,7 +37,7 @@ import javax.inject.Inject
  */
 @AndroidEntryPoint
 class RecoveryReceiver : BroadcastReceiver() {
-    @Inject lateinit var engine: Lazy<AlarmEngine>
+    @Inject lateinit var recovery: RecoveryReconciles
     @Inject lateinit var periodic: PeriodicReconciles
     @Inject lateinit var log: EngineLog
     @Inject @AlarmScope lateinit var scope: CoroutineScope
@@ -47,10 +53,10 @@ class RecoveryReceiver : BroadcastReceiver() {
         val pending = goAsync()
         scope.launch {
             try {
-                engine.get().reconcileAll(cause)
+                recovery.request(cause)
             } catch (error: Exception) {
                 RingController.failedUnlessCancelled(error)
-                log.event("RECONCILE_FAILED", "cause" to cause, "error" to error.javaClass.simpleName)
+                log.event("RECOVERY_FAILED", "cause" to cause, "error" to error.javaClass.simpleName)
             } finally {
                 try {
                     periodic.ensure()
