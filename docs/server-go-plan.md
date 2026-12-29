@@ -223,6 +223,7 @@
    Kotlin은 그 상태를 그대로 판정에 넣는다(`Member.kt` `OwnState`에 생성자 검사 없음). 0이 아니면 처리 방침(행 정리, Go가 그 행만 건너뜀 등)을 사용자와 정한 뒤 전환한다. 0이면 그 결과를 기록한다.
 6. **정기 작업이 운영 경로에서 도는지 확인**(G6 2단계 리뷰, 2026-12-29): 권리 작업(`CompleteExports`·`ProcessDeletions`)을 포함한 정기 작업(Kotlin `Housekeeping.runOnce`)이 Go 운영 바이너리의 `serve`에서 `WORKER_ENABLED`일 때 실제로 돌아야 한다. 연결되지 않은 채 전환하면 계정 삭제 요청이 처리되지 않고(데이터와 Firebase 계정이 남음), 내보내기 파일이 만들어지지 않으며, 보존 기간(개인정보 처리방침 4)이 지켜지지 않는다. 그래서 운영 빌드로 `serve`를 띄워 정기 작업이 돈 것을 확인하는 시험이 CI에서 초록이기 전에는 전환하지 않는다. 연결과 그 시험(`cmd/server` `TestServeHousekeeping`: `WORKER_ENABLED`면 내보내기·계정 삭제·원장 파일·90일 감사 정리가 돌고, 끄면 돌지 않음)은 G6 3단계 앞부분에서 넣었다. 전환 리허설에서는 운영 이미지의 로그에 `housekeeping` 줄이 1분마다 찍히는지도 본다.
 7. **복구 런북의 migrate 순서**(G6 3단계 뒷부분, 사용자 결정 2026-12-29): Kotlin 이미지의 `reapply-revocations`는 복원된 DB를 그 이미지의 스키마로 올리는 migrate를 먼저 하지만, Go 이미지는 운영 명령에서도 마이그레이션을 하지 않고 스키마가 V13인지 확인만 한다(아니면 1로 끝남, `server-go/README.md` 알려진 차이 27). 그래서 전환 전에 deploy/README "M3 복구 런북" 5·6과 일일 dump 복원 절차를 Go 이미지용으로 고친다: 복원 → `migrate` 서비스(Flyway CLI 일회성) → `reapply-revocations <journal-dir>` → `start-sync-generation <journal-dir> --after-restore` → 서비스 개방. 원장 폴더가 없거나 읽을 수 없는 줄이 있으면 Go는 아무것도 바꾸지 않고 1로 끝나므로(README 'G6 3단계 뒷부분'), 리허설에서 그 경우의 로그를 운영자가 읽고 조치하는 순서도 런북에 적는다.
+   결과(G7 1단계, 2026-12-29): deploy/README "M3 복구 런북" 5·6과 일일 dump 복원 줄을 이미지별 순서로 고쳤다(Go: 복원 → `migrate` → `reapply-revocations` → `start-sync-generation`). 거부(없는 원장 디렉터리, 읽을 수 없는 줄)는 끝 상태 1과 로그의 파일·줄을 보고 고친 뒤 다시 돌린다고 적었다. 운영은 건드리지 않았다.
 
 ### 4.3 운영 전환 절차(롤백 가능)
 
@@ -233,6 +234,8 @@
 5. 롤백: 직전 release의 compose로 `--no-deps server`를 Kotlin 이미지로 다시 올린다. 스키마·`.env`·Flyway 기록이 같으므로 DB 작업은 없다.
 
 **롤백 게이트(전환 전 필수)**: Go 서버가 쓴 행을 Kotlin 서버가 읽을 수 있어야 한다. 비교 시험에 "Go로 시나리오 실행 → 같은 DB로 Kotlin 기동 → Kotlin API로 읽기·쓰기" 묶음을 둔다. 대상은 `sync_events`·`delivery_outbox`의 JSON(Kotlin이 strict로 읽음), 봉인 영수증(AES-GCM + AAD 형식), 세션 갱신 재생 암호문, 푸시 토큰 암호문·색인, 초대·QR·설치 키 HMAC, 철회 원장 파일 형식.
+
+결과(G7 1단계, 2026-12-29): 대상 여섯 가지를 한 DB에서 먼저 쓰고 전환 뒤 다른 서버가 읽고 쓰는 엄격 교차 시나리오 `rollback-gate`를 비교 시험에 두었다(GK가 롤백 방향, CI `parity` 잡에서 매 push). 대상마다 같은 방향을 보는 G3~G6 교차 시나리오와의 대응표는 `server-go/README.md` 'G7 롤백 게이트'.
 
 ### 4.4 메모리 상한 변화
 

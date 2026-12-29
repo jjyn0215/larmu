@@ -12,7 +12,7 @@ import (
 // G3 part 1 (docs/server-go-plan.md 5): enrolment, native and browser sign-in, the session's principal (bearer, cookie,
 // CSRF, Origin, X-Expected-User), re-authentication, refresh with its replay, revocation, and the sign-in rate limit.
 // The expected statuses are the Kotlin server's (Routes.kt, Accounts.kt); the comparison checks the rest.
-var scenarios = append([]scenario{
+var scenarios = append(append([]scenario{
 	{name: "enroll", run: enrollScenario},
 	{name: "locales", cross: true, run: localesScenario},
 	{name: "devices", cross: true, run: devicesScenario},
@@ -21,7 +21,7 @@ var scenarios = append([]scenario{
 	{name: "refresh", cross: true, run: refreshScenario},
 	{name: "revoke", cross: true, run: revokeScenario},
 	{name: "rate-limit", cross: true, run: rateLimitScenario},
-}, append(append(append(append(g3Part2, zoneScenarios()...), g4Part1...), g4Part2...), append(append(append(g4Part3, g4Part3b...), g4Part4...), append(append(append(g5Part1, g5Part2...), g5Part3...), append(append(append(append(g6Part1, g6Part2...), g6Part2b...), g6Part3...), g6Part3b...)...)...)...)...)
+}, append(append(append(append(g3Part2, zoneScenarios()...), g4Part1...), g4Part2...), append(append(append(g4Part3, g4Part3b...), g4Part4...), append(append(append(g5Part1, g5Part2...), g5Part3...), append(append(append(append(g6Part1, g6Part2...), g6Part2b...), g6Part3...), g6Part3b...)...)...)...)...), g7Part1...)
 
 const (
 	origin     = "https://app.example"

@@ -376,8 +376,25 @@ PRD 5.3·7.2의 보존 기간과 권리 작업을 도는 배경 작업. `interna
   - `ops-reapply`: 라우트로 만든 상태 위에 손으로 쓴 원장 24항목(종류마다 적용되는 것과 안 되는 것: 이미 지난 epoch, 없는 행, 읽을 수 없는 ID, 모르는 사용자·종류), 뒤 파일의 같은 seq(앞의 것을 씀), 모르는 멤버, CRLF와 빈 줄, 하루 뒤라 만료된 전달·효과. 12개 적용, 다시 돌리면 0. 사람·기기·멤버십·참여·그룹·삭제 작업을 단계마다 직접 단언한다.
   - `ops-reapply-restore`: 정기 작업이 내보낸 원장(태블릿 로그아웃, 멤버 나감)과 그 전으로 되돌린 DB(원장 행도 함께 사라짐), 다른 서버가 다시 적용(가장 가까운 이유 `SIGNED_OUT`, 나간 멤버십), 다시 돌리면 0.
   - 읽을 수 없는 줄은 두 서버가 다르게 다루므로(위) 비교 시나리오에 넣지 않고 Go 시험만 본다.
-- **Go만 보는 시험**: `internal/service` `TestReadJournal`·`TestReadJournalRepairs`(붙은 줄의 수리와 거부할 줄)·`TestReadJournalDirectory`·`TestJavaLines`·`TestDecodeOwnerChoice`·`TestSyncGenerationFile`, `cmd/server` `TestParseMaintenance`·`TestMaintenanceCommands`(운영 경로 `runMaintenance`를 실제 DB로: 끝 상태, 로그, 스키마가 V13이 아니면 1).
+- **Go만 보는 시험**: `internal/service` `TestReadJournal`·`TestReadJournalRepairs`(붙은 줄의 수리와 거부할 줄)·`TestReadJournalDirectory`·`TestJavaLines`·`TestDecodeOwnerChoice`·`TestSyncGenerationFile`, `cmd/server` `TestParseMaintenance`·`TestMaintenanceCommands`(운영 경로 `runMaintenance`를 실제 DB로: 끝 상태, 로그, 스키마가 V13이 아니면 1. G7에서 Owner 선택을 읽지 못해 자동 규칙으로 넘기는 경우를 로그 경고(seq·종류만, 값 없음)부터 그룹 결과(넘길 사람이 없어 보관, 읽힌 선택은 `TRANSFER`)까지 따라가는 경우를 더했다).
 - **변이**(로컬, Go끼리와 위 시험): 11개 가운데 10개가 잡혔다. 전달·효과 정리 빼기, seq 중복 두기, 수리 규칙 빼기(Go 시험만), Owner 넘기기 빼기, 기기 epoch `>=`를 `>`로, 삭제 작업 만들지 않기, 마지막 세대 하나 어긋남, 세대 기록의 공백 자르기 빼기, `--after-restore` 확인 빼기, 로그 올리기 빼기. 멤버십 끝의 `GREATEST`를 값 그대로로 바꾼 변이는 같은 결과다: 그 앞에서 멤버십 epoch가 원장 epoch보다 작을 때만 오고, `endMembership`은 epoch를 하나만 올리므로 원장 epoch를 넘지 않는다(Kotlin도 같은 `GREATEST`).
+
+## G7 롤백 게이트 (계획서 4.3)
+
+계획서 4.3은 Go가 쓴 행을 Kotlin이 읽고 쓸 수 있어야 롤백이 성립한다고 하고, 대상 여섯 가지를 든다. G3~G6의 교차 시나리오(KG·GK)가 대상마다 이미 그 방향을 본다. 엄격 교차 시나리오 `rollback-gate`(`parity/g7_test.go`)는 여섯 가지를 모두 한 DB에서 먼저 쓰고, `Switch()` 뒤 다른 서버가 그것을 읽고 그 위에 쓴다. GK가 롤백 방향(Go가 쓰고 Kotlin이 이어받음)이고, KG와 K·G도 같이 돌아 네 기록이 글자까지 같아야 한다. 단계마다 기대 상태와 값을 적어 두어 Go끼리 돌릴 때도 틀리면 실패한다.
+
+| 4.3 대상 | `rollback-gate`에서 먼저 쓰는 것 → 전환 뒤 다른 서버가 하는 것 | 같은 방향을 보는 다른 교차 시나리오 |
+|---|---|---|
+| `sync_events` JSON | 그룹 알람의 로그 → bob의 로그를 처음부터 읽음(`ALARM_UPSERT`) | `sync-pages`·`sync-membership`·`sync-snapshot`·`sync-acks`·`sync-executions`·`events-stream` |
+| `delivery_outbox` JSON | bob에게 갈 푸시 1건(대기) → 워커가 앞 서버의 행과 자기 행(carol)을 함께 보냄 | `push-delivery`·`push-retries`·`push-group`·`push-membership`·`push-leases`·`apply-states` |
+| 봉인 영수증(AES-GCM + AAD) | 초대 영수증(`sealed:v1:`) → 같은 Idempotency-Key로 재생해 같은 토큰 | `sealed-receipts`·`ops-unseal-receipts`·`actions` |
+| 세션 갱신 재생 암호문 | 데스크톱 refresh의 `rotated_grant` → 잃은 답을 같은 키로 재생해 같은 세션 토큰 | `refresh`·`refresh-limit` |
+| 푸시 토큰 암호문·색인 | 폰 세 대의 토큰 → 워커가 열어 보냄(bob·carol), 같은 토큰으로 다시 로그인한 alice 폰이 같은 기기(색인) | `devices`·`device-edits`·`push-delivery` |
+| 초대·QR·설치 키 HMAC | 초대, QR 로그인 요청(QR 토큰·poll 비밀), 폰 설치 ID → carol이 그 토큰으로 가입, 미리보기·승인·완료, 같은 설치 ID로 같은 기기 | `invites`·`members`·`pairing-desktop`·`pairing-web`·`pairing-approval-checks`·`devices`·`web` |
+| 철회 원장 파일 형식 | 정기 작업이 내보낸 그날 파일 → 다른 서버가 같은 파일에 이어 쓰고, `reapply-revocations`가 두 서버의 줄을 함께 읽음(2항목, 이미 적용돼 0) | `housekeeping-journal`·`ops-reapply`·`ops-reapply-restore` |
+
+- 끝난 DB의 암호문은 두 서버가 모두 열어 같은 평문이어야 한다(비교 시험 공통 판정). 그래서 위 암호문은 전환 뒤 쓰지 않은 행까지 양방향으로 확인된다.
+- 게이트가 보지 않는 것: 두 서버가 같은 DB에 동시에 쓰는 경우(4.1 원칙상 하지 않음), 운영 데이터(G8 리허설 4.2 2에서 읽기 경로만 비교), `SystemV/*` 등 알려진 차이 17의 저장 값(리허설 대조 뒤 결정).
 
 ## 웹 계약 골든 (계획서 3.3, G4 4단계)
 
