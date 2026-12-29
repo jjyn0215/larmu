@@ -193,6 +193,13 @@ func (h *Hub) Release(user uuid.UUID) {
 	}
 }
 
+// Connections is the number of open streams (SyncHub.connections, in the housekeeping log line).
+func (h *Hub) Connections() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.open
+}
+
 // Shutdown ends every open stream (http.Server.RegisterOnShutdown): Shutdown waits for handlers, and a stream only returns
 // when its client goes or this channel closes.
 func (h *Hub) Shutdown() { h.shutdown.Do(func() { close(h.closing) }) }

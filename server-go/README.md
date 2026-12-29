@@ -1,7 +1,7 @@
 # server-go
 
 Larmu API 서버의 Go 재작성(ADR [0031](../docs/adr/0031-native-apps-with-per-platform-logic.md), [server-go-plan](../docs/server-go-plan.md)).
-병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태), **G4 2단계**(그룹·초대·멤버·역할·승계·공유), **G4 3단계**(계획·today·ring-plan과 그 라벨(아래 '라벨'), 회차 행동·기록·그룹 회차 조회), **G4 4단계**(웹 계약 골든, 아래 '웹 계약 골든'), **G5 1단계**(REST 동기화: `GET /sync`, `GET /sync/snapshot`, `POST /sync/acks`의 이벤트 ACK·울림 보고·적용 보고와 그룹 도달 응답), **G5 2·3단계**(SSE `/events`·LISTEN 깨우기, 전달 워커·FCM), **G6 1단계**(QR 로그인, 아래 'G6 1단계'), **G6 2단계**(권리: 데이터 열람·내보내기·계정 삭제와 Firebase 계정 삭제, 아래 'G6 2단계')이다. 나머지는 G6 3단계(정기 작업·보존·영수증 봉인·철회 원장·운영 명령). 정기 작업 고리가 없으므로 권리 작업(내보내기 파일 만들기·만료, 계정 삭제 처리)은 아직 비교 시험 갈고리로만 돈다.
+병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태), **G4 2단계**(그룹·초대·멤버·역할·승계·공유), **G4 3단계**(계획·today·ring-plan과 그 라벨(아래 '라벨'), 회차 행동·기록·그룹 회차 조회), **G4 4단계**(웹 계약 골든, 아래 '웹 계약 골든'), **G5 1단계**(REST 동기화: `GET /sync`, `GET /sync/snapshot`, `POST /sync/acks`의 이벤트 ACK·울림 보고·적용 보고와 그룹 도달 응답), **G5 2·3단계**(SSE `/events`·LISTEN 깨우기, 전달 워커·FCM), **G6 1단계**(QR 로그인, 아래 'G6 1단계'), **G6 2단계**(권리: 데이터 열람·내보내기·계정 삭제와 Firebase 계정 삭제, 아래 'G6 2단계'), **G6 3단계 앞부분**(정기 작업: 권리 작업, 보존, 옛 영수증 봉인, 철회 원장 내보내기와 파일 정리, QR 페어링 만료, 아래 'G6 3단계 앞부분')이다. 나머지는 G6 3단계 뒷부분(운영 명령 `unseal-receipts`·`reapply-revocations`·`start-sync-generation`).
 
 ## 명령
 
@@ -136,6 +136,7 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
   - `POST /_test/seal-receipt {userId, idemKey, body}`: 그 영수증 본문을 자기 키·형식으로 봉인한 값과, 자기라면 봉인할 본문인지(`needsSeal`).
   - `POST /_test/pairing-draws {draws}`(G6 1단계): QR 로그인 코드·보기를 뽑는 다음 난수(`SecureRandom.next(31)` 값)를 정한다. reset 때 비운다(아래 'G6 1단계').
   - `POST /_test/rights-jobs`(G6 2단계): 정기 작업의 권리 부분(내보내기 완료·만료, 계정 삭제 처리)을 그 서버의 시계로 한 번 돌리고 처리한 수를 돌려준다.
+  - `POST /_test/housekeeping`(G6 3단계 앞부분): 그 서버의 정기 작업(`Housekeeping.runOnce`)을 그 서버의 시계로 한 번 돌린다. 철회 원장 폴더(`REVOCATION_JOURNAL_DIR`)는 reset의 `journalDir`이다. 하니스는 실행마다 폴더 하나를 주고 전환해도 그대로 넘긴다(운영 볼륨이 롤백을 넘어 남듯). reset이 프로세스 시작이므로 옛 영수증 봉인은 reset마다 다시 한 번 돈다. Go는 바뀐 수(`changed`)를 돌려주지만 Kotlin은 돌려주지 않아 비교하지 않는다.
   - `POST /_test/auth-admin {answers}`·`POST /_test/auth-admin-requests`(G6 2단계): 그 서버의 계정 삭제를 운영 Firebase 삭제기로 바꿔 가짜 Identity Toolkit에 붙이고 답을 정한다. 받은 요청을 꺼낸다(아래 'G6 2단계').
   - 운영 바이너리에는 없다(`hooks_off.go`, 시험 `TestNoTestHooksInProductionBuild`). `DEPLOY_ENV=production`이면 둘 다 기동을 거부한다. Kotlin 쪽은 이미지에 들어가지 않는 시험 소스다.
 - **DB**: PostgreSQL 17.5 컨테이너 하나, Flyway CLI 이미지로 만든 템플릿 DB, 실행마다 `CREATE DATABASE … TEMPLATE`으로 새 사본.
@@ -155,7 +156,7 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
 - **LISTEN**(G5 2단계): 두 시험 서버 모두 reset마다 운영과 같은 LISTEN 연결을 그 DB에 띄우고, 연결된 뒤에 답한다(Kotlin은 운영 `Listener`에 빈 outbox 콜백, Go는 `hub.Listener`). `POST /_test/listener {"drop":true|false}`는 그 연결이 받은 알림을 버리게 한다(Kotlin `dropNotifications`, PRD 9.1 NOTIFY 유실).
 - **전달 워커와 보낸 푸시**(G5 3단계, 계획서 3.2 3): 시험 서버는 워커를 백그라운드로 돌리지 않는다. 시나리오가 정한 때에 `POST /_test/worker`가 운영과 같은 워커(Kotlin `DeliveryWorker(app, parallelism = 1)`의 `drain()`, Go `worker.New(…, Parallelism: 1)`의 `Drain`)를 그 서버의 시계로 한 번 비운다. 동시 1개라 꺼낸 순서대로 보낸다. 그 서버의 송신기는 보낸 메시지(주소·data·priority·TTL ms·eventType)를 기록하고 `POST /_test/pushes`가 꺼내 간다. `POST /_test/push-results {주소: [결과…]}`는 그 주소의 다음 보내기 결과를 차례로 정한다(`SENT`, `RETRY:코드`, `TERMINAL:코드`, `DEAD_TOKEN:코드`(주소도 지움), 정하지 않으면 `SENT`). 기록과 대본은 서버 메모리라 `Switch()` 때 새로 시작한다. `S.Drain`은 꺼낸 수와 보낸 메시지(키를 정렬한 JSON, Kotlin의 data 맵은 넣은 순서라서)를 기록의 한 교환으로 남긴다.
 - **재시도 대기**: 두 구현 모두 시드할 수 없는 난수다(`kotlin.random.Random`, `math/rand/v2`). 그래서 덤프의 `next_attempt_at`은 그 실행의 어느 drain 시각 + 백오프 범위 안인지 확인한 뒤 `<backoff>`로 바꾼다(`parity/backoff.go`). 재시도 행은 지금 시도 뒤의 범위, 끝난 행(sent·dead는 이 열을 두므로 마지막 재시도의 값이 남음)은 앞 시도들 뒤의 범위다. 한 번도 미뤄지지 않은 행(`created_at`과 같음)은 그대로 둔다. 범위 밖이면 실패로 보고한다(`TestMaskBackoff`).
-- **아직 없는 것**: 정기 작업 전체의 갈고리(계획서 3.2 3)는 G6 3단계. 권리 부분만 G6 2단계의 `/_test/rights-jobs`가 돈다.
+- **아직 없는 것**: 운영 명령(`unseal-receipts`·`reapply-revocations`·`start-sync-generation`)의 시험은 G6 3단계 뒷부분. 정기 작업 한 번(계획서 3.2 3)은 G6 3단계 앞부분의 `/_test/housekeeping`이 돈다.
 
 G3 2단계 시나리오(`parity/g3p2_test.go`, 모두 교차):
 
@@ -301,7 +302,7 @@ PC(`POST /pairings`)나 브라우저(`POST /pairings/web`, web-qr)가 QR을 띄�
 
 ## G6 2단계: 권리 (`Rights.kt`, `Routes.kt` 252-286)
 
-PRD 5.3 열람·이전·탈퇴. 라우트 6개(`GET /account/data`, `POST /account/export`, `GET /account/export/{jobId}`·`/status`, `POST /account/deletion`, `GET /account/deletion/{jobId}`), `internal/service/rights.go`, `internal/server/rights.go`, `internal/store/queries/rights.sql`. 정기 작업의 권리 부분(`completeExports`, `processDeletions`)은 `App.CompleteExports`·`App.ProcessDeletions`이고, 운영 고리는 G6 3단계에서 붙는다.
+PRD 5.3 열람·이전·탈퇴. 라우트 6개(`GET /account/data`, `POST /account/export`, `GET /account/export/{jobId}`·`/status`, `POST /account/deletion`, `GET /account/deletion/{jobId}`), `internal/service/rights.go`, `internal/server/rights.go`, `internal/store/queries/rights.sql`. 정기 작업의 권리 부분(`completeExports`, `processDeletions`)은 `App.CompleteExports`·`App.ProcessDeletions`이고, 운영 고리는 G6 3단계 앞부분에서 붙였다(아래 'G6 3단계 앞부분', `TestServeHousekeeping`).
 
 - **따른 것**:
   - 검사 순서: 데이터 열람·내보내기·파일 받기·계정 삭제는 세션 → 최근 로그인(10분, 401 `REAUTH_REQUIRED`) → 본문·경로 ID 순이다. 내보내기 상태(`/status`)는 최근 로그인을 보지 않는다. 계정 삭제는 엄격 JSON → `confirm`(400 `CONFIRMATION_REQUIRED`) → 영수증 → 승계 선택 순이다. 삭제 상태는 클라이언트 주소마다 1분에 30회를 먼저 세고(429), 그다음 경로 ID와 일회용 상태 토큰(`X-Deletion-Token`, 세션 없이)을 본다.
@@ -328,11 +329,31 @@ PRD 5.3 열람·이전·탈퇴. 라우트 6개(`GET /account/data`, `POST /accou
   - `rights-export`(교차): 최근 로그인 먼저, 대기 중인 작업은 하나, 남의 작업 404, 정기 작업이 만든 파일(보낸 사람과 다른 사람 이름을 뺌), 헤더와 함께 15분 안에 받기, 창이 끝나는 시각에는 아직 `READY`이고 1초 뒤 `EXPIRED`(행의 파일도 그때 지워짐을 단언), 그 뒤 새 내보내기.
   - `rights-deletion`(교차): Owner인 alice(그룹 둘, 휴대폰 둘, 개인 알람, 공유 알람, 대기 중인 내보내기)의 삭제. 최근 로그인·확인·승계 선택 거부, Family는 선택한 사람에게, Solo(자기 자신 선택은 거부)는 보관, 세션 종료와 다른 휴대폰의 푸시, 상태 토큰으로만 읽힘. 정기 작업은 그 푸시를 기다리고, 내보내기를 실패시키고, 10분 뒤 데이터를 지운다. Family는 알람을 지킨다.
   - `deletion-status-limit`: 주소마다 1분에 30회(작업을 보기 전), 다음 1분에 다시.
-  - `auth-deletion`(K와 G만): 두 서버의 정기 작업이 운영 삭제기(Kotlin은 Java SDK 9.11.0의 `FirebaseAuthAdmin`, Go는 `auth.FirebaseAdmin`)로 가짜 Identity Toolkit(`/_test/auth-admin`)에 지운다. Kotlin 쪽은 그 `FirebaseApp`의 `HttpTransport`만 바꾸고(자격 증명은 고정 액세스 토큰), Go 쪽은 `auth.API`의 transport만 바꾼다. 받은 요청은 메서드·URL, `identityCompared` 헤더(`authorization`, `content-type`의 미디어 타입, `x-goog-user-project`), 정규 JSON 본문으로 비교하고(`renderIdentity`), 답마다 요청 수와 작업 결과(`COMPLETED 0 -` 또는 `PENDING 1 AUTH_PROVIDER`, 다음 정기 작업 뒤 `COMPLETED 1 AUTH_PROVIDER`)를 단언한다. 경우 20개: 지움, 2xx의 null·빈 본문·배열·JSON 아님·`USER_NOT_FOUND` 앞에서 끊긴 본문, 400·404 `USER_NOT_FOUND`(`USER_NOT_FOUND : 설명`, 앞 공백 포함), 다른 코드, `USER_NOT_FOUND` 뒤 구문 오류, 끊긴 본문, 문자열인 `error`, 수인 `message`, `Location` 없는 302, 503 뒤 200(요청 2), 503 다섯 번(요청 5), 마지막이 `USER_NOT_FOUND`인 503 다섯 번(요청 5, 완료), `Retry-After: 61`(요청 1), `USER_NOT_FOUND`가 든 Bearer challenge 401(요청 1, 완료), 끊긴 연결. 실행마다 8초 남짓의 실제 재시도 대기가 있다.
+  - `auth-deletion`(K와 G만): 두 서버의 정기 작업이 운영 삭제기(Kotlin은 Java SDK 9.11.0의 `FirebaseAuthAdmin`, Go는 `auth.FirebaseAdmin`)로 가짜 Identity Toolkit(`/_test/auth-admin`)에 지운다. Kotlin 쪽은 그 `FirebaseApp`의 `HttpTransport`만 바꾸고(자격 증명은 고정 액세스 토큰), Go 쪽은 `auth.API`의 transport만 바꾼다. 받은 요청은 메서드·URL, `identityCompared` 헤더(`authorization`, `content-type`의 미디어 타입, `x-goog-user-project`), 정규 JSON 본문으로 비교하고(`renderIdentity`), 답마다 요청 수와 작업 결과(`COMPLETED 0 -` 또는 `PENDING 1 AUTH_PROVIDER`, 다음 정기 작업 뒤 `COMPLETED 1 AUTH_PROVIDER`)를 단언한다. 경우 21개(G6 2단계 리뷰에서 수를 바로잡음): 지움, 2xx의 null(완료)·빈 본문·배열·JSON 아님(실패)·`USER_NOT_FOUND`를 읽은 뒤 구문 오류(완료), 400 `USER_NOT_FOUND`와 404 `USER_NOT_FOUND : 설명`(완료), `:` 없이 앞에 공백이 있는 ` USER_NOT_FOUND`(trim하지 않아 실패), 다른 코드, `USER_NOT_FOUND` 뒤 구문 오류(완료), 끊긴 본문(실패), 문자열인 `error`와 수인 `message`(실패, 경고 로그), `Location` 없는 302(본문의 `USER_NOT_FOUND`로 완료), 503 뒤 200(요청 2), 503 다섯 번(요청 5), 마지막이 `USER_NOT_FOUND`인 503 다섯 번(요청 5, 완료), `Retry-After: 61`(요청 1), `USER_NOT_FOUND`가 든 Bearer challenge 401(요청 1, 완료), 끊긴 연결. 실행마다 8초 남짓의 실제 재시도 대기가 있다.
   - `web-contract`에 `WebContractTest`의 권리 단계를 넣었다(위 '웹 계약 골든').
 - **Go만 보는 시험**: `internal/server` `TestProcessDeletions`, `internal/auth` `TestFirebaseAdminWire`(URL·헤더·본문), `TestFirebaseAdminDeleteUser`(22가지: 상태·본문, 503 재시도 대기 0.5·1·2·4초, 401에서 토큰을 새로 받음, 매개변수 없는 Bearer challenge는 새로 받지 않음, 끊긴 연결), `TestFirebaseAdminNothingSent`(토큰 없음, 빈 subject와 129자는 보내지 않음, 128자는 보냄), `TestFirebaseAdminCancelled`, `TestNewFirebaseAdmin`(프로젝트·API·에뮬레이터 변수), `TestReadsAsGenericJSON`, `TestAuthErrorCode`(33가지), `TestDeletedWithoutAnswer`, `TestFirebaseAdminLooksForNoCredentials`(unix: `GOOGLE_APPLICATION_CREDENTIALS`를 FIFO로 두면 자격 증명을 찾을 때 막힌다. 토큰 소스를 빼면 실패함을 확인), `parity` `TestRenderNamesDeletionTokens`.
 - **정규화**: 계정 삭제의 `"statusToken":"…"`과 `X-Deletion-Token` 머리글은 같은 이름(`deletion#n`)이고, 행의 해시도 그 이름으로 다시 계산한다.
 - **변이**(로컬, Go끼리와 단위 시험): 16개 모두 잡혔다. 삭제 유예 경계 `<=`, Firebase 오류를 완료로, 내보내기 만료 경계, 승계 기록의 이름 남기기, 행위자 이름 남기기, 같은 승계 선택 두 번 받기, 삭제 상태 한도 빼기, `departAccount`가 선택을 무시, 내보내기 만료 빼기(처음에는 잡히지 않아 `rights-export`에 행 단언을 더함), 만료 SQL의 `<=`, `USER_NOT_FOUND` 무시, 코드 trim 빼기, 끊긴 본문의 앞부분 버리기, 2xx null을 못 읽음, 다른 형의 `error`를 받음, 공백 본문을 코드 없음으로.
+
+## G6 3단계 앞부분: 정기 작업 (`Housekeeping.kt`)
+
+PRD 5.3·7.2의 보존 기간과 권리 작업을 도는 배경 작업. `internal/service/housekeeping.go`(`Housekeeping.RunOnce`·`Run`), `internal/store/queries/housekeeping.sql`. 운영 `serve`가 `WORKER_ENABLED`일 때 LISTEN·전달 워커와 함께 띄운다(`cmd/server/main.go`). 기간은 개인정보 처리방침 4의 것이라 여기를 바꾸면 처리방침이 바뀐다.
+
+- **동작(Kotlin `Housekeeping.runOnce`와 같은 순서, 단계마다 트랜잭션)**: 내보내기 완료·만료 → 계정 삭제 처리 → 철회 원장 내보내기(폴더가 있을 때, 500행) → 옛 영수증 봉인(프로세스마다 한 번, 한 번에 500개, 덜 차면 그만) → 보존 문장들(한 트랜잭션, Kotlin 맵 순서): 만료된 효과 `EXPIRED`(`expires_at <= now`), 영수증 30일, 동기화 이벤트 30일(지운 마지막 seq로 `event_floor` 올림), 보낸·죽은 전달 7일, 회차 만료 뒤 30일, 감사 90일, refresh 답 2분, 내보낸 원장 90일, 이벤트 ACK 30일, 가져오기 30일, 끝난 내보내기 30일, 끝난 삭제 90일, 90일 미접속 기기의 알람과 주소, 살아 있는 세션 없는 브라우저의 울림 등록, 철회 하루 지난 기기의 주소, 끝난 지 30일 지난 브라우저(세션 먼저, 1000개) → 원장 파일 정리 → 페어링 만료(`EXPIRED`, 닫은 이유는 그때의 상태, 승인자로 `PAIRING_EXPIRE` 감사)와 24시간 지난 행 → 한도 기록 정리. 지우는 문장은 Kotlin처럼 한 번에 5000개(회차 2000개)다.
+- **주기**: 60초, 첫 실행도 60초 뒤(Kotlin `delay` 먼저). 한 단계가 실패하면 그 실행은 거기서 끝나고 `housekeeping failed`를 경고로 남긴 뒤 다음 주기에 다시 돈다.
+- **철회 원장 내보내기**(`Rights.kt exportJournal`): 내보내지 않은 행을 seq 순서로, 행의 시각의 UTC 날짜마다 `revocations-YYYY-MM-DD.jsonl`에 덧붙이고 파일마다 fsync한 뒤 같은 트랜잭션에서 내보냄으로 표시한다. 줄은 `JournalEntry`를 `ProtocolJson.strict`로 쓴 것과 같다: 선언 순서, null 멤버 생략, seq·epoch는 수, `at`은 `Instant.toString`(정각이면 소수 없음, 아니면 3·6·9자리). 폴더는 처음 내보낼 때 만든다.
+- **원장 파일 정리**(`pruneJournal`): 그 날의 끝(다음 날 0시 UTC)이 90일 전 이전이면 그 날 파일을 지운다. 이름이 맞아도 링크·폴더는 남기고(`NOFOLLOW_LINKS`), 다른 이름과 없는 날짜(`2026-02-30`)도 남긴다.
+- **운영 연결 시험** `cmd/server` `TestServeHousekeeping`(G6 2단계 리뷰, 계획서 4.2 6): 운영 빌드의 `serve`를 실제 DB로 띄우고 주기를 50ms로 줄여, `WORKER_ENABLED`면 정기 작업이 내보내기를 만들고 계정 삭제를 끝내며 원장 파일을 쓰고 90일 지난 감사 행을 지우는지, 끄면 아무것도 돌지 않는지 본다. `main.go`의 `go housekeeping.Run(…)` 줄을 빼면 실패한다.
+- **비교 시나리오**(모두 교차, `parity/g6p3_test.go`): 보존 규칙마다 행을 남기는 마지막 순간과 그 1ms 뒤에 정기 작업을 돌린다(`edge`). 끝나야 할 행은 앞에서 모두 남고 뒤에서 모두 사라져야 하고, 남아야 할 행은 그대로여야 한다. 셈마다 교환으로 기록해 두 서버의 중간 상태도 비교한다. 정기 작업마다 원장 폴더의 내용(파일과 그 내용, 링크, 폴더)도 기록한다.
+  - `housekeeping-records`: 첫 쓰기(영수증, 이벤트, 가져오기) 30일, `event_floor`, ACK·만료된 내보내기·나중 영수증 30일, 감사와 휴대폰 알람 90일.
+  - `housekeeping-sessions`: refresh 답 2분, 지운 태블릿의 주소 하루, 만료된 브라우저의 울림 등록(세션 끝 순간), 지운 브라우저와 만료된 브라우저 30일, 데스크톱과 휴대폰 알람 90일(마지막으로 본 때부터).
+  - `housekeeping-outbox`: 보낸·죽은 전달 7일, 같은 순간에 들어간 재시도 대기는 남음.
+  - `housekeeping-occurrences`: 아무도 적용하지 않은 그룹 스누즈 효과의 만료(만료 순간), 회차와 그 멤버 상태·효과는 회차 만료 30일 뒤.
+  - `housekeeping-journal`: 날짜 경계를 넘는 원장 행(정각과 밀리초), 다른 서버가 같은 날 파일에 덧붙임, 계정 삭제(10분 유예 뒤 정리)의 행, 행 90일, 날 파일은 그 날 끝 90일 뒤. 같은 폴더의 메모, 백업, 없는 날짜, 같은 이름의 폴더와 링크는 남는다.
+  - `housekeeping-legacy-receipts`: 평문으로 되돌린 초대 영수증(토큰 포함)을 프로세스의 첫 정기 작업이 봉인하고 그대로 재생한다. 같은 프로세스는 다시 찾지 않고, 다음 프로세스가 봉인한다.
+  - `housekeeping-pairings`: 대기·스캔·승인 페어링이 만료 순간에 `EXPIRED`(이유는 그때의 상태, 승인자 감사), 그 뒤 상태 읽기와 완료는 410, 행은 24시간 뒤.
+- **Go만 보는 시험**: `internal/service` `TestJavaInstant`, `TestJournalLine`, `TestPruneJournal`, `TestHousekeepingCountsChanged`.
+- **변이**(로컬, Go끼리와 위 시험): 12개 모두 잡혔다. 영수증 경계 `<=`, `event_floor` 안 올림, 효과 만료 경계 `<`, 전달 상태 조건 빼기(처음에는 살아남아 같은 순간의 재시도 대기를 시나리오에 더함), 울림 등록 경계 `>=`, 페어링 만료 경계, 페어링 삭제 경계, 봉인 한 번 표시 빼기, 정각의 소수, 링크·폴더 지우기, 파일 정리 경계, 운영 연결 빼기.
 
 ## 웹 계약 골든 (계획서 3.3, G4 4단계)
 
@@ -358,14 +379,14 @@ Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응�
 
 ## 알려진 차이 (G7 차이 목록 후보, 사용자 확인 필요)
 
-1~6은 Go가 더 엄격하거나 프록시 없는 직접 연결에서만 보이는 것이고, 지금 클라이언트(웹 `JSON.stringify`, 앱 kotlinx)는 이런 입력을 보내지 않는다. 7~9는 리뷰(2026-12-21)에서 나온 것이고, 10~12는 G2 2단계, 13~17은 G3 1단계, 18은 G4 1단계, 19는 G4 3단계에서 생겼다. JDBC_URL TLS 차이는 위 표에 있다.
+1~6은 Go가 더 엄격하거나 프록시 없는 직접 연결에서만 보이는 것이고, 지금 클라이언트(웹 `JSON.stringify`, 앱 kotlinx)는 이런 입력을 보내지 않는다. 7~9는 리뷰(2026-12-21)에서 나온 것이고, 10~12는 G2 2단계, 13~17은 G3 1단계, 18은 G4 1단계, 19는 G4 3단계, 20~23은 G5, 24~26은 G6에서 생겼다. JDBC_URL TLS 차이는 위 표에 있다.
 
 1. Kotlin(kotlinx)은 받지만 Go는 400: 따옴표 안의 숫자·불리언(`"1"`, `"true"`), 지수 표기 정수(`1e0`), 앞자리 0(`01`), 문자열 안의 날 제어 문자(탭 등).
 2. `X-Forwarded-For`가 없을 때 Kotlin은 연결 상대의 호스트 이름(역방향 조회 가능)을, Go는 IP를 쓴다. Caddy 뒤에서는 헤더가 항상 있다. 비교 시험에서 127.0.0.1의 Kotlin 참조는 이름(`localhost`로 보임, 재지 않음)의 것이라, 주소 참조를 행에 남기는 QR 로그인 시나리오는 Caddy처럼 헤더를 보낸다(`S.ForwardedFor`, G6 1단계 CI #127에서 드러남).
 3. Kotlin 응답에는 `Date` 헤더가 없고 Go에는 있다(본문·상태 같음).
 4. `Content-Type`의 charset이 UTF-8이 아닌 본문: Ktor는 그 charset으로 읽고 Go는 UTF-8로 읽는다.
 5. 잘못된 퍼센트 인코딩 경로(`/%zz`)는 Go 표준 서버가 핸들러 전에 평문 400으로 답한다(Kotlin 응답은 확인 안 함).
-6. (G5 2단계에서 맞춤) 준비 상태: 두 서버 모두 `WORKER_ENABLED`면 DB와 LISTEN 연결을 함께 보고, 끄면 DB만 본다(`ServerRuntime.ready`). Go에는 아직 전달 워커와 정기 작업이 없어 `WORKER_ENABLED`면 기동 때 그 사실을 경고 로그로 남긴다(G5 3단계·G6).
+6. (G5 2단계에서 맞춤) 준비 상태: 두 서버 모두 `WORKER_ENABLED`면 DB와 LISTEN 연결을 함께 보고, 끄면 DB만 본다(`ServerRuntime.ready`). 전달 워커(G5 3단계)와 정기 작업(G6 3단계 앞부분)이 생겨, 그것이 없다던 기동 경고는 없앴다.
 7. Ktor가 해석하지 못하는 `Content-Type`(`/`가 없는 `bogus`, `;;`, `/`, `a/b/c`)에 Kotlin은 400 `INVALID_REQUEST`를 내고, Go는 `Content-Type`을 보지 않고 본문을 처리한다(2026-12-21 Kotlin 이미지 실측, `POST /api/v1/account/enroll`). 머리글이 없거나 `text/plain`이거나 모르는 charset(`charset=bogus`)이면 둘 다 본문을 처리한다.
 8. 준비 상태의 DB 확인은 Go가 4초에서 끊는다(Compose healthcheck 제한 5초 아래, `internal/server`). Kotlin에는 따로 제한이 없어 Hikari `connectionTimeout`(기본 30초)까지 기다릴 수 있고, 그동안 healthcheck는 5초에 시간 초과로 실패한다.
 9. `SUCCESSION_INACTIVE_DAYS`는 Go가 1..106751(약 292년, `time.Duration`의 한계)만 받고 그 밖은 기동을 거부한다. 일수를 Duration으로 바꾸기 전에 검사하므로 큰 음수(`-1000000000`)가 넘쳐 양수로 통과하는 일도 없다. Kotlin(`Int.days`, `Config.kt:89`, 양수 검사 `:50`)은 1..2147483647을 받는다. 운영 값은 기본 30.
@@ -442,6 +463,7 @@ Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응�
     - subject가 비었거나 128자를 넘으면 Go SDK는 보내지 않는다(`validateUID`, 실패와 경고 로그). Java는 빈 값만 거부하고 긴 값은 보낸다. subject는 검증한 ID 토큰의 `sub`(1~128자)라 닿지 않는다.
     - 재시도를 모두 쓴 뒤의 401과 액세스 토큰 캐시는 23과 같다. Kotlin은 검증기·FCM·삭제가 `GoogleCredentials` 하나를, Go는 검증기와 삭제가 한 `auth.API`의 토큰을, FCM이 따로 둔다.
     - 비교 시험의 Kotlin은 고정 액세스 토큰이라, challenge 없는 401(둘 다 토큰을 새로 받아 다시 보냄)은 Go 단위 시험(`TestFirebaseAdminDeleteUser`)만 본다.
+26. 정기 작업의 로그(G6 3단계 앞부분). Kotlin은 실행마다 `housekeeping {바뀐 수} worker[전달 워커 누적 수] sse=연결 수`를 한 줄로, Go는 slog `housekeeping`에 `changed`(바뀐 수 `이름=수` 목록)와 `sse`를 남기고 전달 워커의 누적 수는 넣지 않는다. 봉인 줄(`housekeeping sealed N legacy receipts`와 Go `housekeeping sealed legacy receipts count=N`), 실패 줄(`housekeeping failed`)도 모양만 다르다. 원장 파일의 줄은 같다(비교 시험 `housekeeping-journal`). 다만 문자열 이스케이프는 10과 같아서, 원장에 쓰는 값(UUID, 종료 이유 같은 서버가 정한 이름)에 제어 문자가 없는 한 차이가 드러나지 않는다.
 
 ## 도메인과 fixture 러너 (G2)
 

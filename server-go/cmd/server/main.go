@@ -76,10 +76,6 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	if hooks := testHooks(getenv); hooks != nil {
 		return hooks(ctx, log, cfg) // the parity build (-tags testhooks): per-scenario servers behind a control port
 	}
-	if cfg.WorkerEnabled {
-		log.Warn("WORKER_ENABLED: housekeeping is not in this build yet (server-go G6); LISTEN and the delivery worker are")
-	}
-
 	verifier, err := newVerifier(cfg, clock.System{}, log, getenv)
 	if err != nil {
 		return err
@@ -122,6 +118,9 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		listener.OnOutbox = delivery.Wake // ServerRuntime: Listener(..., worker::wake, app.hub)
 		go delivery.Run(ctx)
 		go listener.Run(ctx)
+		// ServerRuntime.start: housekeeping (the rights jobs, the journal's export, retention) with the worker.
+		housekeeping := &service.Housekeeping{App: app, JournalDir: cfg.RevocationJournalDir}
+		go housekeeping.Run(ctx, housekeepingInterval)
 		ready = listener.Connected
 	}
 	handler := server.Handler(server.Deps{
@@ -160,6 +159,9 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	}
 	return nil
 }
+
+// housekeepingInterval is Housekeeping's 60 seconds; the end-to-end test shortens it.
+var housekeepingInterval = service.HousekeepingInterval
 
 // buildApp wires the service over the pool, clock source and ID-token verifier.
 func buildApp(cfg *config.Config, pool *pgxpool.Pool, src clock.Source, verifier auth.Verifier, log *slog.Logger) *service.App {

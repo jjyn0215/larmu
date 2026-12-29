@@ -153,7 +153,7 @@
 
 ### 3.2 블랙박스 비교 시험(두 서버에 같은 시나리오)
 
-새 시험 묶음 `server-go/parity/`(Go `testing`, 별도 빌드 태그). 틀은 G3 1단계에서 만들었다(2026-12-22, 설계·CI 비용·정규화는 `server-go/README.md` '비교 시험'). LISTEN 연결과 그 알림 버리기 갈고리(`/_test/listener`)는 G5 2단계(2026-12-28)에서 더했고, 이벤트 스트림은 프레임 단위로 읽어 비교한다(README 'G5 2단계'). 워커 한 번 비우기(`/_test/worker`)·보낸 푸시 목록(`/_test/pushes`)과 송신 결과 대본(`/_test/push-results`)은 G5 3단계 앞부분(2026-12-28)에서 더했다(README 'G5 3단계 앞부분', 재시도 대기는 범위를 확인한 뒤 가린다). 가짜 FCM(`/_test/fcm`·`/_test/fcm-requests`: 두 서버의 운영 FCM 송신기를 각자 가짜 FCM에 붙여 wire·요청 수·분류를 비교)은 G5 3단계 뒷부분(2026-12-29)에서 더했다(README 'G5 3단계 뒷부분'). QR 로그인 코드 대본(`/_test/pairing-draws`: 두 서버의 코드·보기 난수를 같은 값으로 정함)은 G6 1단계(2026-12-29)에서 더했다(README 'G6 1단계'). 권리 작업 한 번(`/_test/rights-jobs`: 내보내기 만료와 계정 삭제 처리)과 가짜 Identity Toolkit(`/_test/auth-admin`·`/_test/auth-admin-requests`: 두 서버의 운영 Firebase 계정 삭제기를 각자 가짜 주소에 붙여 wire·요청 수·분류를 비교)은 G6 2단계(2026-12-29)에서 더했다(README 'G6 2단계'). 정기 작업 한 번(3)은 G6 3단계에서 더한다.
+새 시험 묶음 `server-go/parity/`(Go `testing`, 별도 빌드 태그). 틀은 G3 1단계에서 만들었다(2026-12-22, 설계·CI 비용·정규화는 `server-go/README.md` '비교 시험'). LISTEN 연결과 그 알림 버리기 갈고리(`/_test/listener`)는 G5 2단계(2026-12-28)에서 더했고, 이벤트 스트림은 프레임 단위로 읽어 비교한다(README 'G5 2단계'). 워커 한 번 비우기(`/_test/worker`)·보낸 푸시 목록(`/_test/pushes`)과 송신 결과 대본(`/_test/push-results`)은 G5 3단계 앞부분(2026-12-28)에서 더했다(README 'G5 3단계 앞부분', 재시도 대기는 범위를 확인한 뒤 가린다). 가짜 FCM(`/_test/fcm`·`/_test/fcm-requests`: 두 서버의 운영 FCM 송신기를 각자 가짜 FCM에 붙여 wire·요청 수·분류를 비교)은 G5 3단계 뒷부분(2026-12-29)에서 더했다(README 'G5 3단계 뒷부분'). QR 로그인 코드 대본(`/_test/pairing-draws`: 두 서버의 코드·보기 난수를 같은 값으로 정함)은 G6 1단계(2026-12-29)에서 더했다(README 'G6 1단계'). 권리 작업 한 번(`/_test/rights-jobs`: 내보내기 만료와 계정 삭제 처리)과 가짜 Identity Toolkit(`/_test/auth-admin`·`/_test/auth-admin-requests`: 두 서버의 운영 Firebase 계정 삭제기를 각자 가짜 주소에 붙여 wire·요청 수·분류를 비교)은 G6 2단계(2026-12-29)에서 더했다(README 'G6 2단계'). 정기 작업 한 번(`/_test/housekeeping`: 그 서버의 `Housekeeping.runOnce`, 철회 원장 폴더는 실행마다 하나를 주고 전환해도 넘김)은 G6 3단계 앞부분(2026-12-29)에서 더했다(README 'G6 3단계 앞부분'). 운영 명령 시험은 G6 3단계 뒷부분에서 더한다.
 
 1. 시나리오 = HTTP 요청 순서 + 시계 조작 + 워커·정기 작업 실행 + 기대(상태 코드, 본문, DB 상태). 기존 Kotlin 테스트 285개의 HTTP 흐름을 옮겨 적는다(`TestSupport.kt`의 `call`·`enroll`·`login`·`web` 도우미와 같은 모양).
 2. 같은 시나리오를 **Kotlin 서버와 Go 서버에 각각** 새 DB(같은 Flyway 마이그레이션)로 돌리고, 결과를 정규화해 비교한다.
@@ -221,6 +221,7 @@
 5. **스누즈 끝이 없는 SNOOZED 본인 상태 대조**: 리허설 DB에서 `SELECT count(*) FROM member_states WHERE own_kind = 'SNOOZED' AND own_snooze_until IS NULL`의 행 수를 센다.
    DB는 이 조합을 막지 않는다(`V2__core.sql:196-197`). Go 도메인은 이런 본인 상태를 입력 오류로 거부한다(`OwnState.check`). 그래서 전파 후보 중 하나라도 이 상태면 그 행동의 전파 전체가 오류가 된다. 그 사용자 행의 투영(그룹 현황·기록)과 본인 행동 수락도 오류가 된다.
    Kotlin은 그 상태를 그대로 판정에 넣는다(`Member.kt` `OwnState`에 생성자 검사 없음). 0이 아니면 처리 방침(행 정리, Go가 그 행만 건너뜀 등)을 사용자와 정한 뒤 전환한다. 0이면 그 결과를 기록한다.
+6. **정기 작업이 운영 경로에서 도는지 확인**(G6 2단계 리뷰, 2026-12-29): 권리 작업(`CompleteExports`·`ProcessDeletions`)을 포함한 정기 작업(Kotlin `Housekeeping.runOnce`)이 Go 운영 바이너리의 `serve`에서 `WORKER_ENABLED`일 때 실제로 돌아야 한다. 연결되지 않은 채 전환하면 계정 삭제 요청이 처리되지 않고(데이터와 Firebase 계정이 남음), 내보내기 파일이 만들어지지 않으며, 보존 기간(개인정보 처리방침 4)이 지켜지지 않는다. 그래서 운영 빌드로 `serve`를 띄워 정기 작업이 돈 것을 확인하는 시험이 CI에서 초록이기 전에는 전환하지 않는다. 연결과 그 시험(`cmd/server` `TestServeHousekeeping`: `WORKER_ENABLED`면 내보내기·계정 삭제·원장 파일·90일 감사 정리가 돌고, 끄면 돌지 않음)은 G6 3단계 앞부분에서 넣었다. 전환 리허설에서는 운영 이미지의 로그에 `housekeeping` 줄이 1분마다 찍히는지도 본다.
 
 ### 4.3 운영 전환 절차(롤백 가능)
 

@@ -23,6 +23,9 @@ func jsonString(s string) []byte {
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }
 
+// WireString is jsonString for writers outside the package (the revocation journal's lines).
+func WireString(s string) []byte { return jsonString(s) }
+
 // wireObject writes one JSON object field by field.
 type wireObject struct {
 	b     *bytes.Buffer

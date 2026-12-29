@@ -64,6 +64,7 @@ func testHooks(getenv func(string) string) func(context.Context, *slog.Logger, *
 		mux.HandleFunc("POST /_test/fcm-requests", h.fakeRequests)
 		mux.HandleFunc("POST /_test/pairing-draws", h.pairingDraws)
 		mux.HandleFunc("POST /_test/rights-jobs", h.rightsJobs)
+		mux.HandleFunc("POST /_test/housekeeping", h.housekeep)
 		mux.HandleFunc("POST /_test/auth-admin", h.useAuthAdmin)
 		mux.HandleFunc("POST /_test/auth-admin-requests", h.authAdminRequests)
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -106,11 +107,16 @@ type hooks struct {
 	identity *fakeGoogle
 	// draws are the pairing codes' scripted draws (POST /_test/pairing-draws), taken in order.
 	draws []int32
+	// housekeeping is this server's Housekeeping (a reset is a process start: the legacy receipt seal runs again).
+	housekeeping *service.Housekeeping
 }
 
 type resetRequest struct {
 	JDBCURL string `json:"jdbcUrl"`
 	Now     string `json:"now"`
+	// JournalDir is REVOCATION_JOURNAL_DIR for this server ("" none): the harness gives one directory per run, kept across
+	// a switch, as the production volume is across a rollback.
+	JournalDir string `json:"journalDir"`
 }
 
 func (h *hooks) reset(w http.ResponseWriter, r *http.Request) {
@@ -128,6 +134,7 @@ func (h *hooks) reset(w http.ResponseWriter, r *http.Request) {
 	h.clock.Set(now)
 	cfg := *h.cfg
 	cfg.JDBCURL = req.JDBCURL
+	cfg.RevocationJournalDir = req.JournalDir
 	ctx := context.Background()
 	pool, err := db.Open(ctx, cfg.JDBCURL, cfg.DBUser, cfg.DBPassword(), 4)
 	if err != nil {
@@ -186,6 +193,7 @@ func (h *hooks) reset(w http.ResponseWriter, r *http.Request) {
 	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.app, h.sent = srv, pool, listener, unlisten, delivery, app, sent
 	h.admin = admin
 	h.draws = nil
+	h.housekeeping = &service.Housekeeping{App: app, JournalDir: cfg.RevocationJournalDir}
 	h.mu.Unlock()
 	writeHookJSON(w, map[string]string{"baseUrl": "http://" + ln.Addr().String()})
 }
@@ -249,6 +257,24 @@ func (h *hooks) drainWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeHookJSON(w, map[string]int{"claimed": n})
+}
+
+// housekeep is POST /_test/housekeeping: one Housekeeping.runOnce at the scenario's clock → {"changed"} (the counts above
+// zero, Go only: Kotlin's runOnce returns nothing, so the harness does not compare them).
+func (h *hooks) housekeep(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	hk := h.housekeeping
+	h.mu.Unlock()
+	if hk == nil {
+		http.Error(w, "no server", http.StatusConflict)
+		return
+	}
+	counts, err := hk.RunOnce(r.Context())
+	if err != nil {
+		http.Error(w, "housekeeping: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeHookJSON(w, map[string][]string{"changed": counts.Changed()})
 }
 
 // rightsJobs is POST /_test/rights-jobs: the rights part of a housekeeping pass (Housekeeping.kt runOnce: completeExports,
@@ -628,6 +654,7 @@ func (h *hooks) stop() {
 	srv, pool, unlisten := h.srv, h.pool, h.unlisten
 	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.app, h.sent, h.fcm = nil, nil, nil, nil, nil, nil, nil, nil
 	h.admin, h.identity = nil, nil
+	h.housekeeping = nil
 	h.mu.Unlock()
 	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

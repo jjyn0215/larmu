@@ -182,11 +182,11 @@ func (i *impl) call(t *testing.T, path string, body any) []byte {
 	return out
 }
 
-func (i *impl) reset(t *testing.T, jdbcURL string, now time.Time) string {
+func (i *impl) reset(t *testing.T, jdbcURL string, now time.Time, journalDir string) string {
 	var r struct {
 		BaseURL string `json:"baseUrl"`
 	}
-	if err := json.Unmarshal(i.call(t, "/_test/reset", map[string]string{"jdbcUrl": jdbcURL, "now": instant(now)}), &r); err != nil {
+	if err := json.Unmarshal(i.call(t, "/_test/reset", map[string]string{"jdbcUrl": jdbcURL, "now": instant(now), "journalDir": journalDir}), &r); err != nil {
 		t.Fatal(err)
 	}
 	return r.BaseURL
@@ -331,12 +331,15 @@ func (h *harness) runOnce(t *testing.T, sc scenario, mode string, order []*impl,
 	h.exec(t, "postgres", "CREATE DATABASE "+name+" TEMPLATE parity_template")
 	defer h.exec(t, "postgres", "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
 	jdbc := h.pg.JDBCURL(name)
-	s := &S{t: t, mode: mode, order: order, jdbc: jdbc, now: start, Value: value, h: h, connect: func() *pgx.Conn { return h.pg.Connect(t, name) }, client: &http.Client{
+	// One revocation journal directory per run (REVOCATION_JOURNAL_DIR), made by the server's first export and kept across
+	// a switch, as the production volume is across a rollback.
+	journal := filepath.Join(t.TempDir(), "revocations")
+	s := &S{t: t, mode: mode, order: order, jdbc: jdbc, now: start, Value: value, h: h, journal: journal, connect: func() *pgx.Conn { return h.pg.Connect(t, name) }, client: &http.Client{
 		Timeout:       30 * time.Second,
 		Transport:     &http.Transport{DisableCompression: true, DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
-	s.base = order[0].reset(t, jdbc, s.now)
+	s.base = order[0].reset(t, jdbc, s.now, journal)
 	sc.run(s)
 	s.current().call(t, "/_test/stop", map[string]string{})
 
@@ -457,6 +460,8 @@ type S struct {
 	retries map[int64]time.Time
 	// forwardedFor, when set, is the X-Forwarded-For of every request that sends none (ForwardedFor).
 	forwardedFor string
+	// journal is the run's revocation journal directory (REVOCATION_JOURNAL_DIR of both servers).
+	journal string
 }
 
 // ForwardedFor sends address as X-Forwarded-For on every later request that sends none ("" stops), as Caddy does in
@@ -529,7 +534,7 @@ func (s *S) Switch() {
 	if s.cur+1 < len(s.order) {
 		s.cur++
 	}
-	s.base = s.current().reset(s.t, s.jdbc, s.now)
+	s.base = s.current().reset(s.t, s.jdbc, s.now, s.journal)
 }
 
 // Advance moves the clock of the current implementation.

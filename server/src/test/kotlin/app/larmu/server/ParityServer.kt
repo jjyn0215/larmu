@@ -11,6 +11,7 @@ import app.larmu.server.service.App
 import app.larmu.server.service.ReceiptSeal
 import app.larmu.server.service.Rights
 import app.larmu.server.worker.DeliveryWorker
+import app.larmu.server.worker.Housekeeping
 import app.larmu.server.worker.Listener
 import com.google.api.client.http.HttpTransport
 import com.google.api.client.http.LowLevelHttpRequest
@@ -77,6 +78,8 @@ import kotlin.system.exitProcess
  *  POST /_test/fcm-requests          the requests that fake got since the last call, in order (and forgets them) → {"requests", "left"}
  *  POST /_test/pairing-draws {draws}  the next draws of the pairing codes' random ([PairingDraws]), in order; a reset
  *                                    forgets the ones left
+ *  POST /_test/housekeeping          one [Housekeeping.runOnce] at the scenario's clock (its journal directory is the reset's
+ *                                    journalDir) → {}
  *  POST /_test/rights-jobs           the rights part of a housekeeping pass ([Housekeeping.runOnce]: completeExports, then
  *                                    processDeletions) at the scenario's clock → {"exports", "deletions"}
  *  POST /_test/auth-admin {answers}  from now until the next reset the account deletions go to the production
@@ -103,6 +106,8 @@ object ParityServer {
     private var listening: CoroutineScope? = null
     private var worker: DeliveryWorker? = null
     private var rights: Rights? = null
+    /** This server's [Housekeeping] (a reset is a process start: its legacy receipt seal runs again). */
+    private var housekeeping: Housekeeping? = null
     private var sent: RecordingPushSender? = null
     private var fcm: FakeGoogle? = null
     private var fcmApp: FirebaseApp? = null
@@ -309,6 +314,12 @@ object ParityServer {
         control.createContext("/_test/auth-admin-requests") { ex ->
             handle(ex) { checkNotNull(identity) { "not on the production auth admin" }.take() }
         }
+        control.createContext("/_test/housekeeping") { ex ->
+            handle(ex) {
+                runBlocking { checkNotNull(housekeeping) { "no server" }.runOnce() }
+                JsonObject(emptyMap())
+            }
+        }
         control.createContext("/_test/rights-jobs") { ex ->
             handle(ex) {
                 val r = checkNotNull(rights) { "no server" }
@@ -351,10 +362,10 @@ object ParityServer {
 
     private fun field(o: JsonObject, name: String) = requireNotNull(o[name]) { "$name is required" }.jsonPrimitive.content
 
-    private fun configFor(jdbcUrl: String) = ServerConfig(
+    private fun configFor(jdbcUrl: String, journalDir: String?) = ServerConfig(
         "127.0.0.1", 0, jdbcUrl, base.dbUser, base.dbPassword, deployEnv = base.deployEnv, authVerifier = base.authVerifier,
         pushMode = base.pushMode, masterKey = masterKey, webOrigins = base.webOrigins, webCookieSecure = base.webCookieSecure,
-        revocationJournalDir = base.revocationJournalDir, workerEnabled = false, dbPoolSize = 4,
+        revocationJournalDir = journalDir, workerEnabled = false, dbPoolSize = 4,
         successionInactiveAfter = base.successionInactiveAfter,
     )
 
@@ -362,7 +373,8 @@ object ParityServer {
         stop()
         PairingDraws.clear()
         clock.current = Instant.parse(field(req, "now"))
-        val config = configFor(field(req, "jdbcUrl"))
+        // The harness gives one journal directory per run (kept across a switch, as the production volume is across a rollback).
+        val config = configFor(field(req, "jdbcUrl"), req["journalDir"]?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() })
         val opened = Db.open(config, migrate = false)
         db = opened
         val built = buildApp(config, opened, clock)
@@ -384,6 +396,7 @@ object ParityServer {
         worker = DeliveryWorker(app, parallelism = 1)
         val api = Api(app)
         rights = api.rights
+        housekeeping = Housekeeping(app, api.rights, null)
         val started = embeddedServer(Netty, port = 0, host = "127.0.0.1") { module(api) }.start(wait = false)
         server = started
         val port = runBlocking { started.engine.resolvedConnectors().first().port }
@@ -398,6 +411,7 @@ object ParityServer {
         listener = null
         worker = null
         rights = null
+        housekeeping = null
         sent = null
         fcm = null
         fcmApp?.delete()
