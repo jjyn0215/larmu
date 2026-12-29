@@ -478,6 +478,65 @@ PRD 5.3·7.2의 보존 기간과 권리 작업을 도는 배경 작업. `interna
 - **로컬에서 돌리기**: 스택이 떠 있으면 `LARMU_SMOKE_URL=<주소> pnpm -C web exec playwright test -c playwright.smoke.config.ts`. 서버의 `WEB_ORIGINS`가 그 주소의 origin이어야 하고 `AUTH_VERIFIER=dev-insecure`여야 한다. QR 생성에는 주소마다 속도 제한이 있어, 같은 서버 프로세스로 여러 번 돌리면 429가 날 수 있다(서버를 다시 띄우면 풀림). 스크립트(`server-e2e.sh`)는 이미지가 있어야 한다.
 - **CI**: 잡 `smoke`(`server smoke e2e (kotlin)`·`(go)`, push마다). 실패하면 Playwright 결과(추적 포함)와 compose 로그를 아티팩트 `smoke-<server>`로 올린다(시험이 만든 값만 있음).
 
+## G7 4단계: 부하·메모리 측정 (계획서 4.2 3, 4.4)
+
+같은 부하를 Kotlin 서버와 Go 서버에 따로 걸어 메모리·CPU·GC·지연을 잰다. 공용 러너라 수치가 흔들리므로 게이트가 아니라 측정이고, 손으로만 돌린다(`.github/workflows/load.yaml`, `workflow_dispatch`).
+
+- **스택**(`.github/ci/server-load.sh kotlin|go [loadgen 플래그]`): `deploy/compose.yaml`(Go는 그 위에 `deploy/compose.server-go.yaml`)의 서버와 PITR PostgreSQL을 운영 한도 그대로 띄운다. Kotlin `mem_limit 2g`·`cpus 0.55`·`-Xmx1280m -XX:MaxDirectMemorySize=192m`, Go `512m`·`0.55`·`GOMEMLIMIT 400MiB`, PostgreSQL `3g`·`0.60`이다. 더하는 것은 GC 기록뿐이다(`.github/ci/load/<server>.yaml`: JVM `-Xlog:gc:stderr`, Go `GODEBUG=gctrace=1`).
+  - 환경: `AUTH_VERIFIER=dev-insecure`, `PUSH_SENDER=log`(outbox 행은 보낸 것으로 처리되고 로그만 남음), 그 자리에서 만든 `APP_MASTER_KEY`. 끝나면 볼륨까지 지운다.
+- **부하 생성기**(`server-go/cmd/loadgen`, 표준 라이브러리만): Caddy를 거치지 않고 서버 컨테이너 주소로 바로 보낸다. 사람마다 다른 `X-Forwarded-For`(10.77.x.y)를 붙여 주소별 속도 제한(로그인은 주소마다 10분에 30번)에 걸리지 않게 한다.
+  - 준비: 사람마다 ANDROID 휴대폰 세션(dev 토큰으로 가입과 기기 로그인)과 개인 알람 3개. 20명씩 그룹(Owner가 만든 초대 하나를 19명이 수락), 그룹마다 그룹 알람 2개에 멤버 전원 참여.
+  - 단계: setup → streams(이벤트 스트림 200개가 모두 열린 뒤 15초) → steady(초당 `-rps`, 아래 비율) → burst(steady에 더해 그룹 알람 편집을 초당 `-fanout`/그룹 크기만큼, 편집마다 20명에게 전파) → cool(스트림만 열린 채 쉼).
+  - steady 비율: `GET /sync` 30, `POST /sync/acks` 10, `/today` 10, `/plan` 8, `/alarms` 10, `/alarms/{id}/plan` 4, `/devices` 5, `/groups/{id}` 5, `/history/me` 4, `/account/profile` 4, 개인 알람 편집 8, 그룹 알람 편집 2. 쓰기에는 `Idempotency-Key`를 붙인다. 휴대폰의 `GET /sync`가 읽은 이벤트는 다음 `POST /sync/acks`가 RECEIVED로 ack한다. 스트림은 커서를 따로 두어 sync 읽기를 비우지 않는다. 한 알람의 편집이 끝나기 전에 온 그 알람의 편집 tick은 건너뛰고 센다.
+  - 기본값은 PRD NFR-006의 검증 목표다: 동시 스트림 200, API 20 req/s, 전파 100/s 버스트(steady 10분, burst 1분). 사람은 200명이다(서버 스트림 한도 200, 사람당 3).
+  - 기록: 단계별 요청 수·상태·지연(p50·p95·p99·max)과, 서버·PostgreSQL 컨테이너 각각의 cgroup v2 값(`memory.current`·`memory.peak`·`memory.stat`·`memory.events`, `cpu.stat`의 사용량과 CFS 제한 비율)을 1초마다 읽는다. 기대하지 않은 상태, 전송 오류, 끊긴 스트림, 목표보다 적은 스트림, OOM은 실패(끝 상태 1)다.
+  - 끝나면 `loadgen gc`가 서버 stderr의 GC 기록을 요약하고, 스크립트가 outbox 상태별 행 수를 센다. 요약은 run 페이지와 아티팩트 `load-<server>`에 남는다(시험이 만든 값만).
+- **돌리기**: `gh workflow run load.yaml -R jjyn0215/larmu --ref <branch> -f server=both`(기본, 1배). 5배는 `-f rps=100 -f steady=5m -f extra="-fanout 500 -inflight 256"`. 러너는 ubuntu-latest(x86_64 4코어, 16GB)이고, 부하 생성기·서버·PostgreSQL이 같은 러너를 쓴다.
+- 시험: `cmd/loadgen/loadgen_test.go`(분위수, 기대하지 않은 응답 세기, cgroup 읽기와 CFS 제한 비율, Go·JVM GC 기록 요약, 주소가 겹치지 않음, 단계별 기록).
+
+**결과**(2026-12-29, 서버마다 러너 하나, 두 서버 모두 실패 0, 스트림 200개 끊김 0, 모든 응답이 기대 상태)
+
+1배(기본값, [run 52568790321](https://github.com/jjyn0215/larmu/actions/runs/52568790321)):
+
+| | Kotlin | Go |
+|---|---|---|
+| 서버 메모리 최대(`memory.peak`) | 223.4 MiB | 36.6 MiB |
+| steady 메모리 최대 / CPU(한 코어의 %) / CFS 제한된 주기 | 211.5 MiB / 12.8% / 10.1% | 32.8 MiB / 4.5% / 0.1% |
+| burst CPU / 제한된 주기 | 53.1% / 88.7% | 24.5% / 2.3% |
+| GC | SerialGC 779회, 힙 최대 46 MiB(살아 있는 것 32), 멈춤 합 3.1초·최대 130ms | 351회, 힙 최대 18 MiB(살아 있는 것 9), 멈춤 합 22ms·최대 0.6ms |
+| steady 읽기 p95(`/sync`·`/today`·`/plan`) | 31.5·34.1·34.6ms | 1.3·1.8·2.1ms |
+| steady 그룹 알람 편집 p50 / p95 | 32.7 / 132.4ms | 18.1 / 47.1ms |
+| burst 편집(전파) p50 / p95, 처리 수 | 592 / 1206ms, 299 | 18.7 / 48.3ms, 300 |
+| burst 읽기 p95(`/sync`) | 241ms | 8.6ms |
+| PostgreSQL steady / burst CPU(burst 제한된 주기), 메모리 최대 | 7.7% / 49.1%(21.5%), 424 MiB | 4.9% / 27.6%(6.3%), 417 MiB |
+| envelope, ack 기록, outbox 끝 | 12233, 5483, 모두 보냄(11381) | 12313, 5520, 모두 보냄(11457) |
+
+5배(rps 100, steady 5분, fanout 500, [run 52568802761](https://github.com/jjyn0215/larmu/actions/runs/52568802761)):
+
+| | Kotlin | Go |
+|---|---|---|
+| 서버 메모리 최대 | 252.0 MiB | 43.6 MiB |
+| steady CPU / 제한된 주기 | 50.3% / 84.7% | 18.6% / 3.1% |
+| burst CPU / 제한된 주기 | 53.0% / 81.5% | 45.0% / 13.9% |
+| GC | 1185회, 힙 최대 66 MiB, 멈춤 합 8.96초·최대 166ms | 746회, 힙 최대 24 MiB, 멈춤 합 180ms·최대 54ms |
+| steady 읽기 p95(`/sync`) | 1493ms | 2.8ms |
+| burst 읽기 p50 / p95(`/sync`) | 1210 / 1530ms | 413 / 1115ms |
+| burst 편집 처리 수(편집 중이라 건너뜀) | 543(1105) | 1018(566) |
+| PostgreSQL burst CPU / 제한된 주기, 메모리 최대 | 54.5% / 51.3%, 460 MiB | 59.5% / 98.9%, 493 MiB |
+| outbox 끝(보냄 / 남음) | 14944 / 6621 | 15704 / 15874 |
+
+먼저 돌린 두 번(단계별 기록을 넣기 전 생성기, [1배 52561900352](https://github.com/jjyn0215/larmu/actions/runs/52561900352), [5배 52565191124](https://github.com/jjyn0215/larmu/actions/runs/52565191124))의 서버 메모리 최대도 Kotlin 216.9·237.2 MiB, Go 36.4·47.4 MiB로 같은 수준이었다.
+
+**해석**
+- 메모리: Go 서버는 1배에서 37 MiB, 5배에서 44 MiB로 `mem_limit 512m`의 1/10 아래다. GC 힙이 24 MiB를 넘지 않아 `GOMEMLIMIT 400MiB`는 이 부하에서 작동하지 않는다(GC는 `GOGC` 기본값으로 돈다). Kotlin은 220~250 MiB를 썼다. 컨테이너 CPU가 2코어 미만이라 JVM이 SerialGC를 골랐고(`Using Serial`), 힙은 `-Xmx1280m` 가운데 50~67 MiB만 잡았다.
+  - 그래서 계획서 4.4의 "상주 메모리가 약 1.5GB 줄어"는 한도끼리의 차이이고, 이 부하에서 실제로 줄어드는 메모리는 약 180~210 MiB다. 운영 Kotlin이 오래 돌며 쓰는 메모리는 재지 않았다(VM은 G8).
+- CPU: 1배에서는 두 서버 모두 여유가 있다. 5배에서 Kotlin 서버는 steady부터 CPU 한도(0.55)에 걸려(주기의 85%가 제한) 읽기 p95가 1.5초가 된다. Go 서버는 steady에서 여유가 있고, burst에서는 PostgreSQL(0.60)이 한도에 걸린다(주기의 99%). Go는 cgroup CPU 한도로 `GOMAXPROCS` 2를 잡았다(gctrace의 `2 P`). 조정하지 않았다.
+- 전파: 5배 burst에서 Go는 편집을 Kotlin의 약 1.9배 처리했다. 전달 워커가 보낸 수는 두 서버 모두 약 1.5만으로 비슷해서, 끝에 남은 outbox는 워커와 DB 속도가 정한다. 1배에서는 둘 다 끝까지 다 보냈다.
+
+**권장(S9 `mem_limit`)**: G8 리허설까지 `512m`·`GOMEMLIMIT 400MiB`를 그대로 둔다. `mem_limit`은 예약이 아니라 상한이라 크게 둬도 VM 메모리를 쓰지 않는다. 운영 데이터의 크기(오래 쓴 계정의 동기화 스냅샷, 권리 내보내기 파일)는 이 시험이 보지 않았다. 리허설(4.2 2)에서 운영 데이터로 RSS를 잰 뒤 줄일지(예: `256m`·`GOMEMLIMIT 200MiB`) 정한다. `cpus`는 두 서버 모두 0.55 그대로 두고, 5배 부하에서는 병목이 PostgreSQL로 옮겨 간다는 것을 G8 판단 자료로 남긴다.
+
+**보지 않는 것**: Caddy(TLS, 압축, 프록시), 회차 행동(울림·끄기·스누즈)·QR 로그인·권리 작업의 부하(전파 경로는 그룹 알람 편집이 지남), 실제 FCM(로그만), 오래 쌓인 데이터(새 DB, 200명, 정기 작업은 돌지만 지울 행이 거의 없음), 운영 VM의 Ampere A1(arm64) 코어. 러너는 x86_64이고 부하 생성기가 같은 러너의 CPU를 함께 쓴다.
+
 ## 웹 계약 골든 (계획서 3.3, G4 4단계)
 
 Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응답을 `<Schema>[.<case>].json`으로 쓰고, `pnpm -C web test:contract`가 웹의 zod 스키마로 읽는다(빠진 필드, 틀린 타입, 웹 스키마가 모르는 필드는 실패). Go 쪽은 같은 단계를 비교 시험 시나리오 `web-contract`(`parity/g4p4_test.go`)로 옮겼다.

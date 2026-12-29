@@ -1684,3 +1684,10 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - README 'G7 3단계': 스트림 없이 다시 읽는 때를 바로잡았다(15분 주기와, 스트림이 닫힌 뒤 30초 `EVENTS_RETRY_MS`, 둘 다 10초 창 밖). 스모크의 휴대폰 역할 요청도 5xx면 그 자리에서 실패한다.
 - CI: `ci.yaml` 12곳과 `package.yaml` 1곳의 `actions/checkout`에 단계 제한 10분. 지난 CI 40번(checkout 1022번)에서 끝난 것 가운데 가장 느린 것이 301초였고 거의 다 35초 아래였다. 멈춘 fetch 4번(27~40분, 셋은 잡 제한에 끊김)은 이제 10분에 실패해 그 잡만 다시 돌린다. 재시도 래퍼는 넣지 않았다.
 
+## Go G7 4단계: 부하·메모리 측정(2026-12-30, 브랜치 `server-go-g7`)
+
+- 부하 생성기 `server-go/cmd/loadgen`(표준 라이브러리만)과 손으로 돌리는 워크플로 `.github/workflows/load.yaml`(`workflow_dispatch`, 서버마다 러너 하나), 스크립트 `.github/ci/server-load.sh kotlin|go`. 배포 compose 스택을 운영 한도 그대로 띄우고(Kotlin 2g, Go 512m·`GOMEMLIMIT 400MiB`, 둘 다 0.55 CPU, PostgreSQL 3g·0.60), Caddy 없이 서버 주소로 바로 보낸다(사람마다 `X-Forwarded-For`). GC 기록만 더 켠다.
+- 기본 부하는 PRD NFR-006 목표(스트림 200, 20 req/s, 전파 100/s 버스트). 단계별 지연, 서버·PostgreSQL cgroup(메모리, CPU, CFS 제한), GC 요약, outbox 상태를 남긴다. 기대하지 않은 응답이나 끊긴 스트림, OOM이면 실패.
+- 워크플로는 GitHub에 한 번 돌아야 dispatch가 되어(그 전에는 404) 이 브랜치·이 파일에만 거는 임시 push 트리거로 등록하고, 다음 커밋에서 뺐다. 그 push 실행이 기본 부하로 한 번 돌았다.
+- 결과(1배 run 52568790321, 5배 run 52568802761, 실패 0): 서버 메모리 최대 Go 36.6·43.6 MiB, Kotlin 223.4·252.0 MiB. 1배 steady 읽기 p95 Go 1.3~2.1ms, Kotlin 31.5~34.6ms. 5배에서 Kotlin 서버는 CPU 한도(주기의 85% 제한), Go는 PostgreSQL이 한도(burst 주기의 99%)에 걸린다. GC 멈춤 합(1배) Kotlin 3.1초, Go 22ms.
+- 권장: G8 리허설까지 512m 그대로, 운영 데이터로 잰 뒤 줄일지 정함. README 'G7 4단계', 계획서 4.2 3·4.4 결과 줄, AGENTS.md 검증 목록 한 줄.

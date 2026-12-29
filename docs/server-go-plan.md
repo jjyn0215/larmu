@@ -218,6 +218,7 @@
 1. CI: Go 단위·fixture·비교 시험·계약 골든·실서버 스모크 초록, amd64·arm64 이미지.
 2. 운영 데이터 리허설: VM에서 최신 백업 덤프를 **우리 postgres 컨테이너 안의 별도 데이터베이스**(예: `alarm_rehearsal`)로 복원하고, Go 이미지를 일회성 컨테이너(`docker compose run --rm`, 푸시 끔, 워커 끔)로 그 DB에 붙여 읽기 경로(프로필, 알람 목록, 동기화 스냅샷, 계획)를 Kotlin 응답과 비교한다. 끝나면 DB를 지운다. 운영 데이터를 VM 밖으로 옮기지 않는다(7절 S6).
 3. 메모리 실측: 리허설과 CI 부하 시험에서 RSS·GC를 재고 `mem_limit`을 정한다.
+   결과(G7 4단계, 2026-12-29): CI 부하 시험(`load.yaml`, 손으로)으로 같은 부하를 두 서버에 따로 걸었다. PRD NFR-006 부하(스트림 200, 20 req/s, 전파 100/s 버스트)에서 서버 메모리 최대가 Go 36.6 MiB·Kotlin 223.4 MiB, 그 5배에서 Go 43.6 MiB·Kotlin 252.0 MiB였고 두 서버 모두 실패 0이다. 5배에서는 Kotlin 서버가 CPU 한도에 걸리고, Go에서는 PostgreSQL이 걸린다. `mem_limit`은 리허설(2)에서 운영 데이터로 RSS를 잰 뒤 정하고, 그때까지 512m을 둔다. 수치와 해석은 `server-go/README.md` 'G7 4단계'.
 4. **저장된 시간대 이름 대조**: 리허설 DB에서 보존된 모든 `alarm_versions.zone_id`와 `users.display_zone_id`(둘 다 Kotlin `Zones.requireIana`를 거쳐 저장됨, `Accounts.kt:187,222`)의 서로 다른 값을 뽑아 Go 허용 목록(`server-go/internal/domain/zonenames.go`)과 대조한다. Go가 쓰기에서 받는 목록은 S10까지 여기서 `EST`·`HST`·`MST`·`ROC`를 뺀 것이다(3.2 6 결정). 이 네 이름은 Kotlin도 거부하므로 저장된 값에 없어야 하고, 있으면 그 값도 보고한다.
    목록에 없는 값(예: `SystemV/*`)이 있으면 처리 방침(예: 읽기는 그대로 두고 편집만 거부, 같은 시간대의 정식 이름으로 바꾸는 마이그레이션, Go 목록에 예외로 추가)을 사용자와 정한 뒤 전환한다. 없으면 그 결과(값 수, 대조한 목록의 tzdb 버전)를 기록한다.
 5. **스누즈 끝이 없는 SNOOZED 본인 상태 대조**: 리허설 DB에서 `SELECT count(*) FROM member_states WHERE own_kind = 'SNOOZED' AND own_snooze_until IS NULL`의 행 수를 센다.
@@ -246,6 +247,8 @@
 | `server` | `mem_limit 2g`, `cpus 0.55`, `-Xmx1280m -XX:MaxDirectMemorySize=192m` | 시작 `mem_limit 512m`, `GOMEMLIMIT` 약 400MiB, `cpus` 그대로. 실측 뒤 줄이거나 늘림 |
 | `migrate` | 없음(서버 JVM 안에서 Flyway) | 일회성, JVM 기반 Flyway CLI라 `mem_limit 512m` 정도, 끝나면 내려감 |
 | 공용 VM | — | 상주 메모리가 약 1.5GB 줄어 PRD 6.6 여유분이 늘어난다(실측으로 확인) |
+
+실측(G7 4단계, CI 부하 시험, 4.2 3): 같은 부하에서 Go 서버는 37~44 MiB, Kotlin 서버는 220~250 MiB를 썼다(Kotlin JVM은 2코어 미만이라 SerialGC, 힙 50~67 MiB). 위 "약 1.5GB"는 한도끼리의 차이이고, 이 부하에서 실제로 줄어드는 상주 메모리는 약 180~210 MiB다. 운영 데이터와 오래 돈 Kotlin의 메모리는 G8 리허설에서 잰다. 자세한 것은 `server-go/README.md` 'G7 4단계'.
 
 ---
 
@@ -328,4 +331,4 @@ native-migration-plan 3.5절의 "Kotlin 서버를 서버 전용으로 좁히기"
 
 외부 라이브러리(이름만, 버전은 착수 때 고정): Go 표준 `net/http`·`log/slog`·`encoding/json`·`crypto/*`·`time/tzdata`, pgx v5, sqlc, testcontainers-go, Firebase Admin Go SDK(`firebase.google.com/go/v4`, FCM과 계정 삭제: ADR 0039, ID 토큰 검증에는 쓰지 않음: ADR 0036), Flyway CLI 공식 이미지.
 
-확인하지 못한 것: Go `encoding/json`과 kotlinx strict의 경계 동작 차이 전부(중복 키, 큰 수, 빈 객체·null 처리, 비교 시험으로 확인), Flyway CLI 이미지의 arm64 지원과 크기(착수 때 확인), Go 서버 실제 메모리(4.4는 추정).
+확인하지 못한 것: Go `encoding/json`과 kotlinx strict의 경계 동작 차이 전부(중복 키, 큰 수, 빈 객체·null 처리, 비교 시험으로 확인), Flyway CLI 이미지의 arm64 지원과 크기(착수 때 확인), 운영 데이터에서의 Go 서버 메모리(CI 부하 실측은 4.4 아래, 운영 데이터는 G8 리허설).
