@@ -206,8 +206,9 @@ class RingingFlowTest {
         val notification = checkNotNull(shadowOf(service).lastForegroundNotification)
         assertEquals(RingingNotifications.RINGING_ID, shadowOf(service).lastForegroundNotificationId)
         assertEquals(RingingNotifications.CHANNEL_RINGING, notification.channelId)
-        assertEquals("Wake", notification.extras.getString(Notification.EXTRA_TITLE))
-        assertEquals("on the lock screen, the generic name only", "Alarm", notification.publicVersion.extras.getString(Notification.EXTRA_TITLE))
+        // No ringing notification names its alarm (2026-12-30): the name shows on the ringing screen only.
+        assertEquals("Alarm", notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Alarm", notification.publicVersion.extras.getString(Notification.EXTRA_TITLE))
         assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
         assertNotNull(notification.fullScreenIntent)
         assertEquals(listOf("Again in 5 min", "Stop"), notification.actions.map { it.title.toString() })
@@ -392,7 +393,7 @@ class RingingFlowTest {
         val posted = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications
         val limited = posted.single()
         assertEquals(RingingNotifications.CHANNEL_LIMITED, limited.channelId)
-        assertEquals("Wake", limited.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("the generic name, not the alarm's", "Alarm", limited.extras.getString(Notification.EXTRA_TITLE))
         assertTrue(limited.timeoutAfter > 0)
         // Its channel keeps the old app's ID and sounds as an alarm.
         val channel = app.getSystemService(NotificationManager::class.java).getNotificationChannel(RingingNotifications.CHANNEL_LIMITED)

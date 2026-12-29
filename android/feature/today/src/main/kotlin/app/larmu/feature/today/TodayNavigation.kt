@@ -8,7 +8,10 @@ import kotlinx.serialization.Serializable
 @Serializable
 data object TodayRoute
 
-/** [onEdit]: open the editor for an alarm, or for a new one (null); the app's graph knows where that is. */
-fun NavGraphBuilder.todayScreen(onEdit: (alarmId: String?) -> Unit) {
-    composable<TodayRoute> { TodayScreen(onEdit = onEdit) }
+/**
+ * [onEdit]: open the editor for an alarm, or for a new one (null); [onReadiness]: open 울림 준비 (first: from a save's 울림 준비
+ * 확인). The app's graph knows where those are.
+ */
+fun NavGraphBuilder.todayScreen(onEdit: (alarmId: String?) -> Unit, onReadiness: (first: Boolean) -> Unit) {
+    composable<TodayRoute> { TodayScreen(onEdit = onEdit, onReadiness = onReadiness) }
 }

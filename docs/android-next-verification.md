@@ -980,3 +980,120 @@ CI:
 | 실행 | 커밋 | 결과 |
 |---|---|---|
 | [#152](https://github.com/jjyn0215/larmu/actions/runs/52553293230) | 원격 `2a19c0a0`(코드 `ae232287`)·`6ce9e513`(문서 `45478c24`) | 첫 시도에서 `android (new app)` 잡이 30분 제한에 걸려 취소됐다. `:core:alarm` 시험이 끝난 뒤 `:feature:*` KSP 다음의 컴파일에서 28분 동안 출력이 없었다(로컬에서도 본 KSP 교착과 같은 모양). 그 잡만 다시 돌려 18개 잡 모두 초록. 다시 돈 잡에서 `:core:alarm`·`:app` 시험이 캐시 없이 돌았다 |
+
+
+### R2 2부 2단계 뒷부분 3(울림 준비 화면, 다시 잠그면 이름을 가림), 2026-12-29
+
+브랜치 `android-r2b-ready`(`android-r2b` `3437699b`에서 갈라짐, ② 수정과 따로). 엔진·사본·판정 코드(`AlarmEngine`, `DirectBoot`, `Arrivals`, `RingController`, 수신기)는 건드리지 않았다.
+
+앞 push의 CI:
+
+| 실행 | 커밋 | 결과 |
+|---|---|---|
+| [#144](https://github.com/jjyn0215/larmu/actions/runs/52521367876) | 원격 `918a76d2`(문서 `3437699b`) | 18개 잡 모두 초록. 첫 시도에서 `android (new app)`이 30분 제한으로 취소됐다(시험 전, 기능 모듈 3개의 KSP가 시작된 뒤 27분 동안 출력 없음). 그 잡만 다시 돌려 통과했다 |
+
+바뀐 것:
+- 울림 준비(`core:alarm` `ready/`, 새 `:feature:readiness`): 정확한 알람, 알림(울림 채널 포함), 전체 화면 알림, 알람 음량, 배터리 최적화와 백그라운드 제한. 정상이 아니면 이유와 `설정 열기`(시스템 화면, 없으면 다음 화면). 아직 묻지 않은 알림 권한은 Android 권한 창을 한 번 띄운다. 앞에 올 때마다 다시 읽는다.
+- 오늘: 머리의 방패(늘), 확인할 것이 있을 때만 띠, 저장 스낵바의 `울림 준비 확인`(정확 권한 없이 예약, 예약 실패, 첫 저장에 확인할 것이 있을 때 한 번).
+- 울림 화면: 다시 잠그면 이름을 가린다(`rememberHiddenByLock`). 화면이 꺼지는 순간 가리고, 켜질 때·잠금 해제 때·시작할 때·1초마다 다시 읽는다. 전에는 다른 이유로 다시 그릴 때만 잠금을 읽어서 다시 잠가도 이름이 남을 수 있었다.
+- 새 계약 문구는 없다. 백그라운드 제한은 배터리 행의 `제한됨`(`rstate.limited`)과 기존 이유(`ready.why.battery`)로 보인다. ja가 shipped라 새 키는 번역 없이 넣을 수 없다(ui-contract 규칙).
+
+LXC(자동, 커밋 `444f20d4`):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm` `ReadinessTest` | 7 통과. 모두 허용이면 정상, 검사마다 제 상태(음량 0, 배터리 제한됨·확인 필요 포함), 확인할 것은 시안 순서, 읽기가 시스템에 물음(Robolectric), 묻지 않은 알림은 허용 필요이고 물은 뒤 거부면 꺼짐, 울림 채널이 막히면 꺼짐, 저장은 확인할 것이 있을 때 한 번만 제안하고 제한된 예약은 늘 제안 |
+| `:feature:readiness` `ReadinessScreenTest` | 7 통과. 모든 검사가 보이고 정상이 아닌 것만 버튼, 꺼진 알림은 필수 표시와 이유, 제한된 배터리는 `Limited`, 저장에서 열면 첫 저장 제목, 검사마다 시스템 화면(먼저 맞는 것부터), 화면이 없으면 다음 화면, 묻지 않은 알림은 권한 창(가짜 `ActivityResultRegistry`). 화면이 하나도 없을 때의 스낵바는 시험하지 않았다 |
+| `:feature:today` | 10 통과. `TodayReadinessTest` 4(확인할 것이 있으면 띠와 이름들, 하나면 단수, 모두 정상이면 방패만(낭독 `all good`), 아직 읽지 않았으면 띠 없음. 띠와 방패를 누르면 열림), `NoticeSnackbarTest` 6(버튼 있는 스낵바, 누르면 열고 소비) |
+| `:feature:ringing` | 9 통과. 새 `HiddenByLockTest` 4(화면이 꺼지면 바로 가림, 켜지고 잠금이면 계속 가림, 잠금 해제면 보임, 방송 없이도 1초 안에 다시 읽음) |
+| `:app` | 새 `AlarmActivityLockTest` 1(울림 화면이 열린 채 다시 잠그면 일반 이름, 잠금 해제하면 이름), `MainActivityTest` 7(정확 권한 없는 저장의 스낵바 버튼이 울림 준비를 엶, 머리의 방패가 열고 닫기가 돌아감) |
+| 변이 13개 | 모두 시험에 걸린다. 끝난 뒤 소스 해시로 원래 상태인지 대조했다.<br>- 울림 화면이 잠금을 한 번만 읽음 / 화면 꺼짐에 바로 가리지 않음 / 1초마다 읽지 않음<br>- 제한된 배터리를 확인 필요로 / 알림을 물었다는 기록을 잊음 / 첫 저장 제안을 매번 / 울림 채널을 읽지 않음<br>- 권한 창을 띄우지 않음 / 정확한 알람 화면이 없음 / 다음 화면으로 넘어가지 않음<br>- 띠를 늘 보임 / 스낵바에 버튼이 없음 / 울림 준비 경로를 잇지 않음 |
+| 전체 실행(커밋 뒤 한 번 더, `--max-workers=1`) | `:core:alarm` 208(201에서 늘어남), `:app` 28(26에서 늘어남), `:feature:readiness` 7, `:feature:today` 10, `:feature:ringing` 9 모두 통과 |
+| 계약 생성물 | `node ui-contract/scripts/android-res.mjs --check` 최신 |
+
+redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext` 디버그 APK(`444f20d4`), 2026-12-29 22:35~22:44):
+
+| 단계 | 결과 |
+|---|---|
+| `-g` 없이 설치하고 열기 | 오늘에 띠 `Check 2 alarm settings` / `Notifications, Battery optimization — tap to fix`, 방패는 오류 색, 화면 낭독 `Ring readiness: 2 to check` |
+| 방패 → 울림 준비 | 정확한 알람 정상(API 35는 `USE_EXACT_ALARM`), 알림 `Needs permission`(필수), 전체 화면 정상, 음량 정상, 배터리 `Check` |
+| 알림 `Open settings` | Android 권한 창(`Allow Larmu to send you notifications?`). 거부하면 행이 `Off`가 되고, 다시 누르면 `AppNotificationSettingsActivity`가 열림 |
+| `appops`로 전체 화면 인텐트 거부, 백그라운드 실행 제한 | 앱으로 돌아오자 전체 화면 `Off`, 배터리 `Limited`. 전체 화면 `Open settings`는 앱의 `Full-screen notifications` 화면, 배터리 `Open settings`는 앱 정보 |
+| 권한 되돌림, 알림 허용, 배터리 최적화 예외 | 모두 `OK`, 닫으면 오늘의 띠가 없어지고 방패 낭독 `Ring readiness: all good` |
+| 알람 음량 0 | 만들 수 없었다. 이 기기의 알람 음량 범위가 1~7이다(`cmd media_session volume --stream 4 --set 0` 거부). 단위 시험으로만 확인했다 |
+| 첫 저장(데이터 지운 뒤, 확인할 것 2개) | 스낵바 `Scheduled for Tomorrow 22:38` + `Check ring readiness`, 누르면 제목 `Check ring readiness`의 울림 준비. 같은 기기에서 다음 저장은 버튼 없이 `Scheduled for …`만(한 번만 제안) |
+| 다시 잠그기(`locksettings set-pin`으로 임시 PIN) | 시험용 수신기의 `Load 0`(22:42)이 잠금 해제 상태로 울려 울림 화면에 `Load 0`. `KEYCODE_SLEEP` → `KEYCODE_WAKEUP`(키가드 표시)하자 같은 울림 화면에 `Alarm`과 `Unlock to see details`. PIN으로 잠금 해제하자 다시 `Load 0`. 그동안 울림은 이어졌다(스누즈·해제 없음, `VIBRATION_RESTARTED`) |
+| 정리 | `끄기`, `locksettings clear`(잠금 없음으로 되돌림), `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, deviceidle 비활성, 알람 음량 6, 잠금 없음, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+**화면과 로그까지 본 것이다. 실제 소리·진동은 확인하지 않았다.** redroid는 `locksettings set-pin`으로 키가드를 띄울 수 있었다(키가드 위 울림 화면 확인). 파일 기반 암호화로 CE 저장소가 실제로 잠기는지는 보지 않았다.
+
+사용자 실기기 몫: 제조사 화면(삼성 배터리 사용 화면, 앱 정보의 배터리 항목 위치)으로 `설정 열기`가 맞게 가는지, 알람 음량 0이 되는 기기에서 `Off`, 전원 버튼으로 다시 잠갔을 때 이름이 가려지는지(4대).
+
+### R2 2부 2단계 뒷부분 3 첫 리뷰 수정(울림 채널 중요도, 초점을 잃으면 이름을 가림), 2026-12-29
+
+앞 push의 CI:
+
+| 실행 | 커밋 | 결과 |
+|---|---|---|
+| [#146](https://github.com/jjyn0215/larmu/actions/runs/52533824755) | 원격 `5710b90e`(문서 `8e18bb4c`) | 18개 잡 모두 초록, 다시 돌린 잡 없음. 새 앱 시험은 실제로 돌았다 |
+
+바뀐 것(엔진·사본·판정 코드는 그대로):
+- 울림 채널(`alarm_ringing_v1`)의 중요도를 읽는다. 막힘이면 알림 꺼짐, 높음 미만이면 전체 화면 알림 꺼짐(Android는 그 채널의 전체 화면 인텐트를 열지 않는다, 모든 버전). 채널 때문이면 `설정 열기`가 그 채널의 설정 화면(`ACTION_CHANNEL_NOTIFICATION_SETTINGS`)을 먼저 연다. 전체 화면 권한도 없으면 권한 화면이 먼저다.
+- 울림 화면: 창이 초점을 잃으면(전원 메뉴, 알림창, 잠금 해제 화면) 바로 이름을 가리고, 초점이 돌아와 잠금을 다시 읽을 때까지 그대로 둔다. 잠금 읽기는 250 ms마다이고, 시작된 상태에서 화면이 켜져 있을 때만 한다(전에는 화면이 꺼져도 1초마다 돌았다).
+- 리뷰가 제안한 `KeyguardManager.addKeyguardLockedStateListener`(API 33)는 `SUBSCRIBE_TO_KEYGUARD_LOCKED_STATE` 권한이 있어야 한다. redroid의 `pm list permissions -f`로 보면 보호 수준이 `signature|role|module`이라 일반 앱은 받을 수 없다(API 36.1의 `addDeviceLockedStateListener`도 같은 권한). 그래서 모든 버전에서, 화면이 켜진 채 초점도 그대로인 잠금은 250 ms 안에 가린다.
+- 울림 알림: 이미 비공개(`VISIBILITY_PRIVATE`)에 제목 없는 공개 버전이었다(2-2a부터, 옛 앱과 같음). 코드는 바꾸지 않고 시험으로 고정했다. 다만 아래 redroid 결과처럼 기본 설정에서는 잠금 화면에 이름이 보인다.
+
+LXC(자동, 커밋 `5848e26c`):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm` | 210 통과(208에서 늘어남). `ReadinessTest` 8(막힌 채널은 알림 꺼짐, 기본·낮음·최소는 전체 화면 꺼짐과 채널 원인, 권한도 없으면 권한이 먼저, 앱 알림이 꺼졌으면 채널 원인 아님, 읽기가 중요도를 그대로 읽음), `RingingNotificationsTest` 3(울림 FGS 알림과 제한 알림 모두 비공개, 공개 버전 제목은 일반 이름이고 알람 이름이 없음) |
+| `:feature:readiness` | 8 통과. 새 시험: 채널 원인이면 채널 설정 화면(패키지와 채널 ID)이 먼저, 화면에서 누르면 채널 설정, 권한도 없으면 전체 화면 인텐트 화면, 막힌 채널의 알림도 채널 설정 |
+| `:feature:ringing` | 12 통과. `HiddenByLockTest` 7: 전원 메뉴가 초점을 가져가면 바로 가리고(그동안 잠금 읽기가 풀었다고 해도), 메뉴만 닫으면 이름, 잠금 모드(초점을 잃은 채 잠김, 초점이 돌아옴)면 가린 채, 잠금 해제하면 이름. 화면을 켠 채 잠기면 한 번의 읽기(250 ms) 안에 가림. 화면이 꺼진 동안과 멈춘 동안은 읽지 않고, 다시 켜지거나 시작하면 바로 읽음. 초점 변화는 `ViewRootImpl.windowFocusChanged`로 시스템과 같게 준다 |
+| `:feature:today` 10, `:app` 28 | 모두 통과 |
+| 변이 12개 | 모두 시험에 걸린다. 끝난 뒤 소스 해시로 원래 상태인지 대조했다.<br>- 낮은 채널에도 전체 화면 정상 / 낮은 채널을 채널 원인으로 적지 않음 / 막힌 채널을 채널 원인으로 적지 않음 / 설정 열기가 채널을 무시 / 화면이 원인을 넘기지 않음 / 중요도를 읽지 않음<br>- 초점을 잃어도 가리지 않음 / 초점이 돌아와도 잠금을 읽지 않음 / 화면이 꺼져도 읽음 / 멈춰도 읽음 / 1초마다 읽음<br>- 공개 버전 없음(`VISIBILITY_PUBLIC`) |
+
+redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext` 디버그 APK, 2026-12-29 23:07~23:36):
+
+| 단계 | 결과 |
+|---|---|
+| 잠금 화면의 울림 알림(고치기 전 APK `444f20d4`, 전체 화면 인텐트 거부, 임시 PIN) | 기본값(`lock_screen_allow_private_notifications=1`, 모든 내용 표시)에서 잠금 화면 알림에 `Load 0` / `Ringing`. 민감한 내용 숨김(`0`)으로 바꾸자 `Alarm` / `Ringing`(공개 버전). 설정은 `1`로 되돌렸다. 앱이 채널에 정한 잠금 화면 공개 범위(`VISIBILITY_PRIVATE`)는 시스템에 `-1000`(재정의 없음)으로 저장돼 있었다(옛 앱 채널) |
+| 전원 메뉴와 잠금 모드(이 APK `5848e26c`, 임시 PIN, 울리는 중) | 길게 누르기는 이 기기에서 어시스턴트라 전원+볼륨 올리기(`input keycombination`)로 메뉴를 열었다. `screenrecord` 프레임: 메뉴가 나타나기 시작하는 첫 프레임에 이미 `Alarm`과 `Unlock to see details`. `Lockdown`을 누르자 잠금 화면이 몇 초 보인 뒤 울림 화면이 다시 덮었고 이름은 `Alarm`. PIN으로 풀자 `Load 0`. 그동안 울림은 이어졌다 |
+| 울림 채널 `Pop on screen` 끔(중요도 3) | 오늘 띠 `Full-screen alerts — tap to fix`. 울림 준비: 알림 정상, 전체 화면 `Off`. `Open settings`는 그 채널의 설정 화면(`Ringing alarms`, `SubSettings`) |
+| 울림 채널 `Show notifications` 끔(중요도 0) | 알림 `Off`(필수), 전체 화면 정상. `Open settings`는 그 채널의 설정 화면 |
+| 정리 | 배터리 최적화 예외 해제, 앱 삭제, PIN 지움, 기준 상태(Asia/Seoul, auto_time_zone=1, deviceidle 비활성, 알람 음량 6, 잠금 없음, 잠금 화면 모든 내용 표시, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+**화면과 로그까지 본 것이다. 실제 소리는 확인하지 않았다.**
+
+### R2 2부 2단계 뒷부분 3 2차 리뷰 수정(막힌 채널은 전체 화면도 꺼짐, 울림 알림은 늘 일반 이름), 2026-12-30
+
+CI(직전 수정 커밋):
+
+| run | 커밋 | 결과 |
+|---|---|---|
+| [#149](https://github.com/jjyn0215/larmu/actions/runs/52542651794) | 원격 `447798b3`(문서 `7fb8af84`) | 18개 잡 모두 초록. 첫 시도에서 `desktop`(checkout에서 40분 멈춰 취소)과 web e2e 1/6(`landing.spec.ts:536`, 전부터 흔들림)이 실패해 그 잡만 다시 돌려 통과. 새 앱 시험은 실제로 돌았다 |
+
+바뀐 것(엔진·사본·판정 코드는 그대로):
+- 울림 준비: 전체 화면 인텐트는 알림이 떠야 열린다. 그래서 울림 채널이 막혔거나(중요도 0) 앱 알림이 꺼졌으면 전체 화면 알림도 꺼짐이다(전에는 권한만 있으면 정상). 막힌 채널이면 두 행의 `설정 열기`가 모두 그 채널의 설정 화면을 연다. 앱 알림이 꺼져서 꺼진 전체 화면 알림은 알림 행과 같은 것(아직 묻지 않았으면 권한 창, 그 밖은 앱 알림 설정)을 연다. 전체 화면 권한도 없으면 권한 화면이 먼저다. 중요도 1~3의 동작은 그대로다.
+- 울림 알림(사용자 결정, 2026-12-30): 울림 FGS 알림과 제한 알림 모두 잠금 여부와 상관없이 알람 이름을 싣지 않는다. 제목은 늘 일반 이름(`ring.generic`)이고, 알람 이름은 울림 화면에서만 보인다. 이유: Android는 사용자가 잠금 화면에서 민감한 내용을 숨겼을 때만 공개 버전을 쓴다. 기본값(모든 내용 표시)에서는 비공개 알림이 그대로 보이고, 앱이 채널에 정한 잠금 화면 공개 범위는 시스템이 지운다(위 첫 리뷰 수정의 redroid 결과). 비공개와 공개 버전은 그대로 둔다. 알림 문구 포트(`RingingTexts`)에서 알람 이름을 꺼내는 `title()`을 없앴다. 계약 문구는 늘지 않았다(`ring.generic`이 이미 있음).
+
+LXC(자동, 이 수정 커밋):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm` | 211 통과(210에서 늘어남). `ReadinessTest` 9(막힌 채널은 알림과 전체 화면 꺼짐, 둘 다 채널 원인, 권한도 없으면 권한이 먼저. 새 시험: 앱 알림이 꺼지면 전체 화면도 꺼짐이고 원인은 알림, 권한도 없으면 권한이 먼저), `RingingNotificationsTest` 3(새 시험: 울림 FGS 알림 4가지(1개·여럿, 앞·뒤), 제한 알림 울림 방식 3가지, 자리 알림 모두 제목이 일반 이름이고 extras 전부·티커·버튼·공개 버전 어디에도 알람 이름이 없음. 이름 없는 알람도 같은 제목) |
+| `:feature:readiness` | 9 통과. 막힌 채널이면 두 행 모두 꺼짐이고 둘 다 채널 설정 화면. 새 시험: 앱 알림 때문에 꺼진 전체 화면 행은 묻지 않았으면 권한 창, 거부 뒤에는 앱 알림 설정, 권한도 없으면 전체 화면 인텐트 화면 |
+| `:feature:ringing` 12, `:feature:today` 10, `:app` 28 | 모두 통과. `RingingFlowTest` 두 시험의 기대를 일반 이름으로 바꿨다(FGS 알림과 제한 알림 제목) |
+| 변이 13개 | 모두 시험에 걸린다. 끝난 뒤 소스 해시로 원래 상태인지 대조했다.<br>- 막힌 채널에도 전체 화면 정상 / 앱 알림이 꺼져도 전체 화면 정상 / 막힌 채널을 전체 화면의 채널 원인으로 적지 않음 / 앱 알림이 꺼졌는데 채널 원인으로 적음 / 알림 원인을 적지 않음 / 권한이 없는데 알림 원인으로 적음 / 화면이 알림 원인을 무시<br>- 제목에 알람 이름 / 본문에 알람 이름 / 제한 알림의 보조 문구에 알람 이름 / 공개 버전 본문에 알람 이름 / 긴 본문에 알람 이름 / 공개 버전 없음 |
+
+redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext` 디버그 APK, 이 수정 커밋과 같은 작업 트리, 2026-12-30 01:24~01:40):
+
+| 단계 | 결과 |
+|---|---|
+| 잠금 화면의 울림 알림(전체 화면 인텐트 거부, 임시 PIN, 잠금 화면 모든 내용 표시 기본값) | 알람 `Load 0`이 울리자 잠금 화면 알림은 `Alarm` / `Ringing`. `dumpsys notification --noredact`: `android.title=Alarm`, `android.text=Ringing`, `vis=PRIVATE`, 공개 버전도 일반 이름 |
+| 잠금 해제 뒤 | 알림창도 `Alarm` / `Ringing`. 울림 화면에는 `Load 0`. `Stop`으로 껐다 |
+| 울림 채널 `Show notifications` 끔(중요도 0) | 오늘 띠 `Notifications, Full-screen alerts, Battery optimization — tap to fix`. 울림 준비: 알림 `Off`(필수), 전체 화면 `Off`. 두 행의 `Open settings` 모두 그 채널의 설정 화면(`SubSettings`, `Ringing alarms`) |
+| 앱 알림 끔(`pm revoke` 뒤 `user-fixed`) | 알림 `Needs permission`, 전체 화면 `Off`. 전체 화면 행의 `Open settings`는 권한 요청(고정이라 창 없이 거부, 알림 `Off`가 됨), 다시 누르면 앱 알림 설정(`AppNotificationSettingsActivity`) |
+| 정리 | 앱 삭제, PIN 지움, 기준 상태(Asia/Seoul, auto_time_zone=1, deviceidle 비활성, 잠금 없음, 잠금 화면 모든 내용 표시, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+**화면과 로그까지 본 것이다. 실제 소리는 확인하지 않았다.**
