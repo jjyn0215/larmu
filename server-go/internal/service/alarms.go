@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"larmu.app/server/internal/api"
 	"larmu.app/server/internal/domain"
 	"larmu.app/server/internal/httpx"
+	"larmu.app/server/internal/hub"
 	"larmu.app/server/internal/store"
 )
 
@@ -446,15 +446,10 @@ func (a *App) groupEntitlements(ctx context.Context, q *store.Queries, groupID u
 	return Entitlements{}, fmt.Errorf("group %s has %d owners", groupID, len(owners)) // singleOrNull throws there
 }
 
-// javaUUIDHash is java.util.UUID.hashCode.
-func javaUUIDHash(id uuid.UUID) int32 {
-	hilo := int64(binary.BigEndian.Uint64(id[:8])) ^ int64(binary.BigEndian.Uint64(id[8:]))
-	return int32(hilo>>32) ^ int32(hilo)
-}
-
-// notifyGroup is Events.kt notifyGroup: a non-durable wake-up of the group's shard (SyncHub.groupShardOf).
+// notifyGroup is Events.kt notifyGroup: a non-durable wake-up of the group's shard (SyncHub.groupShardOf), the one the
+// streams of its members follow.
 func notifyGroup(ctx context.Context, q *store.Queries, groupID uuid.UUID) error {
-	return q.NotifyGroup(ctx, strconv.Itoa(int(javaUUIDHash(groupID)&63)))
+	return q.NotifyGroup(ctx, strconv.Itoa(hub.GroupShardOf(groupID)))
 }
 
 // ---------------------------------------------------------------- the recipient's projection (Events.kt)

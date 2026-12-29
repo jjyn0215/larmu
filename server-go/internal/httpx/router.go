@@ -272,4 +272,10 @@ func (w *responseWriter) Flush() {
 	}
 }
 
+// FlushError is Flush with the transport's error (http.ResponseController prefers it): the event stream ends on it.
+func (w *responseWriter) FlushError() error {
+	w.wrote = true
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
 func (w *responseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

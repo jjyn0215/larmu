@@ -736,12 +736,13 @@ func bindingsScenario(s *S) {
 	bind("bind on the removed device", 404, second, bobs, off, "bind-key-0012")
 }
 
-// applyStatesScenario: the states only device reports and the delivery outbox make (no G4 route writes them), written
-// directly, read through the alarm's devices and the device list's counts.
+// applyStatesScenario: the states the devices' ACKs (POST /sync/acks) and the delivery outbox make (the outbox as the
+// delivery worker leaves it, G5 3), read through the alarm's devices and the device list's counts.
 func applyStatesScenario(s *S) {
 	a := signUp(s, "alice", "Alice")
 	s.Advance(time.Second)
-	desktop := s.Do("sign in desktop", 201, post("/devices", deviceBody("dev:alice", "inst-alice-02", "DESKTOP", `,"alarmEnabled":true`))).Field("device.deviceId")
+	desk := s.Do("sign in desktop", 201, post("/devices", deviceBody("dev:alice", "inst-alice-02", "DESKTOP", `,"alarmEnabled":true`)))
+	deskAuth := bearer(desk.Field("session.sessionToken"))
 	s.Advance(time.Second)
 	off := s.Do("sign in an android not receiving", 201, post("/devices", deviceBody("dev:alice", "inst-alice-03", "ANDROID",
 		`,"alarmEnabled":false,"pushToken":"push-token-alice-000003"`))).Field("device.deviceId")
@@ -753,30 +754,33 @@ func applyStatesScenario(s *S) {
 		s.Advance(time.Second)
 		ids[i] = s.Do(fmt.Sprintf("create %d", i), 201, post("/alarms", personal(fmt.Sprintf("Alarm %d", i), daily), w.unsafe(fmt.Sprintf("state-key-%04d", i))...)).Field("definition.alarmId")
 	}
-	ack := func(device, alarm, status string, revision int, applied *int) {
-		s.Exec(`INSERT INTO device_alarm_acks (device_id, alarm_id, session_epoch, status, revision, applied_revision, at)
-			SELECT id, $2::uuid, session_epoch, $3::text, $4::bigint, $5::bigint, '2026-12-22T00:00:30Z' FROM devices WHERE id = $1::uuid`,
-			device, alarm, status, revision, applied)
+	// Each device ACKs the creation events it read: an APPLIED revision past the alarm's is kept at the alarm's.
+	upserts := map[string]string{}
+	for _, e := range syncOf(s, "the log", "", a.auth).Events {
+		upserts[e.AggregateID] = e.EventID
 	}
-	one, two := 1, 2
-	ack(a.device, ids[0], "APPLIED", 1, &one)
-	ack(a.device, ids[1], "FAILED", 1, nil)
-	ack(a.device, ids[2], "RECEIVED", 1, nil)
-	ack(desktop, ids[0], "UNSUPPORTED", 1, nil)
-	ack(desktop, ids[1], "STALE", 1, nil)
-	ack(desktop, ids[2], "APPLIED", 2, &two)
-	// Only the Android has a push token: its pushes of alarm 3 died, of alarm 5 went out, of alarm 4 still wait.
-	s.Exec(`UPDATE delivery_outbox SET status = 'dead' WHERE device_id = $1::uuid AND event_id IN
-		(SELECT event_id FROM sync_events WHERE aggregate_id = $2::uuid)`, a.device, ids[3])
-	s.Exec(`UPDATE delivery_outbox SET status = 'sent' WHERE device_id = $1::uuid AND event_id IN
-		(SELECT event_id FROM sync_events WHERE aggregate_id = $2::uuid)`, a.device, ids[5])
+	s.Advance(time.Second)
+	ack := func(label string, auth [2]string, alarm, status, extra string) {
+		s.t.Helper()
+		counted(s, s.Do(label, 200, post("/sync/acks", ackOf(upserts[alarm], status, extra), auth)), label, "1/0/0/0")
+	}
+	ack("the android applied 0", a.auth, ids[0], "APPLIED", "")
+	ack("the android failed 1", a.auth, ids[1], "FAILED", `,"reason":"no exact alarm"`)
+	ack("the android received 2", a.auth, ids[2], "RECEIVED", "")
+	ack("the desktop does not support 0", deskAuth, ids[0], "UNSUPPORTED", "")
+	ack("the desktop is behind on 1", deskAuth, ids[1], "STALE", "")
+	ack("the desktop applied 2 past its revision", deskAuth, ids[2], "APPLIED", `,"appliedRevision":"2"`)
+	// Only the Android has a push token: the worker's sends of alarm 3 die, of alarm 4 wait for a retry, of alarm 5 go out.
+	s.PushResults(map[string][]string{"push-token-alice-000001": {"SENT", "SENT", "SENT", "TERMINAL:INVALID_ARGUMENT", "RETRY:UNAVAILABLE", "SENT"}})
+	s.Drain("deliver the creations")
+	s.assert("the android's rows", outbox(s), "sent/1 sent/1 sent/1 dead:INVALID_ARGUMENT/1 retry:UNAVAILABLE/1 sent/1")
 	for i, id := range ids {
 		s.Do(fmt.Sprintf("devices of alarm %d", i), 200, get("/alarms/"+id+"/devices", a.auth))
 	}
 	s.Do("the devices with their counts", 200, get("/devices", a.auth))
 	s.Switch()
 	s.Advance(time.Second)
-	// A new revision: what was applied for the old one no longer counts; an ack of a newer one still does.
+	// A new revision: what was applied for the old one no longer counts.
 	s.Do("edit alarm 0", 200, patch("/alarms/"+ids[0], alarmEdit("Edited", daily, "1"), a.auth, key("state-key-0010")))
 	s.Do("devices of alarm 0 after the edit", 200, get("/alarms/"+ids[0]+"/devices", a.auth))
 	s.Do("devices of alarm 2", 200, get("/alarms/"+ids[2]+"/devices", cookie(w.cookie)))
@@ -796,10 +800,12 @@ func applyStateGapsScenario(s *S) {
 	c := signUp(s, "carol", "Carol")
 	seedGroup(s)
 	s.Advance(time.Second)
-	second := s.Do("sign in a second android", 201, post("/devices", deviceBody("dev:alice", "inst-alice-02", "ANDROID", `,"alarmEnabled":true`))).Field("device.deviceId")
-	applied := func(device, alarm string) {
-		s.Exec(`INSERT INTO device_alarm_acks (device_id, alarm_id, session_epoch, status, revision, applied_revision, at)
-			SELECT id, $2::uuid, session_epoch, 'APPLIED', 1, 1, '2026-12-22T00:00:30Z' FROM devices WHERE id = $1::uuid`, device, alarm)
+	two := s.Do("sign in a second android", 201, post("/devices", deviceBody("dev:alice", "inst-alice-02", "ANDROID", `,"alarmEnabled":true`)))
+	second, secondAuth := two.Field("device.deviceId"), bearer(two.Field("session.sessionToken"))
+	// A device's apply report of revision 1 (POST /sync/acks).
+	applied := func(auth [2]string, alarm string) {
+		s.t.Helper()
+		counted(s, s.Do("apply report", 200, post("/sync/acks", applyReport(alarm, "1"), auth)), "apply report", "0/0/0/1")
 	}
 	states := func(label, alarm string, auth [2]string, want map[string]string) {
 		r := s.Do(label, 200, get("/alarms/"+alarm+"/devices", auth))
@@ -819,8 +825,8 @@ func applyStateGapsScenario(s *S) {
 	}
 	s.Advance(time.Second)
 	mine := s.Do("create", 201, post("/alarms", personal("Wake", daily), a.auth, key("gap-key-0001"))).Field("definition.alarmId")
-	applied(a.device, mine)
-	applied(second, mine)
+	applied(a.auth, mine)
+	applied(secondAuth, mine)
 	states("both applied", mine, a.auth, map[string]string{a.device: "APPLIED", second: "APPLIED"})
 	s.Advance(time.Second)
 	s.Do("bind the second android off", 200, put("/devices/"+second+"/alarm-bindings/"+mine, `{"enabled":false,"baseRevision":"0"}`, a.auth, key("gap-key-0002")))
@@ -833,7 +839,7 @@ func applyStateGapsScenario(s *S) {
 
 	s.Advance(time.Second)
 	group := s.Do("carol creates a group alarm", 201, post("/alarms", groupAlarm("Family", daily), c.auth, key("gap-key-0003"))).Field("definition.alarmId")
-	applied(b.device, group)
+	applied(b.auth, group)
 	states("applied but not taking part", group, b.auth, map[string]string{b.device: "OFF"})
 	s.Advance(time.Second)
 	s.Do("bob opts in", 200, put("/alarms/"+group+"/participation", selfOnly(true, 5, "0", ""), b.auth, key("gap-key-0004")))

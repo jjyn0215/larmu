@@ -473,8 +473,8 @@ func actionsScenario(s *S) {
 }
 
 // groupActionsScenario: Family's 07:30 group alarm, alice granting both remote actions, bob too, carol remote dismisses
-// only, dave not taking part; alice and bob share their responses. Ringing reports (no route before G5) decide who a remote
-// snooze reaches. Then the members' ring plans, histories (with the senders' names under G13) and dave's after leaving.
+// only, dave not taking part; alice and bob share their responses. The phones' ringing reports decide who a remote snooze
+// reaches. Then the members' ring plans, histories (with the senders' names under G13) and dave's after leaving.
 func groupActionsScenario(s *S) {
 	fam, a, b, c, d := family(s)
 	s.Advance(time.Second)
@@ -498,22 +498,20 @@ func groupActionsScenario(s *S) {
 		s.t.Helper()
 		return s.expect(label, want, post(path, body, p.auth, key(k)))
 	}
-	ring := func(p person, cycle, at string) {
+	// A phone's ringing report (POST /sync/acks) at t: it materializes the occurrence and is the ringing evidence.
+	seqs := map[string]int{}
+	ring := func(p person, cycle, t string) {
 		s.t.Helper()
-		s.Exec(`INSERT INTO device_executions (device_id, occurrence_id, user_id, status, started_at, execution_seq, ringing_cycle_id, reported_at)
-			VALUES ($1::uuid, $2::uuid, $3::uuid, 'RINGING', '2026-12-22T22:30:00Z', 1, $4, $5::timestamptz)
-			ON CONFLICT (device_id, occurrence_id) DO UPDATE SET reported_at = EXCLUDED.reported_at, execution_seq = device_executions.execution_seq + 1`,
-			p.device, o, p.id, cycle, at)
+		at(s, t)
+		seqs[p.id]++
+		s.Do("ringing report "+cycle, 200, post("/sync/acks", executionReport(o, gid, "1", "2026-12-22T22:30:00Z", "RINGING", seqs[p.id],
+			fmt.Sprintf(`,"ringingCycleId":%q,"startedAt":"2026-12-22T22:30:00Z"`, cycle)), p.auth))
 	}
 	rp := func(label string, p person, want string) {
 		s.t.Helper()
 		ringPlanned(s, s.Do(label, 200, get("/ring-plan?to=2026-12-23T00:00:00Z", p.auth)), label, want)
 	}
 
-	at(s, "2026-12-22T22:30:00Z")
-	// A ringing phone's report materializes the occurrence (G5's route).
-	s.Exec(`INSERT INTO occurrences (id, alarm_id, schedule_version, planned_at, local_date, expires_at, created_at)
-		VALUES ($1::uuid, $2::uuid, 1, '2026-12-22T22:30:00Z', '2026-12-23', '2026-12-22T23:30:00Z', '2026-12-22T22:30:00Z')`, o, gid)
 	ring(b, "cycle-b1", "2026-12-22T22:30:10Z")
 	at(s, "2026-12-22T22:30:20Z")
 	do("dave acts without taking part", 403, d, action(aid(1), "DISMISS", self, "0", "2026-12-22T22:30:20Z", ""), "gact-key-0010")
@@ -524,14 +522,16 @@ func groupActionsScenario(s *S) {
 		"alice's group snooze replayed", "SNOOZED/1 ACCEPTED 1/1")
 	rp("bob's ring plan after the remote snooze", b, "Family@2026-12-22T22:30:00Z NONE/0 1/1 stop SNOOZE@2026-12-22T22:40:20Z")
 	rp("alice's ring plan after her snooze", a, "Family@2026-12-22T22:30:00Z SNOOZED/1@2026-12-22T22:35:20Z 1/0")
+	at(s, "2026-12-22T22:30:30Z")
+	applyCommands(s, "bob's phone applies the snooze", b, "SNOOZE_OCCURRENCE")
 	// Within the minute alice's next remote snooze of bob waits (cooldown).
-	at(s, "2026-12-22T22:30:50Z")
 	ring(b, "cycle-b1", "2026-12-22T22:30:45Z")
+	at(s, "2026-12-22T22:30:50Z")
 	acted(s, do("alice snoozes again within the minute", 200, a, action(aid(3), "SNOOZE", cg, "1", "2026-12-22T22:30:50Z", "2026-12-22T22:35:50Z"), "gact-key-0012"),
 		"alice's second group snooze", "SNOOZED/2 ACCEPTED 0/2")
 	// Under her first actionId again: the effect to bob is there already, never sent twice.
-	at(s, "2026-12-22T22:31:30Z")
 	ring(b, "cycle-b1", "2026-12-22T22:31:25Z")
+	at(s, "2026-12-22T22:31:30Z")
 	acted(s, do("alice snoozes under her first actionId", 200, a, action(aid(2), "SNOOZE", cg, "2", "2026-12-22T22:31:30Z", "2026-12-22T22:36:30Z"), "gact-key-0013"),
 		"alice's third group snooze", "SNOOZED/3 ACCEPTED 0/1")
 	at(s, "2026-12-22T22:31:50Z")
@@ -546,21 +546,13 @@ func groupActionsScenario(s *S) {
 	rp("bob's ring plan after his dismiss", b, "Family@2026-12-22T22:30:00Z DISMISSED/1 1/1 stop SNOOZE@2026-12-22T22:40:20Z")
 	// Dave's phone rang it although he does not take part: he may close it, and it reaches nobody.
 	ring(d, "cycle-d1", "2026-12-22T22:32:05Z")
+	applyCommands(s, "alice's phone applies the dismiss", a, "STOP_OCCURRENCE")
 	at(s, "2026-12-22T22:32:10Z")
 	acted(s, do("dave dismisses for the group after ringing", 200, d, action(aid(6), "DISMISS", cg, "0", "2026-12-22T22:32:10Z", ""), "gact-key-0016"),
 		"dave's group dismiss", "DISMISSED/1 NONE:ACTOR_NOT_PARTICIPATING 0/0")
 	at(s, "2026-12-22T22:32:30Z")
 	rp("bob's ring plan after the command's ttl", b, "Family@2026-12-22T22:30:00Z DISMISSED/1 1/1")
 
-	// The phones applied the commands (G5's acks).
-	apply := func(p person, at string) {
-		s.t.Helper()
-		s.Exec(`INSERT INTO effect_applications (effect_id, device_id, consent_epoch, result, applied_at)
-			SELECT id, $2::uuid, target_consent_epoch, 'APPLIED', $3::timestamptz FROM remote_effects WHERE target_user_id = $1::uuid`, p.id, p.device, at)
-		s.Exec(`UPDATE remote_effects SET status = 'APPLIED', updated_at = $2::timestamptz WHERE target_user_id = $1::uuid`, p.id, at)
-	}
-	apply(b, "2026-12-22T22:30:30Z")
-	apply(a, "2026-12-22T22:32:05Z")
 	at(s, "2026-12-22T22:40:00Z")
 	hist := func(label string, p person, want string) {
 		s.t.Helper()

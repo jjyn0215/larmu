@@ -1564,3 +1564,45 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 웹 `test:contract`(`web/src/api/contract.golden.test.ts`): Go manifest이면 골든 없는 스키마가 `pending`과 정확히 같아야 하고, 신선도는 `server-go/{cmd,internal,parity,go.mod}`로, `ApiStatus.json`이 없으면 그 검사를 건너뛴다. Kotlin 골든의 검사는 그대로다.
 - 확인(로컬): 시나리오 Go끼리 통과, 웹 검사 51개 통과(1개 건너뜀). 변이: `pending` 하나 빼기·더하기, `server` 빼기, 오래된 시각, 모르는 필드, 골든 하나 지우기에서 웹 검사가, 골든 하나 안 쓰기에서 시나리오가, 목록 순서 바꾸기에서 `TestContractGoldensAreWebContractTests`가 실패했다.
 - CI `parity` 잡: 비교 시험(`PARITY_WEB_CONTRACT_DIR`)과 목록 대조 시험 뒤 `./.github/actions/web`과 `LARMU_WEB_CONTRACT_DIR=… pnpm -C web test:contract`. AGENTS.md 검증 줄, README '웹 계약 골든', 계획서 3.3 결과.
+
+## Go G5 1단계: REST 동기화와 기기 보고(2026-12-28, 브랜치 `server-go-g5`)
+
+- 라우트(`internal/server/sync.go`): `GET /sync`(`Routes.kt:497-506`: 주체 → `cursor` 400 `INVALID_CURSOR` → `limit` 400 `INVALID_LIMIT`), `GET /sync/snapshot`, `POST /sync/acks`(`Routes.kt:508-513`: CSRF를 보지 않는 주체 → 알람을 울리는 기기 → 엄격 디코딩). `principal`에 CSRF를 빼는 `principalNoCSRF`를 더했다.
+- 서비스(`internal/service/sync.go`): `Sync.kt` `page`·`requireReplayable`·`snapshot`, `Events.kt` `deliverable`·`envelope`·`payloadFor`·`openOwnStates`·`validEffects`, `Actions.kt` `acks`·`recordExecution`·`groupReach`, `Revision.kt` `prune`을 함수마다 따랐다. 그룹 도달은 도메인 `GroupActionReaches`(`ActionGate.kt:239-240` `reaches`, 전파의 행위자 거부·대상 건너뜀 판정을 `actorRefusal`·`standingSkip`으로 떼어 함께 씀). sqlc `queries/sync.sql`(ACK·실행 기록 SQL은 Kotlin 문장 그대로).
+- 비교 시나리오(`parity/g5_test.go`, 모두 교차): `sync-pages`, `sync-membership`, `sync-snapshot`, `sync-acks`, `sync-executions`. G4의 `group-actions`(울림 보고·명령 적용), `apply-states`·`apply-state-gaps`(정의 ACK·적용 보고), `web-contract`(울림 보고)의 DB 쓰기를 이 라우트로 바꿨다(배달 outbox 상태만 3단계까지 DB). `apply-states`의 "알람보다 새 revision의 적용" 경우는 라우트가 알람 revision으로 자르므로 그 동작(적용 2 → 1)을 보는 경우로 바꿨다.
+- 웹 계약 골든: `SyncPage`·`ApiError.webAck`를 `web-contract`에 더하고 `contractNotYet`에서 지웠다(Go 골든 51개).
+- 정규화: 대문자로 보낸 다시 계산한 ID(회차 ID)에 `upper(<uuid5:…>)` 이름(`TestRenderRecomputesOccurrenceAndEffectIDs`).
+- 단위 시험: `TestRequireReplayable`, `TestKotlinTake`, `TestKeptVersions`, `TestDeliverable`, `TestPayloadFor`, 도메인 `TestGroupActionReaches`.
+- 변이(로컬 Go끼리, 모두 실패): 닫는 이벤트 숨김, 적용된 명령 숨김(처음엔 안 잡혀 carol의 명령 적용 단계를 더함), 명령 만료 경계, 적용 revision 상한 없앰, 도달 한도 21, 늦은 보고 경계, 만료 뒤 도달, 삭제 표지 창, ACK `reason` 자르지 않음, ACK 라우트 CSRF 검사, 대문자 파생 ID 이름.
+- README: 범위, G5 1단계 시나리오, 웹 계약 골든 수, 알려진 차이 17(`SystemV/*` 알람의 울림 보고는 Go `ignored`)·19(스냅숏의 순서), 계획서 3.3 결과.
+
+## Go G5 2단계: 이벤트 스트림과 LISTEN 깨우기(2026-12-28, 브랜치 `server-go-g5`)
+
+- `internal/hub`: `Events.kt` SyncHub(사용자·그룹·기기 힌트 샤드 64개씩, 그룹 샤드 Java `UUID.hashCode() & 63`, 연결 때 모두 깨우기), 스트림 한도(전체 200·사용자마다 3, Kotlin의 전체 한도 때 사용자 수가 줄어드는 버그는 따르지 않음), `Worker.kt` Listener(풀 밖 전용 연결, 채널 네 개, 1초→30초 백오프, 연결할 때마다 outbox 콜백과 모두 깨우기, 알림 버리기 갈고리). `notifyGroup`도 같은 샤드 함수를 쓴다.
+- 라우트 `GET /events`(`internal/server/events.go`, `Routes.kt:599-670`): 세션 → 시작 커서(헤더 먼저) → 보존 로그 → 한도 → 응답(`Cache-Control` 두 번, `X-Accel-Buffering: no`, `retry: 15000`), 깨어날 때마다 세션·그룹 다시 읽기와 로그 끝까지, 힌트, 15초 heartbeat, `session-revoked`(refresh로 바꾼 토큰은 조용히 닫음). 서비스는 `internal/service/stream.go`와 `sync.sql`의 스트림 쿼리 다섯 개.
+- 배선: `WORKER_ENABLED`면 main이 LISTEN을 띄우고 준비 상태가 그 연결을 본다(알려진 차이 6을 맞춤). SIGTERM 때 열린 스트림을 끝낸다(`RegisterOnShutdown`). `responseWriter`에 `FlushError`를 더해 쓰기 실패를 스트림이 안다.
+- 시험 서버: Go `hooks.go`와 Kotlin `ParityServer.kt`(동결 모듈의 시험 소스, S5) 모두 reset마다 그 DB에 LISTEN을 띄우고 연결된 뒤 답한다. `POST /_test/listener {"drop"}`. `testdb.ApplySQL`로 SQL 직접 적용을 하니스와 `cmd/server` 시험이 같이 쓴다.
+- 비교 시험: 스트림을 프레임 단위로 읽는 `S.Open`·`Stream.Next/Quiet/End`(`parity/stream_test.go`, heartbeat는 세기만). 시나리오(`parity/g5p2_test.go`) `events-stream`·`events-sessions`·`events-limit`(교차), `events-notify-loss`(K·G). 기대 프레임은 같은 기기의 `GET /sync` 응답에서 만들어 단언한다. 거부 코드는 `g5p2Refusals`.
+- Go만 보는 시험: `internal/hub`(샤드 값은 OpenJDK 17로 잼), `TestListener`(실제 PostgreSQL, 끊김 뒤 다시 연결과 준비 상태), `TestServeWorkerStreams`(실제 `serve`).
+- 변이(로컬, 12개 모두 실패): 깨울 때 세션을 다시 보지 않음, heartbeat 때 읽지 않음, 버리기 무시, 커서를 헤더보다 먼저, 사용자마다 4개, 사유 없는 끝에 프레임 없음, 종료 갈고리 없음, 준비 상태가 LISTEN을 안 봄, 기기 힌트 버림, 그룹 샤드 접기 없음, 연결 때 깨우기 없음, 한도를 floor보다 먼저.
+- README: 구성 표(`internal/hub`), 비교 시험 LISTEN 갈고리, G5 2단계 절, 알려진 차이 6(맞춤)·20(한도 계수)·21(종료·끊김·응답 뒤 오류·구독 시점), G2~G7 항목에 G5 1단계 리뷰의 남은 이슈 둘(`GroupActionReaches` 500, 전달 ACK의 잠금 시점). 계획서 3.2 머리말.
+- CI #113 비교 시험 로그 확인: 새 스트림 시나리오 4개는 K·G·KG·GK 기록이 바이트까지 같다. Kotlin은 응답을 시작한 뒤 `page`가 410을 던질 때와 서버를 멈출 때 열린 스트림마다 ERROR 로그를 남기고 Go는 남기지 않는다. README 알려진 차이 21에 실측으로 적었다.
+
+## Go G5 3단계: 전달 워커와 시험 푸시 송신기(2026-12-28, 브랜치 `server-go-g5`)
+
+- G5 2단계 리뷰 남은 이슈 두 건: 스트림이 가져가지 않은 깨우기를 종류·샤드마다 한 비트로 모은다(`Subscription.pending`, 크기는 3×64로 묶임, `TestPendingBounded`). 이벤트 스트림의 쓰기와 flush마다 10초 기한을 둔다(`frameWriteTimeout`). Kotlin도 Ktor Netty 기본 `responseWriteTimeoutSeconds = 10`(`WriteTimeoutHandler`)이라 동작을 맞추는 것이다. 읽지 않는 클라이언트 셋이 사용자 슬롯을 잡았다가 기한 뒤 돌려주는 것을 `TestStalledStreamsGiveSlotsBack`(net.Pipe)으로 확인했고, 기한을 빼면 실패한다. README 알려진 차이 21에 적었다.
+- 전달 워커(`internal/worker`, `Worker.kt` DeliveryWorker): NOTIFY·poll로 깨어나 SKIP LOCKED와 lease로 꺼내고, 보내기 전마다 재인가(`service.PrepareDelivery`), 결과에 따라 sent·retry·dead와 주소 정리. `WORKER_ENABLED`면 `serve`가 띄운다(`PUSH_SENDER` `log`·`disabled`, `fcm`은 3단계 뒷부분까지 기동 거부). 송신기 인터페이스와 `disabled`·`log`는 `internal/push`.
+- 비교 시험 갈고리: `/_test/worker`(동시 1개로 한 번 비우기), `/_test/pushes`(보낸 메시지), `/_test/push-results`(주소마다 결과 대본). Kotlin `ParityServer.kt`에 같은 갈고리와 기록 송신기를 더했다(시험 소스). 재시도 대기는 난수라 덤프에서 범위를 확인한 뒤 가린다(`parity/backoff.go`).
+- 시나리오 6개(`push-delivery`·`push-retries`·`push-sessions`·`push-group`·`push-membership`·`push-leases`, 모두 교차). 처음 짠 기대값은 쓰기가 온 기기도 메시지를 받는다고 본 것이라 틀렸다(`excludeDevice`). 쓰는 설치를 따로 두고, 한 이벤트가 기기 하나에만 가게 다시 짰다. `apply-states`의 배달 상태도 DB 쓰기 대신 워커로 만든다.
+- Go 시험: `internal/worker` 9개(실제 PostgreSQL), `internal/push`, `TestServeWorkerStreams`에 log 송신기와 NOTIFY 전송. 변이 21개 모두 잡힘(처음 두 개는 겹치는 조건이라 효과가 없어 고쳐 다시 넣음). README 알려진 차이 22(Kotlin의 보내기 10초 제한은 블로킹 FCM 호출을 끊지 못함).
+
+## Go G5 3단계 뒷부분: FCM 송신기(2026-12-29, 브랜치 `server-go-g5`)
+
+- 사용자 결정(2026-12-29): FCM 송신기는 Firebase Admin Go SDK로 만든다(구현 담당은 표준 라이브러리로 직접 쓰는 안을 권했음). ADR 0039, 계획서 2절의 Firebase 행과 외부 라이브러리 줄을 고쳤다.
+- `internal/push/fcm.go`: SDK v4.23.0 `messaging` 위의 `push.FCM`. 자격 증명은 검증기와 같은 `FIREBASE_CREDENTIALS_B64`·`_FILE` 값을 같은 규칙으로 읽고(`firebaseAccount`), SDK에는 키 대신 `option.WithHTTPClient`를 준다. 그 transport가 `auth.API`(`internal/auth/googleapi.go`, 0036의 서비스 계정 토큰)를 거쳐 Java SDK 9.11.0의 재시도를 한다(503만, 0.5초부터 4회, `Retry-After` 60초 이하, 전송 오류는 재시도 안 함, 401·`invalid_token`이면 토큰 새로 받기). Go SDK의 자체 재시도(503과 전송 오류, 0초부터 4회)는 마지막 답이 그런 답일 때 context를 먼저 끊어 한 번만 시도하게 했다. 분류는 Go SDK 오류 대신 마지막 HTTP 답을 Java `MessagingErrorHandler`처럼 읽는다(첫 FcmError detail, 2xx는 첫 JSON 값만). 대응표는 코드 주석과 README 'G5 3단계 뒷부분'.
+- Java SDK 동작은 9.11.0 jar 바이트코드로 확인했다. 확인 과정에서 처음 생각과 다른 사실 둘: Java는 500을 재시도하지 않고(503만), 전송 오류는 `handleIOException`으로 코드 없는 `FirebaseMessagingException`이 되어 Kotlin의 `catch IOException → "IO"`에 닿지 않는다(`FCM_ERROR`).
+- `PUSH_SENDER=fcm`이 이제 기동한다. 자격 증명은 워커를 켜지 않아도 기동 때 읽고 검사한다(Kotlin `Application.kt:80`). `TestNewSender`.
+- 비교 시험: 두 시험 서버에 가짜 FCM(`/_test/fcm`, `/_test/fcm-requests`)을 더했다. Kotlin은 운영 `FcmPushSender`를 `HttpTransport`를 바꾼 `FirebaseApp`(고정 액세스 토큰)에, Go는 운영 `push.FCM`을 transport를 바꾼 `auth.API`에 붙인다. 시나리오 `push-fcm`(K와 G만)이 wire(메서드·URL·FCM이 따르는 헤더·정규 JSON 본문), 답마다의 요청 수, 분류를 비교한다. `push-group`의 원격 스누즈 pass도 가짜 FCM으로 보내 HIGH 명령의 wire를 비교한다. 처음 짠 `APNS_AUTH_ERROR` 경우는 challenge 없는 401이라 두 SDK 모두 토큰을 새로 받는데 Kotlin 시험 서버의 고정 토큰은 새로 받을 수 없어, Bearer challenge를 붙였다.
+- G5 3단계 앞부분 리뷰 남은 이슈: 재시도 대기 검사를 좁혔다. drain 앞뒤로 행을 읽어 바뀐 `next_attempt_at`을 그 drain과 그 행의 이번 시도 범위로만 확인하고(`checkRetries`), 확인한 값만 가린다. TIMEOUT 경계, NULL 해시, priority 값은 Kotlin과 같거나 DB CHECK로 닿지 않아 주석과 README 'G2~G7에서 다룰 항목'에만 적었다.
+- 결과: 실행 파일이 14.1MB에서 40.5MB로 커졌다(amd64, 기호 제거). SDK 최상위 패키지가 Firestore·Storage 클라이언트를 함께 링크한다. ADR 0039 결과에 적었다. README 알려진 차이 23(요청의 나머지 헤더, 토큰 캐시, 1MiB, 리디렉션, 문자열 아닌 `errorCode`, 재시도를 다 쓴 뒤의 401, 프로젝트 ID 없음).
+- 변이 12개(단위 시험)와 비교 시험의 `APNS_AUTH_ERROR` 변이 모두 잡힘.

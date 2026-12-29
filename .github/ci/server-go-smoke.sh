@@ -8,6 +8,8 @@
 #      archive-push processes, exit 103 without a stanza, were reaped by the postmaster as PID 1, CI 2026-12-21).
 # Placeholders come from deploy/.env.example; the master key is a fresh random one (the example's is not base64).
 set -euo pipefail
+# A check reads the whole stream (grep > /dev/null), never grep -q after a pipe: -q stops at the first match, the writer
+# then gets SIGPIPE, and pipefail fails the check although the line was there (seen once on image arm64).
 cd "$(dirname "$0")/../.."
 image=lets-alarm-server-go:local
 
@@ -17,7 +19,7 @@ cid=$(docker create "$image")
 listing=$(docker export "$cid" | tar -tvf - var/lib/letsalarm/revocations app/server)
 docker rm "$cid" > /dev/null
 echo "$listing"
-echo "$listing" | grep -Eq '^drwxr-x--- 10001/10001 .* var/lib/letsalarm/revocations/?$' \
+echo "$listing" | grep -E '^drwxr-x--- 10001/10001 .* var/lib/letsalarm/revocations/?$' > /dev/null \
   || { echo "::error::revocations directory is not 10001:10001 0750"; exit 1; }
 
 export APP_MASTER_KEY
@@ -52,14 +54,14 @@ for _ in $(seq 1 60); do
 done
 "${compose[@]}" logs --no-color migrate server | tail -n 60
 [ "$status" = healthy ] || { echo "::error::Go server not healthy (status '$status')"; exit 1; }
-"${compose[@]}" logs --no-color migrate | grep -q 'now at version v13' \
+"${compose[@]}" logs --no-color migrate | grep 'now at version v13' > /dev/null \
   || { echo "::error::migrate did not bring the schema to V13"; exit 1; }
-"${compose[@]}" logs --no-color server | grep -q '"msg":"database schema","version":13' \
+"${compose[@]}" logs --no-color server | grep '"msg":"database schema","version":13' > /dev/null \
   || { echo "::error::the server did not report schema V13"; exit 1; }
 
 again=$("${compose[@]}" run --rm --no-deps migrate 2>&1)
 echo "$again" | tail -n 5
-echo "$again" | grep -q 'is up to date. No migration necessary' \
+echo "$again" | grep 'is up to date. No migration necessary' > /dev/null \
   || { echo "::error::a second migrate was not 'up to date'"; exit 1; }
 if "${compose[@]}" logs --no-color postgres | grep -E 'terminating any other active server processes|all server processes terminated; reinitializing'; then
   echo "::error::PostgreSQL crash-restarted during the smoke"; exit 1

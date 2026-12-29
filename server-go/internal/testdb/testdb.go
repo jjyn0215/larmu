@@ -218,6 +218,28 @@ func (i *Instance) WriteHistory(t testing.TB, name string, rows ...HistoryRow) {
 	}
 }
 
+// ApplySQL migrates database name without the Flyway image: every released migration's SQL in version order, then the
+// history Flyway would have written (local runs; CI applies them with Flyway, Migrate).
+func (i *Instance) ApplySQL(t testing.TB, name string) {
+	t.Helper()
+	conn := i.Connect(t, name)
+	defer conn.Close(context.Background())
+	for _, r := range Released() {
+		files, _ := filepath.Glob(filepath.Join(MigrationsDir(t), "V"+*r.Version+"__*.sql"))
+		if len(files) != 1 {
+			t.Fatalf("migration V%s: %v", *r.Version, files)
+		}
+		sql, err := os.ReadFile(files[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Exec(context.Background(), string(sql)); err != nil {
+			t.Fatalf("migration V%s: %v", *r.Version, err)
+		}
+	}
+	i.WriteHistory(t, name, Released()...)
+}
+
 // Released is the history of every migration in the repository: V1–V9, V11, V12, V13 (V10 is empty on purpose).
 func Released() []HistoryRow {
 	var rows []HistoryRow

@@ -69,18 +69,7 @@ func newHarness(t *testing.T) *harness {
 	h.exec(t, "postgres", "CREATE DATABASE parity_template")
 	if os.Getenv("PARITY_MIGRATE") == "sql" {
 		// Local runs without the Flyway image: the same SQL in version order and a hand-written history (CI uses Flyway).
-		for _, v := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12", "13"} {
-			files, _ := filepath.Glob(filepath.Join(testdb.MigrationsDir(t), "V"+v+"__*.sql"))
-			if len(files) != 1 {
-				t.Fatalf("migration V%s: %v", v, files)
-			}
-			sql, err := os.ReadFile(files[0])
-			if err != nil {
-				t.Fatal(err)
-			}
-			h.exec(t, "parity_template", string(sql))
-		}
-		pg.WriteHistory(t, "parity_template", testdb.Released()...)
+		pg.ApplySQL(t, "parity_template")
 	} else {
 		pg.Migrate(t, "parity_template")
 	}
@@ -335,6 +324,9 @@ func (h *harness) runOnce(t *testing.T, sc scenario, mode string, order []*impl,
 	s.current().call(t, "/_test/stop", map[string]string{})
 
 	obs := Observation{Exchanges: s.log, Tables: h.dump(t, name)}
+	if err := maskBackoff(obs.Tables, s.retries); err != nil {
+		t.Errorf("%s/%s: %v", sc.name, mode, err)
+	}
 	// Every implementation opens the final database's ciphertexts, whichever wrote them.
 	impls := []*impl{h.golang}
 	if h.kotlin != nil {
@@ -444,6 +436,8 @@ type S struct {
 	h       *harness
 	// goldens are the web contract goldens this run wrote (g4p4_test.go), in order.
 	goldens []string
+	// retries are the retry waits the drains wrote and checkRetries checked (worker_test.go), by delivery_outbox id.
+	retries map[int64]time.Time
 }
 
 // Stored is one text value the run's database holds now (query with $1… args), "<null>" for NULL, "<no row>" without a

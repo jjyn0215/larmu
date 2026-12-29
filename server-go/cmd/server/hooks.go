@@ -11,23 +11,29 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"larmu.app/server/internal/auth"
 	"larmu.app/server/internal/clock"
 	"larmu.app/server/internal/config"
 	"larmu.app/server/internal/crypto"
 	"larmu.app/server/internal/db"
 	"larmu.app/server/internal/domain"
+	"larmu.app/server/internal/hub"
+	"larmu.app/server/internal/push"
 	"larmu.app/server/internal/server"
 	"larmu.app/server/internal/service"
+	"larmu.app/server/internal/worker"
 )
 
 func testHooks(getenv func(string) string) func(context.Context, *slog.Logger, *config.Config) error {
@@ -49,6 +55,12 @@ func testHooks(getenv func(string) string) func(context.Context, *slog.Logger, *
 		mux.HandleFunc("POST /_test/stop", h.stopHandler)
 		mux.HandleFunc("POST /_test/plaintexts", h.plaintexts)
 		mux.HandleFunc("POST /_test/seal-receipt", h.sealReceipt)
+		mux.HandleFunc("POST /_test/listener", h.setListener)
+		mux.HandleFunc("POST /_test/worker", h.drainWorker)
+		mux.HandleFunc("POST /_test/pushes", h.pushes)
+		mux.HandleFunc("POST /_test/push-results", h.pushResults)
+		mux.HandleFunc("POST /_test/fcm", h.useFCM)
+		mux.HandleFunc("POST /_test/fcm-requests", h.fcmRequests)
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			return err
@@ -75,9 +87,14 @@ type hooks struct {
 	log   *slog.Logger
 	clock *clock.Fixed
 
-	mu   sync.Mutex
-	srv  *http.Server
-	pool *pgxpool.Pool
+	mu       sync.Mutex
+	srv      *http.Server
+	pool     *pgxpool.Pool
+	listener *hub.Listener
+	unlisten context.CancelFunc
+	worker   *worker.Worker
+	sent     *pushRecorder
+	fcm      *fakeFCM
 }
 
 type resetRequest struct {
@@ -118,17 +135,41 @@ func (h *hooks) reset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app := buildApp(&cfg, pool, h.clock, verifier, h.log)
-	handler := server.Handler(server.Deps{Log: h.log, PingDB: func(ctx context.Context) error { return db.Ping(ctx, pool) }, App: app})
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	// The LISTEN connection, as with WORKER_ENABLED, so the event streams wake; the server answers once it listens.
+	listener, err := newListener(&cfg, app, h.log)
 	if err != nil {
 		pool.Close()
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	lctx, unlisten := context.WithCancel(context.Background())
+	go listener.Run(lctx)
+	for deadline := time.Now().Add(10 * time.Second); !listener.Connected(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			unlisten()
+			pool.Close()
+			http.Error(w, "LISTEN did not connect in 10 s", http.StatusInternalServerError)
+			return
+		}
+	}
+	handler := server.Handler(server.Deps{Log: h.log, PingDB: func(ctx context.Context) error { return db.Ping(ctx, pool) },
+		Ready: listener.Connected, App: app})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		unlisten()
+		pool.Close()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	srv.RegisterOnShutdown(app.Hub.Shutdown)
 	go func() { _ = srv.Serve(ln) }()
+	// The delivery worker over a recording sender, never in the background: the harness drains it (POST /_test/worker),
+	// one row at a time in claim order, so the sends come in the same order from both implementations.
+	sent := &pushRecorder{results: map[string][]string{}}
+	delivery := worker.New(app, sent, h.log, worker.Options{Parallelism: 1})
 	h.mu.Lock()
-	h.srv, h.pool = srv, pool
+	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.sent = srv, pool, listener, unlisten, delivery, sent
 	h.mu.Unlock()
 	writeHookJSON(w, map[string]string{"baseUrl": "http://" + ln.Addr().String()})
 }
@@ -155,16 +196,303 @@ func (h *hooks) stopHandler(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// stop ends the scenario's API server and closes its pool, so the database can be handed to the other implementation.
+// setListener is POST /_test/listener {drop}: the LISTEN connection ignores what arrives while drop is true (Worker.kt
+// dropNotifications, PRD 9.1 NOTIFY 유실).
+func (h *hooks) setListener(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Drop *bool `json:"drop"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Drop == nil {
+		http.Error(w, "drop is required", http.StatusBadRequest)
+		return
+	}
+	h.mu.Lock()
+	l := h.listener
+	h.mu.Unlock()
+	if l == nil {
+		http.Error(w, "no server", http.StatusConflict)
+		return
+	}
+	l.DropNotifications(*req.Drop)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// drainWorker is POST /_test/worker: one DeliveryWorker.drain over the scenario's database at the scenario's clock →
+// {"claimed"}.
+func (h *hooks) drainWorker(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	delivery := h.worker
+	h.mu.Unlock()
+	if delivery == nil {
+		http.Error(w, "no server", http.StatusConflict)
+		return
+	}
+	n, err := delivery.Drain(r.Context())
+	if err != nil {
+		http.Error(w, "drain: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeHookJSON(w, map[string]int{"claimed": n})
+}
+
+// pushes is POST /_test/pushes: the messages the recording sender got since the last call, in order, and forgets them.
+func (h *hooks) pushes(w http.ResponseWriter, _ *http.Request) {
+	h.mu.Lock()
+	sent := h.sent
+	h.mu.Unlock()
+	if sent == nil {
+		http.Error(w, "no server", http.StatusConflict)
+		return
+	}
+	writeHookJSON(w, sent.take())
+}
+
+// pushResults is POST /_test/push-results {token: [result…]}: what the next sends to each address come to, in order, one
+// per send (SENT, RETRY:<code>, TERMINAL:<code>, or DEAD_TOKEN:<code> for an invalid address); past the list, SENT.
+func (h *hooks) pushResults(w http.ResponseWriter, r *http.Request) {
+	var req map[string][]string
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	h.mu.Lock()
+	sent := h.sent
+	h.mu.Unlock()
+	if sent == nil {
+		http.Error(w, "no server", http.StatusConflict)
+		return
+	}
+	for token, results := range req {
+		for _, res := range results {
+			if _, err := scriptedResult(res); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		sent.script(token, results)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// recordedPush is one send as the recording sender saw it (ParityServer.kt RecordingPushSender, same fields).
+type recordedPush struct {
+	Token     string            `json:"token"`
+	Data      map[string]string `json:"data"`
+	Priority  string            `json:"priority"`
+	TTLMillis int64             `json:"ttlMillis"`
+	EventType string            `json:"eventType"`
+}
+
+// pushRecorder is the parity build's push.Sender: it records each message and answers with the scripted result, or, once
+// the harness switched it to FCM (POST /_test/fcm), hands the message to the production FCM sender over a fake FCM.
+type pushRecorder struct {
+	mu      sync.Mutex
+	sent    []recordedPush
+	results map[string][]string
+	fcm     push.Sender
+}
+
+func (p *pushRecorder) Send(ctx context.Context, m push.Message) push.Result {
+	p.mu.Lock()
+	p.sent = append(p.sent, recordedPush{Token: m.Token, Data: m.Data, Priority: string(m.Priority), TTLMillis: m.TTL.Milliseconds(),
+		EventType: m.EventType})
+	if fcm := p.fcm; fcm != nil {
+		p.mu.Unlock()
+		return fcm.Send(ctx, m)
+	}
+	defer p.mu.Unlock()
+	next := "SENT"
+	if queue := p.results[m.Token]; len(queue) > 0 {
+		next, p.results[m.Token] = queue[0], queue[1:]
+	}
+	r, _ := scriptedResult(next) // checked when scripted
+	return r
+}
+
+func (p *pushRecorder) take() []recordedPush {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := p.sent
+	p.sent = nil
+	if out == nil {
+		out = []recordedPush{}
+	}
+	return out
+}
+
+func (p *pushRecorder) script(token string, results []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.results[token] = append(p.results[token], results...)
+}
+
+func (p *pushRecorder) forward(fcm push.Sender) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.fcm = fcm
+}
+
+// The parity build's FCM (POST /_test/fcm, POST /_test/fcm-requests): the production sender (push.FCM over the Firebase
+// Admin Go SDK and auth.API) with its HTTP client's transport swapped for fakeFCM, which records each request and answers
+// from the harness's script. The Kotlin side does the same with the production FcmPushSender over a fake HttpTransport
+// (ParityServer.kt FakeFcm), so the harness compares what both put on the wire for the same messages and answers.
+const (
+	parityFCMProject = "parity-project"
+	parityFCMToken   = "parity-fcm-token"
+)
+
+// fcmAnswer is one scripted answer: a status (200 when absent), headers (Content-Type application/json; charset=UTF-8
+// unless given), a body; or, with io, a broken connection instead of an answer.
+type fcmAnswer struct {
+	Status  int               `json:"status"`
+	Headers map[string]string `json:"headers"`
+	Body    string            `json:"body"`
+	IO      bool              `json:"io"`
+}
+
+// fcmRequest is one request as fakeFCM saw it: header names in lower case, repeated ones joined with ", ".
+type fcmRequest struct {
+	Method  string            `json:"method"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+	Body    string            `json:"body"`
+}
+
+// fakeFCM answers each request with the next scripted answer, and past the script with 200 and a message name.
+type fakeFCM struct {
+	mu       sync.Mutex
+	requests []fcmRequest
+	answers  []fcmAnswer
+}
+
+func (f *fakeFCM) RoundTrip(r *http.Request) (*http.Response, error) {
+	var body []byte
+	if r.Body != nil {
+		var err error
+		if body, err = io.ReadAll(r.Body); err != nil {
+			return nil, err
+		}
+		_ = r.Body.Close()
+	}
+	headers := map[string]string{}
+	for name, values := range r.Header {
+		headers[strings.ToLower(name)] = strings.Join(values, ", ")
+	}
+	f.mu.Lock()
+	f.requests = append(f.requests, fcmRequest{Method: r.Method, URL: r.URL.String(), Headers: headers, Body: string(body)})
+	answer := fcmAnswer{Status: 200, Body: `{"name":"projects/` + parityFCMProject + `/messages/0"}`}
+	if len(f.answers) > 0 {
+		answer, f.answers = f.answers[0], f.answers[1:]
+	}
+	f.mu.Unlock()
+	if answer.IO {
+		return nil, errors.New("parity: the connection broke")
+	}
+	status := answer.Status
+	if status == 0 {
+		status = 200
+	}
+	h := http.Header{}
+	h.Set("Content-Type", "application/json; charset=UTF-8")
+	for name, value := range answer.Headers {
+		h.Set(name, value)
+	}
+	return &http.Response{StatusCode: status, Status: fmt.Sprintf("%d %s", status, http.StatusText(status)), Proto: "HTTP/1.1",
+		ProtoMajor: 1, ProtoMinor: 1, Header: h, Body: io.NopCloser(strings.NewReader(answer.Body)),
+		ContentLength: int64(len(answer.Body)), Request: r}, nil
+}
+
+func (f *fakeFCM) take() map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.requests
+	f.requests = nil
+	if out == nil {
+		out = []fcmRequest{}
+	}
+	return map[string]any{"requests": out, "left": len(f.answers)}
+}
+
+// staticToken is the parity build's access token: never refreshed (the Kotlin side's GoogleCredentials.create(AccessToken)).
+type staticToken string
+
+func (s staticToken) Token(context.Context, bool) (string, error) { return string(s), nil }
+
+// useFCM is POST /_test/fcm {answers}: from now until the next reset the worker's messages go to the production FCM sender
+// over fakeFCM, and these answers join its script.
+func (h *hooks) useFCM(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Answers []fcmAnswer `json:"answers"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sent == nil {
+		http.Error(w, "no server", http.StatusConflict)
+		return
+	}
+	if h.fcm == nil {
+		fake := &fakeFCM{}
+		sender, err := push.NewFCM(r.Context(), push.FCMOptions{ProjectID: parityFCMProject,
+			API: &auth.API{Tokens: staticToken(parityFCMToken), Client: &http.Client{Transport: fake}}})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		h.fcm = fake
+		h.sent.forward(sender)
+	}
+	h.fcm.mu.Lock()
+	h.fcm.answers = append(h.fcm.answers, req.Answers...)
+	h.fcm.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// fcmRequests is POST /_test/fcm-requests: the requests fakeFCM got since the last call, in order (and forgets them), and
+// how many scripted answers are left → {"requests", "left"}.
+func (h *hooks) fcmRequests(w http.ResponseWriter, _ *http.Request) {
+	h.mu.Lock()
+	fake := h.fcm
+	h.mu.Unlock()
+	if fake == nil {
+		http.Error(w, "not on FCM", http.StatusConflict)
+		return
+	}
+	writeHookJSON(w, fake.take())
+}
+
+func scriptedResult(s string) (push.Result, error) {
+	kind, code, _ := strings.Cut(s, ":")
+	switch {
+	case kind == "SENT" && code == "":
+		return push.Result{Outcome: push.Sent}, nil
+	case kind == "RETRY" && code != "":
+		return push.Result{Outcome: push.Retry, Code: code}, nil
+	case kind == "TERMINAL" && code != "":
+		return push.Result{Outcome: push.Terminal, Code: code}, nil
+	case kind == "DEAD_TOKEN" && code != "":
+		return push.Result{Outcome: push.Terminal, Code: code, TokenInvalid: true}, nil
+	}
+	return push.Result{}, fmt.Errorf("push result %q", s)
+}
+
+// stop ends the scenario's API server, its LISTEN connection and its pool, so the database can be handed to the other
+// implementation.
 func (h *hooks) stop() {
 	h.mu.Lock()
-	srv, pool := h.srv, h.pool
-	h.srv, h.pool = nil, nil
+	srv, pool, unlisten := h.srv, h.pool, h.unlisten
+	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.sent, h.fcm = nil, nil, nil, nil, nil, nil, nil
 	h.mu.Unlock()
 	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = srv.Shutdown(ctx)
 		cancel()
+	}
+	if unlisten != nil {
+		unlisten()
 	}
 	if pool != nil {
 		pool.Close()

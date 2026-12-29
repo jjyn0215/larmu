@@ -136,3 +136,75 @@ func TestFanOutOrderAndTTL(t *testing.T) {
 		t.Errorf("the same candidate twice: %v", err)
 	}
 }
+
+// GroupActionReaches is ActionGate.kt reaches: false for an actor who may not send the action, else whether any other
+// candidate passes the standing checks (participating in the period, consented, not dismissed); the actor's own row and a
+// candidate's ringing never count.
+func TestGroupActionReaches(t *testing.T) {
+	const actorID, otherID = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	type setup struct {
+		scope     domain.AlarmScope
+		actor     domain.FanOutActor
+		candidate domain.FanOutCandidate
+		others    bool
+	}
+	base := func() setup {
+		a := member(actorID)
+		a.AllowRemoteDismiss, a.DismissScope, a.AllowRemoteSnooze, a.SnoozeScope = true, domain.ConsentedGroup, true, domain.ConsentedGroup
+		c := member(otherID)
+		c.AllowRemoteDismiss = true
+		return setup{scope: domain.GroupAlarm, actor: domain.FanOutActor{Participation: a, MembershipActive: true},
+			candidate: domain.FanOutCandidate{Participation: c, MembershipActive: true, CurrentMembershipEpoch: &seven,
+				Own: domain.OwnState{Kind: domain.OwnNone}, Gate: emptyGate()}, others: true}
+	}
+	eight := int64(8)
+	for _, c := range []struct {
+		name            string
+		change          func(*setup)
+		dismiss, snooze bool
+	}{
+		{"as set", func(*setup) {}, true, false},
+		{"both consented", func(s *setup) { s.candidate.Participation.AllowRemoteSnooze = true }, true, true},
+		{"a personal alarm", func(s *setup) { s.scope = domain.PersonalAlarm }, false, false},
+		{"the actor not opted in", func(s *setup) { s.actor.Participation.OptedIn = false }, false, false},
+		{"the actor's membership ended", func(s *setup) { s.actor.MembershipActive = false }, false, false},
+		{"the actor's dismiss consent off", func(s *setup) { s.actor.Participation.AllowRemoteDismiss = false }, false, false},
+		{"the actor's dismiss scope SELF", func(s *setup) { s.actor.Participation.DismissScope = domain.SelfDevices }, false, false},
+		{"the other dismissed", func(s *setup) { s.candidate.Own = domain.OwnState{Kind: domain.OwnDismissed, Revision: 1} }, false, false},
+		{"the other snoozed", func(s *setup) {
+			until := planned.Add(5 * time.Minute)
+			s.candidate.Own = domain.OwnState{Kind: domain.OwnSnoozed, SnoozeUntil: &until, OwnSnoozeCount: 1, Revision: 1}
+		}, true, false},
+		{"the other not opted in", func(s *setup) { s.candidate.Participation.OptedIn = false }, false, false},
+		{"the other in another period", func(s *setup) { s.candidate.CurrentMembershipEpoch = &eight }, false, false},
+		{"the other's membership ended", func(s *setup) { s.candidate.MembershipActive = false }, false, false},
+		{"the actor's own row only", func(s *setup) {
+			s.candidate.Participation.UserID = actorID
+		}, false, false},
+		{"nobody else", func(s *setup) { s.others = false }, false, false},
+	} {
+		s := base()
+		c.change(&s)
+		var candidates []domain.FanOutCandidate
+		if s.others {
+			candidates = append(candidates, s.candidate)
+		}
+		for typ, want := range map[domain.ActionType]bool{domain.Dismiss: c.dismiss, domain.Snooze: c.snooze} {
+			got, err := domain.GroupActionReaches(s.scope, s.actor, typ, candidates)
+			if err != nil {
+				t.Fatalf("%s %s: %v", c.name, typ, err)
+			}
+			if got != want {
+				t.Errorf("%s: %s reaches %t, want %t", c.name, typ, got, want)
+			}
+		}
+	}
+	bad := base()
+	bad.candidate.Participation.SnoozeMinutes = 7
+	if _, err := domain.GroupActionReaches(bad.scope, bad.actor, domain.Dismiss, []domain.FanOutCandidate{bad.candidate}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Errorf("a candidate's 7-minute snooze: %v", err)
+	}
+	if _, err := domain.GroupActionReaches(bad.scope, base().actor, "WAKE", nil); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Errorf("an unknown type: %v", err)
+	}
+}

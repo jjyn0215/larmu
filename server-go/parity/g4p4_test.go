@@ -24,7 +24,6 @@ import (
 //   - The plan limits: WebContractTest runs FREE with two web sessions and one ringer. The parity servers have the
 //     production table (FREE: one browser, one ringer; PAID: three and three), so ann is PAID (by the database, no route
 //     changes a plan) until the second ringer is refused on FREE, and a fourth browser replaces the oldest.
-//   - The phone's ringing report (POST /sync/acks executions, G5) is a device_executions row, as in group-actions.
 //   - The dates: the harness clock starts 2026-12-22T00:00Z, the alarms ring daily at 07:30 in Seoul (22:30Z).
 //   - The alarm IDs: lists, plans and ring plans go by alarm ID, so ann has one random alarm ID (Wake up). The personal
 //     alarm the web creates (AlarmDto.personal) is cat's; ann's personal alarm is the imported one (fixed ID), imported
@@ -56,8 +55,6 @@ var contractNotYet = map[string]string{
 	"PairingStatus.approved":     "G6: QR sign-in (GET /pairings/{id})",
 	"WebSessionResponse.pairing": "G6: QR sign-in (POST /pairings/{id}/complete)",
 	"ApiError.pairingExpired":    "G6: QR sign-in (POST /pairings/{id}/complete)",
-	"SyncPage":                   "G5: sync (GET /sync)",
-	"ApiError.webAck":            "G5: sync (POST /sync/acks)",
 	"ApiError.reauthRequired":    "G6: rights (GET /account/data)",
 	"AccountData":                "G6: rights (GET /account/data)",
 	"JobAccepted":                "G6: rights (POST /account/export)",
@@ -261,10 +258,7 @@ func webContractScenario(s *S) {
 	// Ringing: Bob's group dismiss on Ann (remoteStopped), Ann's own web snooze on her personal alarm, Local (ownState).
 	at(s, "2026-12-22T22:30:30Z")
 	o := occ(s, a, "2026-12-22T22:30:00Z")
-	s.Exec(`INSERT INTO occurrences (id, alarm_id, schedule_version, planned_at, local_date, expires_at, created_at)
-		VALUES ($1::uuid, $2::uuid, 1, '2026-12-22T22:30:00Z', '2026-12-23', '2026-12-22T23:30:00Z', '2026-12-22T22:30:30Z')`, o, a)
-	s.Exec(`INSERT INTO device_executions (device_id, occurrence_id, user_id, status, started_at, execution_seq, ringing_cycle_id, reported_at)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, 'RINGING', '2026-12-22T22:30:00Z', 1, 'cycle-ann-1', '2026-12-22T22:30:30Z')`, ann.device, o, ann.id)
+	s.Do("ann's phone rings", 200, post("/sync/acks", ringingReport(o, a, "2026-12-22T22:30:00Z", 1, "cycle-ann-1"), ann.auth))
 	s.Do("bob dismisses for the group", 200, post("/occurrences/"+o+"/actions", action(aid(1), "DISMISS", cg, "0", "2026-12-22T22:30:30Z", ""),
 		bob.auth, k()))
 	s.golden("ActionResponse", s.Do("web snooze", 200, post("/occurrences/"+occ(s, mine, "2026-12-22T22:30:00Z")+"/actions",
@@ -289,6 +283,8 @@ func webContractScenario(s *S) {
 	s.golden("DeviceList.ringer", s.Do("devices from the fourth browser", 200, get("/devices", cookie(other.cookie))))
 	s.golden("GroupOccurrencesPage", s.Do("Family's day", 200, get("/groups/"+g+"/occurrences", cookie(w.cookie))))
 	s.golden("HistoryPage", s.Do("history", 200, get("/history/me", cookie(w.cookie))))
+	s.golden("SyncPage", s.Do("sync", 200, get("/sync?cursor=0&limit=100", cookie(w.cookie))))
+	s.golden("ApiError.webAck", refuse("web ack", 403, "WEB_ACTION_NOT_SUPPORTED", post("/sync/acks", `{"acks":[]}`, w.noKey()...)))
 
 	// What the web may turn off: sharing, a remote consent, a phone's receiving.
 	s.golden("SharingDto", s.Do("stop sharing", 200, put("/groups/"+g+"/members/me/sharing",

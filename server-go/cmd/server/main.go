@@ -26,9 +26,12 @@ import (
 	"larmu.app/server/internal/clock"
 	"larmu.app/server/internal/config"
 	"larmu.app/server/internal/db"
+	"larmu.app/server/internal/hub"
+	"larmu.app/server/internal/push"
 	"larmu.app/server/internal/redact"
 	"larmu.app/server/internal/server"
 	"larmu.app/server/internal/service"
+	"larmu.app/server/internal/worker"
 )
 
 // shutdownTimeout is Application.kt's server.stop(1_000, 10_000) upper bound; Compose's stop_grace_period is 20 s.
@@ -74,10 +77,15 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		return hooks(ctx, log, cfg) // the parity build (-tags testhooks): per-scenario servers behind a control port
 	}
 	if cfg.WorkerEnabled {
-		log.Warn("WORKER_ENABLED: the delivery worker, LISTEN and housekeeping are not in this build yet (server-go G5/G6)")
+		log.Warn("WORKER_ENABLED: housekeeping is not in this build yet (server-go G6); LISTEN and the delivery worker are")
 	}
 
 	verifier, err := newVerifier(cfg, clock.System{}, log, getenv)
+	if err != nil {
+		return err
+	}
+	// Built whether or not this instance runs the worker, as buildApp does: a bad key file stops the start either way.
+	sender, err := newSender(ctx, cfg, log, getenv)
 	if err != nil {
 		return err
 	}
@@ -97,9 +105,24 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	log.Info("database schema", "version", db.ExpectedSchemaVersion)
 
 	app := buildApp(cfg, pool, clock.System{}, verifier, log)
+	// Application.kt main: LISTEN (with the worker and housekeeping) runs only with WORKER_ENABLED, and readiness then
+	// waits for it (ServerRuntime.ready).
+	ready := func() bool { return true }
+	if cfg.WorkerEnabled {
+		delivery := worker.New(app, sender, log, worker.Options{})
+		listener, err := newListener(cfg, app, log)
+		if err != nil {
+			return err
+		}
+		listener.OnOutbox = delivery.Wake // ServerRuntime: Listener(..., worker::wake, app.hub)
+		go delivery.Run(ctx)
+		go listener.Run(ctx)
+		ready = listener.Connected
+	}
 	handler := server.Handler(server.Deps{
 		Log:    log,
 		PingDB: func(ctx context.Context) error { return db.Ping(ctx, pool) },
+		Ready:  ready,
 		App:    app,
 	})
 	srv := &http.Server{
@@ -110,6 +133,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		// No read/write timeout: the event stream and the QR sign-in long-poll stay open (G5/G6).
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
+	srv.RegisterOnShutdown(app.Hub.Shutdown) // open event streams end, so Shutdown does not wait out their clients
 	ln, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -136,6 +160,16 @@ func buildApp(cfg *config.Config, pool *pgxpool.Pool, src clock.Source, verifier
 	return service.NewApp(cfg, pool, src, verifier, log)
 }
 
+// newListener is the LISTEN connection on the database the pool uses (same URL, user and TLS); serve sets its outbox
+// callback to the delivery worker's wake.
+func newListener(cfg *config.Config, app *service.App, log *slog.Logger) (*hub.Listener, error) {
+	pc, err := db.PoolConfig(cfg.JDBCURL, cfg.DBUser, cfg.DBPassword(), 1)
+	if err != nil {
+		return nil, errors.New("database configuration: " + redact.Error(err))
+	}
+	return &hub.Listener{Config: pc.ConnConfig, Hub: app.Hub, Log: log}, nil
+}
+
 // newVerifier picks the ID-token verifier (Application.kt buildApp, FirebaseSupport.app). Firebase mode reads the
 // service-account key file here, so a bad one stops the start instead of failing every sign-in.
 func newVerifier(cfg *config.Config, src clock.Source, log *slog.Logger, getenv func(string) string) (auth.Verifier, error) {
@@ -150,22 +184,9 @@ func newVerifier(cfg *config.Config, src clock.Source, log *slog.Logger, getenv 
 	if getenv("FIREBASE_AUTH_EMULATOR_HOST") != "" {
 		return nil, errors.New("AUTH_VERIFIER=firebase: FIREBASE_AUTH_EMULATOR_HOST is set, and the Go server has no emulator mode")
 	}
-	data := cfg.FirebaseCredentialsJSON()
-	if data == nil {
-		file, err := os.ReadFile(cfg.FirebaseCredentialsFile)
-		if err != nil {
-			return nil, errors.New("FIREBASE_CREDENTIALS_FILE is not readable")
-		}
-		data = file
-	}
-	account, err := auth.ParseServiceAccount(data)
+	account, project, err := firebaseAccount(cfg, getenv)
 	if err != nil {
-		return nil, err // names the field, never the file
-	}
-	project := auth.ResolveProjectID(cfg.FirebaseProjectID, account, getenv)
-	if project == "" {
-		// The SDK starts and then fails every verifyIdToken (503); the Go server refuses to start instead.
-		return nil, errors.New("AUTH_VERIFIER=firebase: no project ID (FIREBASE_PROJECT_ID, the key file's project_id, GOOGLE_CLOUD_PROJECT or GCLOUD_PROJECT)")
+		return nil, fmt.Errorf("AUTH_VERIFIER=firebase: %w", err)
 	}
 	verifier, err := auth.NewFirebase(auth.FirebaseOptions{ProjectID: project, Credentials: account, Log: log})
 	if err != nil {
@@ -198,4 +219,51 @@ func healthcheck(port string) int {
 		return 1
 	}
 	return 0
+}
+
+// firebaseAccount is what FirebaseSupport.app reads for both the verifier and FCM: the service-account key file
+// (FIREBASE_CREDENTIALS_B64, else FIREBASE_CREDENTIALS_FILE) and the project (FIREBASE_PROJECT_ID, the key file's
+// project_id, GOOGLE_CLOUD_PROJECT, GCLOUD_PROJECT). A bad key file or no project stops the start.
+func firebaseAccount(cfg *config.Config, getenv func(string) string) (*auth.ServiceAccount, string, error) {
+	data := cfg.FirebaseCredentialsJSON()
+	if data == nil {
+		file, err := os.ReadFile(cfg.FirebaseCredentialsFile)
+		if err != nil {
+			return nil, "", errors.New("FIREBASE_CREDENTIALS_FILE is not readable")
+		}
+		data = file
+	}
+	account, err := auth.ParseServiceAccount(data)
+	if err != nil {
+		return nil, "", err // names the field, never the file
+	}
+	project := auth.ResolveProjectID(cfg.FirebaseProjectID, account, getenv)
+	if project == "" {
+		// The SDK starts and then fails every verifyIdToken (503) or every send; the Go server refuses to start instead.
+		return nil, "", errors.New("no project ID (FIREBASE_PROJECT_ID, the key file's project_id, GOOGLE_CLOUD_PROJECT or GCLOUD_PROJECT)")
+	}
+	return account, project, nil
+}
+
+// newSender is PUSH_SENDER (Application.kt buildApp): disabled, log, or FCM through the Firebase Admin Go SDK (ADR 0039)
+// with the service account's access tokens.
+func newSender(ctx context.Context, cfg *config.Config, log *slog.Logger, getenv func(string) string) (push.Sender, error) {
+	switch cfg.PushMode {
+	case config.PushLog:
+		return push.Log{Log: log}, nil
+	case config.PushDisabled:
+		return push.Disabled{}, nil
+	}
+	account, project, err := firebaseAccount(cfg, getenv)
+	if err != nil {
+		return nil, fmt.Errorf("PUSH_SENDER=fcm: %w", err)
+	}
+	sender, err := push.NewFCM(ctx, push.FCMOptions{ProjectID: project, API: &auth.API{
+		Tokens: auth.ServiceAccountTokens(account, nil), QuotaProject: account.QuotaProjectID,
+	}})
+	if err != nil {
+		return nil, fmt.Errorf("PUSH_SENDER=fcm: %w", err)
+	}
+	log.Info("fcm sender ready", "project", project)
+	return sender, nil
 }
