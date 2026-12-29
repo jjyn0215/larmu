@@ -130,7 +130,8 @@ func (rs *routes) pairingRoutes(rt *httpx.Router) {
 			}
 			return jsonStored(approval.Status, nil)
 		})
-		if woken != nil {
+		// Only after the commit, as Kotlin wakes after idempotentWrite returned (a failed commit throws before it).
+		if err == nil && woken != nil {
 			rs.app.WakePairing(*woken)
 		}
 		return err

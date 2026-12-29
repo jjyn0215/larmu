@@ -279,7 +279,7 @@ PC(`POST /pairings`)나 브라우저(`POST /pairings/web`, web-qr)가 QR을 띄�
 
 - **따른 것**:
   - 한도와 수명(`PairingPolicy`): 수명 2분, 네트워크마다 10분에 10개 만들기·동시에 열린 것 3개·PC 요청 300회, 승인하는 계정 10분에 10회, 한 페어링 읽기 120회(수명+1분), 긴 대기는 최대 25초·페어링마다 2개·서버 전체 `MAX_PAIRING_WAITS`·5초마다 다시 읽기.
-  - 검사 순서: 라우트는 비밀(`Pairing ` 머리글) → 본문 → 경로 ID → `wait`(Kotlin `toIntOrNull`, 0..25)·`seen`(enum 이름 그대로), 서비스는 한도 → 플랫폼 → 기기 필드 → 열기. 승인은 상태 → 같은 계정 → 코드 → 설치·한도.
+  - 검사 순서: 상태 읽기는 라우트가 경로 ID → `wait`(Kotlin `toIntOrNull`, 0..25) → `seen`(enum 이름 그대로)을 보고, 비밀(`Pairing ` 머리글)은 서비스가 네트워크의 PC 요청 한도를 센 뒤 행을 읽고 판정한다(없으면 404, 비밀이 없거나 다르면 401). 그다음이 그 페어링의 읽기 한도다. 만들기는 한도 → 플랫폼 → 기기 필드 → 열기, 승인은 상태 → 같은 계정 → 코드 → 설치·한도 순이다(G6 1단계 리뷰에서 문장을 바로잡음).
   - 코드가 틀리면 페어링을 닫고(REJECTED `CODE_MISMATCH`) 그 422를 커밋한 영수증으로 답한다. 승인한 휴대폰 세션이 끝나면 완료는 410, 승인 뒤 한도가 찬 PC는 알람 없이 로그인한다(`overLimitSignsInOff`). 브라우저는 알람을 받지 않는다. 감사 기록과 결과 값, 커밋 뒤 긴 대기 깨우기(미리보기, 승인, 취소)도 같다.
 - **코드 난수**: 두 자리 코드와 보기 3개는 Kotlin(`twoDigits`, `codeChoices`의 `shuffled(random)`, 곧 `Collections.shuffle`)과 같은 수식으로 뽑는다(`javaNextInt`, `codeChoices`). 운영은 crypto/rand의 31비트 값이다. JDK 17로 잰 표를 단위 시험으로 둔다(`TestCodeChoices`).
 - **비교 시험의 대본**: 코드는 두 자리라 페어링끼리 겹치므로 정규화로 이름을 붙일 수 없다. 그래서 두 시험 서버가 `POST /_test/pairing-draws`로 받은 값을 차례로 뽑는다. Go는 `App.PairingRandom`(운영은 nil)을 쓴다. Kotlin은 시험 소스 `ParityServer.kt`가 맨 앞에 넣은 보안 provider(`ParityRandomProvider`)가 `PairingsKt`가 만든 `SecureRandom`만 대본으로 바꾸고(만드는 자리를 스택으로 판별), 나머지는 DRBG에 맡긴다. 대본이 떨어지면 무작위다. 시나리오는 페어링마다 대본을 먼저 보낸다(`pairingDraws`). 페어링 행은 요청한 주소와 네트워크의 참조를 남기므로, 시나리오는 Caddy처럼 `X-Forwarded-For`를 보낸다(`S.ForwardedFor`, 알려진 차이 2).
