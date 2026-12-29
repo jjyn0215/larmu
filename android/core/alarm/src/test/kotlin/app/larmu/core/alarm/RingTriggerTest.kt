@@ -1083,6 +1083,112 @@ class RingTriggerTest {
         assertTrue(engine.onTrigger(DeliveredTrigger(tue, tue0700)) { waited = true } is TriggerOutcome.Start)
         assertFalse(waited)
     }
+
+    /**
+     * After a reboot at 07:05 one process asks the late ring of 07:00 at 07:09:53 and ends. A new process's first pass takes
+     * the alarm core 07:09:57; its sentinel read holds it until 07:10:01, and only then does it read its clock. Returns the
+     * occurrence, the moment the late ring was asked, and the pass, held until [release] (the clock moved to 07:10:01 first).
+     */
+    private suspend fun kotlinx.coroutines.CoroutineScope.aFirstPassThatReadsItsClockOnlyAfterTheWindow(
+        release: CompletableDeferred<Unit>,
+    ): Triple<String, Instant, Deferred<ReconcileReport>> {
+        val tue = id(create(), tue0700)
+        clock.now = tue0700.plusSeconds(300)
+        os.reboot()
+        val asked = tue0700.plusSeconds(593)
+        clock.now = asked
+        nextProcess()
+        engine.reconcileAll("BOOT")
+        assertEquals(TriggerKind.LATE to asked, os.alarmClocks[tue])
+        val held = CompletableDeferred<Unit>()
+        val slowSentinel = object : LedgerStore by ledger {
+            override suspend fun sentinelBoot(): Int? {
+                held.complete(Unit)
+                release.await()
+                clock.now = tue0700.plusSeconds(601)
+                return ledger.sentinelBoot()
+            }
+        }
+        rings = ActiveRings()
+        engine = AlarmEngine(repository, slowSentinel, os, clock, NoLog, ReservationBudget.DEFAULT, rings)
+        clock.now = tue0700.plusSeconds(597)
+        val pass = async(start = CoroutineStart.UNDISPATCHED) { engine.reconcileAll("APP_START") }
+        held.await()
+        return Triple(tue, asked, pass)
+    }
+
+    /**
+     * The second 2-2b-1 review, first case: the late ring of 07:00 comes 07:09:58 while that pass holds the alarm core. By its
+     * own clock (07:10:01) the pass found the window closed and recorded the occurrence missed before the trigger was handled,
+     * which then rang nothing. The trigger is in hand from when it came: the pass leaves the occurrence to it, and it rings.
+     */
+    @Test
+    fun aPassLeavesAnOccurrenceWhoseTriggerCameToThatTrigger() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val (tue, asked, pass) = aFirstPassThatReadsItsClockOnlyAfterTheWindow(release)
+        val came = asked.plus(AlarmEngine.FUTURITY)
+        clock.now = came
+        os.deliver(tue)
+        val handled = async(start = CoroutineStart.UNDISPATCHED) { engine.onTrigger(DeliveredTrigger(tue, asked)) }
+        assertFalse(handled.isCompleted)
+        release.complete(Unit)
+        pass.await()
+        val start = handled.await() as TriggerOutcome.Start
+        assertEquals(came, start.ring.startedAt)
+        assertEquals(listOf(came), started(tue).map { it.at })
+        val entry = checkNotNull(ledger.entry(tue))
+        assertTrue(entry.events.none { it is MemberEvent.RecoveryMissed })
+        assertFalse(entry.finalized)
+    }
+
+    /**
+     * The second 2-2b-1 review, second case: a ring cut short (its deadline 07:10:01) is asked again at 07:09:50; its trigger
+     * comes 07:09:58 and is handled 07:10:05, behind a pass. Due when it came, but the ring it would resume is over: nothing
+     * starts (no ringing service, no notification), and the pass after records it run out.
+     */
+    @Test
+    fun aResumedRingOverByTheTimeItsTriggerIsHandledStartsNothing() = runTest {
+        val tue = id(create(), tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        val cycle = (trigger(tue, tue0700) as TriggerOutcome.Start).ring.cycleId
+        clock.now = tue0700.plusSeconds(590)
+        nextProcess()
+        engine.reconcileAll("APP_START")
+        assertEquals(TriggerKind.RESUME to clock.now, os.armed[tue])
+        val asked = clock.now
+        os.deliver(tue)
+        clock.now = tue0700.plusSeconds(605)
+        assertEquals(TriggerOutcome.NoRing("RING_OVER"), engine.onTrigger(DeliveredTrigger(tue, asked, receivedAt = tue0700.plusSeconds(598))))
+        assertNull(rings[tue])
+        engine.reconcileAll("TRIGGER")
+        assertTrue(checkNotNull(ledger.entry(tue)).events.any { it is MemberEvent.RingTimedOut && it.cycleId == cycle })
+    }
+
+    /**
+     * The second 2-2b-1 review, third case: both alarms of a pair come while a pass holds the alarm core, and both wait. The
+     * first starts the ring; the second, handled right after, must find it ringing, also before the ring controller has put it
+     * anywhere (two threads: it may not have yet). The alarm core puts it in [ActiveRings] as it records it.
+     */
+    @Test
+    fun theOtherAlarmOfAPairHandledRightAfterFindsTheRingRinging() = runTest {
+        os.revocable = true
+        val release = CompletableDeferred<Unit>()
+        val (tue, asked, pass) = aBootPassHeldAfterItAskedTheLateRing(release)
+        clock.now = asked.plus(AlarmEngine.FUTURITY)
+        os.deliverAlarmClock(tue)
+        os.deliverInexact(tue)
+        // Called as the receivers call it, the rings not put anywhere by the test.
+        val first = async(start = CoroutineStart.UNDISPATCHED) { engine.onTrigger(DeliveredTrigger(tue, asked)) }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { engine.onTrigger(DeliveredTrigger(tue, asked)) }
+        release.complete(Unit)
+        pass.await()
+        val outcomes = listOf(first.await(), second.await())
+        val ring = (outcomes.single { it is TriggerOutcome.Start } as TriggerOutcome.Start).ring
+        assertEquals(TriggerOutcome.AlreadyRinging(tue), outcomes.single { it !is TriggerOutcome.Start })
+        assertEquals(ring, rings[tue])
+        assertEquals(listOf(ring.cycleId), started(tue).map { it.cycleId })
+    }
 }
 
 /** The process ends (here: throws) as the ring of a trigger is written. */

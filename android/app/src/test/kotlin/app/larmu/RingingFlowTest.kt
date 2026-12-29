@@ -13,6 +13,7 @@ import androidx.work.Configuration
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import app.larmu.core.alarm.AlarmEngine
+import app.larmu.core.alarm.Arrivals
 import app.larmu.core.alarm.AndroidOsAlarms
 import app.larmu.core.alarm.EngineLog
 import app.larmu.core.alarm.LocalAlarms
@@ -47,6 +48,7 @@ import dagger.hilt.android.testing.UninstallModules
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -67,6 +69,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -96,15 +99,20 @@ class RingingFlowTest {
         }
     }
 
-    /** Wall time the test moves: Monday 18:00 in Seoul to start with. [stepAfterNextRead] moves it on right after one read. */
+    /**
+     * Wall time the test moves: Monday 18:00 in Seoul to start with. [stepAfterNextRead] moves it on right after one read;
+     * [onRead] is called as every read is made.
+     */
     private class TestClock(@Volatile var now: Instant) : Clock() {
         @Volatile var stepAfterNextRead: Duration? = null
+        @Volatile var onRead: (() -> Unit)? = null
 
         override fun getZone(): ZoneId = ZoneOffset.UTC
         override fun withZone(zone: ZoneId?): Clock = this
 
         @Synchronized
         override fun instant(): Instant {
+            onRead?.invoke()
             val read = now
             stepAfterNextRead?.let {
                 now = read.plus(it)
@@ -142,6 +150,10 @@ class RingingFlowTest {
     @Inject lateinit var rings: ActiveRings
 
     @Inject lateinit var workerFactory: HiltWorkerFactory
+
+    @Inject lateinit var arrivals: Arrivals
+
+    @Inject lateinit var engine: AlarmEngine
 
     private val app get() = RuntimeEnvironment.getApplication()
     private val seoul = ZoneId.of("Asia/Seoul")
@@ -304,6 +316,50 @@ class RingingFlowTest {
         val started = runBlocking { checkNotNull(ledger.entry(first.occurrenceId)).events.filterIsInstance<MemberEvent.RingStarted>() }
         assertEquals(listOf(came), started.map { it.at })
         assertEquals(came, rings[first.occurrenceId]?.startedAt)
+    }
+
+    /**
+     * The second 2-2b-1 review: the receiver takes the trigger in before it reads when it came, so a pass whose clock was read
+     * after that finds it in hand and leaves its occurrence to it ([Arrivals]). Let go once handled.
+     */
+    @Test
+    fun theReceiverTakesTheTriggerInBeforeItReadsWhenItCame() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val (occurrence, at) = dueAlarm()
+        // Whether it was in hand at each read the receiver made (on the main thread, as the broadcast came).
+        val inHandAsRead = CopyOnWriteArrayList<Boolean>()
+        testClock.onRead = {
+            if (Throwable().stackTrace.any { it.className == AlarmReceiver::class.java.name && it.methodName == "onReceive" }) {
+                inHandAsRead += arrivals.inHand(occurrence)
+            }
+        }
+        trigger(occurrence, at)
+        testClock.onRead = null
+        assertEquals(listOf(true), inHandAsRead)
+        until { events.any { it.first == "RING_STARTED" } }
+        until { !arrivals.inHand(occurrence) }
+        assertTrue(arrivals.none())
+    }
+
+    /**
+     * The receiver and the alarm core share one hand (one [Arrivals] in the app's graph): while a trigger the receiver took in
+     * is in hand, no pass begins, and once it is let go the pass runs.
+     */
+    @Test
+    fun theReceiverAndTheAlarmCoreShareOneHand() {
+        hilt.inject()
+        val taken = arrivals.arrive("an occurrence", null)
+        val done = AtomicBoolean(false)
+        val pass = Thread {
+            runBlocking { engine.reconcileAll("TEST") }
+            done.set(true)
+        }.apply { start() }
+        Thread.sleep(300)
+        val whileInHand = done.get()
+        arrivals.leave(taken)
+        pass.join(10_000)
+        assertFalse(whileInHand)
+        assertTrue(done.get())
     }
 
     /**

@@ -30,7 +30,9 @@ enum class RingPath { FOREGROUND_SERVICE, LIMITED }
 
 /** What starts and stops the sound of a ring on the device (a fake in tests). */
 interface Ringer {
-    /** Starts [ring], already in [ActiveRings]: the ringing service, or a limited notification when that cannot be. */
+    /**
+     * Starts [ring], already in [ActiveRings] and not over: the ringing service, or a limited notification when that cannot be.
+     */
     fun start(ring: Ring): RingPath
 
     /** [ring] ended and is out of [ActiveRings]; the ringing service follows [ActiveRings] by itself. */
@@ -67,7 +69,8 @@ class RingController @Inject constructor(
 
     /**
      * A trigger of [trigger]'s occurrence came; [alarmId] is what it tells (only fail-open uses it). [waiting] is called if it
-     * has to wait for a pass under way ([AlarmEngine.onTrigger]).
+     * has to wait for a pass under way ([AlarmEngine.onTrigger]). A ring the alarm core starts is in [ActiveRings] already (a
+     * trigger of the same cycle after this one finds it ringing); it sounds only while its end is to come ([start]).
      */
     suspend fun onTrigger(trigger: DeliveredTrigger, alarmId: String?, waiting: () -> Unit = {}) {
         val outcome = try {
@@ -88,27 +91,39 @@ class RingController @Inject constructor(
     private fun failOpen(trigger: DeliveredTrigger, alarmId: String?): TriggerOutcome {
         if (!failedOpen.add(trigger.occurrenceId)) return TriggerOutcome.NoRing("FAIL_OPEN_RUNG")
         val now = clock.instant()
-        return TriggerOutcome.Start(
-            Ring(
-                occurrenceId = trigger.occurrenceId,
-                alarmId = alarmId.orEmpty(),
-                cycleId = "fail-open-${UUID.randomUUID()}",
-                title = null,
-                plannedAt = trigger.at ?: now,
-                startedAt = now,
-                until = now.plus(AlarmRules.RING_CYCLE_MAX),
-                mode = RingMode.SOUND,
-                soundId = AlarmSounds.DEFAULT,
-                snoozeMinutes = AlarmRules.DEFAULT_SNOOZE_MINUTES,
-                snoozesLeft = 0,
-                canSnooze = false,
-                failOpen = true,
-            ),
+        val ring = Ring(
+            occurrenceId = trigger.occurrenceId,
+            alarmId = alarmId.orEmpty(),
+            cycleId = "fail-open-${UUID.randomUUID()}",
+            title = null,
+            plannedAt = trigger.at ?: now,
+            startedAt = now,
+            until = now.plus(AlarmRules.RING_CYCLE_MAX),
+            mode = RingMode.SOUND,
+            soundId = AlarmSounds.DEFAULT,
+            snoozeMinutes = AlarmRules.DEFAULT_SNOOZE_MINUTES,
+            snoozesLeft = 0,
+            canSnooze = false,
+            failOpen = true,
         )
+        rings.put(ring)
+        return TriggerOutcome.Start(ring)
     }
 
-    private fun start(ring: Ring) {
-        rings.put(ring)
+    /**
+     * Sounds [ring], put in [ActiveRings] by the alarm core as it recorded it (by [failOpen] when that failed): the ringing
+     * service or a limited notification, and its timer. Not when an answer ended it since, nor once it is over by the clock (its
+     * end came since the alarm core looked): then it is out of [ActiveRings] at once, so the ringing service, up for another
+     * ring, never sounds it, and recorded as run out after.
+     */
+    private suspend fun start(ring: Ring) {
+        if (!rings.isActive(ring.occurrenceId, ring.cycleId)) return
+        if (!clock.instant().isBefore(ring.until)) {
+            log.event("RING_OVER", "occurrenceId" to ring.occurrenceId, "cycleId" to ring.cycleId, "until" to ring.until.toString())
+            stop(ring)
+            recordTimedOut(ring)
+            return
+        }
         val path = ringer.start(ring)
         if (path == RingPath.LIMITED) rings.put(ring.copy(limited = true))
         log.event(
@@ -167,6 +182,12 @@ class RingController @Inject constructor(
 
     private suspend fun timedOut(ring: Ring) {
         if (!rings.isActive(ring.occurrenceId, ring.cycleId)) return
+        recordTimedOut(ring)
+        stop(ring)
+    }
+
+    /** Records that [ring] ran out (a fail-open ring has nothing to record), and asks for the pass after. */
+    private suspend fun recordTimedOut(ring: Ring) {
         val recorded = !ring.failOpen && try {
             engine.get().timedOut(ring.occurrenceId, ring.cycleId)
         } catch (error: Exception) {
@@ -176,7 +197,6 @@ class RingController @Inject constructor(
         }
         log.event("RING_TIMED_OUT", "occurrenceId" to ring.occurrenceId, "cycleId" to ring.cycleId, "recorded" to recorded)
         reconciles.request("RING_TIMED_OUT")
-        stop(ring)
     }
 
     /** Ends [ring] here, and its timer (the occurrence's: it rings no other cycle). A ring of another cycle and its timer stay. */

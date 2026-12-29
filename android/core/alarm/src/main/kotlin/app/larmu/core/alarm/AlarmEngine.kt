@@ -20,9 +20,6 @@ import app.larmu.core.logic.ring.ReconcileAction
 import app.larmu.core.logic.ring.MemberReducer
 import app.larmu.core.logic.ring.OccurrenceStatus
 import app.larmu.core.logic.ring.Reconciler
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Clock
@@ -53,11 +50,13 @@ data class ReconcileReport(
 )
 
 /**
- * A trigger the receiver is handling: its occurrence, the moment it was asked for (null: the trigger does not tell), and when
- * it reached this process ([receivedAt], read first thing by the receiver; null: when the alarm core gets it). It is judged as
- * of then ([AlarmEngine.onTrigger]), not once a pass ahead of it lets it in.
+ * A trigger the receiver is handling: its occurrence, the moment it was asked for (null: the trigger does not tell), when it
+ * reached this process ([receivedAt], read as the receiver took it in; null: when the alarm core gets it), and its [ticket]
+ * among the triggers in hand ([Arrivals.arrive]; null: not taken in yet, and the alarm core takes it in). Whether it is due is
+ * judged as of [receivedAt], not once a pass ahead of it lets it in; the end of the ring it would start, by the clock as it is
+ * handled ([AlarmEngine.onTrigger]).
  */
-data class DeliveredTrigger(val occurrenceId: String, val at: Instant?, val receivedAt: Instant? = null)
+data class DeliveredTrigger(val occurrenceId: String, val at: Instant?, val receivedAt: Instant? = null, val ticket: Long? = null)
 
 /** What a trigger leads to ([AlarmEngine.onTrigger]): decided by the occurrence's state now, never by what the trigger tells. */
 sealed interface TriggerOutcome {
@@ -167,8 +166,11 @@ sealed interface ActOutcome {
  * and reported (예약 실패), and every pass asks for it again.
  *
  * A trigger is handled by [onTrigger]: the moment it was asked for is recorded on the reservation asked for that moment, and
- * the occurrence's state as of when the trigger reached this process decides whether it rings; a ring it starts is recorded before it rings, in the same transaction as
- * the delivery, and the reservation whose trigger is not after now with it. That moment again (the clock set back) is never
+ * the occurrence's state as of when the trigger reached this process decides whether it rings, while the ring's end is judged
+ * by the clock as it is handled (one over by then starts nothing); a ring it starts is recorded before it rings, in the same
+ * transaction as the delivery, and the reservation whose trigger is not after now with it, and is in [ActiveRings] before the
+ * alarm core takes anything else. From when it reached the process until it is handled the trigger is in hand ([Arrivals]):
+ * no pass touches its occurrence, and none begins. That moment again (the clock set back) is never
  * asked again, by this process or a later one, after a reboot or a force-stop; a late ring is asked while one is due and
  * none is recorded, so a delivery that rang nothing does not keep it from ringing. The other alarm of a pair comes for the
  * same moment and finds it recorded; a trigger that left before the occurrence was asked for a later moment (a snooze) is not
@@ -186,6 +188,7 @@ class AlarmEngine @Inject constructor(
     private val budget: ReservationBudget = ReservationBudget.DEFAULT,
     private val rings: ActiveRings = ActiveRings(),
     private val rechecks: Rechecks = Rechecks.NONE,
+    private val arrivals: Arrivals = Arrivals(clock),
 ) {
     private val mutex = Mutex()
 
@@ -200,9 +203,6 @@ class AlarmEngine @Inject constructor(
      * after the one before ended taking one of them gets the rest of it, not that one. A new process knows of none.
      */
     private val momentsHere = ConcurrentHashMap<Instant, Instant>()
-
-    /** Triggers that came and wait for the alarm core ([onTrigger]); a pass begins only once there are none ([lockAfterTriggers]). */
-    private val triggersWaiting = MutableStateFlow(0)
 
     /** What the sentinel job tells the first pass of a process. */
     private enum class Sentinel {
@@ -223,8 +223,8 @@ class AlarmEngine @Inject constructor(
     }
 
     /**
-     * The reconcile: one pass over every alarm ([Pass]). It begins only once no trigger that came is waiting for the alarm core
-     * ([lockAfterTriggers]).
+     * The reconcile: one pass over every alarm ([Pass]). It begins only once no trigger is in hand ([lockAfterTriggers]), and
+     * leaves an occurrence whose trigger came meanwhile to that trigger ([Pass.leftToTrigger]).
      */
     suspend fun reconcileAll(cause: String): ReconcileReport {
         lockAfterTriggers()
@@ -249,16 +249,15 @@ class AlarmEngine @Inject constructor(
     }
 
     /**
-     * Takes the alarm core for a pass once no trigger that came is waiting for it ([triggersWaiting]): a trigger is judged as of
-     * when it came ([DeliveredTrigger.receivedAt]), and a pass that began after that and before it is handled could judge its
-     * occurrence by a later clock (missed, its window closed meanwhile) and leave it nothing to ring. Only the pass under way
-     * when a trigger comes is ahead of it.
+     * Takes the alarm core for a pass once no trigger is in hand ([Arrivals]): a trigger waits behind the pass under way only,
+     * not behind the passes asked for meanwhile. That is for its ring to start soon; that a pass does not close an occurrence
+     * ahead of its trigger is [Pass.leftToTrigger]'s.
      */
     private suspend fun lockAfterTriggers() {
         while (true) {
-            triggersWaiting.first { it == 0 }
+            arrivals.awaitNone()
             mutex.lock()
-            if (triggersWaiting.value == 0) return
+            if (arrivals.none()) return
             mutex.unlock()
         }
     }
@@ -277,33 +276,37 @@ class AlarmEngine @Inject constructor(
      * back behind one reconcile each. Its moment is noted first and once it is handled ([momentsHere]): the rest of that
      * moment are on their way here.
      *
-     * "Now" is when the trigger reached this process ([DeliveredTrigger.receivedAt]), not when it is handled: a pass under way
-     * holds the alarm core for as long as it reads every alarm (seconds with hundreds), and a late ring it asked near the end
-     * of its window may come meanwhile. It waits behind that pass alone: no pass begins while a trigger that came waits
+     * Whether it is due is judged as of when the trigger reached this process ([DeliveredTrigger.receivedAt]), not when it is
+     * handled: a pass under way holds the alarm core for as long as it reads every alarm (seconds with hundreds), and a late
+     * ring it asked near the end of its window may come meanwhile. The ring's end is not: a ring over by the clock as it is
+     * handled starts nothing (`RING_OVER`; a resumed ring whose deadline passed while its trigger waited is over, and the pass
+     * after records it run out). From when it came until it is handled the trigger is in hand ([Arrivals]; taken in here when
+     * the receiver did not): the pass under way leaves its occurrence to it ([Pass.leftToTrigger]), and no pass begins
      * ([lockAfterTriggers]). [waiting] is called before it waits, so the receiver can end its broadcast and the next trigger
-     * reach the process (AlarmManager hands a process its triggers one at a time, each once the receiver before is done).
+     * reach the process (AlarmManager hands a process its triggers one at a time, each once the receiver before is done); the
+     * other alarm of a pair may then wait beside it, and finds the ring this one started in [ActiveRings] ([handle]).
      */
     suspend fun onTrigger(trigger: DeliveredTrigger, waiting: () -> Unit = {}): TriggerOutcome {
-        val received = trigger.receivedAt ?: clock.instant()
+        // In hand: taken in by the receiver as it came, or now, before when it came is read.
+        val taken = trigger.takeIf { it.ticket != null }
+            ?: arrivals.arrive(trigger.occurrenceId, trigger.at).let { it.copy(receivedAt = trigger.receivedAt ?: it.receivedAt) }
         // Before the lock: a pass running meanwhile knows the rest of this moment is on its way here. Again once handled: the
         // next of it comes then.
         trigger.at?.let(::hadHere)
-        triggersWaiting.update { it + 1 }
-        var counted = true
         try {
             if (!mutex.tryLock()) {
                 waiting()
                 mutex.lock()
             }
             try {
-                triggersWaiting.update { it - 1 }
-                counted = false
-                return handle(trigger, received)
+                return handle(taken, checkNotNull(taken.receivedAt))
             } finally {
+                // Out of hand before the alarm core is free: what takes it next finds the ring it started recorded and ringing.
+                arrivals.leave(taken)
                 mutex.unlock()
             }
         } finally {
-            if (counted) triggersWaiting.update { it - 1 }
+            arrivals.leave(taken)
             trigger.at?.let(::hadHere)
         }
     }
@@ -316,7 +319,12 @@ class AlarmEngine @Inject constructor(
     /** Whether triggers of [moment] are still coming to this process at [now]: one came or was handled here at most [SLACK] before. */
     private fun comingHere(moment: Instant, now: Instant): Boolean = momentsHere[moment]?.plus(SLACK)?.isBefore(now) == false
 
-    /** [trigger] judged as of [now], when it reached this process. */
+    /**
+     * [trigger] judged as of [now], when it reached this process; the end of the ring it would start by the clock as it is
+     * handled ([over]), before it is recorded and again after. The ring it starts is put in [ActiveRings] before the alarm core
+     * is free: a trigger of the same cycle handled right after (the other alarm of a pair, both waiting behind a pass) finds it
+     * ringing, also before the ring controller has started it.
+     */
     private suspend fun handle(trigger: DeliveredTrigger, now: Instant): TriggerOutcome {
         val id = trigger.occurrenceId
         var delivered = false
@@ -333,31 +341,50 @@ class AlarmEngine @Inject constructor(
                 ?: return@transaction TriggerOutcome.NoRing("NOT_PLANNED")
             when (decision.action) {
                 ReconcileAction.LATE_RING -> {
+                    val until = checkNotNull(decision.until)
+                    if (over(until)) return@transaction TriggerOutcome.NoRing(RING_OVER)
                     val cycle = UUID.randomUUID().toString()
                     val member = entry.memberOrNew()
                     val started = MemberEvent.RingStarted(cycle, now)
                     if (started.applyTo(member).result != ApplyResult.APPLIED) return@transaction TriggerOutcome.NoRing("RING_REFUSED")
                     ledger.append(id, started)
                     due = ledger.markDue(id, now)
-                    TriggerOutcome.Start(ring(alarm, entry, cycle, member, now, checkNotNull(decision.until), resumed = false, now))
+                    TriggerOutcome.Start(ring(alarm, entry, cycle, member, now, until, resumed = false, now))
                 }
                 ReconcileAction.RESUME_RING -> {
                     val cycle = currentCycle(entry)
-                    if (rings.isActive(id, cycle)) {
-                        TriggerOutcome.AlreadyRinging(id)
-                    } else {
-                        val member = entry.memberOrNew()
-                        due = ledger.markDue(id, now)
-                        TriggerOutcome.Start(ring(alarm, entry, checkNotNull(cycle), member, member.ringStartedAt() ?: now, checkNotNull(decision.until), resumed = true, now))
+                    val until = checkNotNull(decision.until)
+                    when {
+                        rings.isActive(id, cycle) -> TriggerOutcome.AlreadyRinging(id)
+                        // Its deadline passed while the trigger waited: the cycle is over, and the pass after records it run out.
+                        over(until) -> TriggerOutcome.NoRing(RING_OVER)
+                        else -> {
+                            val member = entry.memberOrNew()
+                            due = ledger.markDue(id, now)
+                            TriggerOutcome.Start(ring(alarm, entry, checkNotNull(cycle), member, member.ringStartedAt() ?: now, until, resumed = true, now))
+                        }
                     }
                 }
                 else -> TriggerOutcome.NoRing(decision.action.name)
             }
         }
+        // Ringing here before the alarm core takes the next trigger. Not once its end came while it was recorded (a slow write):
+        // it starts nothing, and the pass after records it run out.
+        val result = if (outcome is TriggerOutcome.Start) {
+            if (over(outcome.ring.until)) TriggerOutcome.NoRing(RING_OVER) else outcome.also { rings.put(it.ring) }
+        } else {
+            outcome
+        }
         if (delivered) log.event("DELIVERED", "cause" to "TRIGGER", "occurrenceId" to id, "at" to trigger.at.toString())
         if (due) log.event("DELIVERED", "cause" to "RING_STARTED", "occurrenceId" to id)
-        return outcome
+        return result
     }
+
+    /**
+     * Whether a ring that ends at [until] is over by the clock now: a trigger due when it came that waited past the end of the
+     * ring it would start (a late ring's window, a resumed ring's deadline) starts nothing.
+     */
+    private fun over(until: Instant): Boolean = !clock.instant().isBefore(until)
 
     /**
      * The person answers the ring of [occurrenceId] (its [cycleId]; null: whatever cycle rings) on this device: a snooze for the
@@ -457,6 +484,9 @@ class AlarmEngine @Inject constructor(
          * its moment, and the pass it runs needs time before the next occurrence that waits for it.
          */
         val PAIR_AHEAD: Duration = Duration.ofHours(2)
+
+        /** Why a trigger due when it came rings nothing: the ring it would start was over by the time it was handled. */
+        const val RING_OVER = "RING_OVER"
     }
 
     /**
@@ -501,6 +531,12 @@ class AlarmEngine @Inject constructor(
          */
         private val ringingHere = mutableSetOf<String>()
 
+        /**
+         * Occurrences with a trigger in hand ([Arrivals]), left to it as they are: nothing recorded, asked or cancelled for them,
+         * and their reservations stay, counted as those of [ringingHere] are. The pass that trigger asks for takes them up.
+         */
+        private val leftToTriggers = mutableSetOf<String>()
+
         /** The earliest end of a doubt this pass left as it was ([doubt]); null: none. */
         private var recheckAt: Instant? = null
 
@@ -517,6 +553,7 @@ class AlarmEngine @Inject constructor(
                 val occurrences = entries.map { it.toLedgerOccurrence() }
                 Reconciler.reconcile(alarm.id, plan, occurrences, now).forEach { (key, decision) ->
                     val id = OccurrenceIds.occurrenceId(alarm.id, key.version, key.plannedAt)
+                    if (leftToTrigger(id)) return@forEach
                     val entry = byKey[key]
                     fun arm(kind: TriggerKind, dueAt: ((Instant) -> Boolean)? = null) {
                         arms += Arm(id, alarm.id, key, kind, checkNotNull(decision.at) { "${decision.action} without a moment" }, decision.until, dueAt)
@@ -563,7 +600,7 @@ class AlarmEngine @Inject constructor(
             beyond.mapTo(deferred) { it.id }
             // What nothing wants and what is deferred go first, then what stands or came, the rings under way, and the planned
             // occurrences nearest first.
-            val wanted = asked.mapTo(mutableSetOf()) { it.id } + ringingHere
+            val wanted = asked.mapTo(mutableSetOf()) { it.id } + ringingHere + leftToTriggers
             val deferredIds = deferred.toSet()
             held.values.filter { it.occurrenceId !in wanted }.forEach {
                 os.disarm(it.occurrenceId)
@@ -607,8 +644,9 @@ class AlarmEngine @Inject constructor(
         private fun withinBudget(arms: List<Arm>): Pair<List<Arm>, List<Arm>> {
             val asked = mutableListOf<Arm>()
             val beyond = mutableListOf<Arm>()
-            // The reservations of rings under way here stay, and what AlarmManager may still hold of them counts.
-            var used = ringingHere.sumOf { id -> held[id]?.let(::keptCount) ?: 0 }
+            // The reservations of rings under way here and of occurrences left to a trigger stay, and what AlarmManager may still
+            // hold of them counts.
+            var used = (ringingHere + leftToTriggers).sumOf { id -> held[id]?.let(::keptCount) ?: 0 }
             var plannedUsed = 0
             fun admit(arm: Arm, cost: Int) {
                 asked += arm
@@ -867,6 +905,8 @@ class AlarmEngine @Inject constructor(
         }
 
         private suspend fun apply(arm: Arm) {
+            // A trigger of it came since the pass took it up: left to that trigger, its alarms as they are.
+            if (leftToTrigger(arm.id)) return
             val existing = held[arm.id]
             if (cameAlready(arm)) {
                 log.event("KEPT_DELIVERED", "cause" to cause, "occurrenceId" to arm.id, "kind" to arm.kind.name)
@@ -1044,6 +1084,21 @@ class AlarmEngine @Inject constructor(
             // Just after each: the judgments compare with the moment itself on one side or the other.
             val next = turns.map { it.plusMillis(1) }.filter { it.isAfter(now) }.minOrNull() ?: return
             if (recheckAt?.isAfter(next) != false) recheckAt = next
+        }
+
+        /**
+         * Whether [id] has a trigger in hand ([leftToTriggers]): read as the pass takes the occurrence up and again before it asks
+         * AlarmManager for it. Whatever the pass would write of it comes after its clock was read ([now]), so a trigger that came
+         * in time, before anything was closed by that clock, was in hand by then: one taken in later came later still (the
+         * receiver takes it in before it reads when it came, [Arrivals.arrive]), past what the pass judged over. A clock put
+         * back between the two aside.
+         */
+        private fun leftToTrigger(id: String): Boolean {
+            if (id in leftToTriggers) return true
+            if (!arrivals.inHand(id)) return false
+            leftToTriggers += id
+            log.event("LEFT_TO_TRIGGER", "cause" to cause, "occurrenceId" to id)
+            return true
         }
 
         /** What stays of [occurrenceId] after this pass: the alarms its record tells of, or that there is none (예약 실패). */

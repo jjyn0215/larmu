@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalCoroutinesApi::class, InternalCoroutinesApi::class)
+
 package app.larmu.core.alarm
 
 import androidx.room.Room
@@ -6,7 +8,11 @@ import app.larmu.core.alarm.ring.ActiveRings
 import app.larmu.core.alarm.ring.Ring
 import app.larmu.core.alarm.ring.RingAction
 import app.larmu.core.alarm.ring.RingController
+import app.larmu.core.alarm.ring.RingPath
+import app.larmu.core.alarm.ring.Ringer
+import app.larmu.core.data.LedgerEntry
 import app.larmu.core.data.LedgerStore
+import app.larmu.core.data.MemberEvent
 import app.larmu.core.data.Reservation
 import app.larmu.core.data.RingMode
 import app.larmu.core.data.RoomAlarmRepository
@@ -18,6 +24,19 @@ import app.larmu.core.data.db.ScheduleVersionEntity
 import app.larmu.core.logic.AlarmRules
 import app.larmu.core.logic.sound.AlarmSounds
 import dagger.Lazy
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Delay
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ThreadContextElement
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -32,33 +51,50 @@ import java.time.format.DateTimeFormatter
 import java.util.PriorityQueue
 import java.util.Random
 import java.util.UUID
+import java.util.concurrent.Executor
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The alarm core against a model of AlarmManager, the app's process and the person, at random moments (ADR 0038 decision
- * 10): what it promises of its reservations holds whenever a pass, a request, a trigger, an answer or a fault comes.
+ * 10, ADR 0040 decision 7): what it promises of its reservations and rings holds whenever a pass, a request, a trigger, an
+ * answer or a fault comes, and whatever runs beside what.
+ *
+ * The process runs as on the device, its coroutines one task at a time in the model's time ([World.Sim]): a pass reads and
+ * writes the ledger while triggers reach the process; a delay is that much of the model's time, and while a call blocks
+ * (AlarmManager's, a write in a transaction) broadcasts still reach the process. The receiver takes a trigger in as it comes;
+ * a trigger that has to wait for the alarm core lets the receiver end its broadcast, so the next one reaches the process and
+ * the two alarms of a pair may wait side by side; one handed the alarm core by the trigger before may run at once, before
+ * that one goes on, as on another thread. The app's own ring controller, reconciles and rechecks run them ([RingController],
+ * [Reconciles]); the model sounds the rings ([World.ModelRinger]).
  *
  * AlarmManager ([World.ModelOs]) puts an alarm asked closer than 5 seconds that far after it took the request (AOSP
  * `min_futurity`, from the moment it took it, which comes after the call began), gives an inexact alarm asked ahead its
  * window (three quarters of the time ahead, at most an hour), lets an alarm come a moment after that, now and then seconds,
  * now and then longer than [AlarmEngine.SLACK], refuses any request beyond its limit (a replacement too, before it removes
  * anything), lets an alarm go when it comes and the PendingIntent later or never, tells the next alarm clock of any app, and
- * drops the alarms at a force-stop (the PendingIntents too from Android 15) and a reboot. A request takes time, now and then
- * seconds, and so do reading and writing the ledger: a pass asks AlarmManager only once it wrote the occurrence, now and then
- * seconds after it judged it. For a while before some windows end, or as the app starts again after a trigger went with its
- * process near the end, the device is busy: every write takes seconds, and alarms come seconds late (the reviewer's case of
- * the fifth review). The process handles one broadcast at a time, now and then held back seconds behind other apps' (older
- * releases send the background broadcasts of every app down one queue), reconciles a second after a trigger or an answer
- * ([Reconciles.QUIET_MS]) and when a pass asks for a recheck, and ends at any time: idle, while a pass asks (before or after
- * AlarmManager took the request), as it takes a trigger (before its transaction commits, or after it and before the ring
- * rings). Someone opens the app now and then, within seconds or a few minutes of a process ending, and now and then a few
- * seconds before a late ring window ends. Some runs close the app from before a moment until seconds before its window ends,
- * or end the process seconds before a ring's deadline, and the trigger asked then likely goes with a process that ends before
- * recording it, opened again within seconds (the reviewer's case of the fourth review). A ring is snoozed, dismissed or left
- * to run out.
+ * drops the alarms at a force-stop (the PendingIntents too from Android 15) and a reboot, not at an update. A request takes
+ * time, now and then seconds, and so do reading and writing the ledger: a pass asks AlarmManager only once it wrote the
+ * occurrence, now and then seconds after it judged it, and a process's first read opens the database, now and then slowly.
+ * For a while before some windows end, as the app starts again after a trigger went with its process near the end, or after
+ * its process ended near a ring's deadline, the device is busy: every write takes seconds, and alarms come seconds late.
+ *
+ * The process starts for a broadcast, an app open, the recovery broadcast after a reboot or an update (its reconcile a
+ * WorkManager work, run again in the next process should this one end first) and the periodic reconcile (every 15 minutes,
+ * now and then late). Its broadcasts come one at a time, now and then held back seconds behind other apps'; it ends at any
+ * time: idle, while a pass asks (before or after AlarmManager took the request), as it takes a trigger, as a ring it recorded
+ * starts. Someone opens the app now and then, within seconds or a few minutes of a process ending, and now and then a few
+ * seconds before a late ring window ends. Some runs close the app from before a moment until seconds before its window ends
+ * (the reviewer's case of the fourth review), end the process seconds before a ring's deadline, or end it a moment before an
+ * alarm asked near the end of what it rings comes, the app started again before that alarm comes and its first pass opening
+ * the database past that end (the first case of the second review of step 2-1). A ring is snoozed, dismissed or left to run
+ * out.
  *
  * What is checked, for every run:
- * - No double ring: a due moment (an occurrence's, a snooze's end) starts one ring at most, inside its late ring window, and
- *   nothing starts a ring of an occurrence that rings in the process already; a ring resumed is one cut short.
+ * - No double ring: a due moment (an occurrence's, a snooze's end) starts one ring at most, inside its late ring window; a
+ *   ring resumed is one cut short; nothing sounds a ring of an occurrence that sounds in the process already, nor a ring once
+ *   its end came.
+ * - A trigger that reached the process in time rings: one received within the window of a due moment not rung, or before the
+ *   deadline of a ring cut short, rings it, unless that ring was over by the time it was handled (it waited past the end).
  * - No live alarm clock pushed back: the alarm core never replaces or cancels an alarm clock AlarmManager still holds, about
  *   to come within [AlarmEngine.NEAR], whose trigger would ring a ring that is due, for one that comes later or not at all
  *   (one it asked for and could not record before the process ended aside: nothing tells of it), until the pass may take it
@@ -69,10 +105,11 @@ import java.util.UUID
  * - No ring missed (alarm clocks): every due moment rings inside its window, and a ring cut short rings again before its
  *   deadline, unless no pass after the last fault before that end took the occurrence up while a late or resumed ring asked
  *   then could still ring in time ([AlarmEngine.FUTURITY] and [AlarmEngine.SLACK] before the end: the deadline guard, read
- *   as it asks, once it wrote the ledger), or
- *   AlarmManager and the process took longer than [AlarmEngine.SLACK] with an alarm clock that was to ring it, or the last
- *   such pass left it for a recheck in time ([AlarmEngine.RECHECK_LAG] before the guard) whose pass took longer than that, or
- *   the broadcast queue held ours back over that end.
+ *   as it asks, once it wrote the ledger), or AlarmManager and the process took longer than [AlarmEngine.SLACK] with an alarm
+ *   clock that was to ring it, or the last such pass left it for a recheck in time ([AlarmEngine.RECHECK_LAG] before the
+ *   guard) whose pass took longer than that, or the broadcast queue held ours back over that end, or its trigger came in time
+ *   and was handled once the ring was over, or went with its process before it was handled, the process ending at or after
+ *   that end (it waited behind a pass: ADR 0040, accepted).
  * - Within the budget: AlarmManager refuses nothing while it has room for the budget.
  *
  * Run more seeds with `LARMU_MODEL_SEEDS=<count>`, one with `LARMU_MODEL_SEED=<seed>` (its trace is printed when it fails);
@@ -106,7 +143,7 @@ class ReservationModelTest {
         for (seed in seeds) {
             val world = World(seed, config)
             try {
-                runBlocking { world.run() }
+                world.run()
             } finally {
                 world.close()
             }
@@ -157,7 +194,12 @@ private class World(val seed: Long, private val config: Config) {
     private val clock = MutableClock(BASE)
     /** Milliseconds since [BASE]; the wall clock follows it (no clock change in this model). */
     private var elapsed = 0L
-    private val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), LarmuDatabase::class.java).build()
+    // Every query and transaction runs in the calling thread: the model runs one task at a time, in its own time.
+    private val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), LarmuDatabase::class.java)
+        .setQueryExecutor(Executor { it.run() })
+        .setTransactionExecutor(Executor { it.run() })
+        .allowMainThreadQueries()
+        .build()
     private val repository = RoomAlarmRepository(Lazy { db })
     private val records = RoomLedgerStore(Lazy { db })
     private val ledger = SlowLedger(records)
@@ -165,6 +207,8 @@ private class World(val seed: Long, private val config: Config) {
     private var recordsAtPass: Map<String, Reservation> = emptyMap()
     /** Whether the pass running is the first of its process with the sentinel gone: it asks everything anew. */
     private var anewAtPass = false
+    /** The reservations each pass wrote ([SlowLedger.putReservation]), by pass: what it asked and did not write is told by none. */
+    private val recorded = mutableSetOf<Pair<String, Int>>()
     private val os = ModelOs()
     val problems = mutableListOf<String>()
     private val lines = ArrayDeque<String>()
@@ -178,6 +222,8 @@ private class World(val seed: Long, private val config: Config) {
     private val openEvery = minutes(3 + random.nextInt(13))
     private val android15 = random.nextBoolean()
     private val heldOdds = random.nextDouble() * 0.06
+    /** How often a trigger handed the alarm core by the trigger running runs at once, before that one goes on ([handOff]). */
+    private val handOffOdds = random.nextDouble() * 0.9
 
     /** How often a path the checks lean on was gone through: the engine's decisions and the model's faults. */
     val paths = sortedMapOf<String, Int>()
@@ -188,22 +234,145 @@ private class World(val seed: Long, private val config: Config) {
 
     private val log = object : EngineLog {
         override fun event(name: String, vararg fields: Pair<String, Any?>) {
-            if (name in COUNTED) went(listOfNotNull(name, fields.firstOrNull { it.first == "why" }?.second).joinToString(" "))
-            if (name != "RECONCILED" && name != "DELIVERED") note("  $name " + fields.filter { it.second != null }.joinToString(" ") { "${it.first}=${it.second}" })
-            else if (name == "RECONCILED") note("  $name " + fields.filter { it.first in RECONCILED_FIELDS }.joinToString(" ") { "${it.first}=${it.second}" })
+            // A coroutine of a process that ended goes no further (one that handed the alarm core on, run on its stack, ended it).
+            alive()
+            val field = fields.toMap()
+            if (name in COUNTED) went(listOfNotNull(name, field["why"]).joinToString(" "))
+            when (name) {
+                "RECONCILED" -> note("  $name " + fields.filter { it.first in RECONCILED_FIELDS }.joinToString(" ") { "${it.first}=${it.second}" })
+                "DELIVERED" -> Unit
+                else -> note("  $name " + fields.filter { it.second != null }.joinToString(" ") { "${it.first}=${it.second}" })
+            }
+            when (name) {
+                "RECONCILED" -> passDone(field["recheckAt"] as String?, field["cause"] as String?)
+                "RING_ACTION" -> if (field["applied"] == true) (field["snoozeUntil"] as String?)?.let { snoozed(field["occurrenceId"] as String, Instant.parse(it)) }
+                "RING_STARTED" -> receipt?.outcome = "START"
+                "TRIGGER_ALREADY_RINGING" -> receipt?.outcome = "ALREADY"
+                "TRIGGER_NO_RING" -> {
+                    receipt?.outcome = "NO_RING ${field["why"]}"
+                    if (field["why"] == RING_OVER) ringOver()
+                }
+                RING_OVER -> {
+                    receipt?.outcome = "NO_RING $RING_OVER"
+                    ringOver()
+                }
+                in FAILURES -> problem("the alarm core failed: $name ${field["error"]}")
+            }
         }
     }
 
-    private class Event(val at: Long, val seq: Long, val process: Int?, val what: String, val run: suspend () -> Unit)
+    // ---- The model's time: tasks, the process's threads as one ([Sim]).
 
-    /** Passes so far: what a pass asked and could not record before its process ended is told by none. */
-    private var passNo = 0
+    /**
+     * What happens at [at]: a coroutine resumed or a delay come ([what] null), or an event of the model. Of [process]: nothing
+     * of it runs once that process ended. [whileDown]: it runs while the device reboots.
+     */
+    private inner class Task(val at: Long, val process: Process?, val what: String?, val whileDown: Boolean, val run: () -> Unit) {
+        val seq = seqs++
+        var cancelled = false
+    }
 
-    private val events = PriorityQueue(compareBy<Event>({ it.at }, { it.seq }))
-    private var seq = 0L
+    private var seqs = 0L
+    private val order: Comparator<Task> = compareBy({ it.at }, { it.seq })
+    private val tasks = PriorityQueue(order)
+    /** The broadcasts' deliveries to the receiver: also while a call of the process blocks ([hold]). */
+    private val deliveries = PriorityQueue(order)
 
-    private fun at(at: Long, what: String, process: Int? = null, run: suspend () -> Unit) {
-        events += Event(at, seq++, process, what, run)
+    /**
+     * The process's threads, as one: every coroutine of the model runs here, one task at a time, and a delay is that much of the
+     * model's time. A trigger handed the alarm core by the trigger running may run at once, inside that one's call, before it
+     * goes on ([handOff]): on another thread it would.
+     */
+    private inner class Sim : CoroutineDispatcher(), Delay {
+        override fun isDispatchNeeded(context: CoroutineContext): Boolean = !handOff(context)
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            tasks += Task(elapsed, context[ProcessKey]?.process, null, whileDown = false) { block.run() }
+        }
+
+        override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
+            val task = Task(elapsed + timeMillis.coerceAtLeast(0), continuation.context[ProcessKey]?.process, null, whileDown = false) {
+                with(continuation) { this@Sim.resumeUndispatched(Unit) }
+            }
+            tasks += task
+            continuation.invokeOnCancellation { task.cancelled = true }
+        }
+
+        override fun invokeOnTimeout(timeMillis: Long, block: Runnable, context: CoroutineContext): DisposableHandle {
+            val task = Task(elapsed + timeMillis.coerceAtLeast(0), context[ProcessKey]?.process, null, whileDown = false) { block.run() }
+            tasks += task
+            return DisposableHandle { task.cancelled = true }
+        }
+    }
+
+    private val sim = Sim()
+
+    /** The process whose coroutine runs now ([ProcessTag]); null: the model itself. */
+    private var current: Process? = null
+    /** The trigger whose coroutine runs now ([Receipt]). */
+    private var receipt: Receipt? = null
+    /** How many trigger coroutines are under way in the call stack now. */
+    private var triggersRunning = 0
+    /** How many calls that block are under way ([hold]). */
+    private var holding = 0
+
+    /** Which process a coroutine is of ([current] while it runs): what it would do once that process ended is not done. */
+    private inner class ProcessTag(val process: Process) : ThreadContextElement<Process?> {
+        override val key: CoroutineContext.Key<*> get() = ProcessKey
+
+        override fun updateThreadContext(context: CoroutineContext): Process? = current.also { current = process }
+
+        override fun restoreThreadContext(context: CoroutineContext, oldState: Process?) {
+            current = oldState
+        }
+    }
+
+    private object ProcessKey : CoroutineContext.Key<ProcessTag>
+
+    /**
+     * A trigger the receiver took ([deliver]): [receivedAt], the ring it found cut short then ([cut]; null: none, or it rings
+     * in that process), what its handling came to by the log ([outcome]: `START`, `ALREADY`, `NO_RING <why>`), and when it
+     * went with its process before it was handled ([lost]). The context of the coroutine that handles it: while that runs,
+     * [receipt] is it and [triggersRunning] counts it.
+     */
+    private inner class Receipt(val id: String, val receivedAt: Long, val process: Process, val cut: Cut?) : ThreadContextElement<Receipt?> {
+        var outcome: String? = null
+        var done = false
+        var lost: Long? = null
+
+        override val key: CoroutineContext.Key<*> get() = ReceiptKey
+
+        override fun updateThreadContext(context: CoroutineContext): Receipt? {
+            triggersRunning++
+            return receipt.also { receipt = this }
+        }
+
+        override fun restoreThreadContext(context: CoroutineContext, oldState: Receipt?) {
+            triggersRunning--
+            receipt = oldState
+        }
+    }
+
+    private object ReceiptKey : CoroutineContext.Key<Receipt>
+
+    private val receipts = mutableListOf<Receipt>()
+
+    /**
+     * Whether a trigger handed the alarm core by the trigger running ([context]: the one resumed) runs at once, inside the
+     * running one's call, before it goes on: on another thread it would, so what the running one does once it lets the alarm
+     * core go (the ring controller starting its ring) may come after the next one is handled (the third case of the second
+     * review of step 2-1). Not inside a transaction or a call that blocks.
+     */
+    private fun handOff(context: CoroutineContext): Boolean {
+        val next = context[ReceiptKey] ?: return false
+        if (triggersRunning != 1 || holding > 0 || ledger.inTransaction || next.process.dead) return false
+        if (random.nextDouble() >= handOffOdds) return false
+        went("model: a trigger taken up at once by the next")
+        return true
+    }
+
+    private fun at(at: Long, what: String, process: Process? = null, whileDown: Boolean = false, run: () -> Unit) {
+        tasks += Task(at, process, what, whileDown, run)
     }
 
     // ---- The occurrences, as the model expects them to ring.
@@ -217,6 +386,9 @@ private class World(val seed: Long, private val config: Config) {
     private class Occ(val id: String, val dues: MutableList<Due>) {
         /** A ring of it cut short (its process ended while it rang, or before it rang): to be rung again. */
         var cut: Cut? = null
+
+        /** When triggers of it were received that were handled once the ring they were for was over (`RING_OVER`). */
+        val overReceipts = mutableListOf<Long>()
     }
 
     private val occurrences = linkedMapOf<String, Occ>()
@@ -230,6 +402,8 @@ private class World(val seed: Long, private val config: Config) {
     private val dying = mutableSetOf<String>()
     /** The next process ending is opened again within this many milliseconds (the episodes); null: as any other. */
     private var quickNext: Long? = null
+    /** How long the next process takes to open the database ([passBeforeTrigger]); null: as any other. */
+    private var opening: Long? = null
 
     /** When the broadcast queue held ours back: what it held could not ring sooner. */
     private val held = mutableListOf<LongRange>()
@@ -243,6 +417,8 @@ private class World(val seed: Long, private val config: Config) {
     /** A pass: when it began and ended, when it took each occurrence up ([at]), and the recheck it asked for. */
     private class PassRun(val start: Long) {
         var end = Long.MAX_VALUE
+        /** When it read its clock, which it judges by: once it took the alarm core and read the sentinel. */
+        var now = start
         var recheckAt: Long? = null
         /** When it first asked an alarm clock of an occurrence. */
         val asked = mutableMapOf<String, Long>()
@@ -250,13 +426,23 @@ private class World(val seed: Long, private val config: Config) {
         val writing = mutableMapOf<String, Long>()
         /** When it last looked at whether AlarmManager holds an alarm of an occurrence. */
         val looked = mutableMapOf<String, Long>()
+        /** The same, once it began to write the occurrence: as it asks. */
+        val lookedWriting = mutableMapOf<String, Long>()
+        /** Whether it ran to its end (logged it), not cut short by its process ending. */
+        var done = false
 
         /**
-         * When it judged [o] by the deadline guard: as it asked its alarm clock, or as it last looked at its alarms (the guard
-         * reads the clock as it finds a PendingIntent there, right before asking, once the ledger is written; nothing goes by
-         * between that and asking in this model), or at its end.
+         * When it judged [o] by the deadline guard: as it asked its alarm clock; once it wrote it, as it last looked at its
+         * alarms (the guard reads the clock as it finds a PendingIntent there, right before asking, once the ledger is written;
+         * nothing goes by between that and asking in this model), or at its end should it not have come to that; not written,
+         * as it last looked at its alarms when it ran to its end (it chose not to ask), at its end when its process ended
+         * first (it may not have come to ask yet).
          */
-        fun at(o: String): Long = asked[o] ?: looked[o] ?: end
+        fun at(o: String): Long = asked[o] ?: when {
+            o in writing -> lookedWriting[o] ?: end
+            done -> looked[o] ?: end
+            else -> end
+        }
     }
 
     private val runs = mutableListOf<PassRun>()
@@ -267,11 +453,23 @@ private class World(val seed: Long, private val config: Config) {
     // ---- The process.
 
     private inner class Process(val id: Int) {
-        val rings = ActiveRings()
-        val engine = AlarmEngine(repository, ledger, os, clock, log, config.budget, rings, Rechecks { recheck(this, it) })
-        var passWaiting = false
-        var recheckAt: Instant? = null
+        var dead = false
+        /** Whether it opened the database yet: its first read or write does ([SlowLedger]). */
+        var opened = false
         var passes = 0
+        /** The recovery reconciles WorkManager started here and not done: run in the next process should this one end. */
+        val works = mutableListOf<String>()
+        val scope = CoroutineScope(sim + SupervisorJob() + ProcessTag(this) + CoroutineExceptionHandler { _, error -> failed(this@Process, error) })
+        val rings = ActiveRings()
+        val ringer = ModelRinger(this)
+        private var core: AlarmEngine? = null
+        val engine: AlarmEngine get() = checkNotNull(core)
+        val reconciles = Reconciles(Lazy { engine }, scope, log, clock)
+        val controller = RingController(Lazy { engine }, rings, ringer, reconciles, clock, log, scope)
+
+        init {
+            core = AlarmEngine(repository, ledger, os, clock, log, config.budget, rings, reconciles)
+        }
     }
 
     private var process: Process? = null
@@ -286,12 +484,59 @@ private class World(val seed: Long, private val config: Config) {
         note("process ${it.id} starts")
     }
 
+    private fun failed(p: Process, error: Throwable) {
+        if (error is ModelProcessEnded) return
+        problem("process ${p.id}: $error\n" + error.stackTraceToString().lines().take(12).joinToString("\n"))
+    }
+
+    /** What a coroutine of a process that ended would do next is not done: it ends there. */
+    private fun alive() {
+        val p = current ?: return
+        if (p.dead) throw ModelProcessEnded("process ${p.id} ended")
+    }
+
+    /**
+     * The ringing service and notifications of a process: what sounds, and the checks of a ring as it starts sounding. Now and
+     * then the process ends as a ring it recorded starts ([dieAfterCommit]).
+     */
+    private inner class ModelRinger(private val p: Process) : Ringer {
+        private val sounding = mutableMapOf<String, Ring>()
+
+        override fun start(ring: Ring): RingPath {
+            alive()
+            val o = ring.occurrenceId
+            if (ring.failOpen) problem("${short(o)} rang fail-open: the alarm core failed on its trigger")
+            if (!wall(elapsed).isBefore(ring.until)) problem("${short(o)} sounded ${time(elapsed)}, its ring over at ${wall(ring.until)}")
+            sounding[o]?.let { problem("${short(o)} sounded again while it sounds in this process (cycle ${it.cycleId.take(8)}, then ${ring.cycleId.take(8)})") }
+            val occ = occurrences[o]
+            if (occ != null && random.nextDouble() < dieAfterCommit) {
+                // The ring is recorded and never rang.
+                if (!ring.resumed) admit(occ, ring)
+                occ.cut = Cut(elapsed, ring.until)
+                went("model: ring cut before it rang")
+                kill("as a ring it recorded starts")
+                throw ModelProcessEnded("as a ring it recorded starts")
+            }
+            sounding[o] = ring
+            started(p, ring)
+            return RingPath.FOREGROUND_SERVICE
+        }
+
+        override fun stop(ring: Ring) {
+            alive()
+            if (sounding[ring.occurrenceId]?.cycleId == ring.cycleId) sounding.remove(ring.occurrenceId)
+        }
+    }
+
     // ---- AlarmManager and JobScheduler.
 
-    private class Broadcast(val id: String, val alarm: OsAlarm, val at: Instant, val sent: ModelOs.Pending)
+    private class Broadcast(val id: String, val alarmId: String, val alarm: OsAlarm, val at: Instant, val sent: ModelOs.Pending)
 
     private val broadcasts = ArrayDeque<Broadcast>()
+    /** A delivery is on its way to the receiver. */
     private var delivering = false
+    /** The broadcast the receiver holds: the next one waits until it ends it. */
+    private var receiving: Broadcast? = null
 
     private inner class ModelOs : OsAlarms {
         /**
@@ -299,15 +544,23 @@ private class World(val seed: Long, private val config: Config) {
          * inexact alarm's window); [fireAt]: when it comes, a moment later, now and then seconds, now and then longer than
          * [SLACK]. [askedFrom]: when the call that asked it began; it was taken as it returned.
          */
-        inner class Pending(val id: String, val alarm: OsAlarm, val kind: TriggerKind, val at: Instant, val due: Long, val askedFrom: Long) {
+        inner class Pending(
+            val id: String,
+            val alarmId: String,
+            val alarm: OsAlarm,
+            val kind: TriggerKind,
+            val at: Instant,
+            val due: Long,
+            val askedFrom: Long,
+        ) {
             val took = elapsed
-            val fireAt = due + delay(due)
+            val fireAt = due + lateness(due)
             val askedIn = passNo
             /** Asked by a process that ended before it recorded the request: nothing tells of it. */
             var orphan = false
             /** When it was replaced, cancelled or dropped before it came; null: it came, or is still to come. */
             var displacedAt: Long? = null
-            /** When its broadcast was over: handled, gone with a process that ended taking it, or dropped. */
+            /** When its broadcast was over: received, gone with a process that ended taking it, or dropped. */
             var over: Long? = null
 
             /**
@@ -330,17 +583,30 @@ private class World(val seed: Long, private val config: Config) {
         /** Doze holds allow-while-idle alarms back until then (LIMITED): by the app's history, not by when one was asked. */
         var heldUntil = -1L
 
-        override fun exactAllowed() = exact
+        /** The pass reads its clock right before it asks this: when it judges by. */
+        override fun exactAllowed(): Boolean {
+            running?.now = elapsed
+            return exact
+        }
 
         override fun exactRevocable() = config.revocable
 
-        override fun bootCount() = boot
+        /** The first thing a pass asks once it took the alarm core: it begins. */
+        override fun bootCount(): Int {
+            val p = checkNotNull(current) { "a pass outside a process" }
+            val run = PassRun(elapsed)
+            runs += run
+            running = run
+            passNo++
+            anewAtPass = p.passes++ == 0 && !sentinel
+            return boot
+        }
 
         override fun arm(alarm: OsAlarm, occurrenceId: String, alarmId: String, kind: TriggerKind, at: Instant): Asked {
             val from = elapsed
             if (alarm == OsAlarm.ALARM_CLOCK) running?.asked?.putIfAbsent(occurrenceId, from)
-            if (random.nextDouble() < dieAsking / 2) ends(occurrenceId, "before AlarmManager took ${alarm.name} ${short(occurrenceId)}")
-            spend(if (random.nextDouble() < 0.08) 1_000L + random.nextInt(2_500) else 1L + random.nextInt(60))
+            if (random.nextDouble() < dieAsking / 2) ends("before AlarmManager took ${alarm.name} ${short(occurrenceId)}")
+            hold(if (random.nextDouble() < 0.08) 1_000L + random.nextInt(2_500) else 1L + random.nextInt(60))
             if (alarm == OsAlarm.ALARM_CLOCK && !exact) return Asked.NOT_ALLOWED
             val key = occurrenceId to alarm
             if (pending.size >= config.cap) {
@@ -348,21 +614,22 @@ private class World(val seed: Long, private val config: Config) {
                 note("  (AlarmManager refuses ${alarm.name} $occurrenceId)")
                 return Asked.REFUSED
             }
-            val next = Pending(occurrenceId, alarm, kind, at, due(alarm, at), from)
+            val next = Pending(occurrenceId, alarmId, alarm, kind, at, due(alarm, at), from)
             all += next
             pending.put(key, next)?.let { displaced(it, next) }
-            if (broadcasts.any { it.id == occurrenceId }) went("model: asked while a trigger of it waits")
+            if (receipts.any { it.id == occurrenceId && !it.done && !it.process.dead }) went("model: asked while a trigger of it is in hand")
             note("  (AlarmManager takes ${alarm.name} ${short(occurrenceId)} $kind ${wall(at)}: comes ${time(next.fireAt)})")
             // A PendingIntent made for the request tells of it; one held is updated once the request is taken.
             intents.putIfAbsent(key, at)
-            if (random.nextDouble() < dieAsking / 2) ends(occurrenceId, "after AlarmManager took ${alarm.name} ${short(occurrenceId)}")
+            if (random.nextDouble() < dieAsking / 2) ends("after AlarmManager took ${alarm.name} ${short(occurrenceId)}")
             intents[key] = at
+            passBeforeTrigger(next)
             return Asked.SET
         }
 
-        /** The process ends while it asks for [occurrenceId]: what this pass asked for it is recorded nowhere. */
-        private fun ends(occurrenceId: String, why: String): Nothing {
-            pending.values.filter { it.id == occurrenceId && it.askedIn == passNo }.forEach { it.orphan = true }
+        /** The process ends while it asks: what this pass asked and did not record is recorded nowhere ([kill]). */
+        private fun ends(why: String): Nothing {
+            kill("in a pass: $why")
             throw ModelProcessEnded(why)
         }
 
@@ -371,7 +638,7 @@ private class World(val seed: Long, private val config: Config) {
          * then longer than [SLACK] (the alarm core then takes it for come and asks it again, a few seconds later); seconds
          * while the device is busy ([busy]: what holds the ledger back holds the system back too).
          */
-        private fun delay(due: Long): Long {
+        private fun lateness(due: Long): Long {
             val roll = random.nextDouble()
             return when {
                 busy.any { due in it } -> 2_000L + random.nextInt(2_900)
@@ -401,7 +668,11 @@ private class World(val seed: Long, private val config: Config) {
         override fun disarm(occurrenceId: String) = OsAlarm.entries.forEach { cancel(it, occurrenceId) }
 
         override fun isArmed(alarm: OsAlarm, occurrenceId: String): Boolean {
-            running?.looked?.put(occurrenceId, elapsed)
+            running?.let { run ->
+                run.looked[occurrenceId] = elapsed
+                // The deadline guard as it asks: a look once the pass wrote the occurrence (one as it judges it comes before).
+                if (occurrenceId in run.writing) run.lookedWriting[occurrenceId] = elapsed
+            }
             return (occurrenceId to alarm) in intents
         }
 
@@ -434,10 +705,10 @@ private class World(val seed: Long, private val config: Config) {
                 pending.remove(key)
                 val told = checkNotNull(intents[key]) { "an alarm without its PendingIntent" }
                 note("  (${next.alarm.name} ${short(next.id)} comes, telling ${wall(told)})")
-                broadcasts += Broadcast(next.id, next.alarm, told, next)
+                broadcasts += Broadcast(next.id, next.alarmId, next.alarm, told, next)
                 // The PendingIntent outlives the alarm, a moment or a long while.
                 val linger = if (random.nextBoolean()) random.nextInt(2_000).toLong() else 2_000L + random.nextInt(20 * 60_000)
-                at(elapsed + linger, "the system lets the PendingIntent of ${next.alarm.name} ${short(next.id)} go") {
+                at(elapsed + linger, "the system lets the PendingIntent of ${next.alarm.name} ${short(next.id)} go", whileDown = true) {
                     if (key !in pending) intents.remove(key)
                 }
                 deliverSoon()
@@ -467,34 +738,126 @@ private class World(val seed: Long, private val config: Config) {
         private fun drop(keys: List<Pair<String, OsAlarm>>) = keys.forEach { pending.remove(it)?.displacedAt = elapsed }
     }
 
+    /** Passes so far: what a pass asked and could not record before its process ended is told by none. */
+    private var passNo = 0
+
     /**
      * Reading and writing the ledger take time: a pass reaches AlarmManager a while after it began, and asks for an occurrence
-     * a while after it judged it (it writes the occurrence first). The writes a pass makes; a trigger's and an answer's take
-     * their time with the handling ([deliver]).
+     * a while after it judged it (it writes the occurrence first). A process's first read or write opens the database: mostly a
+     * moment, now and then a second or two. Time spent outside a transaction is a delay (the rest of the process goes on);
+     * inside one it blocks ([hold]: only the broadcasts reach the process meanwhile).
      */
     private inner class SlowLedger(private val ledger: LedgerStore) : LedgerStore by ledger {
-        override suspend fun reservations(): List<Reservation> = ledger.reservations().also {
-            spend(if (random.nextDouble() < 0.1) 1_000L + random.nextInt(3_000) else random.nextInt(300).toLong())
+        private var depth = 0
+        val inTransaction: Boolean get() = depth > 0
+
+        override suspend fun <T> transaction(block: suspend () -> T): T {
+            check(depth == 0) { "a transaction inside another" }
+            opened()
+            depth++
+            try {
+                return ledger.transaction(block)
+            } finally {
+                depth--
+            }
+        }
+
+        override suspend fun sentinelBoot(): Int? {
+            opened()
+            return ledger.sentinelBoot()
+        }
+
+        override suspend fun reservations(): List<Reservation> {
+            opened()
+            return ledger.reservations().also {
+                recordsAtPass = it.associateBy { record -> record.occurrenceId }
+                spend(if (random.nextDouble() < 0.1) 1_000L + random.nextInt(3_000) else random.nextInt(300).toLong())
+            }
+        }
+
+        override suspend fun entries(alarmId: String): List<LedgerEntry> {
+            opened()
+            return ledger.entries(alarmId)
+        }
+
+        override suspend fun entry(occurrenceId: String): LedgerEntry? {
+            opened()
+            return ledger.entry(occurrenceId)
         }
 
         override suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant) {
+            opened()
             running?.writing?.putIfAbsent(occurrenceId, elapsed)
             ledger.ensure(occurrenceId, alarmId, scheduleVersion, plannedAt, at)
             wrote()
         }
 
-        override suspend fun cancel(occurrenceId: String, reason: String, at: Instant) = ledger.cancel(occurrenceId, reason, at).also { wrote() }
+        override suspend fun cancel(occurrenceId: String, reason: String, at: Instant) {
+            opened()
+            ledger.cancel(occurrenceId, reason, at)
+            wrote()
+        }
 
-        override suspend fun finalize(occurrenceId: String, at: Instant) = ledger.finalize(occurrenceId, at).also { wrote() }
+        override suspend fun finalize(occurrenceId: String, at: Instant) {
+            opened()
+            ledger.finalize(occurrenceId, at)
+            wrote()
+        }
 
-        override suspend fun putReservation(reservation: Reservation) = ledger.putReservation(reservation).also { wrote() }
+        override suspend fun append(occurrenceId: String, event: MemberEvent) {
+            opened()
+            ledger.append(occurrenceId, event)
+            wrote()
+        }
 
-        override suspend fun dropReservation(occurrenceId: String) = ledger.dropReservation(occurrenceId).also { wrote() }
+        override suspend fun putReservation(reservation: Reservation) {
+            opened()
+            ledger.putReservation(reservation)
+            recorded += reservation.occurrenceId to passNo
+            wrote()
+        }
 
-        override suspend fun setSentinelBoot(boot: Int?) = ledger.setSentinelBoot(boot).also { wrote() }
+        override suspend fun dropReservation(occurrenceId: String) {
+            opened()
+            ledger.dropReservation(occurrenceId)
+            wrote()
+        }
+
+        override suspend fun markDelivered(occurrenceId: String, triggerAt: Instant, at: Instant): Boolean {
+            opened()
+            return ledger.markDelivered(occurrenceId, triggerAt, at).also { wrote() }
+        }
+
+        override suspend fun markDue(occurrenceId: String, at: Instant): Boolean {
+            opened()
+            return ledger.markDue(occurrenceId, at).also { wrote() }
+        }
+
+        override suspend fun setSentinelBoot(boot: Int?) {
+            opened()
+            ledger.setSentinelBoot(boot)
+            wrote()
+        }
+
+        /** The process's first read or write opens the database ([opening] for the episode's process). */
+        private suspend fun opened() {
+            val p = current ?: return
+            if (p.opened) return
+            p.opened = true
+            val episode = opening
+            opening = null
+            spend(
+                when {
+                    episode != null -> episode
+                    busy.any { elapsed in it } -> 1_000L + random.nextInt(2_000)
+                    random.nextDouble() < 0.05 -> 300L + random.nextInt(1_700)
+                    else -> 5L + random.nextInt(60)
+                },
+            )
+        }
 
         /** Mostly a moment, now and then seconds, longer than [SLACK] too; seconds every time while the device is busy ([busy]). */
-        private fun wrote() {
+        private suspend fun wrote() {
             val roll = random.nextDouble()
             spend(
                 when {
@@ -505,28 +868,72 @@ private class World(val seed: Long, private val config: Config) {
                 },
             )
         }
+
+        private suspend fun spend(millis: Long) {
+            if (millis <= 0) return
+            if (inTransaction) {
+                hold(millis)
+            } else {
+                delay(millis)
+                alive()
+            }
+        }
     }
 
     // ---- The run.
 
-    suspend fun run() {
-        setUp()
+    fun run() {
+        runBlocking { setUp() }
         while (true) {
-            val next = events.peek()
             val fire = os.nextFire()
-            if (fire != null && fire <= END && (next == null || fire <= next.at)) {
+            val task = listOfNotNull(tasks.peek(), deliveries.peek()).minWithOrNull(order)
+            if (fire != null && fire <= END && (task == null || fire <= task.at)) {
                 advance(fire)
                 continue
             }
-            if (next == null || next.at > END) break
-            events.poll()
-            advance(next.at)
-            if (next.process != null && process?.id != next.process) continue
-            if (elapsed < downUntil) continue
-            note(next.what)
-            next.run()
+            if (task == null || task.at > END) break
+            if (task === tasks.peek()) tasks.poll() else deliveries.poll()
+            advance(task.at)
+            runTask(task)
         }
         finish()
+    }
+
+    private fun runTask(task: Task) {
+        if (task.cancelled || task.process?.dead == true) return
+        if (task.what != null) {
+            if (elapsed < downUntil && !task.whileDown) return
+            note(task.what)
+        }
+        task.run()
+    }
+
+    /**
+     * A call that blocks (AlarmManager's, a write in a transaction) for [millis]: the model's time goes on, alarms come, and the
+     * broadcasts still reach the process (its main thread), nothing else of it runs. Should the process end meanwhile (as it
+     * takes a trigger) the call ends there.
+     */
+    private fun hold(millis: Long) {
+        val until = elapsed + millis
+        holding++
+        try {
+            while (current?.dead != true) {
+                val fire = os.nextFire()?.takeIf { it <= until }
+                val delivery = deliveries.peek()?.takeIf { it.at <= until }
+                if (fire == null && delivery == null) break
+                if (fire != null && (delivery == null || fire <= delivery.at)) {
+                    advance(fire)
+                } else {
+                    deliveries.poll()
+                    advance(checkNotNull(delivery).at)
+                    runTask(delivery)
+                }
+            }
+            if (current?.dead != true) advance(until)
+        } finally {
+            holding--
+        }
+        alive()
     }
 
     private suspend fun setUp() {
@@ -542,7 +949,10 @@ private class World(val seed: Long, private val config: Config) {
             db.alarms().insertVersion(ScheduleVersionEntity(id, 1, made, time.hour * 60 + time.minute, EVERY_DAY, SEOUL.id, "2026-12-21", null, true))
             checkNotNull(repository.alarm(id)).plan().next(BASE, AlarmRules.SCHEDULED_AHEAD).forEach { occurrences[it.id] = Occ(it.id, mutableListOf(Due(it.plannedAt))) }
         }
-        note("alarms at ${times.joinToString()}; dying handling ${pct(dieHandling)}, after the commit ${pct(dieAfterCommit)}, asking ${pct(dieAsking)}; android 15 $android15")
+        note(
+            "alarms at ${times.joinToString()}; dying handling ${pct(dieHandling)}, after the commit ${pct(dieAfterCommit)}, asking ${pct(dieAsking)}; " +
+                "handed over at once ${pct(handOffOdds)}; android 15 $android15",
+        )
         if (random.nextDouble() < 0.4) os.otherAlarmClock = BASE.plus(Duration.ofMinutes(1L + random.nextInt(60)))
         if (config == Config.LIMITED && random.nextBoolean()) os.heldUntil = minutes(10 + random.nextInt(40))
         occurrences.values.forEach { nearTheEnd(it.dues.first().at) }
@@ -565,6 +975,7 @@ private class World(val seed: Long, private val config: Config) {
         }
         if (random.nextDouble() < 0.25) at(minutes(random.nextInt(90)), "force-stop") { forceStop() }
         if (random.nextDouble() < 0.2) at(minutes(random.nextInt(90)), "reboot") { reboot() }
+        if (random.nextDouble() < UPDATE_ODDS) at(minutes(random.nextInt(90)), "the app is updated") { update() }
         if (config.revocable && random.nextDouble() < 0.3) at(minutes(random.nextInt(90)), "the exact permission is taken back") { revoke() }
     }
 
@@ -610,57 +1021,93 @@ private class World(val seed: Long, private val config: Config) {
         }
     }
 
-    private suspend fun open(cause: String) {
+    /**
+     * Now and then the process ends a moment before an alarm asked near the end of what it rings comes (a late ring near the end
+     * of its window, a resumed ring near its deadline), the app is opened again before it comes, and the first pass of the new
+     * process opens the database slowly, past that end: the trigger reaches the process while that pass holds the alarm core,
+     * before the pass reads its clock (the first case of the second review of step 2-1).
+     */
+    private fun passBeforeTrigger(next: ModelOs.Pending) {
+        if (next.kind != TriggerKind.LATE && next.kind != TriggerKind.RESUME) return
+        val need = needOf(next.id, next.at) ?: return
+        if (need.last - next.fireAt !in 0..12_000L || random.nextDouble() >= PASS_BEFORE_TRIGGER_ODDS) return
+        val endsAt = next.fireAt - (400L + random.nextInt(2_600))
+        if (endsAt <= elapsed) return
+        at(endsAt, "the process ends a moment before the alarm of ${short(next.id)} near its end comes") {
+            if (process == null) return@at
+            went("model: a pass begins as an alarm near the end comes")
+            opening = need.last - elapsed + 300L + random.nextInt(3_000)
+            quickNext = (next.fireAt - elapsed).coerceAtLeast(400)
+            kill("a moment before an alarm near the end comes")
+        }
+    }
+
+    /** The person opens the app (MainActivity): a reconcile, and the periodic one made sure of. */
+    private fun open(cause: String) {
         if (elapsed < closedUntil) return note("  (the app stays closed)")
         stopped = false
-        pass(live(), cause)
+        val p = live()
+        p.scope.launch { p.engine.reconcileAll(cause) }
+        periodic()
         deliverSoon()
     }
 
-    private suspend fun pass(p: Process, cause: String) {
-        val run = PassRun(elapsed)
-        runs += run
-        running = run
-        passNo++
-        recordsAtPass = records.reservations().associateBy { it.occurrenceId }
-        anewAtPass = p.passes++ == 0 && !os.sentinel
-        try {
-            run.recheckAt = p.engine.reconcileAll(cause).recheckAt?.let(::elapsedOf)
-        } catch (ended: ModelProcessEnded) {
-            note("  the process ends in a pass: ${ended.message}")
-            running = null
-            kill("in a pass")
-        } finally {
-            run.end = elapsed
-            running = null
-        }
+    /**
+     * A recovery broadcast (ADR 0040): the receiver writes a WorkManager work down and ends its broadcast; WorkManager starts it
+     * in the process at once, and should the process end before it is done, in the next one.
+     */
+    private fun recover(cause: String) {
+        if (elapsed < closedUntil) return note("  (the app stays closed)")
+        stopped = false
+        live()
+        work(cause, 20L + random.nextInt(400))
+        periodic()
+        deliverSoon()
     }
 
-    private fun request(p: Process, cause: String) {
-        if (p.passWaiting) return
-        p.passWaiting = true
-        at(elapsed + Reconciles.QUIET_MS, "reconcile ($cause)", p.id) {
-            p.passWaiting = false
-            pass(p, cause)
-        }
-    }
-
-    /** What [Reconciles] does with a recheck a pass asks for: the earliest waits, and asks for a reconcile when it comes. */
-    private fun recheck(p: Process, moment: Instant) {
-        val waiting = p.recheckAt
-        if (waiting != null && !moment.isBefore(waiting)) return
-        p.recheckAt = moment
-        at(elapsed + Duration.between(clock.instant(), moment).toMillis().coerceAtLeast(0), "recheck ${wall(moment)}", p.id) {
-            if (p.recheckAt == moment) {
-                p.recheckAt = null
-                went("model: recheck")
-                request(p, "RECHECK")
+    private fun work(cause: String, after: Long) {
+        at(elapsed + after, "the recovery reconcile ($cause) starts") {
+            if (stopped) return@at
+            val p = live()
+            went(if (p.works.isEmpty() && after < 5_000L) "model: recovery reconcile" else "model: recovery reconcile run again")
+            p.works += cause
+            p.scope.launch {
+                p.engine.reconcileAll(cause)
+                p.works -= cause
             }
         }
     }
 
+    /** When the periodic reconcile is next due; null: not scheduled (not made sure of yet, or a force-stop cancelled it). */
+    private var periodicDue: Long? = null
+
+    /** Makes sure the periodic reconcile is scheduled ([WorkManagerReconciles.ensure]): a period from now, kept as it is. */
+    private fun periodic() {
+        if (periodicDue == null) periodicAt(elapsed + PERIOD)
+    }
+
+    private fun periodicAt(due: Long) {
+        periodicDue = due
+        // Doze and standby buckets hold it back: mostly within a minute, now and then several.
+        val late = if (random.nextDouble() < 0.8) random.nextInt(60_000).toLong() else 60_000L + random.nextInt(9 * 60_000)
+        at(due + late, "the periodic reconcile", whileDown = true) { periodicRuns(due) }
+    }
+
+    private fun periodicRuns(due: Long) {
+        if (periodicDue != due || stopped) return
+        if (elapsed < downUntil) {
+            at(downUntil + 1_000L + random.nextInt(30_000), "the periodic reconcile, after the reboot", whileDown = true) { periodicRuns(due) }
+            return
+        }
+        periodicAt(elapsed + PERIOD)
+        went("model: periodic reconcile")
+        val p = live()
+        p.scope.launch { p.engine.reconcileAll(PERIODIC) }
+        deliverSoon()
+    }
+
     private fun deliverSoon() {
-        if (delivering || broadcasts.isEmpty() || stopped) return
+        if (delivering || receiving != null || broadcasts.isEmpty() || stopped) return
         delivering = true
         var wait = if (process != null) 2L + random.nextInt(150) else 150L + random.nextInt(1_000)
         if (random.nextDouble() < heldOdds) {
@@ -671,19 +1118,23 @@ private class World(val seed: Long, private val config: Config) {
             went("model: broadcast held back")
             wait += more
         }
-        at(elapsed + wait, "deliver") { deliver() }
+        deliveries += Task(elapsed + wait, null, "deliver", whileDown = false) { deliver() }
     }
 
-    private suspend fun deliver() {
+    /**
+     * The receiver takes the next broadcast ([app.larmu.engine.AlarmReceiver]): it reads when it came and hands the trigger to
+     * the ring controller, and ends the broadcast once the trigger is handled, or once it has to wait for the alarm core.
+     */
+    private fun deliver() {
         delivering = false
-        if (stopped) return
+        if (stopped || receiving != null) return
         val b = broadcasts.removeFirstOrNull() ?: return
         val p = live()
         note("  receiver: ${b.alarm.name} ${short(b.id)} telling ${wall(b.at)}")
         b.sent.over = elapsed
         val episode = dying.remove(b.id) && random.nextDouble() < EPISODE_DIES
         if (episode || random.nextDouble() < dieHandling) {
-            // Before its transaction commits: nothing of it is recorded, and the broadcast is over.
+            // Before anything of it is recorded: the broadcast is over.
             went(if (episode) "model: trigger rolled back near the end" else "model: trigger rolled back")
             if (episode) {
                 quickNext = 6_000L
@@ -696,32 +1147,35 @@ private class World(val seed: Long, private val config: Config) {
                 }
             }
             kill("taking a trigger")
-            deliverSoon()
             return
         }
-        val outcome = p.engine.onTrigger(DeliveredTrigger(b.id, b.at))
-        spend(if (random.nextDouble() < 0.05) 1_000L + random.nextInt(2_000) else 5L + random.nextInt(200))
-        note("  → $outcome".take(160))
-        if (outcome is TriggerOutcome.Start) {
-            if (random.nextDouble() < dieAfterCommit) {
-                // The ring is recorded and never rang.
-                occurrences[outcome.ring.occurrenceId]?.let { occ -> if (!outcome.ring.resumed) admit(occ, outcome.ring) }
-                occurrences[outcome.ring.occurrenceId]?.cut = Cut(elapsed, outcome.ring.until)
-                went("model: ring cut before it rang")
-                kill("after the ring was recorded")
-                deliverSoon()
-                return
+        receiving = b
+        val receipt = Receipt(b.id, elapsed, p, occurrences[b.id]?.cut?.takeIf { p.rings[b.id] == null })
+        receipts += receipt
+        p.scope.launch(receipt, CoroutineStart.UNDISPATCHED) {
+            try {
+                p.controller.onTrigger(DeliveredTrigger(b.id, b.at, clock.instant()), b.alarmId) {
+                    went("model: a trigger waits, its broadcast over")
+                    finish(b)
+                }
+                inTime(receipt)
+            } finally {
+                receipt.done = true
+                finish(b)
             }
-            started(p, outcome.ring)
         }
-        request(p, "TRIGGER")
+    }
+
+    /** The receiver ends [b]: the next broadcast may come. */
+    private fun finish(b: Broadcast) {
+        if (receiving !== b) return
+        receiving = null
         deliverSoon()
     }
 
     private fun started(p: Process, ring: Ring) {
         val o = ring.occurrenceId
         val occ = occurrences[o] ?: return problem("a ring of an occurrence the model does not know: $o")
-        if (p.rings[o] != null) problem("${short(o)} started a ring while it rings in this process")
         if (ring.resumed) {
             went("model: ring resumed")
             if (occ.cut == null) problem("${short(o)} resumed a ring nothing cut short")
@@ -730,7 +1184,6 @@ private class World(val seed: Long, private val config: Config) {
             admit(occ, ring)
         }
         ringsStarted++
-        p.rings.put(ring)
         val answerIn = 3_000L + random.nextInt(11 * 60_000)
         val roll = random.nextDouble()
         val action = when {
@@ -740,25 +1193,33 @@ private class World(val seed: Long, private val config: Config) {
         }
         val answerAt = elapsed + answerIn
         if (action != null && answerAt < elapsedOf(ring.until)) {
-            at(answerAt, "the person answers ${short(o)}: $action", p.id) { answer(p, ring, action) }
+            at(answerAt, "the person answers ${short(o)}: $action", p) { answer(p, ring, action) }
         }
-        at(elapsedOf(ring.until), "the ring of ${short(o)} runs out", p.id) { timeout(p, ring) }
         if (random.nextDouble() < NEAR_CUT_ODDS) {
-            // The process ends seconds before the ring's deadline: the ring resumed then likely goes with the next one too.
-            val cutAt = elapsedOf(ring.until) - (12_000L + random.nextInt(28_000))
-            if (cutAt > elapsed) at(cutAt, "the process ends near the deadline of the ring of ${short(o)}", p.id) {
+            // The process ends seconds before the ring's deadline: the ring resumed then likely goes with the next one too, or
+            // its trigger comes as the device is busy and is handled past that deadline.
+            val cutAt = elapsedOf(ring.until) - (8_000L + random.nextInt(32_000))
+            if (cutAt > elapsed) at(cutAt, "the process ends near the deadline of the ring of ${short(o)}", p) {
                 if (p.rings.isActive(o, ring.cycleId)) {
                     went("model: ring cut near its deadline")
                     dying += o
                     quickNext = 3_000L
+                    if (random.nextDouble() < BUSY_CUT_ODDS) {
+                        busy += elapsed..(elapsedOf(ring.until) + 2_000L + random.nextInt(8_000))
+                        went("model: busy as the app starts again near a ring's deadline")
+                    }
                     kill("near the deadline of a ring")
                 }
             }
         }
     }
 
+    /** The cycles of the new rings [admit] took a due moment for. */
+    private val admitted = mutableSetOf<String>()
+
     /** A new ring (not resumed) of [occ]: inside the window of a due moment that has not rung. */
     private fun admit(occ: Occ, ring: Ring) {
+        admitted += ring.cycleId
         val now = ring.startedAt
         val due = occ.dues.lastOrNull { !it.at.isAfter(now) && !now.isAfter(it.at.plus(AlarmRules.LATE_RING_WINDOW)) }
         when {
@@ -768,50 +1229,66 @@ private class World(val seed: Long, private val config: Config) {
         }
     }
 
-    private suspend fun answer(p: Process, ring: Ring, action: RingAction) {
+    /** The person answers the ring on screen ([RingController.act]); a snooze recorded is a moment due ([snoozed], by the log). */
+    private fun answer(p: Process, ring: Ring, action: RingAction) {
         if (!p.rings.isActive(ring.occurrenceId, ring.cycleId)) return
-        val outcome = p.engine.act(ring.occurrenceId, ring.cycleId, action)
-        note("  → $outcome")
-        when (outcome) {
-            is ActOutcome.Applied -> {
-                p.rings.remove(ring.occurrenceId, ring.cycleId)
-                outcome.snoozeUntil?.let { until ->
-                    occurrences[ring.occurrenceId]?.dues?.add(Due(until))
-                    nearTheEnd(until)
-                }
-                pass(p, "RING_${action.name}")
-            }
-            is ActOutcome.Refused -> if (outcome.reason in RingController.ENDS_RING) {
-                p.rings.remove(ring.occurrenceId, ring.cycleId)
-                request(p, "RING_ACTION")
-            } else if (action == RingAction.SNOOZE) {
-                at(elapsed + 2_000L + random.nextInt(30_000), "the person dismisses ${short(ring.occurrenceId)}", p.id) { answer(p, ring, RingAction.DISMISS) }
+        p.scope.launch {
+            val outcome = p.controller.act(ring.occurrenceId, ring.cycleId, action)
+            note("  → $outcome")
+            if (outcome is ActOutcome.Refused && outcome.reason !in RingController.ENDS_RING && action == RingAction.SNOOZE) {
+                at(elapsed + 2_000L + random.nextInt(30_000), "the person dismisses ${short(ring.occurrenceId)}", p) { answer(p, ring, RingAction.DISMISS) }
             }
         }
     }
 
-    private suspend fun timeout(p: Process, ring: Ring) {
-        if (!p.rings.isActive(ring.occurrenceId, ring.cycleId)) return
-        p.engine.timedOut(ring.occurrenceId, ring.cycleId)
-        p.rings.remove(ring.occurrenceId, ring.cycleId)
-        request(p, "RING_TIMED_OUT")
+    private fun snoozed(o: String, until: Instant) {
+        occurrences[o]?.dues?.add(Due(until))
+        nearTheEnd(until)
     }
 
-    private fun kill(why: String) {
+    /** The trigger running was handled once the ring it was for was over (`RING_OVER`). */
+    private fun ringOver() {
+        val r = receipt ?: return
+        occurrences[r.id]?.overReceipts?.add(r.receivedAt)
+        went("model: a ring over by the time its trigger was handled")
+    }
+
+    /**
+     * The process ends. A pass under way ends with it: what it asked and did not record is told by none. The broadcast the
+     * receiver held goes with it, so does a ring that rang (cut short: to be rung again), and WorkManager runs the recovery
+     * reconciles not done in the next process ([retryWorks]).
+     */
+    private fun kill(why: String, retryWorks: Boolean = true) {
         val p = process ?: return
         process = null
+        p.dead = true
         faults += elapsed
         note("  process ${p.id} ends ($why)")
+        running?.let { run ->
+            os.pending.values.filter { it.askedIn == passNo && (it.id to passNo) !in recorded }.forEach { it.orphan = true }
+            run.end = elapsed
+            running = null
+        }
+        receiving = null
+        receipts.filter { it.process === p && !it.done }.forEach { it.lost = elapsed }
         // A ring past its deadline is over, its timer only not run yet (the process was busy): nothing resumes it.
         p.rings.rings.value.filter { elapsedOf(it.until) > elapsed }.forEach { ring ->
             went("model: ring cut while it rang")
-            occurrences[ring.occurrenceId]?.cut = Cut(elapsed, ring.until)
+            val occ = occurrences[ring.occurrenceId] ?: return@forEach
+            // Recorded and in the rings, never sounded (the process ended before the ring controller had it): it took its due
+            // moment all the same, and is to be resumed.
+            if (!ring.resumed && ring.cycleId !in admitted) {
+                went("model: ring cut before the controller had it")
+                admit(occ, ring)
+            }
+            occ.cut = Cut(elapsed, ring.until)
         }
+        if (retryWorks) p.works.forEach { work(it, 5_000L + random.nextInt(25_000)) }
         // Someone or something opens the app again within seconds or a few minutes, and the system starts it for what is queued.
         val quick = quickNext
         quickNext = null
         val reopen = when {
-            quick != null -> 300L + random.nextInt((quick - 300).toInt())
+            quick != null -> 300L + random.nextInt((quick - 300).coerceAtLeast(1).toInt())
             random.nextDouble() < 0.3 -> 300L + random.nextInt(11_700)
             else -> 3_000L + random.nextInt(150_000)
         }
@@ -820,10 +1297,11 @@ private class World(val seed: Long, private val config: Config) {
     }
 
     private fun forceStop() {
-        kill("force-stop")
+        kill("force-stop", retryWorks = false)
         os.forceStop()
         dropBroadcasts()
         stopped = true
+        periodicDue = null
     }
 
     /** The broadcasts not yet delivered go with the process. */
@@ -834,12 +1312,18 @@ private class World(val seed: Long, private val config: Config) {
     }
 
     private fun reboot() {
-        kill("reboot")
+        kill("reboot", retryWorks = false)
         os.reboot()
         dropBroadcasts()
         stopped = false
         downUntil = elapsed + 20_000L + random.nextInt(70_000)
-        at(downUntil + 3_000L + random.nextInt(60_000), "boot") { open("BOOT") }
+        at(downUntil + 3_000L + random.nextInt(60_000), "boot: the recovery broadcast") { recover("BOOT") }
+    }
+
+    /** The app is updated: the process ends, the alarms and the sentinel stay (ADR 0040), and the recovery broadcast follows. */
+    private fun update() {
+        kill("update", retryWorks = false)
+        at(elapsed + 2_000L + random.nextInt(13_000), "the update is in: the recovery broadcast") { recover("PACKAGE_REPLACED") }
     }
 
     private fun revoke() {
@@ -874,20 +1358,20 @@ private class World(val seed: Long, private val config: Config) {
         val record = recordsAtPass[old.id]
         val told = !old.orphan && !anewAtPass && record != null && record.deliveredAt == null && record.bootCount == os.boot &&
             record.api.alarmClock && record.triggerAt == old.at
-        // The pass may take it for come SLACK past the latest it comes by the record (from the pass's start), or past that
+        // The pass may take it for come SLACK past the latest it comes by the record (by the clock it judges by), or past that
         // latest once a recheck could no longer ask in time (as it judged: when it began to write the occurrence it asked).
         val firesBy = record?.let { elapsedOf(it.firesBy()) }
-        val start = running?.start
+        val now = running?.now
         val judged = running?.asked?.get(old.id)?.let { running?.writing?.get(old.id) ?: it }
         // A late or resumed ring asked once the deadline guard closed: it might come after the end, the one held in time.
         val pastTheGuard = next != null && (next.kind == TriggerKind.LATE || next.kind == TriggerKind.RESUME) && next.askedFrom + GUARD > need.last
-        val takenForCome = firesBy != null && start != null &&
-            (start >= firesBy + SLACK || (start >= firesBy && judged != null && judged + RECHECK_LAG + GUARD > need.last))
-        val now = newDue?.let(::time) ?: "none"
+        val takenForCome = firesBy != null && now != null &&
+            (now >= firesBy + SLACK || (now >= firesBy && judged != null && judged + RECHECK_LAG + GUARD > need.last))
+        val then = newDue?.let(::time) ?: "none"
         when {
-            newDue != null && newDue > need.last -> problem("pushed the alarm clock of ${short(old.id)} past the end of its ring ${time(need.last)}: from ${time(old.due)} to $now")
+            newDue != null && newDue > need.last -> problem("pushed the alarm clock of ${short(old.id)} past the end of its ring ${time(need.last)}: from ${time(old.due)} to $then")
             pastTheGuard -> problem("asked over the alarm clock of ${short(old.id)} due ${time(old.due)} once the deadline guard closed: its ring ends ${time(need.last)}")
-            told && near && !takenForCome -> problem("pushed back the alarm clock of ${short(old.id)} its record tells of, due ${time(old.due)}: now $now")
+            told && near && !takenForCome -> problem("pushed back the alarm clock of ${short(old.id)} its record tells of, due ${time(old.due)}: now $then")
             newDue == null && near -> problem("took out the alarm clock of ${short(old.id)} due ${time(old.due)}")
         }
     }
@@ -904,6 +1388,22 @@ private class World(val seed: Long, private val config: Config) {
             ?.let { Need(elapsedOf(it.at.plus(AlarmRules.LATE_RING_WINDOW))) }
     }
 
+    /**
+     * [r] was handled: a trigger that reached the process in time rang what it was in time for (a due moment not rung, within its
+     * window; a ring cut short, before its deadline), but for a ring over by the time it was handled (`RING_OVER`).
+     */
+    private fun inTime(r: Receipt) {
+        val outcome = r.outcome ?: return
+        if (!outcome.startsWith("NO_RING") || outcome == "NO_RING $RING_OVER") return
+        val occ = occurrences[r.id] ?: return
+        val at = wall(r.receivedAt)
+        val due = occ.dues.firstOrNull { !it.rang && at.isAfter(it.at) && !at.isAfter(it.at.plus(AlarmRules.LATE_RING_WINDOW)) }
+        val cut = r.cut?.takeIf { occ.cut === it && at.isBefore(it.deadline) }
+        if (due == null && cut == null) return
+        val what = due?.let { "its moment ${wall(it.at)}" } ?: "the ring cut short ${time(checkNotNull(cut).at)}"
+        problem("${short(r.id)}: its trigger reached the process ${time(r.receivedAt)}, in time for $what, and rang nothing (${outcome.removePrefix("NO_RING ")})")
+    }
+
     private fun finish() {
         if (config.missesChecked) {
             for (occ in occurrences.values) {
@@ -911,10 +1411,12 @@ private class World(val seed: Long, private val config: Config) {
                     val end = due.at.plus(AlarmRules.LATE_RING_WINDOW)
                     if (due.rang || elapsedOf(end) > END - 60_000) continue
                     if (revokedAt?.let { elapsedOf(due.at) >= it - AlarmEngine.NEAR.toMillis() } == true) continue
+                    if (occ.overReceipts.any { it in elapsedOf(due.at)..elapsedOf(end) }) continue
                     if (!excused(occ.id, elapsedOf(due.at), elapsedOf(end))) problem("${short(occ.id)} missed ${wall(due.at)} (its window ends ${wall(end)})")
                 }
                 occ.cut?.let { cut ->
-                    if (elapsedOf(cut.deadline) <= END - 60_000 && revokedAt == null && !excused(occ.id, cut.at, elapsedOf(cut.deadline) - 1)) {
+                    val over = occ.overReceipts.any { it >= cut.at && it < elapsedOf(cut.deadline) }
+                    if (elapsedOf(cut.deadline) <= END - 60_000 && revokedAt == null && !over && !excused(occ.id, cut.at, elapsedOf(cut.deadline) - 1)) {
                         problem("${short(occ.id)}: the ring cut short ${time(cut.at)} did not ring again before ${wall(cut.deadline)}")
                     }
                 }
@@ -931,33 +1433,41 @@ private class World(val seed: Long, private val config: Config) {
      * it until the end) took longer than [AlarmEngine.SLACK] (the call, AlarmManager's timing, the broadcast queue:
      * [ModelOs.Pending.spent]) and came after the end; or the last pass that could still ask left it for a recheck in time
      * ([AlarmEngine.RECHECK_LAG] before the guard) whose pass took it up later than that. A fault is a process ending, and the
-     * app closed until it is opened again.
+     * app closed until it is opened again. A trigger that came in time and went with its process before it was handled, the
+     * process ending at or after the end (it waited behind a pass: ADR 0040, the waiting trigger), is a fault nothing could
+     * help after.
      */
     private fun excused(o: String, from: Long, last: Long): Boolean {
         if (held.any { it.first < last && it.last > last - HELD_REACH }) return true
+        if (receipts.any { it.id == o && it.receivedAt in from..last && (it.lost ?: Long.MIN_VALUE) >= last }) return true
         val fault = (faults.filter { it < last } + closedSpans.filter { it.first < last }.map { minOf(it.last, last - 1) }).maxOrNull() ?: return false
         if (fault < from - 3 * 60_000) return false
-        val chance = runs.lastOrNull { it.start > fault && it.at(o) + GUARD <= last } ?: return true
+        val chance = runs.lastOrNull { it.start > fault && it.at(o) <= last - GUARD } ?: return true
         val slow = os.all.any {
-            it.id == o && it.alarm == OsAlarm.ALARM_CLOCK && (it.displacedAt ?: Long.MAX_VALUE) > last && (it.over ?: Long.MAX_VALUE) > fault &&
+            it.id == o && it.alarm == OsAlarm.ALARM_CLOCK && (it.displacedAt ?: Long.MAX_VALUE) >= last && (it.over ?: Long.MAX_VALUE) > fault &&
                 (it.over ?: it.fireAt) > last && it.spent() > SLACK
         }
         if (slow) return true
         return chance.recheckAt?.let { it + RECHECK_LAG + GUARD <= last + 2 } == true
     }
 
+    /** The pass running logged its end. */
+    private fun passDone(recheckAt: String?, cause: String?) {
+        val run = running ?: return
+        run.end = elapsed
+        run.done = true
+        run.recheckAt = recheckAt?.let { elapsedOf(Instant.parse(it)) }
+        running = null
+        if (cause?.contains("RECHECK") == true) went("model: recheck")
+    }
+
     // ---- Time and the trace.
 
     private fun advance(to: Long) {
-        elapsed = maxOf(elapsed, to)
-        clock.now = wall(elapsed)
-        os.fireDue()
-    }
-
-    /** Time the process spends: AlarmManager's own timing goes on meanwhile. */
-    private fun spend(millis: Long) {
-        elapsed += millis
-        clock.now = wall(elapsed)
+        if (to > elapsed) {
+            elapsed = to
+            clock.now = wall(elapsed)
+        }
         os.fireDue()
     }
 
@@ -1004,6 +1514,12 @@ private class World(val seed: Long, private val config: Config) {
         const val RECHECK_LAG = 5_000L
         /** The deadline guard: how long before the end a late or resumed ring may still be asked over one there. */
         const val GUARD = MIN_FUTURITY + SLACK
+        /** WorkManager's period of the periodic reconcile (ADR 0040 decision 2). */
+        const val PERIOD = 15 * 60_000L
+        /** The periodic reconcile's cause (`ReconcileWorker.CAUSE`). */
+        const val PERIODIC = "PERIODIC"
+        /** Why a trigger rings nothing once the ring it was for is over as it is handled (`AlarmEngine.RING_OVER`). */
+        const val RING_OVER = "RING_OVER"
 
         /** How often a moment's window gets someone opening the app seconds before it ends. */
         const val NEAR_END_ODDS = 0.2
@@ -1017,9 +1533,21 @@ private class World(val seed: Long, private val config: Config) {
         const val BUSY_NEAR_END_ODDS = 0.5
         /** How often the device is busy as the app starts again after a trigger in an episode went with its process. */
         const val BUSY_RESTART_ODDS = 0.8
+        /** How often the device is busy as the app starts again after its process ended near a ring's deadline. */
+        const val BUSY_CUT_ODDS = 0.6
+        /** How often an alarm asked near the end of what it rings gets its process ending, and a pass beginning, before it comes. */
+        const val PASS_BEFORE_TRIGGER_ODDS = 0.5
+        /** How often a run updates the app. */
+        const val UPDATE_ODDS = 0.15
 
         /** The engine's events counted in [paths], by their `why`. */
-        val COUNTED = setOf("REARM", "KEPT_DUE", "KEPT_REFUSED", "KEPT_DELIVERED", "ARM_FAILED", "OCCURRENCE_MISSED", "RING_TIMED_OUT", "DEFERRED")
+        val COUNTED = setOf(
+            "REARM", "KEPT_DUE", "KEPT_REFUSED", "KEPT_DELIVERED", "ARM_FAILED", "OCCURRENCE_MISSED", "RING_TIMED_OUT", "DEFERRED",
+            "LEFT_TO_TRIGGER", "TRIGGER_NO_RING", "TRIGGER_ALREADY_RINGING", RING_OVER,
+        )
+
+        /** Events that tell the alarm core failed: none should come in this model. */
+        val FAILURES = setOf("TRIGGER_FAILED", "RING_ACTION_FAILED", "RING_TIMEOUT_FAILED", "RECONCILE_FAILED")
 
         /** How near the end of a window a hold-up of the broadcast queue may end for a miss to be its (handling the trigger). */
         const val HELD_REACH = 2_000L
@@ -1037,4 +1565,5 @@ private class World(val seed: Long, private val config: Config) {
     }
 }
 
-private class ModelProcessEnded(message: String) : RuntimeException(message)
+/** The process ended: what its coroutine would do next is not done. An [Error], so nothing the app catches takes it for a failure. */
+private class ModelProcessEnded(message: String) : Error(message)

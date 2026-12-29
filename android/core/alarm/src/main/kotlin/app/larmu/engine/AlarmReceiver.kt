@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.UserManager
 import app.larmu.core.alarm.AndroidOsAlarms
-import app.larmu.core.alarm.DeliveredTrigger
+import app.larmu.core.alarm.Arrivals
 import app.larmu.core.alarm.EngineLog
 import app.larmu.core.alarm.di.AlarmScope
 import app.larmu.core.alarm.ring.RingController
@@ -13,7 +13,6 @@ import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import java.time.Clock
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -27,10 +26,11 @@ import javax.inject.Inject
  * together for every trigger of a burst ([app.larmu.core.alarm.Reconciles]): AlarmManager hands a process its triggers one at a
  * time, each held until the receiver is done, so a reconcile per trigger held 100 triggers at 07:00 back by a second each.
  *
- * When it came is read first ([DeliveredTrigger.receivedAt]): the trigger is judged as of then, also when a pass under way
- * holds the alarm core for seconds. Should it have to wait for that pass, the broadcast ends before it does (the trigger is
- * handled in the process all the same), so the triggers behind it reach the process and are judged as of when they came too.
- * Otherwise the broadcast ends once the trigger is handled and its ring started.
+ * It takes the trigger in first ([Arrivals.arrive]: in hand, then when it came read): whether it is due is judged as of then,
+ * also when a pass under way holds the alarm core for seconds, and that pass leaves its occurrence to it. Should it have to
+ * wait for that pass, the broadcast ends before it does (the trigger is handled in the process all the same), so the triggers
+ * behind it reach the process and are judged as of when they came too. Otherwise the broadcast ends once the trigger is
+ * handled and its ring started. It is let go however its handling ends.
  *
  * Before the first unlock the ledger (credential-encrypted storage) cannot be read: such a trigger is only logged (the Direct
  * Boot copy comes with R2 part 2 step 3).
@@ -40,19 +40,21 @@ class AlarmReceiver : BroadcastReceiver() {
     @Inject lateinit var controller: Lazy<RingController>
     @Inject lateinit var log: EngineLog
     @Inject @AlarmScope lateinit var scope: CoroutineScope
-    @Inject lateinit var clock: Clock
+    @Inject lateinit var arrivals: Arrivals
 
     override fun onReceive(context: Context, intent: Intent) {
-        val receivedAt = clock.instant()
         if (intent.action != AndroidOsAlarms.ACTION_TRIGGER) return
         val occurrenceId = intent.data?.lastPathSegment ?: return
         val at = intent.getLongExtra(AndroidOsAlarms.EXTRA_AT, NO_MOMENT).takeIf { it != NO_MOMENT }?.let(Instant::ofEpochMilli)
+        // In hand before when it came is read: a pass that judges by a later clock leaves its occurrence to it.
+        val trigger = arrivals.arrive(occurrenceId, at)
         val unlocked = context.getSystemService(UserManager::class.java).isUserUnlocked
         log.event(
             "TRIGGER", "occurrenceId" to occurrenceId, "kind" to intent.getStringExtra(AndroidOsAlarms.EXTRA_KIND), "at" to at?.toString(),
             "unlocked" to unlocked,
         )
         if (!unlocked) {
+            arrivals.leave(trigger)
             log.event("TRIGGER_LOCKED", "occurrenceId" to occurrenceId)
             return
         }
@@ -62,11 +64,12 @@ class AlarmReceiver : BroadcastReceiver() {
         val finish = { if (finished.compareAndSet(false, true)) pending.finish() }
         scope.launch {
             try {
-                controller.get().onTrigger(DeliveredTrigger(occurrenceId, at, receivedAt), alarmId) {
+                controller.get().onTrigger(trigger, alarmId) {
                     log.event("TRIGGER_WAITING", "occurrenceId" to occurrenceId)
                     finish()
                 }
             } finally {
+                arrivals.leave(trigger)
                 finish()
             }
         }

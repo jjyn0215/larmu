@@ -10,6 +10,7 @@ import app.larmu.core.alarm.ring.RingPath
 import app.larmu.core.alarm.ring.Ringer
 import app.larmu.core.data.AlarmDraft
 import app.larmu.core.data.AlarmSettings
+import app.larmu.core.data.LedgerStore
 import app.larmu.core.data.MemberEvent
 import app.larmu.core.data.RoomAlarmRepository
 import app.larmu.core.data.RoomLedgerStore
@@ -295,6 +296,81 @@ class RingControllerTest {
         repeat(20) { settleBriefly() }
         assertEquals(listOf("RECHECK"), reconciled())
         assertEquals(TriggerKind.LATE to clock.now, os.armed[tue])
+    }
+
+    /**
+     * The second 2-2b-1 review, second case, in the ring controller: a ring cut short (its process ended) is resumed by a trigger
+     * that comes half a second before its deadline, and writing that takes a second. The alarm core found it due and started
+     * it; by the time the controller has it, it is over: neither the ringing service nor a notification is asked for (they
+     * were, and a timer of no length then ended it), and it is recorded as run out.
+     */
+    @Test
+    fun aRingWhoseEndCameWhileItWasRecordedNeverSounds() = test {
+        val tue = id(create(), tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        controller.onTrigger(DeliveredTrigger(tue, tue0700), null)
+        val cut = rings[tue]!!
+        // The process ends; the next one's ledger writes slowly: the resumed ring's deadline comes as its trigger is recorded.
+        val slow = object : LedgerStore by ledger {
+            override suspend fun markDue(occurrenceId: String, at: Instant): Boolean =
+                ledger.markDue(occurrenceId, at).also { clock.now = clock.now.plusSeconds(1) }
+        }
+        val nextRings = ActiveRings()
+        val nextRinger = FakeRinger()
+        val nextEngine = AlarmEngine(repository, slow, os, clock, log, ReservationBudget.DEFAULT, nextRings)
+        val nextReconciles = Reconciles(Lazy { nextEngine }, scope, log, clock)
+        val next = RingController(Lazy { nextEngine }, nextRings, nextRinger, nextReconciles, clock, log, scope)
+        clock.now = cut.until.minusMillis(500)
+        os.deliver(tue)
+        next.onTrigger(DeliveredTrigger(tue, clock.now), null)
+        // The alarm core saw its end come and put nothing in the rings: nothing sounded, not even for a moment.
+        assertEquals(emptyList<Ring>(), nextRinger.started)
+        assertNull(nextRings[tue])
+        assertEquals("RING_OVER", events.single { it.first == "TRIGGER_NO_RING" && it.second["occurrenceId"] == tue }.second["why"])
+        assertTrue(events.none { it.first == "RING_OVER" })
+        // The pass after records it run out.
+        nextEngine.reconcileAll("TEST")
+        assertTrue(checkNotNull(ledger.entry(tue)).events.any { it is MemberEvent.RingTimedOut && it.cycleId == cut.cycleId })
+    }
+
+    @Test
+    fun aRingWhoseEndComesAsTheControllerGetsItIsOutOfTheRingsBeforeItsEndIsRecorded() = test {
+        val tue = id(create(), tue0700)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        val nextRings = ActiveRings()
+        val nextRinger = FakeRinger()
+        var ringsAsRecorded: Ring? = null
+        var recorded = false
+        val watched = object : LedgerStore by ledger {
+            override suspend fun append(occurrenceId: String, event: MemberEvent) {
+                if (event is MemberEvent.RingTimedOut) {
+                    ringsAsRecorded = nextRings[occurrenceId]
+                    recorded = true
+                }
+                ledger.append(occurrenceId, event)
+            }
+        }
+        var until: Instant? = null
+        // Its end comes right after the alarm core put it in the rings, before the ring controller has it.
+        val late = object : EngineLog {
+            override fun event(name: String, vararg fields: Pair<String, Any?>) {
+                log.event(name, *fields)
+                if (name == "DELIVERED") nextRings[tue]?.let { clock.now = it.until.also { end -> until = end } }
+            }
+        }
+        val nextEngine = AlarmEngine(repository, watched, os, clock, late, ReservationBudget.DEFAULT, nextRings)
+        val nextReconciles = Reconciles(Lazy { nextEngine }, scope, late, clock)
+        val next = RingController(Lazy { nextEngine }, nextRings, nextRinger, nextReconciles, clock, late, scope)
+        next.onTrigger(DeliveredTrigger(tue, tue0700), null)
+        assertTrue(until != null)
+        assertEquals(emptyList<Ring>(), nextRinger.started)
+        assertNull(nextRings[tue])
+        assertTrue(events.any { it.first == "RING_OVER" && it.second["occurrenceId"] == tue })
+        // Out of the rings before the alarm core recorded it run out (that may wait behind a pass).
+        assertTrue(recorded)
+        assertNull(ringsAsRecorded)
     }
 
     @Test
