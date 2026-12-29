@@ -687,3 +687,44 @@ LXC(자동):
 CI(GitHub Actions): [#125](https://github.com/jjyn0215/larmu/actions/runs/52458249412)(코드 원격 `115f21ac` = 로컬 `a0382ba4`, 문서 원격 `4ee9d307` = 로컬 `c5efddf3`). 18개 잡이 모두 초록이고 재실행은 없었다. 새 Android 잡에서 `:core:alarm:testDebugUnitTest`가 캐시 없이 실행됐다.
 
 redroid: 이번에도 돌리지 않았다. 바뀐 것은 요청 앞 원장 쓰기가 몇 초 걸려 울림 창 끝 10초에 드는 경계다. redroid에서는 그 시점을 맞춰 만들 수 없어 단위 시험과 모델 시험으로만 확인했다.
+
+### R2 2부 2단계 뒷부분 1(복구 수신기와 주기 대사, ADR 0040), 2026-12-29
+
+앞 단계에서 적지 않은 CI(이 브랜치, `CI` 워크플로):
+
+| 실행 | 커밋 | 결과 |
+|---|---|---|
+| [#110](https://github.com/jjyn0215/larmu/actions/runs/52283397105) | 원격 `62fb0026`(2-2a 2차 리뷰 수정의 첫 push) | 실패: 새 흐름 시험 `aButtonOfAnEarlierCycleLeavesTheRingThatFollowed`가 스누즈 예약을 쓰기 전에 읽었다(시험의 경쟁). `92258a73`에서 예약을 기다리게 고쳤다. 공용 UI 한 잡은 Maven Central 429 |
+| [#112](https://github.com/jjyn0215/larmu/actions/runs/52285426970) | 원격 `d2838ed7`(코드 `1a8a3eaa`, 문서 `74a20fd1`, 시험 `92258a73`) | 18개 잡 모두 초록, 재실행 없음. 새 Android 잡의 `:core:data`·`:core:alarm`·`:feature:ringing`·`:feature:today`·`:app` 시험이 실행됐다 |
+| [#117](https://github.com/jjyn0215/larmu/actions/runs/52310946956) | 원격 `e0030843`(3차 리뷰 문서) | 취소(같은 브랜치에 새 push) |
+| [#118](https://github.com/jjyn0215/larmu/actions/runs/52311860920) | 원격 `f03692d9`(3차 리뷰 문서 `cb94b877`) | 초록 |
+| [#122](https://github.com/jjyn0215/larmu/actions/runs/52338928122) | 원격 `a4da5acd`(4차 리뷰 문서 `165d9f2e`) | 초록 |
+| [#126](https://github.com/jjyn0215/larmu/actions/runs/52459746547) | 원격 `3db16717`(5차 리뷰 문서 `9aed18e6`) | 초록. 2-2a 승인 커밋 |
+
+바뀐 것(ADR 0040, 판정은 그대로):
+- 복구 수신기 `app.larmu.engine.RecoveryReceiver`: BOOT_COMPLETED, LOCKED_BOOT_COMPLETED, MY_PACKAGE_REPLACED, TIME_SET, TIMEZONE_CHANGED, SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED. 잠금 해제 뒤면 `goAsync` 안에서 `reconcileAll`을 끝까지 돌리고 방송을 마친다. 잠금 해제 전에는 로그만.
+- 주기 대사: WorkManager 고유 주기 작업(`larmu.reconcile`, `app.larmu.engine.ReconcileWorker`), 15분, 첫 실행도 15분 뒤, `KEEP`. WorkManager는 첫 잠금 해제 뒤 필요할 때 시작한다.
+
+LXC(자동):
+
+| 항목 | 결과 |
+|---|---|
+| `:app:testDebugUnitTest` | 17 통과(새 `RecoveryTest` 6) |
+| `:core:alarm:testDebugUnitTest` | 175 통과(바뀐 시험 없음). 병합 매니페스트의 WorkManager 시작 초기화가 시험 앱에서도 돈다 |
+| 새 시험(`RecoveryTest`) | 복구 방송 다섯이 각각 대사를 끝낸 뒤 방송을 마친다(`goAsync`, 마친 때 `RECONCILED`의 원인 확인). 재부팅(알람·PendingIntent 지움, `BOOT_COMPLETED` 수 +1) 뒤 `BOOT_COMPLETED`가 알람 시계 둘을 다시 묻는다. 잠금 해제 전에는 여섯 방송 모두 `goAsync` 없이 로그만 남기고 대사도 WorkManager도 건드리지 않는다. 받지 않는 방송은 무시. 주기 작업은 하나이고 다시 예약해도 같은 작업이며(첫 실행 지연 15분), 그 지연이 지나면 `PERIODIC` 대사를 한다. 매니페스트: 여섯 방송이 `RecoveryReceiver`(directBootAware, 내보내지 않음)에 닿고 WorkManager 시작 초기화가 빠졌다 |
+| 변이 9개 | 모두 시험에 걸림: 대사 전에 방송을 마침, 수신기의 잠금 확인 없앰, 주기 예약의 잠금 확인 없앰, `KEEP` 대신 다시 넣기, 첫 실행 지연 없앰, 시작 초기화 남김, 매니페스트에서 TIME_SET 뺌, 작업이 대사하지 않음, 복구 수신기가 주기 대사를 예약하지 않음. 끝난 뒤 `git checkout`으로 되돌리고 작업 트리가 깨끗한지 확인 |
+
+redroid(에이전트, VM `redroid-gms-intel`, Android 15, 로컬 `c68730eb`를 `-PlarmuNext=true`로 빌드한 디버그 APK, 2026-12-29 15:19~15:36 KST). 로그는 `LarmuEngine` 태그(옛 앱 `app.larmu.debug`의 로그도 같은 태그라 사건 이름으로 가렸다):
+
+| 시나리오 | 결과 |
+|---|---|
+| 설치 뒤 앱 시작 | `APP_START` 대사, 감시 작업 예약. WorkManager 작업은 자기 네임스페이스(`androidx.work.systemjobscheduler`)의 ID 1000, 첫 실행 +14분 47초. 감시 작업과 따로다 |
+| 알람 셋(`LOAD`, 15:26·15:28·15:30 매일) | `DEBUG_LOAD` 대사가 알람 시계 6개를 물었다 |
+| 시간대 변경(`cmd alarm set-timezone America/New_York`) | `RECOVERY TIMEZONE_CHANGED` → 대사 `armed 0`(24 ms). AlarmManager의 예약은 같은 순간(`origWhen` 밀리초 그대로, 표시만 01:26) |
+| 업데이트(`install -r`) | `RECOVERY PACKAGE_REPLACED` → 대사 `armed 0`, 감시 작업 `STANDING`. 업데이트는 예약과 감시 작업을 지우지 않는다 |
+| 재부팅(`docker restart`) | `LOCKED_BOOT` 대사가 6개를 다시 물었다(기록이 앞 부팅의 것, 감시 작업 `UNSET`). redroid는 잠금 암호가 없어 `LOCKED_BOOT_COMPLETED` 때 이미 잠금 해제 상태다. 이어서 `BOOT` 대사 `armed 0`. WorkManager 작업은 재부팅 뒤에도 같은 시각으로 남았다 |
+| 재부팅 뒤 트리거 | 15:26:00.021에 트리거, 같은 밀리초 대에 `RING_STARTED`. 대사가 다음 회차(12-31 15:26)를 채웠다 |
+| 주기 대사 | 15:35:01에 `PERIODIC` 대사(울리는 셋은 `RINGING_HERE`, `armed 0`, 21 ms). 다음 실행이 +14분 58초로 다시 잡혔다 |
+| 정리 | `app.larmu.next.debug` 삭제, 기준 상태(Asia/Seoul, auto_time_zone=1, deviceidle 비활성, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+**예약과 울림 시작 로그까지 본 것이다. 실제 소리·진동은 확인하지 않았다.** 시계 변경(`TIME_SET`)은 redroid에서 하지 않았다: 컨테이너의 시계는 VM 커널 시계라 바꾸면 VM 전체가 바뀐다. 단위 시험으로만 확인했다. 정확 권한 허용 방송은 API 31·32에서만 생긴다(redroid는 API 35, `USE_EXACT_ALARM`). 역시 단위 시험만 했다. 암호 잠금이 있는 기기의 `LOCKED_BOOT_COMPLETED`(로그만)와 그 뒤 `BOOT_COMPLETED`는 사용자 실기기 몫이다(매트릭스 A 부팅).

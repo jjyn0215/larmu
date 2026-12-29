@@ -1573,3 +1573,11 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 고친 것(모델 시험): 대사의 원장 쓰기에 지연(2%는 1~7초)을 넣었다. 창 끝과 롤백 뒤 다시 열 때 기기가 바쁜 때(쓰기 1~3초, 알람 2~4.9초 늦음)를 넣었다. 들고 있는 알람 시계 위에 가드가 닫힌 뒤 늦은 울림·재개를 묻지 않는지 확인한다. "판정한 때"는 원장에 쓰기 시작한 때로 센다.
 - 문서: ADR 0038 결정 10(5차 리뷰 반례, 시각 표, 마감 가드, `RECHECK_LAG`의 몫, 모델 시험), "받아들인 것"의 재확인·마감 가드 문장, 5차 리뷰 표를 고쳤다. ADR 목록과 android/README도 고쳤다.
 - 검증: LXC `:core:alarm` 175 통과(모델 기본 280회, 16초). 고친 엔진으로 모델 시험 구성마다 2000시드(1만 회) 통과. 고치기 전 엔진은 기본 280회에서 3회, 구성마다 500시드에서 18/2500이 실패한다. 새 단위 시험(`theDeadlineGuardIsReadAgainAsAlarmManagerIsAsked`)도 고치기 전 엔진에서 실패한다. redroid는 돌리지 않았다(창 끝 몇 초의 경계라 그 시점을 만들 수 없다). CI #125는 18개 잡이 모두 초록이다(`docs/android-next-verification.md`).
+
+## 새 Android 앱 R2 2부 2단계 뒷부분 1: 복구 수신기와 주기 대사(2026-12-29, 브랜치 `android-r2b`, ADR 0040)
+- 2-2b를 셋으로 나눴다: 복구 수신기·주기 대사(이번), Direct Boot 사본, 울림 준비 화면. 시작 전에 Hard problems의 2-2a 수정(`92258a73..9aed18e6`, ADR 0038 결정 9·10)을 읽었다. 판정은 바꾸지 않았다.
+- 복구 수신기 `app.larmu.engine.RecoveryReceiver`(옛 이름): BOOT_COMPLETED, LOCKED_BOOT_COMPLETED, MY_PACKAGE_REPLACED, TIME_SET, TIMEZONE_CHANGED, SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED. 잠금 해제 뒤면 `goAsync` 안에서 `reconcileAll`을 끝까지 돌리고 방송을 마친다(묶음 1초를 쓰지 않음). 잠금 해제 전에는 로그만. USER_UNLOCKED는 매니페스트 수신기에 오지 않아 뺐다.
+- 주기 대사: WorkManager 고유 주기 작업(`larmu.reconcile`, `app.larmu.engine.ReconcileWorker`, 옛 이름), 15분, 첫 실행도 15분 뒤, `KEEP`. 앱 시작과 복구 수신기가 예약한다. WorkManager는 시작 초기화를 빼고 `LarmuApp`(`Configuration.Provider`, `HiltWorkerFactory`, JobScheduler ID 1000~99999)로 필요할 때 시작한다. 잠금 해제 전에는 부르지 않는다. work 2.12.0, androidx.hilt hilt-work 1.4.0.
+- 쌍 예약의 예산 셈(ADR 0038 남은 것)은 확인만 했다. 더 세는 쪽이라 한도를 넘지 않는다. 고치려면 알람별 전달 기록과 `keptCount`를 바꿔야 해서(판정 변경) 결정 대기로 올렸다(ADR 0040 받아들인 것).
+- 문서: ADR 0040(새로), ADR 목록, android/README(복구 절, 옛 이름 표, 버전 표), 검증 기록.
+- 검증: LXC `:app` 17(새 `RecoveryTest` 6)·`:core:alarm` 175 통과, 변이 9개 모두 잡힘. redroid(Android 15)에서 시간대 변경·업데이트·재부팅 뒤 대사, 재부팅 뒤 정시 트리거와 울림 시작, WorkManager 주기 대사(15분 뒤 `PERIODIC`)를 확인했다. 시계 변경은 VM 커널 시계라 redroid에서 하지 않았다. 실제 소리·진동과 암호 잠금 기기는 실기기 몫.

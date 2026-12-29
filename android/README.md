@@ -4,7 +4,7 @@
 옛 앱(`androidApp`, 0.2.x)과 `shared/*`는 동결이고 이 빌드는 그것들에 의존하지 않는다(의존할 길도 없다: 루트 빌드와 따로 도는 독립 Gradle 빌드).
 
 지금 단계: **R2**(로그인 없이 쓰는 로컬 알람, 아래 절). 1부(편집·저장·예약), 2부 1단계(예약 한도), 2단계 앞부분(울림 FGS·울림 화면·스누즈·해제·제한 알림·fail-open)까지 했다.
-남은 것은 2단계 뒷부분이다: Direct Boot 사본, 복구 수신기와 주기 대사, 권한 안내(울림 준비 화면: 정확 권한·백그라운드 제한·알림·전체 화면 알림).
+2단계 뒷부분(2-2b)은 셋으로 나눈다: 복구 수신기와 주기 대사(2-2b-1, 했음, ADR [0040](../docs/adr/0040-android-recovery.md)), Direct Boot 사본(2-2b-2), 권한 안내(2-2b-3, 울림 준비 화면: 정확 권한·백그라운드 제한·알림·전체 화면 알림).
 R0은 빈 앱, 모듈 뼈대, Hilt, Navigation Compose, 생성된 문구·토큰, CI 잡. R1은 `:core:logic` 알람 로직과 `shared/fixtures` 러너.
 
 ## 명령
@@ -27,7 +27,7 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
 | `:app` | Android 앱 | `Application`(Hilt 루트), `MainActivity`, 내비게이션 그래프, 매니페스트, 서명 | 전부 |
 | `:core:logic` | **순수 Kotlin/JVM** | 알람 로직과 `shared/fixtures` 러너(R1). Android SDK 없음 | kotlinx-serialization-json만(시간은 JDK `java.time`) |
 | `:core:data` | Android 라이브러리 | Room 원장(R2), DataStore, Retrofit, 리포지토리, 옛 앱 데이터 가져오기(R3·R5) | `:core:logic` |
-| `:core:alarm` | Android 라이브러리 | 대사·예약(R2 1부, 예산 2부 1단계), 수신기, 울림 FGS·알림·소리(2부 2단계), DE 사본, 복구(2부 2단계 뒷부분) | `:core:logic`, `:core:data` |
+| `:core:alarm` | Android 라이브러리 | 대사·예약(R2 1부, 예산 2부 1단계), 수신기, 울림 FGS·알림·소리(2부 2단계), 복구 수신기·WorkManager 주기 대사(2-2b-1), DE 사본(2-2b-2) | `:core:logic`, `:core:data` |
 | `:core:designsystem` | Android 라이브러리 | 테마, 토큰, 공용 컴포넌트, 모든 계약 문구(`R.string.*`) | — |
 | `:feature:today` | Android 라이브러리 | 오늘 화면: 로컬 알람 목록, 남은 시간, 켜기·끄기 | `:core:designsystem`, `:core:alarm` |
 | `:feature:edit` | Android 라이브러리 | 알람 편집: 시각, 반복, 이름, 스누즈 간격, 울림 방식, 알람음, 삭제 | `:core:designsystem`, `:core:alarm` |
@@ -114,7 +114,12 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
   - 전체 대사는 트리거마다 하지 않는다(`Reconciles`): 첫 요청 1초 뒤에 한 번, 그사이의 요청을 모두 모아 돈다. 같은 시각 트리거 100개도 하나에 몇 밀리초씩 처리되고, 트리거는 대사를 한 번 넘게 기다리지 않는다(2부 1단계 부하 시험에서 트리거마다 약 1초 걸린 대사가 뒤 트리거를 1분 넘게 붙잡아 늦은 울림을 다시 물었다).
     대사가 시각이 지났는데 아직 올 수 있는 알람을 두면 그 판정이 바뀌는 첫 때(`recheckAt`)를 알리고, `Reconciles`가 프로세스 안에서 그때 다시 돈다(`RECHECK`, ADR 0038 결정 10). 울림 창 끝 가까이에서는 그때가 `lastWait`을 넘지 않는다.
   - 판정 전체는 무작위 모델 시험(`ReservationModelTest`)이 지킨다: 가짜 AlarmManager(받은 때부터 5초, `SLACK`보다 긴 자기 지연, 한도, 강제종료, 재부팅, 권한 회수)와 아무 때나 끝나는 프로세스, 울림 창 끝 가까운 열기·닫힘·끊김을 시드마다 돌려, 두 번 울림, 기한 안 울림(고장 뒤 판정할 기회가 있었던 것), 살아 있는 알람 시계 밀기를 본다. `LARMU_MODEL_SEEDS`·`LARMU_MODEL_SEED`·`LARMU_MODEL_ALL`(변이 시험: 모든 시드를 돌리고 실패 수를 알림).
-  - 첫 잠금 해제 전에는 원장을 읽지 못해 로그만 남긴다(DE 사본은 2부 2단계 뒷부분).
+  - 첫 잠금 해제 전에는 원장을 읽지 못해 로그만 남긴다(DE 사본은 2-2b-2).
+- 복구(ADR 0040, PRD 6.3.6·6.3.7·6.3.9): 대사를 부르는 곳은 편집, 앱 시작(`MainActivity.onStart`), 트리거·답(묶음), 재확인, 그리고 아래 둘이다. 모두 같은 `reconcileAll`이고 판정은 같다(ADR 0038 결정 10).
+  - 복구 수신기(`app.larmu.engine.RecoveryReceiver`, 옛 이름): `BOOT_COMPLETED`(잠금 해제 뒤 옴), `LOCKED_BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, `TIME_SET`, `TIMEZONE_CHANGED`, `SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED`(API 31+, 허용될 때만 옴).
+    잠금 해제 뒤면 `goAsync` 안에서 대사를 끝까지 돌리고 방송을 마친다(묶음 1초를 쓰지 않음: 방송이 끝나면 프로세스가 곧 끝날 수 있다). 예약만 한다. 지금 울려야 할 회차는 대사가 늦은 울림으로 묻고 그 트리거가 울림 FGS를 시작한다. 첫 잠금 해제 전에는 로그만(`RECOVERY_LOCKED`). `USER_UNLOCKED`는 실행 중 등록한 수신기에만 와서 매니페스트에 넣지 않는다.
+  - 주기 대사(`app.larmu.engine.ReconcileWorker`, 고유 작업 `larmu.reconcile`, 둘 다 옛 이름): 15분마다(첫 실행도 15분 뒤), 이미 있으면 그대로(`KEEP`), 실패하면 WorkManager 백오프. 앱 시작과 복구 수신기가 예약한다. OS가 늦출 수 있고 정시를 맡지 않는다. 트리거가 없을 때 대기 회차(ADR 0037), 끊긴 울림의 재개, 프로세스와 함께 사라진 재확인을 채운다.
+    WorkManager는 데이터베이스가 자격 증명 암호화 저장소에 있어 첫 잠금 해제 뒤 필요할 때 시작한다: 매니페스트에서 시작 초기화를 빼고 `LarmuApp`이 설정(Hilt 작업 팩토리, JobScheduler ID 1000~99999, 감시 작업 ID 아래)을 준다. 잠금 해제 전에는 부르지 않는다.
 - 울림(ADR 0016·0038): 정확 권한이 있으면 울림 FGS 하나(`AlarmRingingService`)가 모든 울림을 맡는다. `startForegroundService` 뒤에는 늘 `startForeground`를 부르고, 유형은 API 34+ `systemExempted`(소리가 있으면 `mediaPlayback` 더함), 29~33 `mediaPlayback`(진동만이면 없음).
   권한이 없거나 FGS를 시작·전경 전환하지 못하면 제한 알림이다(울림마다 하나, 울림 방식별 채널의 소리 한 번, 마감에 저절로 사라짐). 엔진이 트리거에서 예외를 내면 한 번 울린다(fail-open: 프로세스에서 회차당 한 번, 이름·스누즈 없음, 여기서만 끔). 우리 코루틴이 취소된 것이 아닌 `CancellationException`(Room이 DB가 닫히면 던진다)도 실패로 본다.
   - 소리(`RingPlayer`, docs/sound-plan.md): 진동을 먼저 시작하고 그 뒤 오디오 포커스를 묻고 미디어를 준비한다(소리만 울림은 그동안 진동하지 않음). 포커스는 3초 동안 다시 묻고 없으면 그대로 재생한다(알람은 조용히 두지 않는다). 통화 중에는 소리가 기다린다. 플레이어는 하나이고 첫 소리 울림의 소리를 소리 울림이 다 끝날 때까지 유지한다. 번들 소리(`ui-contract/sound`, 빌드 때 `res/raw`로 복사)는 매니페스트의 램프대로 커지고, 없으면 시스템 알람음이다. `USAGE_ALARM`, 알람 음량은 바꾸지 않는다.
@@ -154,10 +159,10 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
 | Application | `app.larmu.LarmuApp` | 같은 이름 |
 | 런처 Activity | `app.larmu.MainActivity`(App Links `https://larmu.app/invite`·`/pair`, `autoVerify`) | 같은 이름, App Links 없음 |
 | 울림 Activity | `app.larmu.engine.AlarmActivity`(directBootAware, showWhenLocked, turnScreenOn) | 같은 이름(R2 2부, `:feature:ringing`) |
-| 수신기 | `app.larmu.engine.AlarmReceiver`(예약 트리거), `app.larmu.engine.AlarmActionReceiver`(알림 행동), `app.larmu.engine.RecoveryReceiver`(BOOT_COMPLETED, LOCKED_BOOT_COMPLETED, USER_UNLOCKED, MY_PACKAGE_REPLACED, TIME_SET, TIMEZONE_CHANGED, SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED), 모두 directBootAware | `AlarmReceiver`(R2 1부)·`AlarmActionReceiver`(R2 2부) 같은 이름(`:core:alarm`). `RecoveryReceiver`는 2부 2단계 뒷부분 |
+| 수신기 | `app.larmu.engine.AlarmReceiver`(예약 트리거), `app.larmu.engine.AlarmActionReceiver`(알림 행동), `app.larmu.engine.RecoveryReceiver`(BOOT_COMPLETED, LOCKED_BOOT_COMPLETED, USER_UNLOCKED, MY_PACKAGE_REPLACED, TIME_SET, TIMEZONE_CHANGED, SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED), 모두 directBootAware | `AlarmReceiver`(R2 1부)·`AlarmActionReceiver`(R2 2부) 같은 이름(`:core:alarm`). `RecoveryReceiver`(2-2b-1) 같은 이름, USER_UNLOCKED는 뺌(매니페스트 수신기에 오지 않음) |
 | 서비스 | `app.larmu.engine.AlarmRingingService`(FGS `systemExempted\|mediaPlayback`, directBootAware), `app.larmu.net.LarmuMessagingService`(FCM) | `AlarmRingingService` 같은 이름(R2 2부, `:core:alarm`). FCM은 R3 |
 | 예약 PendingIntent | `AlarmReceiver`, action `app.larmu.action.ALARM_TRIGGER`, data `larmu://occurrence/<occurrenceId>`, requestCode 0, `FLAG_IMMUTABLE`(extras `kind`·`alarmId`는 식별에 안 들어감). 정확·부정확 예약이 같은 식별을 썼다. 알림 행동은 action `app.larmu.action.ALARM_ACTION` | 알람 시계는 같은 식별, 부정확 알람은 requestCode 2(ADR 0035, extras에 요청 시각 `at` 추가, R2 1부, `AndroidOsAlarmsTest`). 옛 앱의 부정확 예약(requestCode 0)은 새 앱이 그 회차를 요청하거나 취소할 때 함께 지워진다. 알림 행동은 같은 action, data `larmu://action/<SNOOZE\|DISMISS>/<occurrenceId>/<cycleId>`(R2 2부, cycle을 식별에 넣음. 옛 앱의 data는 cycle 조각이 없고 cycle을 extra로 실었다. 새 수신기는 그것도 읽는다) |
-| WorkManager | 작업 클래스 `app.larmu.engine.ReconcileWorker`(고유 `larmu.reconcile`, 주기), `app.larmu.net.AccountSyncWorker`(`larmu.account-sync`), `app.larmu.net.ActionSendWorker`(`larmu.action-send`, `larmu.report-send`) | 없음. 클래스가 없으면 WorkManager가 그 작업을 실패시키므로 같은 이름으로 두거나 고유 이름으로 취소한다 |
+| WorkManager | 작업 클래스 `app.larmu.engine.ReconcileWorker`(고유 `larmu.reconcile`, 주기), `app.larmu.net.AccountSyncWorker`(`larmu.account-sync`), `app.larmu.net.ActionSendWorker`(`larmu.action-send`, `larmu.report-send`) | `app.larmu.engine.ReconcileWorker`와 `larmu.reconcile`은 같은 이름(2-2b-1, 주기 대사). 나머지 둘은 없음: 클래스가 없으면 WorkManager가 그 작업을 실패시키므로 같은 이름으로 두거나(R3) 고유 이름으로 취소한다(R5) |
 | 알림 채널 | `alarm_ringing_v1`, `alarm_ringing_shown_v1`, `alarm_limited_v1`, `alarm_limited_sound_v1`, `alarm_limited_vibrate_v1` | 같은 ID(R2 2부, 사용자가 바꾼 소리·중요도 유지). 이름은 옛 앱 문구(`:feature:ringing` `res/values*`) |
 | 권한 | INTERNET, ACCESS_NETWORK_STATE, SCHEDULE_EXACT_ALARM(maxSdk 32), USE_EXACT_ALARM, USE_FULL_SCREEN_INTENT, FOREGROUND_SERVICE(+SYSTEM_EXEMPTED, MEDIA_PLAYBACK), RECEIVE_BOOT_COMPLETED, POST_NOTIFICATIONS, VIBRATE, WAKE_LOCK, CAMERA(카메라 기능 선택) | R2 1부: SCHEDULE_EXACT_ALARM(maxSdk 32), USE_EXACT_ALARM, RECEIVE_BOOT_COMPLETED, WAKE_LOCK. R2 2부: VIBRATE, POST_NOTIFICATIONS, USE_FULL_SCREEN_INTENT, FOREGROUND_SERVICE(+SYSTEM_EXEMPTED, MEDIA_PLAYBACK). 나머지(INTERNET, ACCESS_NETWORK_STATE, CAMERA)는 쓰는 단계에서(R5 전에 옛 목록과 같게) |
 
@@ -186,3 +191,5 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
 | Room(`room-runtime`·`room-ktx`·`room-compiler`·Gradle 플러그인) | 2.8.5 | R2에 더함(2026-12-21 최신 안정판). KSP로 처리, 스키마 내보내기는 `androidx.room` 플러그인. `withTransaction`·`Flow` 쿼리 |
 | kotlinx-coroutines-test | 1.11.0 | R2에 더함(최신 안정판, 1.12는 rc). `runTest` |
 | AndroidX Test core | 1.7.0 | R2에 더함(최신 안정판). Robolectric 시험의 `ApplicationProvider` |
+| WorkManager(`work-runtime`·`work-testing`) | 2.12.0 | R2 2부 2-2b-1에 더함(2026-12-29 최신 안정판). 최소 compileSdk 35, Room 2.7 이상(2.8.5로 해석). `CoroutineWorker`는 `work-runtime`에 있다 |
+| AndroidX Hilt(`hilt-work`·`hilt-compiler`) | 1.4.0 | 같은 날 더함. 위 `hilt-lifecycle-viewmodel-compose`와 같은 버전(최신 안정판). `@HiltWorker`, `HiltWorkerFactory` |
