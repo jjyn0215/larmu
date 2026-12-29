@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -438,7 +439,14 @@ type S struct {
 	goldens []string
 	// retries are the retry waits the drains wrote and checkRetries checked (worker_test.go), by delivery_outbox id.
 	retries map[int64]time.Time
+	// forwardedFor, when set, is the X-Forwarded-For of every request that sends none (ForwardedFor).
+	forwardedFor string
 }
+
+// ForwardedFor sends address as X-Forwarded-For on every later request that sends none ("" stops), as Caddy does in
+// production: for the scenarios whose rows keep the client's address reference. Without the header the Kotlin server reads
+// the peer's host name ("localhost") and Go its IP (README known difference 2).
+func (s *S) ForwardedFor(address string) { s.forwardedFor = address }
 
 // Stored is one text value the run's database holds now (query with $1… args), "<null>" for NULL, "<no row>" without a
 // row: for the scenarios that assert what a server kept, which the comparison alone cannot (both modes may start on the
@@ -624,7 +632,11 @@ func (s *S) exchange(label string, r Req) (Exchange, Resp, error) {
 	if r.Body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	for _, h := range r.Headers {
+	headers := r.Headers
+	if s.forwardedFor != "" && !slices.ContainsFunc(headers, func(h [2]string) bool { return strings.EqualFold(h[0], "X-Forwarded-For") }) {
+		headers = append(slices.Clone(headers), H("X-Forwarded-For", s.forwardedFor))
+	}
+	for _, h := range headers {
 		req.Header.Add(h[0], h[1])
 	}
 	resp, err := s.client.Do(req)
@@ -647,7 +659,7 @@ func (s *S) exchange(label string, r Req) (Exchange, Resp, error) {
 			hdr = append(hdr, [2]string{strings.ToLower(k), v})
 		}
 	}
-	logged := r.Headers
+	logged := headers
 	if r.Logged != nil {
 		logged = r.Logged
 	}

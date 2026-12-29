@@ -160,7 +160,8 @@ func (rs *routes) pairingRoutes(rt *httpx.Router) {
 			if err := rs.app.CancelPairingByRequester(r.Context(), id, secret, rs.clientNetworkRef(r), httpx.RequestID(r.Context())); err != nil {
 				return err
 			}
-			w.WriteHeader(http.StatusNoContent)
+			// respondText("", NoContent): Ktor still writes the text content type.
+			httpx.WriteEmpty(w, http.StatusNoContent)
 		} else {
 			p, err := rs.principal(r)
 			if err != nil {

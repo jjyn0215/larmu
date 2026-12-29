@@ -282,7 +282,7 @@ PC(`POST /pairings`)나 브라우저(`POST /pairings/web`, web-qr)가 QR을 띄�
   - 검사 순서: 라우트는 비밀(`Pairing ` 머리글) → 본문 → 경로 ID → `wait`(Kotlin `toIntOrNull`, 0..25)·`seen`(enum 이름 그대로), 서비스는 한도 → 플랫폼 → 기기 필드 → 열기. 승인은 상태 → 같은 계정 → 코드 → 설치·한도.
   - 코드가 틀리면 페어링을 닫고(REJECTED `CODE_MISMATCH`) 그 422를 커밋한 영수증으로 답한다. 승인한 휴대폰 세션이 끝나면 완료는 410, 승인 뒤 한도가 찬 PC는 알람 없이 로그인한다(`overLimitSignsInOff`). 브라우저는 알람을 받지 않는다. 감사 기록과 결과 값, 커밋 뒤 긴 대기 깨우기(미리보기, 승인, 취소)도 같다.
 - **코드 난수**: 두 자리 코드와 보기 3개는 Kotlin(`twoDigits`, `codeChoices`의 `shuffled(random)`, 곧 `Collections.shuffle`)과 같은 수식으로 뽑는다(`javaNextInt`, `codeChoices`). 운영은 crypto/rand의 31비트 값이다. JDK 17로 잰 표를 단위 시험으로 둔다(`TestCodeChoices`).
-- **비교 시험의 대본**: 코드는 두 자리라 페어링끼리 겹치므로 정규화로 이름을 붙일 수 없다. 그래서 두 시험 서버가 `POST /_test/pairing-draws`로 받은 값을 차례로 뽑는다. Go는 `App.PairingRandom`(운영은 nil)을 쓴다. Kotlin은 시험 소스 `ParityServer.kt`가 맨 앞에 넣은 보안 provider(`ParityRandomProvider`)가 `PairingsKt`가 만든 `SecureRandom`만 대본으로 바꾸고(만드는 자리를 스택으로 판별), 나머지는 DRBG에 맡긴다. 대본이 떨어지면 무작위다. 시나리오는 페어링마다 대본을 먼저 보낸다(`pairingDraws`).
+- **비교 시험의 대본**: 코드는 두 자리라 페어링끼리 겹치므로 정규화로 이름을 붙일 수 없다. 그래서 두 시험 서버가 `POST /_test/pairing-draws`로 받은 값을 차례로 뽑는다. Go는 `App.PairingRandom`(운영은 nil)을 쓴다. Kotlin은 시험 소스 `ParityServer.kt`가 맨 앞에 넣은 보안 provider(`ParityRandomProvider`)가 `PairingsKt`가 만든 `SecureRandom`만 대본으로 바꾸고(만드는 자리를 스택으로 판별), 나머지는 DRBG에 맡긴다. 대본이 떨어지면 무작위다. 시나리오는 페어링마다 대본을 먼저 보낸다(`pairingDraws`). 페어링 행은 요청한 주소와 네트워크의 참조를 남기므로, 시나리오는 Caddy처럼 `X-Forwarded-For`를 보낸다(`S.ForwardedFor`, 알려진 차이 2).
 - **정규화**: `"qrToken":"…"`은 `qr#n`, `"pollSecret":"…"`와 `Pairing …` 머리글은 `poll#n`이고, 같은 값은 같은 이름이다. 그래서 `qr_token_hash`는 `<hmac:pairing-token(qr#1)>`, `poll_secret_hash`는 `<sha256(poll#1)>`이 된다. 네트워크 참조는 `net:127.0.0.1`과, 보낸 `X-Forwarded-For`마다 `ip:X`·`net:<Kotlin networkOf>`(IPv6는 /64)로 다시 계산한다. 거부 기록의 경로 참조는 질의를 뺀 경로로도 다시 계산한다(`GET /pairings/{id}?wait=0`의 429). 시험은 `TestRenderNamesPairingSecrets`, `TestNetworkOf`.
 - **시나리오**(`parity/g6_test.go`):
   - `pairing-desktop`(교차): 만들기 거부(휴대폰 플랫폼, 설치 ID, 계획 알고리즘, 모르는 멤버, 기능 33개), 기본 플랫폼과 버전 자르기, 상태 읽기 거부(비밀 없음·다름·짧음·Bearer, 모르는 페어링, 잘못된 ID, `wait` 26·-1·글자, 소문자 `seen`), 미리보기(잘못된·모르는 토큰, 브라우저 403, 다른 네트워크와 같은 네트워크, 다른 계정 409), 승인(완료가 먼저면 409, 다른 계정 409, 키 없음, 빠진 멤버, 다시 승인, 재생), 다른 서버에서 완료(DESKTOP 세션, 그 뒤 모든 경로 410), 남긴 행.
@@ -323,7 +323,7 @@ Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응�
 1~6은 Go가 더 엄격하거나 프록시 없는 직접 연결에서만 보이는 것이고, 지금 클라이언트(웹 `JSON.stringify`, 앱 kotlinx)는 이런 입력을 보내지 않는다. 7~9는 리뷰(2026-12-21)에서 나온 것이고, 10~12는 G2 2단계, 13~17은 G3 1단계, 18은 G4 1단계, 19는 G4 3단계에서 생겼다. JDBC_URL TLS 차이는 위 표에 있다.
 
 1. Kotlin(kotlinx)은 받지만 Go는 400: 따옴표 안의 숫자·불리언(`"1"`, `"true"`), 지수 표기 정수(`1e0`), 앞자리 0(`01`), 문자열 안의 날 제어 문자(탭 등).
-2. `X-Forwarded-For`가 없을 때 Kotlin은 연결 상대의 호스트 이름(역방향 조회 가능)을, Go는 IP를 쓴다. Caddy 뒤에서는 헤더가 항상 있다.
+2. `X-Forwarded-For`가 없을 때 Kotlin은 연결 상대의 호스트 이름(역방향 조회 가능)을, Go는 IP를 쓴다. Caddy 뒤에서는 헤더가 항상 있다. 비교 시험에서 127.0.0.1의 Kotlin 참조는 이름(`localhost`로 보임, 재지 않음)의 것이라, 주소 참조를 행에 남기는 QR 로그인 시나리오는 Caddy처럼 헤더를 보낸다(`S.ForwardedFor`, G6 1단계 CI #127에서 드러남).
 3. Kotlin 응답에는 `Date` 헤더가 없고 Go에는 있다(본문·상태 같음).
 4. `Content-Type`의 charset이 UTF-8이 아닌 본문: Ktor는 그 charset으로 읽고 Go는 UTF-8로 읽는다.
 5. 잘못된 퍼센트 인코딩 경로(`/%zz`)는 Go 표준 서버가 핸들러 전에 평문 400으로 답한다(Kotlin 응답은 확인 안 함).

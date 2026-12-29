@@ -186,6 +186,8 @@ func webContractScenario(s *S) {
 	s.golden("DeviceList", s.Do("devices", 200, get("/devices", cookie(w.cookie))))
 	// web-qr: a browser signs in by QR (bob's phone approves); the completion answers as POST /sessions/web (cookie). The
 	// code is scripted (g6_test.go pairingDraws), so both servers write the same golden.
+	// The pairing rows keep the client's address references: sent as Caddy sends them (S.ForwardedFor).
+	s.ForwardedFor(pcAddress)
 	draws, _, _ := pairingDraws(1)
 	s.PairingDraws(draws...)
 	pr := s.golden("PairingCreated", s.Do("a browser's pairing", 201, post("/pairings/web", `{"deviceName":"Edge (Windows)"}`, H("Origin", origin))))
@@ -198,6 +200,7 @@ func webContractScenario(s *S) {
 	s.golden("WebSessionResponse.pairing", s.Do("the browser completes", 201, post(pairingPath+"/complete", "", H("Origin", origin), pairingAuth)))
 	s.golden("ApiError.pairingExpired", refuse("the browser completes again", 410, "PAIRING_EXPIRED",
 		post(pairingPath+"/complete", "", H("Origin", origin), pairingAuth)))
+	s.ForwardedFor("")
 
 	// Groups and invites, as the web manages them.
 	g := s.golden("GroupDto", s.Do("create Family", 201, post("/groups", `{"name":"Family","color":2}`, wk(w)...))).Field("groupId")

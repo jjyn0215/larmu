@@ -1616,3 +1616,4 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 시나리오 6개(`parity/g6_test.go`)와 `web-contract`의 QR 단계를 넣었다. 웹 계약 골든 5개를 `contractNotYet`에서 지워 Go 골든이 56개가 됐다. G5 몫은 남지 않았다.
 - Go만의 변경: 종료 때 긴 대기를 바로 풀어 지금 상태로 답한다(README 알려진 차이 24). 그대로 두면 25초 대기가 종료 제한 10초를 넘는다.
 - 변이 11개 중 10개가 잡혔다. 잡히지 않은 하나(`seen`과 같을 때만 기다리기 빼기)는 결과가 같다.
+- 첫 CI(#127)의 Kotlin 비교에서 두 가지가 드러나 고쳤다. PC 취소의 204에 Kotlin은 `respondText("")`라 `content-type: text/plain; charset=UTF-8`가 붙는다(Go도 `WriteEmpty`). 그리고 `X-Forwarded-For`가 없으면 Kotlin은 호스트 이름으로 주소 참조를 만든다(알려진 차이 2). 그래서 페어링 시나리오는 Caddy처럼 그 머리글을 보낸다(`S.ForwardedFor`). 손으로 적은 상태·오류 코드와 코드 대본은 Kotlin에서도 그대로 맞았다.

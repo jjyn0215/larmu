@@ -83,12 +83,17 @@ func (s *S) wantStored(label, query, want string, args ...any) {
 	}
 }
 
+// pcAddress is the X-Forwarded-For of every request that sends none (S.ForwardedFor): the rows keep the client's address
+// and network references, which without the header differ by design (README known difference 2).
+const pcAddress = "192.0.2.1"
+
 // otherSecret is a poll secret of the right shape that no pairing has.
 const otherSecret = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 // pairingDesktopScenario: a PC's pairing from creation to its session, every refusal on the way, and the completion on
 // the other implementation (cross).
 func pairingDesktopScenario(s *S) {
+	s.ForwardedFor(pcAddress)
 	alice := signUp(s, "alice", "Alice")
 	bob := signUp(s, "bob", "Bob")
 	browser, _ := signInWeb(s, "alice's browser", "dev:alice", "", 201)
@@ -180,6 +185,7 @@ func pairingDesktopScenario(s *S) {
 // pairingRejectionsScenario: a wrong code ends the pairing (committed, replayed), the PC cancels a pending one, the phone
 // rejects a scanned one; nobody else may.
 func pairingRejectionsScenario(s *S) {
+	s.ForwardedFor(pcAddress)
 	alice := signUp(s, "alice", "Alice")
 	bob := signUp(s, "bob", "Bob")
 	browser, _ := signInWeb(s, "alice's browser", "dev:alice", "", 201)
@@ -230,6 +236,7 @@ func pairingRejectionsScenario(s *S) {
 // pairingWebScenario: a browser's pairing (web-qr): an allowed Origin to start and to complete, the browser's name, never
 // alarms, and the session cookie at the end.
 func pairingWebScenario(s *S) {
+	s.ForwardedFor(pcAddress)
 	alice := signUp(s, "alice", "Alice")
 	s.Refuse("a browser's pairing without an Origin", 403, "ORIGIN_REQUIRED", post("/pairings/web", ""))
 	s.Refuse("a browser's pairing from another Origin", 403, "ORIGIN_DENIED", post("/pairings/web", "", H("Origin", "https://evil.example")))
@@ -273,6 +280,7 @@ func pairingWebScenario(s *S) {
 // pairingApprovalChecksScenario: the approval's checks against the account (the installation's platform, the plan's
 // receiving devices), a completion on a plan filled since, and an approval whose phone signed out.
 func pairingApprovalChecksScenario(s *S) {
+	s.ForwardedFor(pcAddress)
 	alice := signUp(s, "alice", "Alice")
 
 	// The PC claims the phone's installation: refused with alarms off as well.
@@ -321,6 +329,7 @@ func pairingApprovalChecksScenario(s *S) {
 // pairingPollsScenario: the PC's long-poll — answered at once on another state, after its wait without a change, at once
 // on a scan or an approval (the wake) — and the end of a pairing at its two minutes, then the reads of one pairing.
 func pairingPollsScenario(s *S) {
+	s.ForwardedFor(pcAddress)
 	alice := signUp(s, "alice", "Alice")
 	p := newPairing(s, "create", 1, false, pcBody("desktop-alice-0001", ""))
 
@@ -375,6 +384,7 @@ func pairingPollsScenario(s *S) {
 // pairingLimitsScenario: the per-network limits (three open, ten made per ten minutes), each network its own, and the
 // approving account's ten previews per ten minutes.
 func pairingLimitsScenario(s *S) {
+	s.ForwardedFor(pcAddress)
 	alice := signUp(s, "alice", "Alice")
 	open := []pairing{
 		newPairing(s, "open 1", 1, false, pcBody("desktop-alice-0001", "")),
