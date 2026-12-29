@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -241,6 +242,56 @@ func TestMaintenanceCommands(t *testing.T) {
 		}
 		if code, _, stderr := command("reapply-revocations"); code != 2 || !strings.Contains(stderr, "usage: reapply-revocations <journal-dir>") {
 			t.Errorf("no directory: exit %d %q", code, stderr)
+		}
+	})
+
+	// G6 3b review: an owner choice whose successor= is not a canonical UUID is ignored for the automatic rule, with a warning
+	// naming the entry's seq and kind (not the value); a readable one is honoured, without a warning. Followed from the
+	// journal file through the command to the log and the rows.
+	t.Run("reapply-revocations owner choice", func(t *testing.T) {
+		carol := uuid.New()
+		exec(`INSERT INTO users (id, auth_subject, display_name, ui_language, format_locale, display_zone_id, hour_cycle, age16_confirmed_at,
+			age_policy_version, terms_version, privacy_version, account_epoch, event_seq, event_floor, created_at, updated_at)
+			VALUES ($1, 'dev:carol', 'Carol', 'ko', 'ko-KR', 'Asia/Seoul', 'H23', now(), 'a', 't', 'p', 1, 0, 0, now(), now())`, carol)
+		unread, chosen := uuid.New(), uuid.New()
+		for _, g := range []uuid.UUID{unread, chosen} {
+			exec(`INSERT INTO groups (id, name, created_at, updated_at) VALUES ($1, 'Family', now(), now())`, g)
+			exec(`INSERT INTO memberships (group_id, user_id, role, membership_epoch, joined_at) VALUES ($1, $2, 'OWNER', 1, now()), ($1, $3, 'MEMBER', 1, now())`,
+				g, user, carol)
+		}
+		dir := t.TempDir()
+		entry := func(seq int, group uuid.UUID, detail string) string {
+			return `{"seq":` + strconv.Itoa(seq) + `,"kind":"MEMBERSHIP_ENDED","userId":"` + user.String() + `","subjectId":"` + group.String() +
+				`","detail":"` + detail + `","epoch":2,"at":"2026-12-30T00:00:00Z"}` + "\n"
+		}
+		if err := os.WriteFile(filepath.Join(dir, "revocations-2026-12-30.jsonl"), []byte(entry(10, unread, "LEFT successor=0-0-0-0-99")+
+			entry(11, chosen, "LEFT successor="+carol.String())), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		code, logs, _ := command("reapply-revocations", dir)
+		if code != 0 || !strings.Contains(logs, `"entries":2,"applied":2`) {
+			t.Fatalf("exit %d\n%s", code, logs)
+		}
+		const warning = `"msg":"revocation journal: an owner choice's successor is not a canonical UUID; the automatic rule hands over"`
+		if !strings.Contains(logs, warning+`,"seq":10,"kind":"MEMBERSHIP_ENDED"`) || strings.Count(logs, warning) != 1 || strings.Contains(logs, "0-0-0-0-99") {
+			t.Errorf("the warning: one for seq 10, without the value\n%s", logs)
+		}
+		// The automatic rule: carol has never been seen (no device), so no heir — the group is archived; the readable choice
+		// hands the other group to carol.
+		member := func(g, u uuid.UUID) string {
+			return value(`SELECT role || ' ' || membership_epoch || ' ' || (removed_at IS NULL)::text FROM memberships WHERE group_id = $1 AND user_id = $2`, g, u)
+		}
+		if got := value(`SELECT (archived_at IS NOT NULL)::text || ' ' || coalesce(owner_change_reason, '-') FROM groups WHERE id = $1`, unread); got != "true -" {
+			t.Errorf("the group whose choice was unreadable: %s", got)
+		}
+		if got := member(unread, user) + ", " + member(unread, carol); got != "MEMBER 2 false, MEMBER 1 true" { // an ending Owner row is MEMBER (Groups.kt:574)
+			t.Errorf("its members: %s", got)
+		}
+		if got := value(`SELECT (archived_at IS NULL)::text || ' ' || coalesce(owner_change_reason, '-') FROM groups WHERE id = $1`, chosen); got != "true TRANSFER" {
+			t.Errorf("the group whose choice was readable: %s", got)
+		}
+		if got := member(chosen, user) + ", " + member(chosen, carol); got != "MEMBER 2 false, OWNER 1 true" {
+			t.Errorf("its members: %s", got)
 		}
 	})
 

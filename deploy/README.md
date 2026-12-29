@@ -977,7 +977,7 @@ Docker inspect의 Memory/NanoCpus/RestartPolicy/PortBindings를 확인한다(Env
 `pg_restore --list` 검사, 원자 rename, SHA256 기록 후 **7일 이상 된 앱 dump/checksum만** 삭제한다.
 실패하면 완성본으로 표시하지 않으며 기존 백업을 먼저 지우지 않는다. 26시간 이내 완성 dump가 없으면 backup unhealthy다.
 
-**일일 dump를 운영 DB로 되돌리는 복원**도 복원이다: 서버를 멈춘 채 dump를 복원한 뒤, 아래 “M3 복구 런북” 5번 `reapply-revocations`와
+**일일 dump를 운영 DB로 되돌리는 복원**도 복원이다: 서버를 멈춘 채 dump를 복원한 뒤, 아래 “M3 복구 런북” 5번(Go 이미지면 `migrate` 다음 `reapply-revocations`)과
 6번 `start-sync-generation --after-restore`를 서비스 개방 전에 그 순서로 반드시 실행한다(S1-d6·S1-d7). 아래 임시 DB 복원 확인은 운영 DB를 바꾸지
 않으므로 해당하지 않는다.
 
@@ -1482,17 +1482,28 @@ dcf up -d --no-build --no-deps --wait --wait-timeout 180 server
 3. 새 볼륨에 복원: `docker run --rm --user postgres --env-file <pgbr env> -v <new-vol>:/var/lib/postgresql/data -v <repo or S3 env> <pitr image>
    pgbackrest --stanza=alarm --type=time --target="T" --target-action=promote restore`.
 4. 복원 볼륨으로 postgres 기동(원본과 같은 `max_connections` 이상), 승격 확인(`SELECT NOT pg_is_in_recovery()`).
-5. **서비스 개방 전** 외부 철회 원장 재적용: `docker run --rm … <server image> reapply-revocations /var/lib/letsalarm/revocations`
-   (계정 삭제·세션/기기 철회·멤버십 종료·행동 동의 철회·공유 OFF를 원장 epoch 기준 값 멱등으로 재적용 — 복원 상태가 더 새면 유지,
-   낡았으면 원장 epoch까지 올림, 행이 없으면 OFF로 생성; 원장 재기록 없음; 만료 큐/effect 폐기). 필요 시 `POST /sessions/revoke ALL` 대체로
-   모든 사용자 재인증(account_epoch 증가)을 운영 SQL로 수행. **멱등**이라 다시 돌려도 바뀌는 것이 없다. 이 명령은 sync 세대를 건드리지 않는다(S1-d7).
+5. **서비스 개방 전** 스키마 맞추기와 외부 철회 원장 재적용. 이미지에 따라 순서가 다르다(Go 전환 G8 전까지 운영 이미지는 Kotlin).
+   - **Go 이미지**(docs/server-go-plan.md 4.2 7): 먼저 `dc run --rm --no-deps migrate`(Flyway CLI 일회성, `compose.server-go.yaml`)로 복원된 DB를
+     이 이미지의 스키마로 올린다(이미 최신이면 적용할 것 없음으로 끝남). 그다음 `docker run --rm … <server image> reapply-revocations /var/lib/letsalarm/revocations`.
+     Go 서버는 운영 명령에서도 마이그레이션을 하지 않고 스키마가 기대 버전(V13)인지만 본다. 아니면 로그 `database schema`와 함께 1로 끝나고
+     아무것도 바꾸지 않는다(그때는 migrate를 다시 확인한다).
+   - **Kotlin 이미지**(지금 운영): `docker run --rm … <server image> reapply-revocations /var/lib/letsalarm/revocations`가 migrate를 먼저 한다.
+     따로 migrate 단계는 없다.
+   - Go는 원장 디렉터리가 없거나, 읽을 수 없는 줄(크래시로 잘린 항목 중 다른 줄에 온전히 남지 않은 것 포함)이 있으면 **아무것도 바꾸지 않고**
+     1로 끝나며 그 파일·줄을 로그에 남긴다. 그 줄을 확인해 고치거나 지운 뒤 다시 실행한다(server-go/README 'G6 3단계 뒷부분'). 끝 상태 2는
+     명령줄 오류다. Kotlin은 같은 경우 예외로 실패하고(파일·줄 없음), 없는 디렉터리는 비어 있는 원장으로 읽는다(`entries=0`이면 경로부터 확인).
+   - 하는 일(두 이미지 같음): 계정 삭제·세션/기기 철회·멤버십 종료·행동 동의 철회·공유 OFF를 원장 epoch 기준 값 멱등으로 재적용 — 복원 상태가 더 새면 유지,
+     낡았으면 원장 epoch까지 올림, 행이 없으면 OFF로 생성; 원장 재기록 없음; 만료 큐/effect 폐기. 필요 시 `POST /sessions/revoke ALL` 대체로
+     모든 사용자 재인증(account_epoch 증가)을 운영 SQL로 수행. **멱등**이라 다시 돌려도 바뀌는 것이 없다. 이 명령은 sync 세대를 건드리지 않는다(S1-d7).
 6. **서비스 개방 전, 5번 다음, 복원 직후 한 번만** 새 sync 세대 시작:
    `docker run --rm … <server image> start-sync-generation /var/lib/letsalarm/revocations --after-restore`(S1-d6·S1-d7, s1-verification 14.12).
+   Go 이미지는 원장 디렉터리가 없으면 만들지 않고 1로 끝난다(Kotlin은 만든 뒤 세대를 적는다. 틀린 경로면 진짜 원장 디렉터리에 세대가 남지 않는다).
    - 하는 일: 모든 사용자의 로그가 새 세대의 시작값부터 이어지고 바닥도 그리로 올라간다. 그래서 복원 전에 받은 모든 cursor는 410
      `FULL_SYNC_REQUIRED` + 사유 `SERVER_RESTORED`를 받아 스냅숏으로 다시 맞춘다. 이 단계를 빼면 복원 시점을 지난 cursor를 가진 기기는 빈 페이지만
      받고 복원 뒤 이벤트를 놓친다.
    - 세대 번호는 원장 디렉터리의 `sync-generation` 파일에도 남는다(DB 밖이라 복원을 견딤, 그보다 이전 시점으로 다시 복원해도 같은 세대를 다시
-     쓰지 않음). 그래서 원장 디렉터리는 **쓰기 가능**하게 마운트한다(5번은 읽기 전용이어도 된다). 스키마는 옮기지 않는다(5번이 이미 옮김).
+     쓰지 않음). 그래서 원장 디렉터리는 **쓰기 가능**하게 마운트한다(5번은 읽기 전용이어도 된다). 스키마는 옮기지 않는다(Kotlin은 5번이, Go는 5번 앞의
+     migrate가 이미 옮김. Go는 V13인지 다시 확인한다).
    - `--after-restore` 없이 실행하면 거부하고 하는 일만 출력한다. 실행하면 같은 설명과 `sync generation started generation=<n> recorded-before=<m>`을
      남기며, 이를 `records/`에 기록한다.
    - **복원 없이 실행하지 않는다.** 실행할 때마다 세대가 하나 오른다. 복원 없이 돌리면 그 뒤 모든 기기가 410 `SERVER_RESTORED`를 받고, 다음
