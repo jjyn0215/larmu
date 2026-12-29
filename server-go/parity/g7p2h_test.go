@@ -314,7 +314,20 @@ func rightsGapsScenario(s *S) {
 	orphanAlarm := s.Do("dan creates Orphan's alarm", 201, post("/alarms", groupAlarmIn(orphan, "Orphan"), d.auth, key("rgap2-key-0001"))).Field("definition.alarmId")
 	lastSeen(s, c.id, s.Now().Add(-31*24*time.Hour))
 	reauth(s, "dan signs in again", "dan", d)
-	s.Do("dan deletes his account", 202, post("/account/deletion", `{"confirm":true,"successors":[{"groupId":"`+four+`","userId":"`+g.id+`"}]}`, d.auth, key("rgap2-key-0002")))
+	owners := func(label, group, want string) {
+		s.t.Helper()
+		s.state(label, `SELECT coalesce(string_agg(user_id::text, ',' ORDER BY user_id), '-') FROM memberships
+			WHERE group_id = $1::uuid AND role = 'OWNER' AND removed_at IS NULL`, want, group)
+	}
+	// S1aTest.d1DeletionUsesChosenSuccessorsAndFallsBack: a malformed choice is refused and changes nothing; a member of
+	// another group chosen for Three falls back to the rule (eve), the chosen one for Four is kept.
+	s.Do("dan's deletion with a malformed group", 400, post("/account/deletion", `{"confirm":true,"successors":[{"groupId":"bad","userId":"`+g.id+`"}]}`,
+		d.auth, key("rgap2-key-0003")))
+	owners("Four after the malformed request", four, d.id)
+	s.Do("dan deletes his account", 202, post("/account/deletion", `{"confirm":true,"successors":[{"groupId":"`+four+`","userId":"`+g.id+`"},`+
+		`{"groupId":"`+three+`","userId":"`+f.id+`"}]}`, d.auth, key("rgap2-key-0002")))
+	owners("Three's owner: the rule, not fay", three, e.id)
+	owners("Four's owner: the chosen gus", four, g.id)
 	s.Refuse("dan signs in on a new phone", 403, "ACCOUNT_DELETION_PENDING", post("/devices", deviceBody("dev:dan", "inst-dan-09", "ANDROID", "")))
 	s.Switch()
 	s.wantField("eve's group", s.Do("eve reads Three", 200, get("/groups/"+three, e.auth)), "group.ownerChange.reason", "AUTO_DELETED")
@@ -341,6 +354,11 @@ func pairingGapsScenario(s *S) {
 	a := signUp(s, "alice", "Alice")
 	e := signUp(s, "eve", "Eve")
 	p := newPairing(s, "a PC", 1, false, pcBody("desktop-alice-0001", ""))
+	// PairingTest.aQrAloneGivesNothing: the QR token is no poll secret.
+	qrAuth := H("Authorization", "Pairing "+p.qr)
+	s.Refuse("the QR token reads the status", 401, "PAIRING_UNAUTHORIZED", get(p.path(), qrAuth))
+	s.Refuse("the QR token completes", 401, "PAIRING_UNAUTHORIZED", post(p.path()+"/complete", "", qrAuth))
+	s.Refuse("the QR token cancels", 401, "PAIRING_UNAUTHORIZED", post(p.path()+"/cancel", "", qrAuth))
 	s.Do("alice previews the PC", 200, post("/pairings/preview", qrBody(p.qr), a.auth))
 	s.Do("alice approves the PC", 200, post("/pairings/approve", approveBody(p.qr, p.code, false), a.auth, key("pgap2-key-0001")))
 	s.Refuse("eve approves the approved PC", 409, "PAIRING_IN_USE", post("/pairings/approve", approveBody(p.qr, p.code, false), e.auth, key("pgap2-key-0002")))

@@ -373,6 +373,7 @@ func (h *harness) runOnce(t *testing.T, sc scenario, mode string, order []*impl,
 	if err := checkCipherKeys(obs.Tables, plain); err != nil {
 		t.Errorf("%s/%s: %v", sc.name, mode, err)
 	}
+	s.applySummaries(&obs)
 	return obs
 }
 
@@ -462,6 +463,9 @@ type S struct {
 	forwardedFor string
 	// journal is the run's revocation journal directory (REVOCATION_JOURNAL_DIR of both servers).
 	journal string
+	// summaries are the tables whose final rows depend on which request of a race won, each with the query that stands
+	// in for its rows in the final dump (race_test.go Summarize).
+	summaries map[string]summary
 }
 
 // ForwardedFor sends address as X-Forwarded-For on every later request that sends none ("" stops), as Caddy does in

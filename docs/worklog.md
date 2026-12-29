@@ -1661,3 +1661,12 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 더한 것: 새 시나리오 26개(`parity/g7p2g_test.go` 10, `g7p2h_test.go` 16, 23개 교차, 요청 단계 314곳·DB 확인 108곳), `revoke`에 전체 로그아웃 뒤 새 세션 확인 한 단계, 새 Go 시험 6개(Kotlin 라벨 문자열, 영수증 봉인 바이트, 크기 초과 강등, 동시 클레임, 끝난 페어링 긴 대기, 봉인 필드 검사의 합성 패키지), 기존 Go 시험에 Kotlin 입력 그대로의 사례(Firebase 21, 로캘 4, 명령줄 1, 재적용이 세대를 시작하지 않는다는 단언).
 - 리뷰 남은 이슈: 봉인 필드 검사(`TestSecretLikeFieldsAreSealedOrAllowed`)가 소스를 형 검사(`go/types`)해 멤버 종류로 판정하게 바꿨다(이름 붙은 문자열 형, 포인터, 슬라이스, json 이름 없는 임베드 구조체의 멤버).
 - 변이(로컬): 끝난 페어링 판정 빼기, 임베드 따라가기 빼기, 포인터 벗기기 빼기가 모두 잡혔다.
+
+## Go G7 2단계 뒷부분: 동시성·권한 행렬·20명 전파(2026-12-29, 브랜치 `server-go-g7`)
+
+- 범위표의 `g7:` 13줄을 맡는 비교 시나리오 14개(`parity/g7p2b_test.go` 12, `g7p2m_test.go` 2, 모두 교차): `race-device-limit`, `race-own-snooze`, `race-remote-snooze`, `race-invite`, `race-group-delete`, `race-pairing-complete`, `race-succession/{locks,leave-delete,owners,transfers}`, `race-web-sign-in`, `race-ringer`, `authorization-matrix`(143행), `fanout-twenty`. 표의 `g7:`를 모두 `s:`로 바꾸고 검사가 `g7:`를 거부하게 했다.
+- 하니스(`parity/race_test.go`): 동시 구간은 상태·코드 개수(`Race`·`RaceBy`), 이긴 쪽과 상관없는 값(`invariant`, `state`), 이긴 쪽에 따라 달라지는 열만 빼거나 접은 셈 요약(`Count`·`CountWhere`, 없는 열은 실패)으로 기록하고, 앞뒤의 결정적인 부분은 그대로 바이트로 비교한다. 승계처럼 이긴 쪽이 쓰는 내용이 달라지는 경우는 그룹 행을 잡고 하나씩 보내 순서를 고정(`inOrder`)하고 두 순서를 모두 돌려 전부 비교한다. `PARITY_RACE_SERIAL=1`(로컬)로 두 승자 순서를 모두 확인했다. 여러 사람에게 가는 전파는 `DrainSorted`(이름표로 바꿔 정렬)로 기록한다.
+- 정규화: 본문을 읽지 않는 라우트(resync)의 영수증 해시(빈 본문 위)도 다시 계산한다(`TestRenderRecomputesBodilessReceiptHashes`).
+- 2a 재리뷰 남은 이슈: `pairing-gaps`가 QR 토큰을 poll 비밀로 보내는 세 요청, `rights-gaps`의 `groupId:"bad"` 400과 다른 그룹 멤버 승계자 선택의 대체 규칙, README 세는 법에 "호출되면 실패" 꼴을 세지 않는다는 한 줄.
+- 변이(로컬): 잠금 빼기 4종(users 행 두 가지, 게이트+본인 상태, 그룹 행)과 삭제 때 넘기기 빼기, 셈 요약 접기 무시가 잡혔다. 본인 스누즈 잠금 변이는 처음에 살아남아(첫 판은 행 첫 삽입이 직렬화) 행이 있는 둘째 판을 더했다. 초대 행 잠금, 게이트 잠금만, `departAccount`의 그룹 잠금은 다른 잠금·조건부 UPDATE가 직렬화해 같은 결과다.
+- 로컬 Go끼리 전체 365초 통과. README 'G7 2단계 뒷부분', 계획서 4.2 1 결과 줄.

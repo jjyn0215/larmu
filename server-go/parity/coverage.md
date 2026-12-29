@@ -5,7 +5,6 @@
 
 - `s:<이름>`: 비교 시나리오(`TestParity`). 이름 뒤에 `/`로 나뉜 묶음(`zone-known/…`)은 앞부분만 적어도 된다.
 - `go:<이름>`: server-go의 Go 시험 함수.
-- `g7:<이름>`: G7 2단계 뒷부분(2b)에 넣을 시나리오. 2b가 끝나면 남지 않는다.
 - `na`: Go 서버에 해당하지 않음. 까닭을 비고에 적는다.
 
 `coverage_test.go`(`TestCoverageTable`)가 Kotlin 시험 목록과 이 표가 한 줄씩 맞는지, 적은 시나리오와 시험이 있는지 본다.
@@ -14,7 +13,7 @@
 |---|---|---|
 | `AccountDeviceTest.enrollNeedsGoogleButNoAgeCheck` | s:enroll s:devices s:enroll-age | |
 | `AccountDeviceTest.deviceLoginIsIdempotentPerInstallationWithNewEpochs` | s:devices s:device-gaps | |
-| `AccountDeviceTest.threeAlarmDevicesThen422EvenUnderConcurrency` | s:devices g7:race-device-limit | 동시 로그인은 G7 `race-*`(불변식만 판정) |
+| `AccountDeviceTest.threeAlarmDevicesThen422EvenUnderConcurrency` | s:devices s:race-device-limit | 동시 로그인은 `race-device-limit`(어느 쪽이 이기든 같아야 하는 값만 판정) |
 | `AccountDeviceTest.reinstalledAppTakesItsDeviceOver` | s:devices s:device-install-keys | |
 | `AccountDeviceTest.reloginWithoutAlarmEnabledKeepsTheStoredReceiving` | s:device-relogin | |
 | `AccountDeviceTest.onlySwitchingOnCountsAgainstTheDeviceLimit` | s:devices s:device-relogin | |
@@ -26,14 +25,14 @@
 | `ActionFanOutTest.groupDismissReachesOnlyConsentingParticipants` | s:group-actions s:push-group | |
 | `ActionFanOutTest.webGroupAndNonAndroidSessionsCannotAct` | s:actions s:web-guards s:web-contract | |
 | `ActionFanOutTest.remoteSnoozeNeedsFreshRingingAndRespectsCooldownAndCaps` | s:group-actions s:actions go:TestOwnSnoozeTakesRemoteCountFromGate go:TestFixtureConformance s:remote-snooze-caps | 캡·쿨다운 판정은 G2 도메인 fixture(consent) |
-| `ActionFanOutTest.concurrentOwnSnoozesAcceptExactlyOne` | s:actions g7:race-own-snooze | |
+| `ActionFanOutTest.concurrentOwnSnoozesAcceptExactlyOne` | s:actions s:race-own-snooze | |
 | `ActionFanOutTest.ownSnoozeLengthIsAStepNotTheSetLength` | s:actions s:remote-snooze-caps | |
-| `ActionFanOutTest.concurrentRemoteSnoozesNeverExceedCaps` | g7:race-remote-snooze | |
+| `ActionFanOutTest.concurrentRemoteSnoozesNeverExceedCaps` | s:race-remote-snooze | |
 | `ActionFanOutTest.lateGroupActionAndRevocationAndIdempotency` | s:group-actions s:group-action-late | |
 | `ActionFanOutTest.revocationCancelsPendingEffectsAndBlocksNewOnes` | s:push-group s:sync-membership s:sync-gaps | |
 | `ActionFanOutTest.personalAlarmIsSelfOnlyAndStartedOccurrenceCanBeClosedAfterOptOut` | s:actions s:group-actions s:remote-snooze-caps | |
 | `ActionFanOutTest.sharingFiltersGroupOccurrencesAndRevocationHidesPast` | s:group-occurrences s:history-gaps | |
-| `AuthorizationMatrixTest.everyRouteEveryRole` | g7:authorization-matrix | |
+| `AuthorizationMatrixTest.everyRouteEveryRole` | s:authorization-matrix | |
 | `BoundaryTest.sharedDomainRunsOnServerJvm` | go:TestFixtureConformance | Go 도메인은 따로 구현하고 공통 fixture로 판정(ADR 0031) |
 | `BoundaryTest.serverAuthorityUsesSharedDecisions` | go:TestFixtureConformance | |
 | `BoundaryTest.runtimeClasspathHasNoTestOrClientModules` | go:TestNoTestHooksInProductionBuild | |
@@ -57,7 +56,7 @@
 | `DeliveryWorkerTest.crashedClaimIsRecoveredAfterLeaseAndOwnersNeverOverlap` | s:push-leases go:TestLostLease go:TestConcurrentClaimsAreDisjoint | |
 | `DeliveryWorkerTest.retryBackoffTerminalTokenAndReauthorization` | s:push-retries s:push-sessions go:TestBackoff s:push-group | |
 | `DeliveryWorkerTest.oversizedPayloadDowngradesToFetchHint` | go:TestOversizeCommandBecomesHint go:TestFixtureConformance go:TestOversizedPayloadIsSentAsHint | 크기 경계는 G2 protocol fixture(sizeBoundary·oversize) |
-| `DeliveryWorkerTest.twentyMembersFiveDevicesEachGetOwnBoundedMessage` | g7:fanout-twenty | |
+| `DeliveryWorkerTest.twentyMembersFiveDevicesEachGetOwnBoundedMessage` | s:fanout-twenty | |
 | `DesktopActorTest.desktopReportsAcksAndActsSelfAndGroup` | s:desktop-actor | |
 | `DesktopActorTest.desktopRingingCountsAsEvidenceForARemoteSnooze` | s:desktop-actor | |
 | `DesktopActorTest.desktopWithoutAlarmsAndIosAreStillRefused` | s:actions s:sync-acks s:desktop-actor | |
@@ -99,7 +98,7 @@
 | `FirebaseRuntimeTest.loginRouteAnswers503WhenKeysAreUnreachable` | go:TestFirebaseLoginRoutes | |
 | `FirebaseRuntimeTest.loginRoutesHideKeyParsingAndUserLookupFailures` | go:TestFirebaseLoginRoutes | |
 | `FirebaseRuntimeTest.accountDeletionPathRunsOnRuntimeClasspath` | go:TestFirebaseAdminDeleteUser s:auth-deletion | |
-| `GroupAlarmTest.invitesAreHmacStoredLimitedAndNeverGrantAdmin` | s:invites g7:race-invite s:groups-gaps | |
+| `GroupAlarmTest.invitesAreHmacStoredLimitedAndNeverGrantAdmin` | s:invites s:race-invite s:groups-gaps | |
 | `GroupAlarmTest.rolesOwnershipTransferLeaveAndRejoinEpochs` | s:members s:succession s:groups-gaps | |
 | `GroupAlarmTest.groupMemberLimitAndGroupLimit` | s:groups s:members s:groups-gaps | |
 | `GroupAlarmTest.alarmCasVersionsAndPermissions` | s:alarms s:group-alarms | |
@@ -109,7 +108,7 @@
 | `GroupAlarmTest.personalAlarmLimit` | s:alarm-limits | |
 | `GroupDeleteTest.ownerAloneDeletesTheGroupAndItsRows` | s:group-delete s:group-delete-gaps | |
 | `GroupDeleteTest.ownerHandsOnInsteadOfArchiving` | s:group-delete s:succession s:group-delete-gaps | |
-| `GroupDeleteTest.aRequestThatWaitedOnADeletedGroupIsNotFound` | g7:race-group-delete | |
+| `GroupDeleteTest.aRequestThatWaitedOnADeletedGroupIsNotFound` | s:race-group-delete | |
 | `GroupDeleteTest.theOwnersOtherPhoneIsToldWithoutAnyParticipation` | s:group-delete s:push-membership s:group-delete-gaps | |
 | `GroupDeleteTest.theDeletionLeavesNoRowOfTheGroupAndTouchesNoOther` | s:group-delete s:group-delete-gaps | 모든 표의 행을 비교 시험이 대조 |
 | `GroupDeleteTest.aRestoreDeletesTheGroupAgainOnce` | s:ops-reapply s:ops-reapply-restore | |
@@ -136,7 +135,7 @@
 | `PairingTest.aSlotTakenAfterTheApprovalSignsInWithoutAlarms` | s:pairing-approval-checks | |
 | `PairingTest.theSamePcPairedAgainIsTheSameDevice` | s:pairing-approval-checks s:pairing-again | |
 | `PairingTest.theApprovalNeedsTheApprovingSessionAlive` | s:pairing-approval-checks | |
-| `PairingTest.concurrentCompletionsSignInOnce` | g7:race-pairing-complete | |
+| `PairingTest.concurrentCompletionsSignInOnce` | s:race-pairing-complete | |
 | `PairingTest.requestLimits` | s:pairing-limits s:pairing-limit-gaps | |
 | `PairingTest.pcCallsWithoutASessionAreLimitedPerNetwork` | s:pairing-limits s:pairing-limit-gaps | |
 | `PairingTest.onePairingCannotHoldTheWaits` | s:pairing-polls go:TestPairingWaits go:TestPairingEndedPollAnswersAtOnce | |
@@ -195,8 +194,8 @@
 | `S1aReviewTest.g1AppliedSurvivesSyncLogRetention` | s:housekeeping-records | |
 | `S1aReviewTest.successionPreviewIsOwnerOnlyRateLimitedAndNeverExported` | s:succession s:rights-export s:groups-gaps | |
 | `S1aReviewTest.successionPreviewIsStableForADayUnlessMembershipChanges` | s:succession | |
-| `S1aReviewTest.deletionAndInviteAcceptTakeTheGroupBeforeTheUser` | g7:race-succession | 잠금 순서 자체는 `TestJavaUUIDCompare`와 서비스 코드(그룹 → 멤버십 → 사용자) |
-| `S1aReviewTest.ownerLeavingWhileSuccessorDeletesOrAJoinerAccepts` | g7:race-succession | |
+| `S1aReviewTest.deletionAndInviteAcceptTakeTheGroupBeforeTheUser` | s:race-succession | 잠금 순서 자체는 `TestJavaUUIDCompare`와 서비스 코드(그룹 → 멤버십 → 사용자) |
+| `S1aReviewTest.ownerLeavingWhileSuccessorDeletesOrAJoinerAccepts` | s:race-succession | |
 | `S1aReviewTest.restoreReappliesTheChosenSuccessorOrFallsBack` | s:ops-reapply go:TestDecodeOwnerChoice go:TestMaintenanceCommands | |
 | `S1aReviewTest.optingOutRevokesRemoteConsentSoItNeverComesBack` | s:participation s:group-alarms s:participation-gaps | |
 | `S1aTest.g1ApplyStatePerOwnDevice` | s:apply-states s:apply-state-gaps s:alarm-list | |
@@ -208,7 +207,7 @@
 | `S1aTest.g8InviteListForManagersWithoutTokens` | s:invites | |
 | `S1aTest.d1OwnerLeavingHandsOverByRule` | s:succession s:members | |
 | `S1aTest.d1DirectTransferChosenSuccessorAndArchive` | s:members s:succession s:group-delete s:group-delete-gaps | |
-| `S1aTest.d1ConcurrentLeavesAndTransfersKeepOneOwner` | g7:race-succession | |
+| `S1aTest.d1ConcurrentLeavesAndTransfersKeepOneOwner` | s:race-succession | |
 | `S1aTest.d1DeletionUsesChosenSuccessorsAndFallsBack` | s:rights-deletion s:rights-gaps | |
 | `S1aTest.d9WebMayRevokeButNeverGrantOrWiden` | s:participation s:group-alarms | |
 | `S1aTest.g10GroupAndDeviceChangesWakeStreams` | s:events-stream go:TestListener s:events-hints | |
@@ -273,8 +272,8 @@
 | `S1dTest.aNewWebSignInReplacesTheOldSessionAndItsRinging` | s:web s:web-replace | |
 | `S1dTest.webSignInNamesTheBrowserRow` | s:web-names s:web-contract | 시험 전용 플랜 표 대신 실제 FREE(브라우저 1개) |
 | `S1dTest.deviceNamesRefuseInvisibleAndBidiCharacters` | s:device-names go:TestNames | 짝 없는 서로게이트는 알려진 차이 14라 비교에서 뺌 |
-| `S1dTest.concurrentWebSignInsLeaveExactlyOneLiveSession` | g7:race-web-sign-in | |
-| `S1dTest.concurrentRingerRequestsKeepThePlanCap` | g7:race-ringer | PAID 브라우저 3개를 FREE(울림 1)로 내린 뒤 동시 요청 |
+| `S1dTest.concurrentWebSignInsLeaveExactlyOneLiveSession` | s:race-web-sign-in | |
+| `S1dTest.concurrentRingerRequestsKeepThePlanCap` | s:race-ringer | PAID 브라우저 3개를 FREE(울림 1)로 내린 뒤 동시 요청 |
 | `S1dTest.theThirdWebSessionRevokesTheOldest` | s:web-session-limit | 실제 PAID(브라우저 3개)에서 네 번째 |
 | `S1dTest.oneRingingBrowserAtATimeAndSwitching` | s:ringer s:web-guards s:ring-plan | |
 | `S1dTest.ringingEndsWithTheSession` | s:ringer s:web-session-limit s:housekeeping-sessions | |

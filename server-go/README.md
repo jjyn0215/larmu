@@ -400,10 +400,10 @@ PRD 5.3·7.2의 보존 기간과 권리 작업을 도는 배경 작업. `interna
 
 계획서 4.2 1은 "Kotlin 시험 전부가 비교 시험이나 Go 시험으로 옮겨졌다"를 전환 조건으로 든다. 그것을 한 줄씩 적은 표가 `parity/coverage.md`다.
 
-- **표**: `server/src/test/kotlin/app/larmu/server/*Test.kt`의 `@Test` 284개마다 한 줄. 그 시험이 보는 동작을 Go 서버에서 무엇이 보는지 `s:<시나리오>`, `go:<Go 시험 함수>`, `g7:<2단계 뒷부분의 시나리오>`, `na`(해당 없음, 까닭을 비고에)로 적는다. `na`는 9줄이다: Gradle classpath 경계 2개(`BoundaryTest`), Kotlin이 실행하는 스키마 이행 SQL 7개(`DatabaseTest` v4~v12, S3에 따라 Go는 실행하지 않고, 운영 데이터의 이행 결과는 G8 리허설 4.2 2).
-- **검사**: `TestCoverageTable`(`parity/coverage_test.go`)이 Kotlin 소스에서 `@Test` 목록을 읽어 표와 한 줄씩 같은지(빠진 줄, 없는 시험의 줄, 두 번째 줄, 파일·줄 순서), 적은 시나리오가 `TestParity` 목록에 있는지(`/` 묶음은 앞부분), 적은 Go 시험 함수가 server-go 소스에 있는지, `na`에 비고가 있고 다른 참조와 섞이지 않았는지, `g7:` 이름이 이미 시나리오가 됐는데 남았는지 본다. `TestCheckCoverage`가 그 판정을 합성 표로 시험한다. 둘 다 CI `parity` 잡의 `-run`에 있다. 지금 `g7:` 참조는 13개, 시나리오로는 11개(2단계 뒷부분: 동시성 `race-*` 9가지, 권한 행렬 `authorization-matrix`, 20명 전파 `fanout-twenty`)이고, 뒷부분이 끝나면 검사가 `g7:`를 거부하게 바꾼다.
+- **표**: `server/src/test/kotlin/app/larmu/server/*Test.kt`의 `@Test` 284개마다 한 줄. 그 시험이 보는 동작을 Go 서버에서 무엇이 보는지 `s:<시나리오>`, `go:<Go 시험 함수>`, `na`(해당 없음, 까닭을 비고에)로 적는다(2단계 앞부분에서는 뒷부분 몫을 `g7:`로 적었고, 뒷부분에서 모두 `s:`가 됐다). `na`는 9줄이다: Gradle classpath 경계 2개(`BoundaryTest`), Kotlin이 실행하는 스키마 이행 SQL 7개(`DatabaseTest` v4~v12, S3에 따라 Go는 실행하지 않고, 운영 데이터의 이행 결과는 G8 리허설 4.2 2).
+- **검사**: `TestCoverageTable`(`parity/coverage_test.go`)이 Kotlin 소스에서 `@Test` 목록을 읽어 표와 한 줄씩 같은지(빠진 줄, 없는 시험의 줄, 두 번째 줄, 파일·줄 순서), 적은 시나리오가 `TestParity` 목록에 있는지(`/` 묶음은 앞부분), 적은 Go 시험 함수가 server-go 소스에 있는지, `na`에 비고가 있고 다른 참조와 섞이지 않았는지 본다. `g7:`는 이제 모르는 참조로 거부한다(뒷부분에서 13줄을 `s:`로 바꿈). `TestCheckCoverage`가 그 판정을 합성 표로 시험한다. 둘 다 CI `parity` 잡의 `-run`에 있다.
 - **단언 단위 대조**(2a 리뷰 반려 뒤, 표 전체): 표본 28줄 중 3줄이 Kotlin 단언 일부를 어디서도 보지 않아(같은 소리를 다시 보내면 revision 그대로, 다른 계정의 브라우저 울림 끄기 404, 쿠키를 Bearer로 쓰면 401), 284개 시험 본문을 단언 하나씩 다시 대조했다.
-  - 세는 법: 시험 본문(그 `@Test`부터 다음 `@Test` 앞까지)에서 `.expect(`, `.expectCode(`, `assert…(`(`assertFails…` 포함), `fail(`, `.revoked()`를 글자 그대로 찾아 하나씩 단언으로 셌다. 모두 2,338개다. 반복문 안의 단언은 한 번으로 세고 대조는 반복마다 했다. 도우미 함수 안의 단언은 따로 세지 않고, 부르는 곳을 대조할 때 함께 봤다.
+  - 세는 법: 시험 본문(그 `@Test`부터 다음 `@Test` 앞까지)에서 `.expect(`, `.expectCode(`, `assert…(`(`assertFails…` 포함), `fail(`, `.revoked()`를 글자 그대로 찾아 하나씩 단언으로 셌다. 모두 2,338개다. 반복문 안의 단언은 한 번으로 세고 대조는 반복마다 했다. 도우미 함수 안의 단언은 따로 세지 않고, 부르는 곳을 대조할 때 함께 봤다. "호출되면 실패" 꼴(가짜 전송의 `error("… must not …")` 등)은 세지 않았다. 그 뜻은 짝이 되는 명시적 단언(`assertTrue(transport.calls.isEmpty())` 같은)이 덮고, 그 단언을 대조했다.
   - 대조: 단언마다 같은 상태에서 같은 종류의 요청을 보내는 시나리오 단계가 있으면(응답과 DB 덤프를 바이트로 비교하므로 단계가 있으면 그 값도 비교된다), 또는 같은 규칙을 보는 Go 시험이 있으면 대응으로 봤다. 상태 코드만 같은 요청이나 다른 상태에서 보낸 요청은 대응으로 치지 않았다. 동시성 단언은 2단계 뒷부분(`g7:`)으로 남겼다.
   - 결과: 빈 곳이 있던 줄이 81줄이다. 75줄은 참조를 더했고(새 시나리오나 새 Go 시험), 6줄은 이미 적힌 시나리오·Go 시험에 단계나 입력을 더했다(`revoke`에 전체 로그아웃 뒤 새 세션 동작, Firebase 4줄은 Kotlin 시험이 쓰는 입력 그대로, `start-sync-generation`의 `--after-restor`).
   - 더한 것: 새 시나리오 26개(`g7p2g_test.go` 10개, `g7p2h_test.go` 16개, 23개 교차)와 기존 시나리오 단계 1개(`revoke`). 새 시나리오의 요청 단계는 `s.Do`·`s.Refuse` 314곳, DB 확인·단언 108곳이다(반복문 안은 한 번으로 셈). 새 Go 시험 6개(`TestKotlinLabelsTest`, `TestReceiptSeal`, `TestOversizedPayloadIsSentAsHint`, `TestConcurrentClaimsAreDisjoint`, `TestPairingEndedPollAnswersAtOnce`, `TestSecretLikeScan`)와, 기존 Go 시험에 Kotlin 입력 그대로의 사례(`TestFirebaseRefusesBeforeFetching` 20개, `TestFirebaseKeyFetchFailures` 1개, `TestValidLocale` 4개, `TestParseMaintenance` 1개, `TestMaintenanceCommands`의 재적용이 세대를 시작하지 않는다는 단언).
@@ -422,6 +422,40 @@ PRD 5.3·7.2의 보존 기간과 권리 작업을 도는 배경 작업. `interna
 - **순서 제약**(기록이 바이트까지 같아야 해서): `GET /devices`는 DB 행 순서, 알람 목록·스냅숏·같은 순간의 ring-plan 항목은 알람 ID 순이다. 그래서 같은 사람의 무작위 ID 알람은 목록을 읽은 뒤에 만들거나, 고정된 낮은 ID(`00000000-0000-4000-9000-…`)로 가져온다. 색을 정하지 않은 그룹의 orb는 무작위 그룹 ID에서 나오므로 기록하지 않고 Go 시험이 맡는다.
 - **변이 확인**(로컬 Go끼리, 모두 실패로 잡힘, 되돌림): 울림 증거 30→60초(`own-devices`), 미리보기 시간당 한도 30→31(`invite-preview`), 설정 변경 때 참여 시각 유지 빼기·가져오기 하한 빼기·`optedInAt` 무시(`ring-bounds`), 교체된 세션의 `wasRinging`·기기 이름 빼기(`web-replace`·`pairing-web-sessions`), 그룹 전파 창 120→240초(`group-action-late`), 데스크톱 `alarmEnabled` 검사 빼기(`desktop-actor`), 연결 변경을 모든 기기에 투영(`binding-sync`).
 - **Kotlin에서 확인할 관측값**: 다음은 Go 실행에서 본 값을 기대값으로 적었고 CI의 Kotlin 실행이 같아야 통과한다. 다시 연결해 밀려난 첫 QR 세션 401 `UNAUTHENTICATED`(Kotlin 시험은 401만 봄), 첫 재적용 `applied` 4(`entries` 6), 2분 늦은 dismiss가 본인 상태만 남기는 `NONE:TOO_LATE`와 그 뒤 bob의 그룹 dismiss가 대상 0·건너뜀 2인 것, `Mars/Base`의 ring-plan 400 `INVALID_REQUEST`.
+
+## G7 2단계 뒷부분: 동시성·권한 행렬·20명 전파 (계획서 4.2 1)
+
+범위표의 `g7:` 13줄(Kotlin 시험 13개)을 맡는 시나리오 14개다(`parity/g7p2b_test.go` 12개, `g7p2m_test.go` 2개, 모두 교차). 이로써 범위표에 `g7:`가 남지 않는다.
+
+- **동시 구간을 기록하는 법**(`parity/race_test.go`). 동시 구간 앞뒤의 결정적인 요청과 DB 덤프는 지금까지처럼 바이트로 비교한다. 동시 구간만 이렇게 다룬다.
+  - `S.Race(label, want, reqs…)`: 요청을 한꺼번에 보내고, 응답 각각은 `(raced: counted in …)`로만 남긴 뒤 상태·코드 개수(`201 ×3, 422 DEVICE_LIMIT_EXCEEDED ×5`)를 한 줄로 기록하고 `want`와 대조한다. `S.RaceBy`는 개수 대신 요약 함수의 값을 기록한다.
+  - `S.invariant`·`s.state`: 어느 쪽이 이기든 같아야 하는 값(최종 행 수, 역할, epoch, 감사 행 종류별 수, 셈 쿼리, 응답에서 뽑은 합계)을 기록하고 대조한다.
+  - `S.Count(table, fold)`·`S.CountWhere`: 이긴 쪽에 따라 달라지는 열만 빼거나(`""`) 식으로 접고(`CASE WHEN … THEN 'raced' …`), 나머지 열은 그대로 묶어 셈과 함께 덤프한다. 표에 없는 열을 적으면 실패하고, 셈 쿼리도 덤프에 남는다.
+  - `inOrder`(승계 시나리오): 이긴 쪽이 쓰는 내용 자체를 바꾸는 경우(Owner가 나가는 동안 승계 후보가 계정을 지우면, 앞선 쪽에 따라 그 사이 그룹을 누가 잠깐 쥐었는지가 달라짐)는 셈으로 접으면 너무 많이 가려진다. 그래서 시험이 그룹 행을 잡은 채 요청을 하나씩 보내고(앞 요청이 기다리는 것을 `pg_locks`로 확인한 뒤 다음), 행을 놓는다. 두 요청은 동시에 떠 있지만 PostgreSQL이 행을 기다린 순서대로 넘기므로 순서가 정해진다. 두 순서를 모두 돌리고 덤프 전체를 바이트로 비교한다.
+  - `S.Hold`·`S.Send`·`waiters`·`rowFree`: 잠금 순서 자체를 보는 시나리오(`race-succession/locks`, `race-group-delete`)가 쓴다.
+  - `PARITY_RACE_SERIAL=1`(로컬 확인 전용): 경쟁 요청을 차례로 보낸다. G·GG는 앞에서부터, G2는 거꾸로라 두 승자가 모두 나오고, 그래도 기록이 같아야 한다. 이번 시나리오는 모두 두 방식으로 통과했다.
+  - `S.DrainSorted`(`worker_test.go`): 여러 사람에게 가는 전파는 대상이 무작위 사용자 ID 순이라, 보낸 메시지를 시나리오가 정한 이름표(`m3/2` 같은 사람·기기)로 바꾸고 다른 UUID는 `uuid`로 가린 뒤 정렬해 기록한다.
+- **시나리오와 이긴 쪽과 상관없이 보는 값**:
+  - `race-device-limit`(`threeAlarmDevicesThen422EvenUnderConcurrency`): 설치 8개 동시 로그인 → `201 ×3, 422 ×5`. 기기 3개, 세션 수, 감사 행 종류별 수. 그 뒤 아홉 번째는 422, 울림 없는 기기는 받고, 하나를 지우면 아홉 번째가 201.
+  - `race-own-snooze`(`concurrentOwnSnoozesAcceptExactlyOne`): 같은 사람의 폰과 태블릿 스누즈 → `200 ×1, 409 MEMBER_REVISION_CONFLICT ×1`을 두 번(첫 행 삽입이 있는 첫 판과, 행이 이미 있어 행 잠금만 남는 둘째 판). 두 답의 모양, 상태 `SNOOZED 1 1`·`2 2`, 그 뒤 dismiss와 dismiss 뒤 스누즈 409.
+  - `race-remote-snooze`(`concurrentRemoteSnoozesNeverExceedCaps`): 7명이 bob에게 원격 스누즈 → 모두 200, 대상이 된 답 2개·건너뛴 답 5개, 게이트 `2/2`, 효과 2개, 쿨다운 행.
+  - `race-invite`(`invitesAreHmacStoredLimitedAndNeverGrantAdmin`의 동시 수락): 남은 1회에 5명 → `200 ×1, 410 INVITE_EXHAUSTED ×4`(Kotlin 시험은 410만 봄), 멤버 3명, 사용 `2/2`.
+  - `race-group-delete`(`aRequestThatWaitedOnADeletedGroupIsNotFound`): 그룹 삭제를 기다린 요청 네 가지가 모두 404, 기다린 것 자체(`pg_locks`)와 남은 멤버십 0.
+  - `race-pairing-complete`(`concurrentCompletionsSignInOnce`): 완료 4번 → `201 ×1, 410 PAIRING_EXPIRED ×3`, 세션 하나, 승인 3번 → 모두 200·감사 2행.
+  - `race-succession/locks`(`deletionAndInviteAcceptTakeTheGroupBeforeTheUser`): 계정 삭제와 초대 수락이 그룹 행을 기다리는 동안 둘의 users 행이 잠기지 않았는지(`NOWAIT`).
+  - `race-succession/leave-delete`(`ownerLeavingWhileSuccessorDeletesOrAJoinerAccepts`): `inOrder`로 Owner 나가기와 Admin 계정 삭제를 두 순서 모두(3판), Owner 나가기와 새 멤버 가입을 두 순서 모두. 남은 멤버가 Owner.
+  - `race-succession/owners`(`d1ConcurrentLeavesAndTransfersKeepOneOwner`의 나가기): `inOrder`로 Owner와 Admin 동시 나가기 4판(순서마다 2판), 나가며 넘기기 두 순서(나가기가 먼저면 넘기기 404·먼저 가입한 사람이 승계, 넘기기가 먼저면 받은 사람이 Owner).
+  - `race-succession/transfers`(같은 시험의 직접 넘기기): `Race`로 → `200 ×1, 403 OWNER_REQUIRED ×1`. Owner는 이긴 사람, 진 사람은 MEMBER, 넘긴 사람은 ADMIN, 넘김·거부 감사 각 1행, 알림은 이긴 사람에게만(`winner 2, loser 0`), 영수증 1개.
+  - `race-web-sign-in`(`concurrentWebSignInsLeaveExactlyOneLiveSession`): FREE(웹 세션 1)에 6개 동시 → 모두 201, 교체 수의 합과 목록 길이의 합이 `5 5`, 여섯 쿠키의 기기 목록이 `200 ×1, 401 SESSION_REVOKED ×5`, 산 세션 1, 브라우저 `1 5`, 교체 감사 5·로그인 감사 6.
+  - `race-ringer`(`concurrentRingerRequestsKeepThePlanCap`): Kotlin 시험은 플랜 표를 바꿔 6개 중 2개지만, 비교 시험 서버는 플랜 표가 고정이라 PAID로 브라우저 3개를 만든 뒤 FREE(울림 1)로 내리고 동시 요청 → `200 ×1, 422 RINGER_LIMIT_EXCEEDED ×2`. 거부마다 `activeRingers`가 이긴 브라우저 하나만, 폰 목록 `1/1`, 울리는 기기 1, 영수증 1.
+  - `authorization-matrix`(`everyRouteEveryRole`): Kotlin 시험과 같은 순서·본문으로 143행(익명·로그아웃 각 30, 외부인 27, Member 28, Admin 8, Owner 6, 웹 14). 동시 구간이 아니라 모든 응답과 덤프를 바이트로 비교하고, Kotlin 시험이 코드를 적은 행은 코드도 단언한다. 시작과 끝에 Owner 개인 알람의 제목·revision이 그대로인지 본다.
+  - `fanout-twenty`(`twentyMembersFiveDevicesEachGetOwnBoundedMessage`): 20명 × 기기 5개(PAID, 주소마다 로그인 30번 한도라 `X-Forwarded-For`를 사람마다 따로), 제목 `⏰`×80인 알람의 일정을 바꾸면 편집한 기기를 뺀 99개에 `ALARM_UPSERT`, 모두 FCM 예산 안(`domain.FitsFCM`), 다른 멤버 ID 없음, 대상 20명·편집자 기기 4개. 메시지 전부는 `DrainSorted`로 기록한다.
+- **2a 재리뷰 남은 이슈**: `pairing-gaps`가 QR 토큰 자체를 poll 비밀로 보낸다(`Pairing <qr>`로 상태 조회·완료·취소, 각 401 `PAIRING_UNAUTHORIZED`, `aQrAloneGivesNothing`). `rights-gaps`에 Kotlin 입력 둘을 더했다: `groupId:"bad"`인 승계자 선택은 400, 다른 그룹의 멤버를 승계자로 고르면 대체 규칙(그 그룹의 자동 승계자)으로 간다(`d1Deletion…`).
+- **정규화**: 본문을 읽지 않는 라우트(`POST /devices/{id}/resync`)는 `"{}"`를 보내도 영수증 해시가 `"METHOD path\n"`(빈 본문) 위에 있다. 이 꼴도 다시 계산 후보에 넣었다(`TestRenderRecomputesBodilessReceiptHashes`, 빼면 실패).
+- **변이 확인**(로컬 Go끼리, 동시 모드, 되돌림):
+  - 잡힘: users 행 잠금 빼기(`race-ringer` → `200 ×2`), 주체로 잡는 users 잠금 빼기(`race-device-limit` → `201 ×6`), 게이트와 본인 상태 잠금 둘 다 빼기(`race-own-snooze` 둘째 판에서 500, 처음에는 첫 판만 있어 살아남아 둘째 판을 더함), 그룹 행 잠금 빼기(`race-group-delete`·`race-succession/locks`), 계정 삭제 때 Owner면 넘기기 빼기(`leave-delete` Owner 없음), 셈 요약이 접기를 무시(`race-device-limit`·`race-own-snooze`·`race-web-sign-in` 기록 차이).
+  - 같은 결과(동등 변이): 초대 행 잠금 빼기(그룹 잠금과 함께 빼도), `used_count < max_uses` 조건부 UPDATE가 그 행을 잠가 직렬화한다. 게이트 잠금만 빼기는 본인 상태 잠금이 직렬화한다. `departAccount`의 그룹 잠금 빼기는 계정 삭제가 그 앞에서 그룹을 잠근다.
+- **시간**: Go끼리 비교 시험 전체가 로컬에서 365초(2a 끝 305초). 새 시나리오 중 `fanout-twenty`가 가장 길다(실행 셋에 37초, 요청 약 180개).
 
 ## 웹 계약 골든 (계획서 3.3, G4 4단계)
 

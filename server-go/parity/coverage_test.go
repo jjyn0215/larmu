@@ -22,7 +22,7 @@ var (
 	kotlinTest   = regexp.MustCompile(`(?m)^\s*@Test\s+fun\s+([A-Za-z0-9_]+)\s*\(`)
 	coverageRow  = regexp.MustCompile("^\\| `([A-Za-z0-9_]+)\\.([A-Za-z0-9_]+)` \\| ([^|]*) \\|([^|]*)\\|$")
 	goTestFunc   = regexp.MustCompile(`(?m)^func (Test[A-Za-z0-9_]*)\(t \*testing\.T\)`)
-	coverageRefs = regexp.MustCompile(`^(s|go|g7):([A-Za-z0-9_/-]+)$`)
+	coverageRefs = regexp.MustCompile(`^(s|go):([A-Za-z0-9_/-]+)$`)
 )
 
 // readKotlinTests is every @Test of the Kotlin server's test sources, as File.test in file and line order.
@@ -110,9 +110,9 @@ func readCoverage(path string) ([]coverageEntry, []string) {
 }
 
 // checkCoverage is what is wrong with the table: a Kotlin test without its row (or with two), a row for no test, a row out
-// of the tests' order, a reference to a scenario or a Go test that is not there, na without a note, na next to a reference.
-// pending is the g7: references (scenarios of a later G7 stage).
-func checkCoverage(tests []string, rows []coverageEntry, scenarioNames []string, goTests map[string]bool) (errs, pending []string) {
+// of the tests' order, a reference to a scenario or a Go test that is not there (a g7: one, for a stage now done, is no
+// reference), na without a note, na next to a reference.
+func checkCoverage(tests []string, rows []coverageEntry, scenarioNames []string, goTests map[string]bool) (errs []string) {
 	names := map[string]bool{"receipt-seal-rule": true}
 	for _, n := range scenarioNames {
 		names[n] = true
@@ -162,11 +162,6 @@ func checkCoverage(tests []string, rows []coverageEntry, scenarioNames []string,
 				errs = append(errs, at+": no scenario "+m[2])
 			case m[1] == "go" && !goTests[m[2]]:
 				errs = append(errs, at+": no Go test "+m[2])
-			case m[1] == "g7":
-				if names[m[2]] {
-					errs = append(errs, at+": "+ref+" is a scenario now (s:)")
-				}
-				pending = append(pending, r.test+" "+ref)
 			}
 		}
 	}
@@ -175,7 +170,7 @@ func checkCoverage(tests []string, rows []coverageEntry, scenarioNames []string,
 			errs = append(errs, t+": no row")
 		}
 	}
-	return errs, pending
+	return errs
 }
 
 // TestCoverageTable: coverage.md has one row per Kotlin @Test, in their order, and every scenario and Go test it names is
@@ -197,11 +192,10 @@ func TestCoverageTable(t *testing.T) {
 	for i, sc := range scenarios {
 		names[i] = sc.name
 	}
-	more, pending := checkCoverage(tests, rows, names, goTests)
-	for _, e := range append(errs, more...) {
+	for _, e := range append(errs, checkCoverage(tests, rows, names, goTests)...) {
 		t.Error(e)
 	}
-	t.Logf("%d Kotlin tests, %d rows; %d references to a later G7 stage", len(tests), len(rows), len(pending))
+	t.Logf("%d Kotlin tests, %d rows", len(tests), len(rows))
 }
 
 // TestCheckCoverage: the checker's refusals, on a small table.
@@ -212,7 +206,7 @@ func TestCheckCoverage(t *testing.T) {
 	row := func(test string, refs ...string) coverageEntry { return coverageEntry{test: test, refs: refs, line: 1} }
 	ok := []coverageEntry{row("ATest.one", "s:real", "go:TestReal"), row("ATest.two", "s:zone-known"),
 		{test: "BTest.three", refs: []string{"na"}, note: "why", line: 3}}
-	if errs, _ := checkCoverage(tests, ok, names, goTests); len(errs) != 0 {
+	if errs := checkCoverage(tests, ok, names, goTests); len(errs) != 0 {
 		t.Fatalf("a good table: %v", errs)
 	}
 	for _, c := range []struct {
@@ -230,14 +224,11 @@ func TestCheckCoverage(t *testing.T) {
 		{"na note", []coverageEntry{ok[0], ok[1], row("BTest.three", "na")}, "na without a note"},
 		{"na and ref", []coverageEntry{ok[0], ok[1], {test: "BTest.three", refs: []string{"na", "s:real"}, note: "x"}}, "na with a reference"},
 		{"bad ref", []coverageEntry{row("ATest.one", "x:real"), ok[1], ok[2]}, "unknown reference x:real"},
-		{"pending done", []coverageEntry{row("ATest.one", "g7:real"), ok[1], ok[2]}, "g7:real is a scenario now"},
+		{"a later stage", []coverageEntry{row("ATest.one", "g7:real"), ok[1], ok[2]}, "unknown reference g7:real"},
 	} {
-		errs, _ := checkCoverage(tests, c.rows, names, goTests)
+		errs := checkCoverage(tests, c.rows, names, goTests)
 		if !strings.Contains(strings.Join(errs, "\n"), c.want) {
 			t.Errorf("%s: %v, want %q", c.name, errs, c.want)
 		}
-	}
-	if _, pending := checkCoverage(tests, []coverageEntry{row("ATest.one", "g7:later"), ok[1], ok[2]}, names, goTests); len(pending) != 1 {
-		t.Errorf("pending: %v", pending)
 	}
 }

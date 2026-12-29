@@ -21,7 +21,7 @@ var scenarios = append(append([]scenario{
 	{name: "refresh", cross: true, run: refreshScenario},
 	{name: "revoke", cross: true, run: revokeScenario},
 	{name: "rate-limit", cross: true, run: rateLimitScenario},
-}, append(append(append(append(g3Part2, zoneScenarios()...), g4Part1...), g4Part2...), append(append(append(g4Part3, g4Part3b...), g4Part4...), append(append(append(g5Part1, g5Part2...), g5Part3...), append(append(append(append(g6Part1, g6Part2...), g6Part2b...), g6Part3...), g6Part3b...)...)...)...)...), append(append(append(append(g7Part1, g7Part2...), g7Part2Sync...), g7Part2More...), append(append(g7Part2Time, g7Part2Gaps...), g7Part2Groups...)...)...)
+}, append(append(append(append(g3Part2, zoneScenarios()...), g4Part1...), g4Part2...), append(append(append(g4Part3, g4Part3b...), g4Part4...), append(append(append(g5Part1, g5Part2...), g5Part3...), append(append(append(append(g6Part1, g6Part2...), g6Part2b...), g6Part3...), g6Part3b...)...)...)...)...), append(append(append(append(g7Part1, g7Part2...), g7Part2Sync...), g7Part2More...), append(append(append(append(g7Part2Time, g7Part2Gaps...), g7Part2Groups...), g7Part2Races...), g7Part2Matrix...)...)...)
 
 const (
 	origin     = "https://app.example"

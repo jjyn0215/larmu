@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -15,6 +17,31 @@ import (
 // recording sender got, in order, as canonical JSON (keys sorted: Kotlin keeps the FCM data map's insertion order, Go a
 // map). It returns the messages. The retry waits the drain wrote are checked here (checkRetries, backoff.go).
 func (s *S) Drain(label string) []string {
+	s.t.Helper()
+	return s.drain(label, nil)
+}
+
+// DrainSorted is Drain for a fan-out to many people, sent in the order of their random user IDs: each message is recorded
+// with the IDs in names replaced by their labels and any other UUID by "uuid", and the lines sorted. It returns the
+// messages as sent.
+func (s *S) DrainSorted(label string, names map[string]string) []string {
+	s.t.Helper()
+	return s.drain(label, func(pushes []string) []string {
+		out := make([]string, len(pushes))
+		for i, p := range pushes {
+			for id, name := range names {
+				p = strings.ReplaceAll(p, id, name)
+			}
+			out[i] = anyUUID.ReplaceAllString(p, "uuid")
+		}
+		sort.Strings(out)
+		return out
+	})
+}
+
+var anyUUID = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+func (s *S) drain(label string, relabel func([]string) []string) []string {
 	s.t.Helper()
 	before := outboxRows(s)
 	var claimed struct {
@@ -42,8 +69,12 @@ func (s *S) Drain(label string) []string {
 		}
 		pushes = append(pushes, string(b))
 	}
+	recorded := pushes
+	if relabel != nil {
+		recorded = relabel(pushes)
+	}
 	s.log = append(s.log, Exchange{Label: label, Method: "WORKER", Path: "/_test/worker", Status: 200,
-		RespBody: strings.Join(append(lines, pushes...), "\n")})
+		RespBody: strings.Join(append(lines, recorded...), "\n")})
 	return pushes
 }
 
