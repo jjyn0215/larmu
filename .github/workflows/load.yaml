@@ -6,6 +6,11 @@ name: load
 # load-<server> (only values the run made up). Shared runners vary, so a run is a measurement, not a gate; the results are
 # written down in server-go/README.md 'G7 4단계'.
 on:
+  # Temporary (G7 stage 4): GitHub dispatches only a workflow it has seen run, and this one is not on the default branch
+  # yet; this push trigger (this branch, this file only) runs it once with the defaults and goes in the next commit.
+  push:
+    branches: [server-go-g7]
+    paths: [.github/workflows/load.yaml]
   workflow_dispatch:
     inputs:
       server:
@@ -41,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        server: ${{ fromJSON(inputs.server == 'both' && '["kotlin","go"]' || format('["{0}"]', inputs.server)) }}
+        server: ${{ fromJSON((inputs.server || 'both') == 'both' && '["kotlin","go"]' || format('["{0}"]', inputs.server)) }}
     steps:
       - uses: actions/checkout@v7
         timeout-minutes: 10
@@ -63,10 +68,10 @@ jobs:
       # The inputs go through the environment, not into the script's text.
       - env:
           LOAD_OUT: ${{ runner.temp }}/load-${{ matrix.server }}
-          LOAD_USERS: ${{ inputs.users }}
-          LOAD_STREAMS: ${{ inputs.streams }}
-          LOAD_RPS: ${{ inputs.rps }}
-          LOAD_STEADY: ${{ inputs.steady }}
+          LOAD_USERS: ${{ inputs.users || '200' }}
+          LOAD_STREAMS: ${{ inputs.streams || '200' }}
+          LOAD_RPS: ${{ inputs.rps || '20' }}
+          LOAD_STEADY: ${{ inputs.steady || '10m' }}
           LOAD_EXTRA: ${{ inputs.extra }}
           SERVER: ${{ matrix.server }}
         run: |
