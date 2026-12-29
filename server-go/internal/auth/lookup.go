@@ -118,10 +118,12 @@ func (l *accountLookup) post(ctx context.Context, token string, body []byte) (in
 var invalidTokenChallenge = regexp.MustCompile(`[ \t\n\x0B\f\r]*error[ \t\n\x0B\f\r]*=[ \t\n\x0B\f\r]*"?invalid_token"?`)
 
 // refreshOnUnauthorized is HttpCredentialsAdapter.handleResponse: the first WWW-Authenticate value starting with
-// "Bearer " decides (refresh only with error=invalid_token); without one, a 401 refreshes.
+// "Bearer" decides (refresh only with error=invalid_token); without one, a 401 refreshes. The prefix is
+// AuthHttpConstants.BEARER, with no space (google-auth-library 1.52.0 bytecode): a bare "Bearer" counts, and so does
+// "Bearerx" (String.startsWith).
 func refreshOnUnauthorized(status int, header http.Header) bool {
 	for _, challenge := range header.Values("WWW-Authenticate") {
-		if strings.HasPrefix(challenge, "Bearer ") {
+		if strings.HasPrefix(challenge, "Bearer") {
 			return invalidTokenChallenge.MatchString(challenge)
 		}
 	}

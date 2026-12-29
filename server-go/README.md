@@ -249,7 +249,7 @@ G5 3단계 뒷부분(ADR 0039, 2026-12-29 사용자 결정): FCM 송신기(`inte
   | 횟수·대기 | 최대 4회 더, 0.5초·1초·2초·4초 | 최대 4회 더, 0초·1초·2초·4초 | Java와 같음 |
   | `Retry-After` | 양수이고 60초 이하면 그만큼(백오프는 그대로), 넘으면 재시도 안 함 | max(백오프, 헤더), 2분 넘으면 안 함 | Java와 같음 |
   | 전송 오류(연결·읽기·토큰 받기) | 재시도 안 함 | 재시도 | 재시도 안 함 |
-  | 401, 또는 Bearer challenge의 `invalid_token` | 토큰을 새로 받아 다시 보냄(새로 받지 못하면 그 답으로 503 규칙) | 없음 | Java와 같음 |
+  | 401, 또는 Bearer challenge의 `invalid_token` | 토큰을 새로 받아 다시 보냄(새로 받지 못하면 그 답으로 503 규칙). `WWW-Authenticate`가 `Bearer`로 시작하면(공백 없이, `startsWith`) 그 challenge가 정한다: 매개변수 없는 `Bearer`도 새로 받지 않음 | 없음 | Java와 같음(G6 첫 커밋에서 접두어를 `Bearer`로 맞춤, G5 3b 리뷰) |
   | 리디렉션 | `Location`이 있으면 따라감 | 따라감(Go 기본) | 따라가지 않음(알려진 차이 23) |
 
 - **분류**(마지막 HTTP 답을 Java SDK `MessagingErrorHandler`처럼 읽는다. Go SDK가 만든 오류 값은 쓰지 않는다):
