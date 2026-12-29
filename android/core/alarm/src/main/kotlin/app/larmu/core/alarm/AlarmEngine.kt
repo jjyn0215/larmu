@@ -282,8 +282,9 @@ class AlarmEngine @Inject constructor(
             return report
         } catch (error: Throwable) {
             // A pass that fails writes no copy. Before the first unlock nothing is judged without the copy (not read), and a copy
-            // the store has not taken is still to be written: either way a pass soon tries again (ADR 0041).
-            if (error is CopyUnreadable || copyFailingSince != null || directBoot.copy.unsynced) copyRetry(written = false)
+            // the store has not taken is still to be written: either way a pass soon tries again (ADR 0041). Not at once for a
+            // merge that failed: the ledger is what failed.
+            if (error is CopyUnreadable || copyFailingSince != null || directBoot.copy.unsynced) copyRetry(written = false, merging = false)
             throw error
         } finally {
             mutex.unlock()
@@ -644,7 +645,7 @@ class AlarmEngine @Inject constructor(
             val written = directBoot.copy.replace(copy)
             log.event(
                 if (written) "DIRECT_BOOT_COPIED" else "DIRECT_BOOT_NOT_WRITTEN", "entries" to copy.entries.size,
-                "tookMs" to (System.nanoTime() - started) / 1_000_000,
+                "tookMs" to (System.nanoTime() - started) / 1_000_000, "why" to if (!written && directBoot.copy.awaitsMerge) UNMERGED else null,
             )
             written
         } catch (error: Exception) {
@@ -662,7 +663,7 @@ class AlarmEngine @Inject constructor(
     private suspend fun refreshCopy(occurrenceId: String, alarm: BookAlarm): Boolean = try {
         val entry = ledger.entry(occurrenceId)
         (entry == null || directBoot.copy.refresh(entry, ledger.reservation(occurrenceId), CopyAlarm.of(alarm.id, alarm.settings))).also {
-            if (!it) log.event("DIRECT_BOOT_NOT_WRITTEN", "occurrenceId" to occurrenceId)
+            if (!it) log.event("DIRECT_BOOT_NOT_WRITTEN", "occurrenceId" to occurrenceId, "why" to if (directBoot.copy.awaitsMerge) UNMERGED else null)
         }
     } catch (error: Exception) {
         RingController.failedUnlessCancelled(error)
@@ -681,13 +682,23 @@ class AlarmEngine @Inject constructor(
     /**
      * After a write of the Direct Boot copy ([written]: whether the store holds it now). One not written (not confirmed, or the
      * copy not read) is written again by a pass [COPY_RETRY] after it, then as long after as it has been failing, at most
-     * [COPY_RETRY_MAX] apart, while the process lives (ADR 0041): until then a reboot that stays locked, or a process that ends
-     * before the first unlock, finds the copy as the store holds it. A process after this one writes it with its first pass.
+     * [COPY_RETRY_MAX] apart, while the process lives and runs (ADR 0041): until then a reboot that stays locked, or a process
+     * that ends before the first unlock, finds the copy as the store holds it. A process after this one writes it with its
+     * first pass.
+     *
+     * One held for the merge ([merging]: [DirectBootLedger.awaitsMerge], the merge of this call could not read the copy and a
+     * read after it did) is the store's as it is: the next call merges it, then writes the copy. Asked for at once, for until
+     * then the ledger goes on without what the copy took before the unlock.
      */
-    private fun copyRetry(written: Boolean) {
+    private fun copyRetry(written: Boolean, merging: Boolean = directBoot.copy.awaitsMerge) {
         val now = clock.instant()
         if (written) {
             copyFailingSince = null
+            return
+        }
+        if (merging) {
+            log.event("DIRECT_BOOT_RETRY", "inMs" to 0L, "why" to UNMERGED)
+            rechecks.at(now)
             return
         }
         val since = copyFailingSince ?: now.also { copyFailingSince = it }
@@ -752,6 +763,9 @@ class AlarmEngine @Inject constructor(
 
         /** How many merges of the copy in a row may fail in a process before it is given up ([merge]). */
         const val MERGE_ATTEMPTS = 2
+
+        /** Why the Direct Boot copy is not written: held for the merge ([DirectBootLedger.awaitsMerge], ADR 0041). */
+        const val UNMERGED = "UNMERGED"
     }
 
     /**

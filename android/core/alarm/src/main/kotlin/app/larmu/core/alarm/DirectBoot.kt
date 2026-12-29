@@ -202,6 +202,7 @@ class CopyUnreadable(cause: Throwable) : IOException("the Direct Boot copy could
  * `AtomicFile.finishWrite` logs a sync or a rename that failed and returns as if it had written: a write is read back, and is
  * one only when the read gets what was written (ADR 0041). The read gets the old copy (or none) when the rename failed: not
  * replaced; a read that fails tells nothing (not confirmed). A broken copy is set aside as [BROKEN_NAME] (the last one only).
+ * A file that is there and does not open (`FileNotFoundException` is also what an open refused throws) is not read, not none.
  */
 @Singleton
 class AtomicFileDirectBootStore internal constructor(open: () -> AtomicFile) : DirectBootStore {
@@ -214,7 +215,9 @@ class AtomicFileDirectBootStore internal constructor(open: () -> AtomicFile) : D
     override fun read(): DirectBootCopy? {
         val bytes = try {
             file.readFully()
-        } catch (_: FileNotFoundException) {
+        } catch (error: FileNotFoundException) {
+            // Not opened: none only when there is no file; one there that could not be opened was not read.
+            if (file.baseFile.exists()) throw error
             return null
         }
         return CODEC.decodeFromString(DirectBootCopy.serializer(), bytes.decodeToString())
@@ -239,6 +242,8 @@ class AtomicFileDirectBootStore internal constructor(open: () -> AtomicFile) : D
         val back = try {
             file.readFully()
         } catch (error: FileNotFoundException) {
+            // None there: the rename failed and there was none before. One there that could not be opened tells nothing.
+            if (file.baseFile.exists()) throw CopyNotConfirmed(error)
             throw CopyNotReplaced(error)
         } catch (error: IOException) {
             throw CopyNotConfirmed(error)
@@ -296,6 +301,8 @@ class MemoryDirectBootStore(var copy: DirectBootCopy? = null) : DirectBootStore 
  * copy ([load]).
  *
  * Used under the alarm core's lock only. Written to while [journaling] (before the first unlock), the copy is [DirectBootCopy.unmerged].
+ * Once unlocked, a copy read unmerged ([awaitsMerge]: the merge could not read it, a read after it did) is written over by
+ * nothing until the merge took it into the ledger ([merged]) or it is given up ([giveUp]), whatever the ledger holds then.
  */
 class DirectBootLedger(private val store: DirectBootStore, private val log: EngineLog) : LedgerStore {
     private var state: State? = null
@@ -313,6 +320,20 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
     @Volatile
     var unsynced = false
         private set
+
+    /**
+     * Whether the copy as read holds what was written before the first unlock, not merged yet, and the device is unlocked: it
+     * is held for the merge ([held]). Known once read: a copy not read yet tells none.
+     */
+    val awaitsMerge: Boolean
+        get() = state?.let(::held) == true
+
+    /**
+     * Whether [s] is held for the merge (ADR 0041): unlocked, and holding what the merge is to take. A read that fails at the
+     * merge and not after it (the same call, or one before the next merges) would write over it what the ledger holds, which
+     * lacks all of it: a ring answered before the unlock would then ring again, and nothing would ever tell it was answered.
+     */
+    private fun held(s: State): Boolean = !journaling && s.unmerged
 
     private class State(
         val alarms: LinkedHashMap<String, CopyAlarm>,
@@ -452,11 +473,13 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
 
     /**
      * Replaces the copy with [copy] (written from the ledger by a pass). True once the store holds it: nothing is written when
-     * it is the same and the store holds it. Not read, the copy is not written over ([CopyUnreadable]).
+     * it is the same and the store holds it. Not read, the copy is not written over ([CopyUnreadable]); held for the merge
+     * ([awaitsMerge]), neither: false, nothing written.
      */
     fun replace(copy: DirectBootCopy): Boolean {
         check(depth == 0) { "a copy replaced inside a transaction" }
         val s = state()
+        if (held(s)) return false
         val next = State.of(copy)
         if (!unsynced && next.toCopy() == s.toCopy()) return true
         state = next
@@ -482,9 +505,10 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
 
     /**
      * [entry] and its [reservation] (null: none) as the ledger has them now, with how its alarm rings ([alarm]): put in the
-     * copy, in the place of what it held of that occurrence (an answer, a ring started, a timeout). False: not confirmed.
+     * copy, in the place of what it held of that occurrence (an answer, a ring started, a timeout). False: not confirmed, or
+     * held for the merge ([awaitsMerge]: nothing written).
      */
-    fun refresh(entry: LedgerEntry, reservation: Reservation?, alarm: CopyAlarm): Boolean = change {
+    fun refresh(entry: LedgerEntry, reservation: Reservation?, alarm: CopyAlarm): Boolean = !held(state()) && change {
         var changed = false
         if (alarms[alarm.id] != alarm) { alarms[alarm.id] = alarm; changed = true }
         if (entries[entry.occurrenceId] != entry) { entries[entry.occurrenceId] = entry; changed = true }

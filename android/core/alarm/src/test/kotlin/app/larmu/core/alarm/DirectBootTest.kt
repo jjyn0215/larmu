@@ -16,6 +16,7 @@ import app.larmu.core.data.RoomAlarmRepository
 import app.larmu.core.data.RoomLedgerStore
 import app.larmu.core.data.TriggerKind
 import app.larmu.core.data.db.LarmuDatabase
+import app.larmu.core.logic.ActionType
 import app.larmu.core.logic.plan.OccurrenceIds
 import dagger.Lazy
 import kotlinx.coroutines.test.runTest
@@ -31,6 +32,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.lang.reflect.InvocationTargetException
@@ -864,5 +866,130 @@ class DirectBootTest {
         engine.reconcileAll("APP_START")
         assertTrue(events(tue).any { it is MemberEvent.LocalAction })
         assertFalse(copy().unmerged)
+    }
+
+    /** [store] whose next [failReads] reads fail (an I/O error), and read again afterwards. */
+    private class FailingReads(private val store: DirectBootStore) : DirectBootStore by store {
+        var failReads = 0
+
+        override fun read(): DirectBootCopy? {
+            if (failReads > 0) {
+                failReads--
+                throw IOException("EIO")
+            }
+            return store.read()
+        }
+    }
+
+    /**
+     * A copy whose reads fail at the merge after the unlock, and not when the same pass reads it to write its copy (2-2b-2 third
+     * review): it is held for the merge, not written over by what the ledger holds (without the dismissal before the unlock),
+     * and the merge is asked for at once. That pass takes the dismissal into the ledger, and takes back the late ring the pass
+     * without it asked.
+     */
+    @Test
+    fun aCopyReadInThePassWhoseMergeCouldNotReadItIsMergedBeforeAnythingIsWrittenOverIt() = runTest {
+        val alarm = create()
+        val tue = id(alarm, tue0700)
+        lockedReboot()
+        engine.reconcileAll("LOCKED_BOOT")
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        trigger(tue, tue0700)
+        answer(tue, RingAction.DISMISS)
+        engine.reconcileAll("RING_ACTION")
+        val unmerged = copy()
+        assertTrue(unmerged.unmerged)
+
+        locked = false
+        val failing = FailingReads(store)
+        val asked = CopyOnWriteArrayList<Instant>()
+        engine = process(store = failing, rechecks = Rechecks { asked += it })
+        failing.failReads = DirectBootLedger.ATTEMPTS
+        engine.reconcileAll("BOOT")
+        assertEquals("the merge's reads failed, the pass's read after it did not", 0, failing.failReads)
+        assertTrue(events.any { it.first == "DIRECT_BOOT_NOT_MERGED" && it.second["why"] == "UNREADABLE" })
+        assertEquals("not written over", unmerged, store.copy)
+        // Judged without the dismissal until the merge (ADR 0041, accepted): its late ring is asked.
+        assertEquals(TriggerKind.LATE, os.armed[tue]?.first)
+        assertTrue("the merge asked at once: $asked", asked.any { !it.isAfter(clock.now) })
+
+        engine.reconcileAll("RECHECK")
+        assertTrue(events(tue).any { it is MemberEvent.LocalAction && it.type == ActionType.DISMISS })
+        assertFalse(copy().unmerged)
+        assertNull("the late ring taken back", os.armed[tue])
+        // What the ledger holds now goes into the copy.
+        assertEquals(1, events.count { it.first == "DIRECT_BOOT_MERGED" })
+        assertEquals("DIRECT_BOOT_COPIED", events.last { it.first.startsWith("DIRECT_BOOT_") }.first)
+    }
+
+    /**
+     * The same in a trigger after the unlock (2-2b-2 third review): its ring, judged by the ledger, is not refreshed over the
+     * copy not merged yet, and the merge is asked for at once; the pass that merges it takes what the copy took before the
+     * unlock, and writes the ring into the copy.
+     */
+    @Test
+    fun aTriggerWhoseMergeCouldNotReadTheCopyWritesNothingOverIt() = runTest {
+        val seven = create(LocalTime.of(7, 0))
+        val sevenTwo = create(LocalTime.of(7, 2))
+        val tue = id(seven, tue0700)
+        val tue0702 = tue0700.plusSeconds(120)
+        val later = id(sevenTwo, tue0702)
+        lockedReboot()
+        engine.reconcileAll("LOCKED_BOOT")
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        trigger(tue, tue0700)
+        answer(tue, RingAction.DISMISS)
+        engine.reconcileAll("RING_ACTION")
+        val unmerged = copy()
+        assertTrue(unmerged.unmerged)
+
+        locked = false
+        val failing = FailingReads(store)
+        val asked = CopyOnWriteArrayList<Instant>()
+        engine = process(store = failing, rechecks = Rechecks { asked += it })
+        failing.failReads = DirectBootLedger.ATTEMPTS
+        clock.now = tue0702
+        os.deliver(later)
+        assertTrue(trigger(later, tue0702) is TriggerOutcome.Start)
+        assertEquals(0, failing.failReads)
+        assertEquals("not written over", unmerged, store.copy)
+        assertTrue("the merge asked at once: $asked", asked.any { !it.isAfter(clock.now) })
+
+        engine.reconcileAll("RECHECK")
+        assertTrue(events(tue).any { it is MemberEvent.LocalAction && it.type == ActionType.DISMISS })
+        assertFalse(copy().unmerged)
+        assertTrue(copied(later).events.any { it.type == CopyEvent.RING_STARTED })
+    }
+
+    /**
+     * A copy file that is there and does not open (`FileNotFoundException` is also what a refused open throws; 2-2b-2 third
+     * review): not read, not none, so nothing is judged by an empty copy nor written over it; once it opens, it is read as
+     * it was. A write whose read back cannot open the file it renamed in place is not confirmed, not refused.
+     */
+    @Test
+    fun aCopyFileThatDoesNotOpenIsNotReadAndNotNone() {
+        var closed = false
+        val base = File(folder.root, AtomicFileDirectBootStore.FILE_NAME)
+        val file = object : AtomicFile(base) {
+            override fun readFully(): ByteArray {
+                if (closed) throw FileNotFoundException("$base: open failed: EACCES")
+                return super.readFully()
+            }
+        }
+        val fileStore = AtomicFileDirectBootStore { file }
+        val held = DirectBootCopy(alarms = listOf(CopyAlarm.of("a", AlarmSettings())), unmerged = true)
+        fileStore.write(held)
+        closed = true
+        assertTrue(runCatching { fileStore.read() }.exceptionOrNull() is IOException)
+        val copy = DirectBootLedger(fileStore, log)
+        assertTrue(runCatching { copy.unmerged() }.exceptionOrNull() is CopyUnreadable)
+        assertTrue(runCatching { copy.replace(DirectBootCopy()) }.exceptionOrNull() is CopyUnreadable)
+        assertTrue(runCatching { fileStore.write(DirectBootCopy()) }.exceptionOrNull() is CopyNotConfirmed)
+        closed = false
+        assertEquals("in place, as written", DirectBootCopy(), fileStore.read())
+        base.delete()
+        assertNull("no file: none", fileStore.read())
     }
 }

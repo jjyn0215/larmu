@@ -103,7 +103,9 @@ import kotlin.coroutines.CoroutineContext
  * `BOOT_COMPLETED` follows. Reading the ledger or the alarms before the unlock is a problem. The copy's store fails now and
  * then, on its own or for a while ([World.CopyFault], before and after the unlock): a write not replaced (a rename
  * `AtomicFile` only logged: the read back gets the old copy), a write whose read back fails (it is in place), a read that
- * fails (an I/O error). A reboot now and then finds the copy a pass wrote broken: an event or a version it cannot read, an
+ * fails (an I/O error); now and then, once unlocked, the reads of a copy not merged yet fail for a while, the process that
+ * held it in memory ended as the device unlocked, so the merge cannot read it and a read soon after can (the same call, or
+ * the next). A reboot now and then finds the copy a pass wrote broken: an event or a version it cannot read, an
  * occurrence that is no occurrence or not of its own ID (set aside, an empty copy), or an occurrence of an alarm the ledger
  * does not hold, not merged yet (it passes the copy's own checks, and the merge drops it).
  *
@@ -139,6 +141,9 @@ import kotlin.coroutines.CoroutineContext
  *   the unlock (a trigger then rings fail-open, the job runs again); an occurrence of an alarm the ledger does not hold never
  *   gets into it. What only a write the store did not take held, read by a process before the unlock (the one that wrote it
  *   ended, a reboot), or held by a copy not read once unlocked, is lost (accepted): its occurrence is not checked after.
+ *   Once unlocked, a copy not merged yet is written over by nothing until a merge took it: every write keeps each of its
+ *   occurrences and their events (the merge's own end, the copy as it is marked merged, does), until the merge is logged or
+ *   the copy is set aside (2-2b-2 third review).
  *
  * Run more seeds with `LARMU_MODEL_SEEDS=<count>`, one with `LARMU_MODEL_SEED=<seed>` (its trace is printed when it fails);
  * with `LARMU_MODEL_ALL` set every seed runs and the failure tells how many failed (a mutation's reach).
@@ -254,6 +259,8 @@ private class World(val seed: Long, private val config: Config) {
     private val copyFaultSpans = mutableListOf<Pair<LongRange, CopyFault>>()
     /** How many passes wrote the copy whole after the unlock (`DIRECT_BOOT_COPIED`). */
     private var copiedCount = 0
+    /** Whether a call merged the copy unlocked since the last reboot (`DIRECT_BOOT_MERGED`): what it took is in the ledger. */
+    private var mergedSinceBoot = false
     /** The occurrences of the copy no merge may put in the ledger: their alarm is not there ([breakCopy]). */
     private val orphans = mutableSetOf<String>()
     /** The occurrences whose trigger the alarm core failed, the copy not read before the first unlock: they ring fail-open. */
@@ -309,12 +316,13 @@ private class World(val seed: Long, private val config: Config) {
                     if (!locked) copiedCount++
                 }
                 "DIRECT_BOOT_MERGED" -> {
+                    if (!locked) mergedSinceBoot = true
                     went("model: merged after the unlock")
                     if ((field["dropped"] as Int? ?: 0) > 0) went("model: what does not fit the ledger dropped at the merge")
                 }
                 "DIRECT_BOOT_NOT_MERGED" -> if (field["why"] == "UNREADABLE") unreadAfterTheUnlock()
                 "DIRECT_BOOT_NOT_CONFIRMED" -> went("model: a write of the copy not confirmed, kept")
-                "DIRECT_BOOT_RETRY" -> went("model: the copy written again soon")
+                "DIRECT_BOOT_RETRY" -> went(if (field["why"] == "UNMERGED") "model: the copy held for the merge, the merge asked at once" else "model: the copy written again soon")
                 "DIRECT_BOOT_QUARANTINED" -> went("model: a broken copy set aside")
                 "RING_ACTION" -> if (field["applied"] == true) (field["snoozeUntil"] as String?)?.let { snoozed(field["occurrenceId"] as String, Instant.parse(it)) }
                 "RING_STARTED" -> receipt?.outcome = "START"
@@ -1037,8 +1045,15 @@ private class World(val seed: Long, private val config: Config) {
         val readBy = mutableSetOf<Int>()
         /** How many writes the store did not take; the check that the alarm core writes it again is the last one's ([notTaken]). */
         var notTakenNo = 0
+        /** How many reads of the copy not merged yet fail from now on, once unlocked ([unlock]). */
+        var failReads = 0
 
         override fun read(): DirectBootCopy? {
+            if (failReads > 0 && !locked && copy?.unmerged == true) {
+                failReads--
+                went("model: a read of the copy not merged yet failed after the unlock")
+                throw IOException("model: the copy could not be read")
+            }
             if (copyFails(CopyFault.UNREAD)) {
                 went("model: a read of the copy failed")
                 throw IOException("model: the copy could not be read")
@@ -1050,6 +1065,7 @@ private class World(val seed: Long, private val config: Config) {
         override fun write(copy: DirectBootCopy) {
             val p = current
             if (p != null && p.id !in readBy) problem("process ${p.id} wrote the Direct Boot copy over without having read it: what it held is lost")
+            keepsWhatIsToMerge(copy)
             attempted = copy
             hold(if (random.nextDouble() < 0.05) 50L + random.nextInt(400) else 1L + random.nextInt(15))
             when {
@@ -1075,6 +1091,18 @@ private class World(val seed: Long, private val config: Config) {
             copy = null
             attempted = null
             current?.let { readBy += it.id }
+        }
+
+        /**
+         * Once unlocked, a copy not merged yet is written over by nothing until a merge took it (ADR 0041, 2-2b-2 third review):
+         * [next] keeps each occurrence it holds, with its events, as the merge's own end does (the copy as it is, marked merged).
+         */
+        private fun keepsWhatIsToMerge(next: DirectBootCopy) {
+            val held = copy?.takeIf { it.unmerged && !locked && !mergedSinceBoot } ?: return
+            val kept = next.entries.associateBy { it.occurrenceId }
+            val lost = held.entries.filter { e -> kept[e.occurrenceId]?.events?.containsAll(e.events) != true }
+            if (lost.isEmpty()) return went("model: the copy not merged yet kept by a write before the merge")
+            problem("the Direct Boot copy not merged yet written over after the unlock: ${lost.joinToString { short(it.occurrenceId) }} lose what it took")
         }
 
         /**
@@ -1648,6 +1676,7 @@ private class World(val seed: Long, private val config: Config) {
         if (lockedBoot) markStale("a reboot that stays locked")
         if (deStore.copy?.unmerged == false && random.nextDouble() < BROKEN_ODDS) breakCopy()
         bootAt = elapsed
+        mergedSinceBoot = false
         os.reboot()
         dropBroadcasts()
         stopped = false
@@ -1678,8 +1707,19 @@ private class World(val seed: Long, private val config: Config) {
     /** Whether the device was locked at [t]: from the reboot that stayed locked until the person unlocked it. */
     private fun lockedAt(t: Long): Boolean = lockedBoot && bootAt != Long.MIN_VALUE && t >= bootAt && t < unlockAt
 
-    /** The first unlock since the reboot: `BOOT_COMPLETED` follows, and now and then the person opens the app at once. */
+    /**
+     * The first unlock since the reboot: `BOOT_COMPLETED` follows, and now and then the person opens the app at once. Now and
+     * then, the copy not merged yet, the process that held it ends as the device unlocks, and the next reads fail a while
+     * ([ModelDirectBootStore.failReads], [UNREAD_AT_UNLOCK_ODDS]): those of the first merge, and none to a few more, so a read
+     * soon after it gets the copy (the same call, a trigger's or a pass's, or the next).
+     */
     private fun unlock() {
+        if (deStore.copy?.unmerged == true && copyRandom.nextDouble() < UNREAD_AT_UNLOCK_ODDS) {
+            deStore.failReads = DirectBootLedger.ATTEMPTS + copyRandom.nextInt(4)
+            went("model: the copy not merged yet not read at the unlock")
+            note("(the next ${deStore.failReads} reads of the copy fail)")
+            kill("it ends as the device unlocks")
+        }
         locked = false
         at(elapsed + 1_000L + random.nextInt(20_000), "boot: the recovery broadcast after the unlock") { recover("BOOT") }
         if (random.nextBoolean()) at(elapsed + 500L + random.nextInt(60_000), "open the app after the unlock") { open("APP_START") }
@@ -1962,6 +2002,8 @@ private class World(val seed: Long, private val config: Config) {
         const val COPY_FAULT_RUN_ODDS = 0.6
         /** How often a reboot that stays locked cannot read the copy for a while. */
         const val UNREAD_AT_BOOT_ODDS = 0.3
+        /** How often, at the unlock, the reads of the copy not merged yet fail a while (2-2b-2 third review). */
+        const val UNREAD_AT_UNLOCK_ODDS = 0.4
         /**
          * How soon after its store stops failing a copy it did not take is written again (ADR 0041: a pass 5 seconds after, then
          * as long after as it failed, at most a minute apart, and the pass's own time).
