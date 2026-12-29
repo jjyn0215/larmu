@@ -469,10 +469,10 @@ PRD 5.3·7.2의 보존 기간과 권리 작업을 도는 배경 작업. `interna
 - **단계**(`web/smoke/server.spec.ts`, 시험 하나에 단계 다섯). "휴대폰"은 시험 자신의 API 클라이언트(ANDROID 기기 세션, Bearer)다. 웹에는 그룹 만들기가 없고 QR 로그인에는 승인할 휴대폰이 필요해서다.
   1. QR 로그인: `/login`이 만든 QR(`POST /pairings/web` 응답의 토큰, 화면의 두 자리 코드)을 휴대폰이 미리보면 페이지의 긴 대기가 답해 "휴대폰에서 확인 중"이 되고, 승인하면 `/schedules`로 로그인된다. 휴대폰의 기기 목록에 `WEB` 기기가 생긴다.
   2. 일정: 웹 편집기로 평일 07:30 "출근"을 저장(201)하고, 휴대폰의 `GET /alarms`가 같은 정의(`weekdays` 31)를 읽는다.
-  3. 웹 울림: 일정 피크의 "이 브라우저에서 울리기 켜기"와 안내 세 단계(알림 권한은 시험이 줌). 스위치가 켜지고, `GET /events`가 Caddy를 거쳐 `text/event-stream` 200으로 열리고, 휴대폰 목록에서 그 브라우저가 `ringerEnabled`다. 이어 휴대폰이 알람을 하나 더 만들면 10초 안에 그 제목이 든 ring-plan을 브라우저가 읽는다. 스트림이 없으면 15분마다만 다시 읽으므로(`ringing/scheduler.ts`) 스트림으로 온 변경만 이 단계를 통과한다.
+  3. 웹 울림: 일정 피크의 "이 브라우저에서 울리기 켜기"와 안내 세 단계(알림 권한은 시험이 줌). 스위치가 켜지고, `GET /events`가 Caddy를 거쳐 `text/event-stream` 200으로 열리고, 휴대폰 목록에서 그 브라우저가 `ringerEnabled`다. 이어 휴대폰이 알람을 하나 더 만들면 10초 안에 그 제목이 든 ring-plan을 브라우저가 읽는다. 스트림이 없으면 다시 읽는 것은 15분 주기(`REFRESH_EVERY_MS`)이고, 스트림이 닫히면 30초 뒤(`EVENTS_RETRY_MS`)에도 다시 읽는다(`ringing/scheduler.ts`). 둘 다 10초 창 밖이라, 열린 스트림으로 온 변경만 이 단계를 통과한다.
   4. 그룹과 초대: 휴대폰이 만든 그룹을 웹이 보여 주고, "멤버와 권한"에서 초대 링크를 만든다(201). 두 번째 사람은 다른 브라우저에서 Google 뒤에 웹이 하는 요청을 페이지에서 직접 보낸다(`POST /account/enroll` 200, `POST /sessions/web` 201, `session/webSignIn.ts`와 같은 두 요청). 그 브라우저로 링크를 열면 토큰이 주소에서 빠지고, 미리보기("앨리스님의 초대")에서 가입하면 "우리집 멤버 2명"이 된다. 휴대폰의 `GET /groups/{id}`가 두 멤버와 역할을 읽고, 첫 브라우저를 새로 고치면 멤버 표에 새 멤버가 있다.
   5. 로그아웃: 계정 메뉴의 로그아웃이 `POST /sessions/revoke` 204, 울리던 브라우저라 "로그아웃됐어요" 안내 뒤 랜딩(`/`), 그 브라우저의 `GET /sessions/csrf`는 401, 휴대폰 목록에서 `WEB` 기기가 빠진다.
-  - 실행 내내 API 5xx와 Content-Security-Policy 위반(배포 Caddyfile의 헤더)이 하나도 없어야 한다.
+  - 실행 내내 API 5xx와 Content-Security-Policy 위반(배포 Caddyfile의 헤더)이 하나도 없어야 한다. 휴대폰 역할의 요청도 같다: 요청마다 기대 상태를 단언하고, 그와 별개로 5xx면 그 자리에서 실패한다.
 - **보지 않는 것**: Google 로그인 자체(Firebase, 외부), 푸시(꺼짐), 알람이 실제로 울리는 것(회차 시각을 기다리지 않음), 좁은 화면. 화면은 지금 운영 빌드의 기본인 옛 UI다(`VITE_WEB_V4` 꺼짐). V8에서 v4가 기본이 되면 이름·역할 선택자를 v4 화면에 맞춘다.
 - **변이 확인**(로컬, Go 서버를 호스트에서 띄우고 Caddy 컨테이너 앞에 둠, 되돌림): 이벤트 스트림이 envelope 프레임을 쓰지 않게 하면 3단계에서, 세션 쿠키의 `Path`를 `/api/v2`로 바꾸면 1단계(로그인이 안 됨)에서 실패한다.
 - **로컬에서 돌리기**: 스택이 떠 있으면 `LARMU_SMOKE_URL=<주소> pnpm -C web exec playwright test -c playwright.smoke.config.ts`. 서버의 `WEB_ORIGINS`가 그 주소의 origin이어야 하고 `AUTH_VERIFIER=dev-insecure`여야 한다. QR 생성에는 주소마다 속도 제한이 있어, 같은 서버 프로세스로 여러 번 돌리면 429가 날 수 있다(서버를 다시 띄우면 풀림). 스크립트(`server-e2e.sh`)는 이미지가 있어야 한다.

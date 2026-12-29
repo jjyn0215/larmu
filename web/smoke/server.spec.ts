@@ -34,6 +34,8 @@ async function phoneOf(api: APIRequestContext, subject: string, name: string): P
   const send = async (method: string, path: string, body?: unknown) => {
     const answer = await api.fetch(`${API}${path}`, { method, headers: { ...auth, 'Idempotency-Key': `smoke-${randomUUID()}` }, data: body });
     const text = await answer.text();
+    // The phone's calls are checked like the pages' (watch): each step asserts its own status too, a 5xx fails here first.
+    expect(answer.status(), `${method} ${path}: ${text}`).toBeLessThan(500);
     return { status: answer.status(), body: text ? JSON.parse(text) as unknown : null };
   };
   return {
