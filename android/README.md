@@ -4,7 +4,7 @@
 옛 앱(`androidApp`, 0.2.x)과 `shared/*`는 동결이고 이 빌드는 그것들에 의존하지 않는다(의존할 길도 없다: 루트 빌드와 따로 도는 독립 Gradle 빌드).
 
 지금 단계: **R2**(로그인 없이 쓰는 로컬 알람, 아래 절). 1부(편집·저장·예약), 2부 1단계(예약 한도), 2단계 앞부분(울림 FGS·울림 화면·스누즈·해제·제한 알림·fail-open)까지 했다.
-2단계 뒷부분(2-2b)은 셋으로 나눈다: 복구 수신기와 주기 대사(2-2b-1, 했음, ADR [0040](../docs/adr/0040-android-recovery.md)), Direct Boot 사본(2-2b-2), 권한 안내(2-2b-3, 울림 준비 화면: 정확 권한·백그라운드 제한·알림·전체 화면 알림).
+2단계 뒷부분(2-2b)은 셋으로 나눈다: 복구 수신기와 주기 대사(2-2b-1, 했음, ADR [0040](../docs/adr/0040-android-recovery.md)), Direct Boot 사본(2-2b-2, 했음, ADR [0041](../docs/adr/0041-android-direct-boot-copy.md)), 권한 안내(2-2b-3, 울림 준비 화면: 정확 권한·백그라운드 제한·알림·전체 화면 알림).
 R0은 빈 앱, 모듈 뼈대, Hilt, Navigation Compose, 생성된 문구·토큰, CI 잡. R1은 `:core:logic` 알람 로직과 `shared/fixtures` 러너.
 
 ## 명령
@@ -118,13 +118,16 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
   - 전체 대사는 트리거마다 하지 않는다(`Reconciles`): 첫 요청 1초 뒤에 한 번, 그사이의 요청을 모두 모아 돈다. 같은 시각 트리거 100개도 하나에 몇 밀리초씩 처리되고, 트리거는 대사를 한 번 넘게 기다리지 않는다(2부 1단계 부하 시험에서 트리거마다 약 1초 걸린 대사가 뒤 트리거를 1분 넘게 붙잡아 늦은 울림을 다시 물었다).
     대사가 시각이 지났는데 아직 올 수 있는 알람을 두면 그 판정이 바뀌는 첫 때(`recheckAt`)를 알리고, `Reconciles`가 프로세스 안에서 그때 다시 돈다(`RECHECK`, ADR 0038 결정 10). 울림 창 끝 가까이에서는 그때가 `lastWait`을 넘지 않는다.
   - 판정 전체는 무작위 모델 시험(`ReservationModelTest`)이 지킨다: 가짜 AlarmManager(받은 때부터 5초, `SLACK`보다 긴 자기 지연, 한도, 강제종료, 재부팅, 권한 회수)와 아무 때나 끝나는 프로세스, 울림 창 끝 가까운 열기·닫힘·끊김을 시드마다 돌려, 두 번 울림, 끝난 울림 울리기, 기한 안 울림(고장 뒤 판정할 기회가 있었던 것), 제때 받은 트리거가 울리지 않음, 살아 있는 알람 시계 밀기를 본다.
-    프로세스 안은 동시에 돈다(ADR 0040 결정 7): 대사가 원장을 읽고 쓰는 동안 트리거가 닿고, 기다리는 트리거는 방송을 먼저 마치며, 쌍의 두 알람이 함께 기다린다. 복구 방송(재부팅·업데이트 뒤 WorkManager 작업)과 주기 대사도 돈다. `LARMU_MODEL_SEEDS`·`LARMU_MODEL_SEED`·`LARMU_MODEL_ALL`(변이 시험: 모든 시드를 돌리고 실패 수를 알림).
-  - 첫 잠금 해제 전에는 원장을 읽지 못해 로그만 남긴다(DE 사본은 2-2b-2). 2-2b-2의 트리거 경로도 같은 손과 알람 코어를 쓴다: 잠금 중 트리거도 손에 먼저 넣고, 사본 판정도 알람 코어 안에서 하며(받은 때로 판정, 끝은 처리한 때, 울림 목록은 알람 코어 안에서), 잠금 해제 뒤 합치기는 알람 코어 안에서 한 번에 한다(ADR 0040 결정 8).
+    프로세스 안은 동시에 돈다(ADR 0040 결정 7): 대사가 원장을 읽고 쓰는 동안 트리거가 닿고, 기다리는 트리거는 방송을 먼저 마치며, 쌍의 두 알람이 함께 기다린다. 복구 방송(재부팅·업데이트 뒤 WorkManager 작업)과 주기 대사도 돈다.
+    재부팅의 일부는 한동안 잠긴 채 있다(ADR 0041): 잠금 중 복구 job, 사본으로 판정하는 트리거와 답, 잠금 해제 뒤 합치기가 같은 검사를 받고, 재부팅 때 사본이 마지막 대사가 남긴 회차를 모두 담는지도 본다. `LARMU_MODEL_SEEDS`·`LARMU_MODEL_SEED`·`LARMU_MODEL_ALL`(변이 시험: 모든 시드를 돌리고 실패 수를 알림).
+  - Direct Boot(ADR 0041, PRD 6.3.7): 첫 잠금 해제 전에는 원장과 알람(CE 저장소)을 읽지 못한다. 그동안 알람 코어는 DE 저장소의 사본 하나(`alarm-direct-boot-v1.json`, `AtomicFile`)를 원장으로 읽고, 같은 판정을 pinned로 돌린다(새 회차를 만들지 않고 계획 밖이라고 취소하지 않음).
+    사본은 CE 대사가 끝날 때마다 원장에서 새로 쓴다(묻거나 대기로 둔 회차, 울리고 있는 회차, 손에 맡긴 회차, 그 예약, 알람마다 울리는 방식. 제목·규칙 없음). 트리거·답·시간 초과는 그 원장 트랜잭션 안에서 사본도 고쳐 써서, 원장이 커밋한 울림은 사본에 이미 있다.
+    잠금 중 트리거도 같은 손과 알람 코어로 판정하고(받은 때로 판정, 끝은 처리한 때, 울림 목록은 알람 코어 안에서, ADR 0040 결정 8), 울림에는 제목이 없다. 잠금 해제를 처음 본 호출이 잠금 중에 쓴 것(울림, 답, 시간 초과, 놓침, 예약과 전달, 감시 작업의 부팅)을 원장에 한 트랜잭션으로 합치고, 상태가 받는 사건만 더해 다시 합쳐도 두 번 더하지 않는다. 그 뒤 울림은 제목을 받는다.
 - 복구(ADR 0040, PRD 6.3.6·6.3.7·6.3.9): 대사를 부르는 곳은 편집, 앱 시작(`MainActivity.onStart`), 트리거·답(묶음), 재확인, 그리고 아래 둘이다. 모두 같은 `reconcileAll`이고 판정은 같다(ADR 0038 결정 10).
   - 복구 수신기(`app.larmu.engine.RecoveryReceiver`, 옛 이름): `BOOT_COMPLETED`(잠금 해제 뒤 옴), `LOCKED_BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, `TIME_SET`, `TIMEZONE_CHANGED`, `SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED`(API 31+, 허용될 때만 옴).
-    잠금 해제 뒤면 대사를 WorkManager 작업(`ReconcileWorker`, 원인 입력, 태그 `larmu.recover`, API 31+ expedited)으로 넘기고, 작업이 적히면 방송을 마친다. WorkManager가 프로세스 안에서 곧바로 돌리고 그 job이 끝날 때까지 프로세스를 붙잡는다. WorkManager가 실패하면 프로세스 안 묶음으로 돈다. 방송을 대사 끝까지 붙잡으면 그 뒤 트리거가 같은 프로세스의 방송 대기열에서 기다렸다(2-2b-1 첫 리뷰). 예약만 한다. 지금 울려야 할 회차는 대사가 늦은 울림으로 묻고 그 트리거가 울림 FGS를 시작한다. 첫 잠금 해제 전에는 로그만(`RECOVERY_LOCKED`). `USER_UNLOCKED`는 실행 중 등록한 수신기에만 와서 매니페스트에 넣지 않는다.
+    잠금 해제 뒤면 대사를 WorkManager 작업(`ReconcileWorker`, 원인 입력, 태그 `larmu.recover`, API 31+ expedited)으로 넘기고, 작업이 적히면 방송을 마친다. WorkManager가 프로세스 안에서 곧바로 돌리고 그 job이 끝날 때까지 프로세스를 붙잡는다. WorkManager가 실패하면 프로세스 안 묶음으로 돈다. 방송을 대사 끝까지 붙잡으면 그 뒤 트리거가 같은 프로세스의 방송 대기열에서 기다렸다(2-2b-1 첫 리뷰). 예약만 한다. 지금 울려야 할 회차는 대사가 늦은 울림으로 묻고 그 트리거가 울림 FGS를 시작한다. 첫 잠금 해제 전에는 WorkManager 대신 자체 JobScheduler job(`LockedReconcileService`, directBootAware, ID `0x4C41524E`, API 31+ expedited)으로 넘기고, 그 대사는 사본을 읽는다(ADR 0041). `USER_UNLOCKED`는 실행 중 등록한 수신기에만 와서 매니페스트에 넣지 않는다.
   - 주기 대사(`app.larmu.engine.ReconcileWorker`, 고유 작업 `larmu.reconcile`, 둘 다 옛 이름): 15분마다(첫 실행도 15분 뒤), 이미 있으면 그대로(`KEEP`), 실패하면 WorkManager 백오프. 앱 시작과 복구 수신기가 예약한다. OS가 늦출 수 있고 정시를 맡지 않는다. 트리거가 없을 때 대기 회차(ADR 0037), 끊긴 울림의 재개, 프로세스와 함께 사라진 재확인을 채운다.
-    WorkManager는 데이터베이스가 자격 증명 암호화 저장소에 있어 첫 잠금 해제 뒤 필요할 때 시작한다: 매니페스트에서 시작 초기화를 빼고 `LarmuApp`이 설정(Hilt 작업 팩토리, JobScheduler ID 1000~99999, 감시 작업 ID 아래)을 준다. 잠금 해제 전에는 부르지 않는다.
+    WorkManager는 데이터베이스가 자격 증명 암호화 저장소에 있어 첫 잠금 해제 뒤 필요할 때 시작한다: 매니페스트에서 시작 초기화를 빼고 `LarmuApp`이 설정(Hilt 작업 팩토리, JobScheduler ID 1000~99999, 감시 작업 ID 아래)을 준다. 잠금 해제 전에는 부르지 않는다. 잠금 중에는 주기 대사가 없다(잠금 해제 뒤 `BOOT_COMPLETED`가 예약).
 - 울림(ADR 0016·0038): 정확 권한이 있으면 울림 FGS 하나(`AlarmRingingService`)가 모든 울림을 맡는다. `startForegroundService` 뒤에는 늘 `startForeground`를 부르고, 유형은 API 34+ `systemExempted`(소리가 있으면 `mediaPlayback` 더함), 29~33 `mediaPlayback`(진동만이면 없음).
   권한이 없거나 FGS를 시작·전경 전환하지 못하면 제한 알림이다(울림마다 하나, 울림 방식별 채널의 소리 한 번, 마감에 저절로 사라짐). 엔진이 트리거에서 예외를 내면 한 번 울린다(fail-open: 프로세스에서 회차당 한 번, 이름·스누즈 없음, 여기서만 끔). 우리 코루틴이 취소된 것이 아닌 `CancellationException`(Room이 DB가 닫히면 던진다)도 실패로 본다.
   - 소리(`RingPlayer`, docs/sound-plan.md): 진동을 먼저 시작하고 그 뒤 오디오 포커스를 묻고 미디어를 준비한다(소리만 울림은 그동안 진동하지 않음). 포커스는 3초 동안 다시 묻고 없으면 그대로 재생한다(알람은 조용히 두지 않는다). 통화 중에는 소리가 기다린다. 플레이어는 하나이고 첫 소리 울림의 소리를 소리 울림이 다 끝날 때까지 유지한다. 번들 소리(`ui-contract/sound`, 빌드 때 `res/raw`로 복사)는 매니페스트의 램프대로 커지고, 없으면 시스템 알람음이다. `USAGE_ALARM`, 알람 음량은 바꾸지 않는다.
@@ -171,7 +174,7 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
 | 알림 채널 | `alarm_ringing_v1`, `alarm_ringing_shown_v1`, `alarm_limited_v1`, `alarm_limited_sound_v1`, `alarm_limited_vibrate_v1` | 같은 ID(R2 2부, 사용자가 바꾼 소리·중요도 유지). 이름은 옛 앱 문구(`:feature:ringing` `res/values*`) |
 | 권한 | INTERNET, ACCESS_NETWORK_STATE, SCHEDULE_EXACT_ALARM(maxSdk 32), USE_EXACT_ALARM, USE_FULL_SCREEN_INTENT, FOREGROUND_SERVICE(+SYSTEM_EXEMPTED, MEDIA_PLAYBACK), RECEIVE_BOOT_COMPLETED, POST_NOTIFICATIONS, VIBRATE, WAKE_LOCK, CAMERA(카메라 기능 선택) | R2 1부: SCHEDULE_EXACT_ALARM(maxSdk 32), USE_EXACT_ALARM, RECEIVE_BOOT_COMPLETED, WAKE_LOCK. R2 2부: VIBRATE, POST_NOTIFICATIONS, USE_FULL_SCREEN_INTENT, FOREGROUND_SERVICE(+SYSTEM_EXEMPTED, MEDIA_PLAYBACK). 나머지(INTERNET, ACCESS_NETWORK_STATE, CAMERA)는 쓰는 단계에서(R5 전에 옛 목록과 같게) |
 
-가져올 저장소(R5, 지우지 않고 읽기 전용): CE `ledger.db`(SQLDelight 원장), DE `files/engine-direct-boot.json`(AtomicFile), SharedPreferences `larmu.session`(세션·설치 ID), `larmu.app_settings`, DE `larmu.prefs`, `larmu.push`, `larmu.memberships`, `larmu.devicename`, `larmu.account-sync`, `larmu.opt_outs`, `larmu.test_rings`.
+가져올 저장소(R5, 지우지 않고 읽기 전용): CE `ledger.db`(SQLDelight 원장), DE `files/engine-direct-boot.json`(AtomicFile, 새 앱의 사본은 이름과 모양이 다른 `alarm-direct-boot-v1.json`), SharedPreferences `larmu.session`(세션·설치 ID), `larmu.app_settings`, DE `larmu.prefs`, `larmu.push`, `larmu.memberships`, `larmu.devicename`, `larmu.account-sync`, `larmu.opt_outs`, `larmu.test_rings`.
 
 ## 버전 (2026-12-21 고정)
 
