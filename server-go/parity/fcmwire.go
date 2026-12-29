@@ -34,8 +34,29 @@ type fcmRequest struct {
 	Body    string            `json:"body"`
 }
 
-// renderFCM is one recorded request as the comparison's text.
-func renderFCM(r fcmRequest) (string, error) {
+// renderFCM is one recorded FCM request as the comparison's text.
+func renderFCM(r fcmRequest) (string, error) { return renderGoogle(r, fcmCompared, fcmIgnored) }
+
+// The wire to Identity Toolkit (G6 part 2b): each implementation's production FirebaseAuthAdmin (Kotlin over the Firebase
+// Admin Java SDK, Go auth.FirebaseAdmin over the Firebase Admin Go SDK and auth.API) deletes accounts at a fake Identity
+// Toolkit in its parity build (hooks.go useAuthAdmin, ParityServer.kt useAuthAdmin), rendered as for FCM.
+
+// identityCompared are the headers Identity Toolkit acts on (content-type as its media type, as for FCM).
+var identityCompared = []string{"authorization", "content-type", "x-goog-user-project"}
+
+// identityIgnored are the headers each SDK adds for itself: the client's name and version (user-agent, x-client-version:
+// "Java/Admin/9.11.0" and "Go/Admin/4.23.0", x-goog-api-client), the compression offer and the body's length.
+var identityIgnored = map[string]bool{"user-agent": true, "x-client-version": true, "x-goog-api-client": true,
+	"accept-encoding": true, "content-length": true}
+
+// renderIdentity is one recorded Identity Toolkit request as the comparison's text.
+func renderIdentity(r fcmRequest) (string, error) {
+	return renderGoogle(r, identityCompared, identityIgnored)
+}
+
+// renderGoogle is one recorded request as the comparison's text: the method and URL, the compared headers (an absent one
+// reads <absent>; a header in neither list is an error), the body as canonical JSON.
+func renderGoogle(r fcmRequest, compared []string, ignored map[string]bool) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s\n", r.Method, r.URL)
 	var unknown []string
@@ -43,7 +64,7 @@ func renderFCM(r fcmRequest) (string, error) {
 		if name != strings.ToLower(name) {
 			return "", fmt.Errorf("header %q not in lower case", name)
 		}
-		if !fcmIgnored[name] && !contains(fcmCompared, name) {
+		if !ignored[name] && !contains(compared, name) {
 			unknown = append(unknown, name)
 		}
 	}
@@ -51,7 +72,7 @@ func renderFCM(r fcmRequest) (string, error) {
 		sort.Strings(unknown)
 		return "", fmt.Errorf("headers outside the compared and ignored lists: %s", strings.Join(unknown, ", "))
 	}
-	for _, name := range fcmCompared {
+	for _, name := range compared {
 		value, ok := r.Headers[name]
 		switch {
 		case !ok:

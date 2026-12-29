@@ -204,14 +204,24 @@ func rightsExportScenario(s *S) {
 	s.Refuse("bob downloads at the window's end", 410, "EXPORT_EXPIRED", get("/account/export/"+job, b.auth))
 	jobOf(s, s.Do("bob's status at the window's end", 200, get("/account/export/"+job+"/status", b.auth)), "expired status",
 		"EXPIRED [] completed "+domain.FormatInstant(ready)+" expires "+expires)
+	// The pass expires a ready export only past its end (expires_at < now).
+	s.RightsJobs("housekeeping at the window's end", "0/0")
+	s.assert("bob's export row at the window's end", exportRow(s, job), "READY:false")
 	s.Advance(time.Second)
 	s.RightsJobs("housekeeping drops the expired export", "0/0")
+	s.assert("bob's export row after the pass", exportRow(s, job), "EXPIRED:true")
 	s.Switch()
 	again := s.Do("bob exports anew", 202, post("/account/export", "", b.auth, key("rexp-key-0005"))).Field("jobId")
 	s.RightsJobs("housekeeping makes the new export", "1/0")
 	jobOf(s, s.Do("bob's new export status", 200, get("/account/export/"+again+"/status", b.auth)), "new export status",
 		"READY [] completed "+domain.FormatInstant(s.Now())+" expires "+domain.FormatInstant(s.Now().Add(15*time.Minute)))
 	s.Refuse("bob downloads the old export", 410, "EXPORT_EXPIRED", get("/account/export/"+job, b.auth))
+}
+
+// exportRow is an export job's row as "status:result is null".
+func exportRow(s *S, job string) string {
+	s.t.Helper()
+	return s.Stored(`SELECT status || ':' || (result IS NULL)::text FROM export_jobs WHERE id = $1`, job)
 }
 
 // rightsDeletionScenario: alice (Owner of Family and of Solo, two phones, a personal alarm, Family's shared alarm, an

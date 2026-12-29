@@ -33,7 +33,8 @@ const (
 )
 
 // AuthAdmin deletes the account at the auth provider (Identity.kt AuthAdmin): true when the provider account is gone (deleted
-// now or already absent); an error is a failed attempt, retried by the next pass.
+// now or already absent). false is a failed attempt, retried by the next pass; with an error it is also logged, as
+// processDeletions' runCatching logs what escapes FirebaseAuthAdmin (an exception other than FirebaseAuthException).
 type AuthAdmin interface {
 	DeleteUser(ctx context.Context, subject string) (bool, error)
 }

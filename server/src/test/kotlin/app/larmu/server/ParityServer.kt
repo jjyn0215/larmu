@@ -1,5 +1,7 @@
 package app.larmu.server
 
+import app.larmu.server.auth.AuthAdmin
+import app.larmu.server.auth.FirebaseAuthAdmin
 import app.larmu.server.db.Db
 import app.larmu.server.push.FcmPushSender
 import app.larmu.server.push.PushMessage
@@ -71,12 +73,15 @@ import kotlin.system.exitProcess
  *  POST /_test/push-results {token: [result…]}  what the next sends to each address come to: SENT, RETRY:<code>,
  *                                    TERMINAL:<code> or DEAD_TOKEN:<code> (an invalid address); past the list, SENT
  *  POST /_test/fcm {answers}         from now until the next reset the worker's messages go to the production
- *                                    [FcmPushSender] over [FakeFcm], and these answers join its script
- *  POST /_test/fcm-requests          the requests [FakeFcm] got since the last call, in order (and forgets them) → {"requests", "left"}
+ *                                    [FcmPushSender] over a [FakeGoogle] FCM, and these answers join its script
+ *  POST /_test/fcm-requests          the requests that fake got since the last call, in order (and forgets them) → {"requests", "left"}
  *  POST /_test/pairing-draws {draws}  the next draws of the pairing codes' random ([PairingDraws]), in order; a reset
  *                                    forgets the ones left
  *  POST /_test/rights-jobs           the rights part of a housekeeping pass ([Housekeeping.runOnce]: completeExports, then
  *                                    processDeletions) at the scenario's clock → {"exports", "deletions"}
+ *  POST /_test/auth-admin {answers}  from now until the next reset the account deletions go to the production
+ *                                    [FirebaseAuthAdmin] over a [FakeGoogle] Identity Toolkit, and these answers join its script
+ *  POST /_test/auth-admin-requests   the requests that fake got since the last call, in order (and forgets them) → {"requests", "left"}
  *
  * Every reset also starts the production [Listener] on that database (with a no-op outbox callback), so the event streams
  * wake as with WORKER_ENABLED; reset answers once it listens. The [DeliveryWorker] over a [RecordingPushSender] never runs in
@@ -99,12 +104,15 @@ object ParityServer {
     private var worker: DeliveryWorker? = null
     private var rights: Rights? = null
     private var sent: RecordingPushSender? = null
-    private var fcm: FakeFcm? = null
+    private var fcm: FakeGoogle? = null
     private var fcmApp: FirebaseApp? = null
+    private var admin: ForwardingAuthAdmin? = null
+    private var identity: FakeGoogle? = null
+    private var identityApp: FirebaseApp? = null
 
     /**
      * The parity build's [PushSender]: records each message and answers with the scripted result, or, once the harness
-     * switched it to FCM, hands the message to the production [FcmPushSender] over [FakeFcm] (hooks.go pushRecorder).
+     * switched it to FCM, hands the message to the production [FcmPushSender] over a [FakeGoogle] FCM (hooks.go pushRecorder).
      */
     private class RecordingPushSender : PushSender {
         private val sent = mutableListOf<JsonObject>()
@@ -148,11 +156,12 @@ object ParityServer {
     }
 
     /**
-     * The parity build's FCM: an [HttpTransport] under the production FirebaseApp's HTTP stack (credentials, retries,
-     * error handling all as in production) that records each request and answers from the harness's script, and past the
-     * script with 200 and a message name (hooks.go fakeFCM, same answers). Header names in lower case, repeated ones joined.
+     * The parity build's FCM and Identity Toolkit: an [HttpTransport] under the production FirebaseApp's HTTP stack
+     * (credentials, retries, error handling all as in production) that records each request and answers from the
+     * harness's script, and past the script with 200 and [usual] (hooks.go fakeGoogle, same answers). Header names in
+     * lower case, repeated ones joined.
      */
-    private class FakeFcm : HttpTransport() {
+    private class FakeGoogle(private val usual: String) : HttpTransport() {
         private val requests = mutableListOf<JsonObject>()
         private val answers = ArrayDeque<JsonObject>()
 
@@ -187,7 +196,7 @@ object ParityServer {
                 contentType?.let { headers["content-type"] = it }
                 contentEncoding?.let { headers["content-encoding"] = it }
                 val answer = record(method, url, headers, out.toByteArray().decodeToString())
-                    ?: return Answer(200, listOf("Content-Type" to JSON), """{"name":"projects/$PROJECT/messages/0"}""")
+                    ?: return Answer(200, listOf("Content-Type" to JSON), usual)
                 if (answer["io"]?.jsonPrimitive?.booleanOrNull == true) throw IOException("parity: the connection broke")
                 val given = (answer["headers"] as? JsonObject)?.mapValues { it.value.jsonPrimitive.content } ?: emptyMap()
                 val list = given.toList().toMutableList()
@@ -218,19 +227,44 @@ object ParityServer {
         }
     }
 
-    /** POST /_test/fcm: the production [FcmPushSender] over a FirebaseApp whose transport is [FakeFcm] (hooks.go useFCM). */
+    /** A FirebaseApp whose transport is [fake], with a fixed access token (2100: never refreshed). */
+    private fun fakeApp(fake: FakeGoogle, name: String): FirebaseApp {
+        val options = FirebaseOptions.builder()
+            .setCredentials(GoogleCredentials.create(AccessToken(FakeGoogle.TOKEN, Date(4_102_444_800_000L))))
+            .setProjectId(FakeGoogle.PROJECT)
+            .setHttpTransport(fake)
+            .build()
+        return FirebaseApp.initializeApp(options, name + "-" + UUID.randomUUID())
+    }
+
+    /** POST /_test/fcm: the production [FcmPushSender] over a FirebaseApp whose transport is a [FakeGoogle] (hooks.go useFCM). */
     private fun useFcm(req: JsonObject) {
         val recorder = checkNotNull(sent) { "no server" }
-        val fake = fcm ?: FakeFcm().also { fake ->
-            val options = FirebaseOptions.builder()
-                .setCredentials(GoogleCredentials.create(AccessToken(FakeFcm.TOKEN, Date(4_102_444_800_000L)))) // 2100: never refreshed
-                .setProjectId(FakeFcm.PROJECT)
-                .setHttpTransport(fake)
-                .build()
-            val app = FirebaseApp.initializeApp(options, "parity-fcm-" + UUID.randomUUID())
+        val fake = fcm ?: FakeGoogle("""{"name":"projects/${FakeGoogle.PROJECT}/messages/0"}""").also { fake ->
+            val app = fakeApp(fake, "parity-fcm")
             fcmApp = app
             fcm = fake
             recorder.fcm = FcmPushSender(app)
+        }
+        fake.queue((req["answers"] as? JsonArray ?: JsonArray(emptyList())).map { it.jsonObject })
+    }
+
+    /** The app's [AuthAdmin] in the parity build: the development one (Noop) until [useAuthAdmin] (hooks.go forwardingAdmin). */
+    private class ForwardingAuthAdmin(@Volatile var to: AuthAdmin) : AuthAdmin {
+        override suspend fun deleteUser(subject: String): Boolean = to.deleteUser(subject)
+    }
+
+    /**
+     * POST /_test/auth-admin: the production [FirebaseAuthAdmin] over a FirebaseApp whose transport is a [FakeGoogle]
+     * playing Identity Toolkit (hooks.go useAuthAdmin).
+     */
+    private fun useAuthAdmin(req: JsonObject) {
+        val forwarding = checkNotNull(admin) { "no server" }
+        val fake = identity ?: FakeGoogle("""{"kind":"identitytoolkit#DeleteAccountResponse"}""").also { fake ->
+            val app = fakeApp(fake, "parity-auth")
+            identityApp = app
+            identity = fake
+            forwarding.to = FirebaseAuthAdmin(app)
         }
         fake.queue((req["answers"] as? JsonArray ?: JsonArray(emptyList())).map { it.jsonObject })
     }
@@ -271,6 +305,10 @@ object ParityServer {
         }
         control.createContext("/_test/fcm") { ex -> handle(ex) { useFcm(it); null } }
         control.createContext("/_test/fcm-requests") { ex -> handle(ex) { checkNotNull(fcm) { "not on FCM" }.take() } }
+        control.createContext("/_test/auth-admin") { ex -> handle(ex) { useAuthAdmin(it); null } }
+        control.createContext("/_test/auth-admin-requests") { ex ->
+            handle(ex) { checkNotNull(identity) { "not on the production auth admin" }.take() }
+        }
         control.createContext("/_test/rights-jobs") { ex ->
             handle(ex) {
                 val r = checkNotNull(rights) { "no server" }
@@ -329,7 +367,9 @@ object ParityServer {
         db = opened
         val built = buildApp(config, opened, clock)
         val recorder = RecordingPushSender()
-        val app = App(config, opened, clock, built.verifier, built.authAdmin, recorder)
+        val forwarding = ForwardingAuthAdmin(built.authAdmin)
+        admin = forwarding
+        val app = App(config, opened, clock, built.verifier, forwarding, recorder)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val l = Listener(config.jdbcUrl, config.dbUser, config.dbPassword, {}, app.hub)
         listening = scope
@@ -362,6 +402,10 @@ object ParityServer {
         fcm = null
         fcmApp?.delete()
         fcmApp = null
+        admin = null
+        identity = null
+        identityApp?.delete()
+        identityApp = null
         db?.close()
         db = null
     }

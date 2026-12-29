@@ -1617,3 +1617,13 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - Go만의 변경: 종료 때 긴 대기를 바로 풀어 지금 상태로 답한다(README 알려진 차이 24). 그대로 두면 25초 대기가 종료 제한 10초를 넘는다.
 - 변이 11개 중 10개가 잡혔다. 잡히지 않은 하나(`seen`과 같을 때만 기다리기 빼기)는 결과가 같다.
 - 첫 CI(#127)의 Kotlin 비교에서 두 가지가 드러나 고쳤다. PC 취소의 204에 Kotlin은 `respondText("")`라 `content-type: text/plain; charset=UTF-8`가 붙는다(Go도 `WriteEmpty`). 그리고 `X-Forwarded-For`가 없으면 Kotlin은 호스트 이름으로 주소 참조를 만든다(알려진 차이 2). 그래서 페어링 시나리오는 Caddy처럼 그 머리글을 보낸다(`S.ForwardedFor`). 손으로 적은 상태·오류 코드와 코드 대본은 Kotlin에서도 그대로 맞았다.
+- 1단계 리뷰 남은 이슈(2단계 커밋에 함께): README의 상태 읽기 검사 순서 문장을 바로잡았다(경로 ID → `wait` → `seen`, 비밀은 서비스가 행을 읽은 뒤). 승인 라우트는 커밋이 성공했을 때만 긴 대기를 깨운다(Kotlin은 예외가 나서 깨우기에 닿지 않음).
+
+## Go G6 2단계: 권리와 Firebase 계정 삭제(2026-12-29, 브랜치 `server-go-g6`)
+
+- 권리 라우트 6개를 `Rights.kt`·`Routes.kt` 252-286대로 옮겼다: 데이터 열람, 내보내기 작업과 15분 받기 창, 승계 선택이 있는 계정 삭제, 일회용 토큰으로 읽는 삭제 상태(주소마다 1분 30회). 정기 작업의 권리 부분(`completeExports`, `processDeletions`)은 `App.CompleteExports`·`App.ProcessDeletions`이고 두 비교 시험 서버의 `/_test/rights-jobs`로 돈다(운영 고리는 3단계).
+- `endMembership`에 Kotlin의 `journaled` 인자를 더하고 `departAccount`를 옮겼다(G4 2단계 리뷰 남은 이슈). 감사 기록의 빈 참조는 NULL로 고쳤다(Kotlin과 같게).
+- Firebase 계정 삭제는 오케스트레이터가 전달한 기본값대로 Firebase Admin Go SDK v4.23.0의 `auth.Client.DeleteUser`다(ADR 0039 덧붙임, 계획서 §2 고침). SDK에는 키 대신 검증기의 `auth.API`를 쓰는 transport를 준다(같은 키·프로젝트·토큰). 쓰지 않는 토큰 소스를 함께 줘서 SDK가 Application Default Credentials를 찾으며 GCE 메타데이터를 부르지 않게 했다(FIFO 시험으로 확인). `FIREBASE_AUTH_EMULATOR_HOST`가 있으면 기동을 거부한다.
+- Java SDK의 재시도를 하고 Go SDK의 재시도를 막는 처리를 FCM 송신기에서 `auth.SDKCall`·`auth.SDKTransport`로 옮겨 둘이 함께 쓴다. 답의 분류는 Java SDK 9.11.0 `AuthErrorHandler`를 바이트코드로 읽어 맞췄다(Jackson, 멤버마다 채우다 구문 오류에서 멈춤, `message`의 `:` 앞을 trim, `USER_NOT_FOUND`면 완료, 검사 예외가 아닌 예외는 경고 로그).
+- 시나리오 `rights-export`·`rights-deletion`(교차), `deletion-status-limit`, `auth-deletion`(가짜 Identity Toolkit, 경우 20개, 요청 wire·요청 수·작업 결과)과 `web-contract`의 권리 단계를 넣었다. 권리 골든 8개를 `contractNotYet`에서 지워 Go 골든이 64개가 됐고 `ApiStatus`만 남았다.
+- 변이 16개 모두 잡혔다(내보내기 만료 빼기는 처음에 잡히지 않아 `rights-export`에 행 단언을 더함). README 알려진 차이 25(요청마다 20초, 나머지 헤더, 1MiB·charset·Jackson 한도, 리디렉션, 128자 넘는 subject, 401과 토큰 캐시).

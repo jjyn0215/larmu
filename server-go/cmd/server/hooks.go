@@ -61,9 +61,11 @@ func testHooks(getenv func(string) string) func(context.Context, *slog.Logger, *
 		mux.HandleFunc("POST /_test/pushes", h.pushes)
 		mux.HandleFunc("POST /_test/push-results", h.pushResults)
 		mux.HandleFunc("POST /_test/fcm", h.useFCM)
-		mux.HandleFunc("POST /_test/fcm-requests", h.fcmRequests)
+		mux.HandleFunc("POST /_test/fcm-requests", h.fakeRequests)
 		mux.HandleFunc("POST /_test/pairing-draws", h.pairingDraws)
 		mux.HandleFunc("POST /_test/rights-jobs", h.rightsJobs)
+		mux.HandleFunc("POST /_test/auth-admin", h.useAuthAdmin)
+		mux.HandleFunc("POST /_test/auth-admin-requests", h.authAdminRequests)
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			return err
@@ -98,7 +100,10 @@ type hooks struct {
 	worker   *worker.Worker
 	app      *service.App
 	sent     *pushRecorder
-	fcm      *fakeFCM
+	fcm      *fakeGoogle
+	// admin is the app's AuthAdmin: Noop until POST /_test/auth-admin puts the production one over identity in front.
+	admin    *forwardingAdmin
+	identity *fakeGoogle
 	// draws are the pairing codes' scripted draws (POST /_test/pairing-draws), taken in order.
 	draws []int32
 }
@@ -142,6 +147,8 @@ func (h *hooks) reset(w http.ResponseWriter, r *http.Request) {
 	}
 	app := buildApp(&cfg, pool, h.clock, verifier, h.log)
 	app.PairingRandom = h.nextDraw
+	admin := &forwardingAdmin{to: app.AuthAdmin}
+	app.AuthAdmin = admin
 	// The LISTEN connection, as with WORKER_ENABLED, so the event streams wake; the server answers once it listens.
 	listener, err := newListener(&cfg, app, h.log)
 	if err != nil {
@@ -177,6 +184,7 @@ func (h *hooks) reset(w http.ResponseWriter, r *http.Request) {
 	delivery := worker.New(app, sent, h.log, worker.Options{Parallelism: 1})
 	h.mu.Lock()
 	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.app, h.sent = srv, pool, listener, unlisten, delivery, app, sent
+	h.admin = admin
 	h.draws = nil
 	h.mu.Unlock()
 	writeHookJSON(w, map[string]string{"baseUrl": "http://" + ln.Addr().String()})
@@ -364,7 +372,7 @@ func (p *pushRecorder) forward(fcm push.Sender) {
 }
 
 // The parity build's FCM (POST /_test/fcm, POST /_test/fcm-requests): the production sender (push.FCM over the Firebase
-// Admin Go SDK and auth.API) with its HTTP client's transport swapped for fakeFCM, which records each request and answers
+// Admin Go SDK and auth.API) with its HTTP client's transport swapped for fakeGoogle, which records each request and answers
 // from the harness's script. The Kotlin side does the same with the production FcmPushSender over a fake HttpTransport
 // (ParityServer.kt FakeFcm), so the harness compares what both put on the wire for the same messages and answers.
 const (
@@ -372,31 +380,33 @@ const (
 	parityFCMToken   = "parity-fcm-token"
 )
 
-// fcmAnswer is one scripted answer: a status (200 when absent), headers (Content-Type application/json; charset=UTF-8
+// fakeAnswer is one scripted answer: a status (200 when absent), headers (Content-Type application/json; charset=UTF-8
 // unless given), a body; or, with io, a broken connection instead of an answer.
-type fcmAnswer struct {
+type fakeAnswer struct {
 	Status  int               `json:"status"`
 	Headers map[string]string `json:"headers"`
 	Body    string            `json:"body"`
 	IO      bool              `json:"io"`
 }
 
-// fcmRequest is one request as fakeFCM saw it: header names in lower case, repeated ones joined with ", ".
-type fcmRequest struct {
+// fakeRequest is one request as fakeGoogle saw it: header names in lower case, repeated ones joined with ", ".
+type fakeRequest struct {
 	Method  string            `json:"method"`
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers"`
 	Body    string            `json:"body"`
 }
 
-// fakeFCM answers each request with the next scripted answer, and past the script with 200 and a message name.
-type fakeFCM struct {
+// fakeGoogle answers each request with the next scripted answer, and past the script with 200 and its usual body (FCM: a
+// message name; Identity Toolkit: an accounts:delete answer).
+type fakeGoogle struct {
+	usual    string
 	mu       sync.Mutex
-	requests []fcmRequest
-	answers  []fcmAnswer
+	requests []fakeRequest
+	answers  []fakeAnswer
 }
 
-func (f *fakeFCM) RoundTrip(r *http.Request) (*http.Response, error) {
+func (f *fakeGoogle) RoundTrip(r *http.Request) (*http.Response, error) {
 	var body []byte
 	if r.Body != nil {
 		var err error
@@ -410,8 +420,8 @@ func (f *fakeFCM) RoundTrip(r *http.Request) (*http.Response, error) {
 		headers[strings.ToLower(name)] = strings.Join(values, ", ")
 	}
 	f.mu.Lock()
-	f.requests = append(f.requests, fcmRequest{Method: r.Method, URL: r.URL.String(), Headers: headers, Body: string(body)})
-	answer := fcmAnswer{Status: 200, Body: `{"name":"projects/` + parityFCMProject + `/messages/0"}`}
+	f.requests = append(f.requests, fakeRequest{Method: r.Method, URL: r.URL.String(), Headers: headers, Body: string(body)})
+	answer := fakeAnswer{Status: 200, Body: f.usual}
 	if len(f.answers) > 0 {
 		answer, f.answers = f.answers[0], f.answers[1:]
 	}
@@ -433,13 +443,13 @@ func (f *fakeFCM) RoundTrip(r *http.Request) (*http.Response, error) {
 		ContentLength: int64(len(answer.Body)), Request: r}, nil
 }
 
-func (f *fakeFCM) take() map[string]any {
+func (f *fakeGoogle) take() map[string]any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := f.requests
 	f.requests = nil
 	if out == nil {
-		out = []fcmRequest{}
+		out = []fakeRequest{}
 	}
 	return map[string]any{"requests": out, "left": len(f.answers)}
 }
@@ -450,10 +460,10 @@ type staticToken string
 func (s staticToken) Token(context.Context, bool) (string, error) { return string(s), nil }
 
 // useFCM is POST /_test/fcm {answers}: from now until the next reset the worker's messages go to the production FCM sender
-// over fakeFCM, and these answers join its script.
+// over fakeGoogle, and these answers join its script.
 func (h *hooks) useFCM(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Answers []fcmAnswer `json:"answers"`
+		Answers []fakeAnswer `json:"answers"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -466,7 +476,7 @@ func (h *hooks) useFCM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.fcm == nil {
-		fake := &fakeFCM{}
+		fake := &fakeGoogle{usual: `{"name":"projects/` + parityFCMProject + `/messages/0"}`}
 		sender, err := push.NewFCM(r.Context(), push.FCMOptions{ProjectID: parityFCMProject,
 			API: &auth.API{Tokens: staticToken(parityFCMToken), Client: &http.Client{Transport: fake}}})
 		if err != nil {
@@ -482,14 +492,81 @@ func (h *hooks) useFCM(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// fcmRequests is POST /_test/fcm-requests: the requests fakeFCM got since the last call, in order (and forgets them), and
+// fakeRequests is POST /_test/fcm-requests: the requests fakeGoogle got since the last call, in order (and forgets them), and
 // how many scripted answers are left → {"requests", "left"}.
-func (h *hooks) fcmRequests(w http.ResponseWriter, _ *http.Request) {
+func (h *hooks) fakeRequests(w http.ResponseWriter, _ *http.Request) {
 	h.mu.Lock()
 	fake := h.fcm
 	h.mu.Unlock()
 	if fake == nil {
 		http.Error(w, "not on FCM", http.StatusConflict)
+		return
+	}
+	writeHookJSON(w, fake.take())
+}
+
+// The parity build's auth provider deletion (POST /_test/auth-admin, POST /_test/auth-admin-requests): the production
+// FirebaseAdmin (the Firebase Admin Go SDK's auth client over auth.API) with its HTTP client's transport swapped for a
+// fakeGoogle playing Identity Toolkit. The Kotlin side does the same with the production FirebaseAuthAdmin over a fake
+// HttpTransport (ParityServer.kt useAuthAdmin), so the harness compares the deletion requests and how each answer ends.
+const parityDeleteAnswer = `{"kind":"identitytoolkit#DeleteAccountResponse"}`
+
+// forwardingAdmin is the app's AuthAdmin in the parity build: the development one (Noop) until useAuthAdmin.
+type forwardingAdmin struct {
+	mu sync.Mutex
+	to service.AuthAdmin
+}
+
+func (f *forwardingAdmin) DeleteUser(ctx context.Context, subject string) (bool, error) {
+	f.mu.Lock()
+	to := f.to
+	f.mu.Unlock()
+	return to.DeleteUser(ctx, subject)
+}
+
+// useAuthAdmin is POST /_test/auth-admin {answers}: from now until the next reset the account deletions go to the
+// production FirebaseAdmin over a fake Identity Toolkit, and these answers join its script.
+func (h *hooks) useAuthAdmin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Answers []fakeAnswer `json:"answers"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.admin == nil {
+		http.Error(w, "no server", http.StatusConflict)
+		return
+	}
+	if h.identity == nil {
+		fake := &fakeGoogle{usual: parityDeleteAnswer}
+		admin, err := auth.NewFirebaseAdmin(r.Context(), auth.FirebaseAdminOptions{ProjectID: parityFCMProject,
+			API: &auth.API{Tokens: staticToken(parityFCMToken), Client: &http.Client{Transport: fake}}})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		h.identity = fake
+		h.admin.mu.Lock()
+		h.admin.to = admin
+		h.admin.mu.Unlock()
+	}
+	h.identity.mu.Lock()
+	h.identity.answers = append(h.identity.answers, req.Answers...)
+	h.identity.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// authAdminRequests is POST /_test/auth-admin-requests: the requests the fake Identity Toolkit got since the last call, in
+// order (and forgets them), and how many scripted answers are left → {"requests", "left"}.
+func (h *hooks) authAdminRequests(w http.ResponseWriter, _ *http.Request) {
+	h.mu.Lock()
+	fake := h.identity
+	h.mu.Unlock()
+	if fake == nil {
+		http.Error(w, "not on the production auth admin", http.StatusConflict)
 		return
 	}
 	writeHookJSON(w, fake.take())
@@ -550,6 +627,7 @@ func (h *hooks) stop() {
 	h.mu.Lock()
 	srv, pool, unlisten := h.srv, h.pool, h.unlisten
 	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.app, h.sent, h.fcm = nil, nil, nil, nil, nil, nil, nil, nil
+	h.admin, h.identity = nil, nil
 	h.mu.Unlock()
 	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

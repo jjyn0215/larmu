@@ -89,6 +89,10 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	if err != nil {
 		return err
 	}
+	admin, err := newAuthAdmin(ctx, verifier)
+	if err != nil {
+		return err
+	}
 
 	pool, err := db.Open(ctx, cfg.JDBCURL, cfg.DBUser, cfg.DBPassword(), config.DBPoolSize)
 	if err != nil {
@@ -105,6 +109,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 	log.Info("database schema", "version", db.ExpectedSchemaVersion)
 
 	app := buildApp(cfg, pool, clock.System{}, verifier, log)
+	app.AuthAdmin = admin
 	// Application.kt main: LISTEN (with the worker and housekeeping) runs only with WORKER_ENABLED, and readiness then
 	// waits for it (ServerRuntime.ready).
 	ready := func() bool { return true }
@@ -244,6 +249,20 @@ func firebaseAccount(cfg *config.Config, getenv func(string) string) (*auth.Serv
 		return nil, "", errors.New("no project ID (FIREBASE_PROJECT_ID, the key file's project_id, GOOGLE_CLOUD_PROJECT or GCLOUD_PROJECT)")
 	}
 	return account, project, nil
+}
+
+// newAuthAdmin is Application.kt:85: with the Firebase verifier, FirebaseAuthAdmin on its FirebaseApp (the Firebase
+// Admin Go SDK's auth client over the verifier's access tokens, ADR 0039); otherwise NoopAuthAdmin.
+func newAuthAdmin(ctx context.Context, verifier auth.Verifier) (service.AuthAdmin, error) {
+	f, ok := verifier.(*auth.Firebase)
+	if !ok {
+		return service.NoopAuthAdmin{}, nil
+	}
+	admin, err := f.Admin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("AUTH_VERIFIER=firebase: %w", err)
+	}
+	return admin, nil
 }
 
 // newSender is PUSH_SENDER (Application.kt buildApp): disabled, log, or FCM through the Firebase Admin Go SDK (ADR 0039)

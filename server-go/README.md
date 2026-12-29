@@ -1,7 +1,7 @@
 # server-go
 
 Larmu API 서버의 Go 재작성(ADR [0031](../docs/adr/0031-native-apps-with-per-platform-logic.md), [server-go-plan](../docs/server-go-plan.md)).
-병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태), **G4 2단계**(그룹·초대·멤버·역할·승계·공유), **G4 3단계**(계획·today·ring-plan과 그 라벨(아래 '라벨'), 회차 행동·기록·그룹 회차 조회), **G4 4단계**(웹 계약 골든, 아래 '웹 계약 골든'), **G5 1단계**(REST 동기화: `GET /sync`, `GET /sync/snapshot`, `POST /sync/acks`의 이벤트 ACK·울림 보고·적용 보고와 그룹 도달 응답), **G5 2·3단계**(SSE `/events`·LISTEN 깨우기, 전달 워커·FCM), **G6 1단계**(QR 로그인, 아래 'G6 1단계')이다. 나머지는 G6 2·3단계(권리 작업, 정기 작업·보존·철회 원장·운영 명령).
+병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태), **G4 2단계**(그룹·초대·멤버·역할·승계·공유), **G4 3단계**(계획·today·ring-plan과 그 라벨(아래 '라벨'), 회차 행동·기록·그룹 회차 조회), **G4 4단계**(웹 계약 골든, 아래 '웹 계약 골든'), **G5 1단계**(REST 동기화: `GET /sync`, `GET /sync/snapshot`, `POST /sync/acks`의 이벤트 ACK·울림 보고·적용 보고와 그룹 도달 응답), **G5 2·3단계**(SSE `/events`·LISTEN 깨우기, 전달 워커·FCM), **G6 1단계**(QR 로그인, 아래 'G6 1단계'), **G6 2단계**(권리: 데이터 열람·내보내기·계정 삭제와 Firebase 계정 삭제, 아래 'G6 2단계')이다. 나머지는 G6 3단계(정기 작업·보존·영수증 봉인·철회 원장·운영 명령). 정기 작업 고리가 없으므로 권리 작업(내보내기 파일 만들기·만료, 계정 삭제 처리)은 아직 비교 시험 갈고리로만 돈다.
 
 ## 명령
 
@@ -60,7 +60,8 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 | sqlc | v1.31.1(생성 때만, CI는 릴리스 tar의 sha256을 확인) | GitHub 최신 릴리스(2026-12-22). 생성 코드는 pgx/v5만 쓴다 |
 | github.com/google/uuid | v1.6.0 | proxy.golang.org `@latest`. 이미 pgx·testcontainers를 통해 들어와 있던 판 |
 | PostgreSQL(시험) | `postgres:17.5-bookworm`(digest는 `deploy/postgres-pitr.Dockerfile`과 같음) | Kotlin 시험과 같은 이미지 |
-| firebase.google.com/go/v4 | v4.23.0(G5 3단계 뒷부분, 2026-12-29) | proxy.golang.org `@latest`(2026-11-12). FCM 송신만(ADR 0039, 사용자 결정). ID 토큰 검증에는 쓰지 않는다(ADR 0036) |
+| firebase.google.com/go/v4 | v4.23.0(G5 3단계 뒷부분, 2026-12-29) | proxy.golang.org `@latest`(2026-11-12). FCM 송신(ADR 0039, 사용자 결정)과 계정 삭제(G6 2단계, ADR 0039 덧붙임). ID 토큰 검증에는 쓰지 않는다(ADR 0036) |
+| golang.org/x/oauth2 | v0.38.0(G6 2단계에 직접 의존으로) | `go list -m -versions` 최신. 위 SDK를 통해 이미 들어와 있던 판이고, SDK가 자격 증명을 찾지 않게 주는 토큰 소스(`oauth2.TokenSource`) 때문에 직접 쓴다 |
 | google.golang.org/api | v0.311.0 | 위 SDK가 요구하는 판(MVS). `option.WithHTTPClient`만 직접 쓴다. 최신(v0.319.0)으로 올리지 않은 것은 SDK가 그 판으로 시험됐고 우리가 쓰는 부분이 그 옵션 하나라서다. 함께 들어오는 간접 의존성도 MVS 그대로 |
 
 `encoding/json/v2`는 Go 1.27에서 실험 플래그가 기본으로 켜진 상태(`GOEXPERIMENT` 기본값)라 아직 쓰지 않고 `encoding/json`(v1) 위에 엄격 규칙을 얹었다. sqlc는 첫 제품 쿼리(G3)와 함께 들인다(G1의 쿼리는 Flyway 소유 표 하나라 pgx로 직접 읽는다).
@@ -134,6 +135,8 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
   - `POST /_test/clock`, `POST /_test/stop`, `POST /_test/plaintexts {jdbcUrl}`(그 DB의 암호문을 자기 키·형식으로 열어 돌려줌).
   - `POST /_test/seal-receipt {userId, idemKey, body}`: 그 영수증 본문을 자기 키·형식으로 봉인한 값과, 자기라면 봉인할 본문인지(`needsSeal`).
   - `POST /_test/pairing-draws {draws}`(G6 1단계): QR 로그인 코드·보기를 뽑는 다음 난수(`SecureRandom.next(31)` 값)를 정한다. reset 때 비운다(아래 'G6 1단계').
+  - `POST /_test/rights-jobs`(G6 2단계): 정기 작업의 권리 부분(내보내기 완료·만료, 계정 삭제 처리)을 그 서버의 시계로 한 번 돌리고 처리한 수를 돌려준다.
+  - `POST /_test/auth-admin {answers}`·`POST /_test/auth-admin-requests`(G6 2단계): 그 서버의 계정 삭제를 운영 Firebase 삭제기로 바꿔 가짜 Identity Toolkit에 붙이고 답을 정한다. 받은 요청을 꺼낸다(아래 'G6 2단계').
   - 운영 바이너리에는 없다(`hooks_off.go`, 시험 `TestNoTestHooksInProductionBuild`). `DEPLOY_ENV=production`이면 둘 다 기동을 거부한다. Kotlin 쪽은 이미지에 들어가지 않는 시험 소스다.
 - **DB**: PostgreSQL 17.5 컨테이너 하나, Flyway CLI 이미지로 만든 템플릿 DB, 실행마다 `CREATE DATABASE … TEMPLATE`으로 새 사본.
 - **마스터 키**: 시험이 실행마다 무작위로 만들어 두 서버에 같이 준다(원문은 어디에도 찍지 않는다). 그래서 파생 키·HMAC·암호문을 서로 비교할 수 있다.
@@ -152,7 +155,7 @@ Kotlin 서버와 Go 서버를 같은 시나리오로 돌려, 응답과 DB에 남
 - **LISTEN**(G5 2단계): 두 시험 서버 모두 reset마다 운영과 같은 LISTEN 연결을 그 DB에 띄우고, 연결된 뒤에 답한다(Kotlin은 운영 `Listener`에 빈 outbox 콜백, Go는 `hub.Listener`). `POST /_test/listener {"drop":true|false}`는 그 연결이 받은 알림을 버리게 한다(Kotlin `dropNotifications`, PRD 9.1 NOTIFY 유실).
 - **전달 워커와 보낸 푸시**(G5 3단계, 계획서 3.2 3): 시험 서버는 워커를 백그라운드로 돌리지 않는다. 시나리오가 정한 때에 `POST /_test/worker`가 운영과 같은 워커(Kotlin `DeliveryWorker(app, parallelism = 1)`의 `drain()`, Go `worker.New(…, Parallelism: 1)`의 `Drain`)를 그 서버의 시계로 한 번 비운다. 동시 1개라 꺼낸 순서대로 보낸다. 그 서버의 송신기는 보낸 메시지(주소·data·priority·TTL ms·eventType)를 기록하고 `POST /_test/pushes`가 꺼내 간다. `POST /_test/push-results {주소: [결과…]}`는 그 주소의 다음 보내기 결과를 차례로 정한다(`SENT`, `RETRY:코드`, `TERMINAL:코드`, `DEAD_TOKEN:코드`(주소도 지움), 정하지 않으면 `SENT`). 기록과 대본은 서버 메모리라 `Switch()` 때 새로 시작한다. `S.Drain`은 꺼낸 수와 보낸 메시지(키를 정렬한 JSON, Kotlin의 data 맵은 넣은 순서라서)를 기록의 한 교환으로 남긴다.
 - **재시도 대기**: 두 구현 모두 시드할 수 없는 난수다(`kotlin.random.Random`, `math/rand/v2`). 그래서 덤프의 `next_attempt_at`은 그 실행의 어느 drain 시각 + 백오프 범위 안인지 확인한 뒤 `<backoff>`로 바꾼다(`parity/backoff.go`). 재시도 행은 지금 시도 뒤의 범위, 끝난 행(sent·dead는 이 열을 두므로 마지막 재시도의 값이 남음)은 앞 시도들 뒤의 범위다. 한 번도 미뤄지지 않은 행(`created_at`과 같음)은 그대로 둔다. 범위 밖이면 실패로 보고한다(`TestMaskBackoff`).
-- **아직 없는 것**: 정기 작업 갈고리(계획서 3.2 3)는 G6 3단계.
+- **아직 없는 것**: 정기 작업 전체의 갈고리(계획서 3.2 3)는 G6 3단계. 권리 부분만 G6 2단계의 `/_test/rights-jobs`가 돈다.
 
 G3 2단계 시나리오(`parity/g3p2_test.go`, 모두 교차):
 
@@ -296,6 +299,41 @@ PC(`POST /pairings`)나 브라우저(`POST /pairings/web`, web-qr)가 QR을 띄�
 - **Go만 보는 시험**: `TestCodeChoices`(JDK 표)·`TestCodeChoicesShape`, `TestPairingState`, `TestIsPairingToken`, `TestPairingWaits`(시간 초과, 깨우기, 페어링마다 2개, 서버 한도, 취소, 대기 0), `TestPairingWaitsStop`(종료, 알려진 차이 24).
 - **변이**(로컬, Go끼리와 단위 시험): 11개 가운데 10개가 잡혔다. 미리보기 뒤 깨우기 빼기, 승인 뒤 깨우기 빼기, 아무 코드나 받기, 동시 4개, 읽기 121회, 승인 휴대폰 세션 검사 빼기, 한도가 찬 완료를 거부, 브라우저 알람 켜기, 정규화의 `pollSecret` 이름 빼기, 종료 때 대기 풀기 빼기. 잡히지 않은 하나(`seen`과 같을 때만 기다리기 빼기)는 결과가 같다. 대기가 먼저 한 번 읽고, 상태가 바뀌어 있으면 바로 끝나기 때문이다.
 
+## G6 2단계: 권리 (`Rights.kt`, `Routes.kt` 252-286)
+
+PRD 5.3 열람·이전·탈퇴. 라우트 6개(`GET /account/data`, `POST /account/export`, `GET /account/export/{jobId}`·`/status`, `POST /account/deletion`, `GET /account/deletion/{jobId}`), `internal/service/rights.go`, `internal/server/rights.go`, `internal/store/queries/rights.sql`. 정기 작업의 권리 부분(`completeExports`, `processDeletions`)은 `App.CompleteExports`·`App.ProcessDeletions`이고, 운영 고리는 G6 3단계에서 붙는다.
+
+- **따른 것**:
+  - 검사 순서: 데이터 열람·내보내기·파일 받기·계정 삭제는 세션 → 최근 로그인(10분, 401 `REAUTH_REQUIRED`) → 본문·경로 ID 순이다. 내보내기 상태(`/status`)는 최근 로그인을 보지 않는다. 계정 삭제는 엄격 JSON → `confirm`(400 `CONFIRMATION_REQUIRED`) → 영수증 → 승계 선택 순이다. 삭제 상태는 클라이언트 주소마다 1분에 30회를 먼저 세고(429), 그다음 경로 ID와 일회용 상태 토큰(`X-Deletion-Token`, 세션 없이)을 본다.
+  - 내보내기: 사용자마다 대기 중인 작업은 하나, 정기 작업이 파일을 만들고(`buildExport`: 본인 기록만, 다른 사람 이름(그룹 명령을 보낸 사람, 전 Owner)은 뺌, 기록 1만 개), 15분 동안 최근 로그인으로 받는다(`Content-Disposition`, `X-Export-Expires-At`). 창이 끝나면 `EXPIRED`이고 다음 정기 작업이 파일을 지운다. 다른 사람의 작업은 404다.
+  - 계정 삭제: 그룹마다 승계 선택을 검사하고(중복, 자기 자신, 멤버가 아닌 사람), Owner인 그룹은 선택한 사람이나 자동 규칙으로 넘기고 혼자면 보관한다(`departAccount`, `endMembership`의 `journaled = true`, 끝난 이유 `ACCOUNT_DELETED`). 세션을 모두 끝내고 다른 기기에 `SESSION_REVOKED`를 보내며, 대기 중인 내보내기는 `FAILED`가 된다.
+  - 삭제 처리: 오래된 순서로 5개, 그 계정의 `SESSION_REVOKED` 푸시가 큐에서 빠졌거나 10분이 지나면 데이터를 지우고(따로 커밋), 그다음 Firebase 계정을 지운다. 실패하면 `attempts + 1`과 `AUTH_PROVIDER`이고 다음 정기 작업이 다시 지운다(데이터 지우기는 지울 것이 없어 그대로 지나간다). 감사 기록의 빈 참조는 NULL(`records.go`, Kotlin과 같게 고침).
+- **Firebase 계정 삭제**(`internal/auth/admin.go`, ADR 0039 덧붙임, 2026-12-29 오케스트레이터 전달의 기본값): Firebase Admin Go SDK v4.23.0의 `auth.Client.DeleteUser`. FCM과 같은 구성이다.
+  - **자격 증명**: SDK에는 키를 주지 않고 `option.WithHTTPClient`로 `auth.SDKTransport`를 준다. 그 transport가 요청마다 검증기의 `auth.API`(같은 서비스 계정 키·프로젝트·액세스 토큰, 요청마다 20초, 리디렉션 따라가지 않음)를 부른다. Kotlin도 검증기와 같은 `FirebaseApp`의 `FirebaseAuth`를 쓴다(`Application.kt:85`, firebase 모드에서만). `option.WithTokenSource`로 쓰지 않는 토큰 소스를 함께 준다. 이것이 없으면 SDK의 auth 클라이언트가 만들 때 Application Default Credentials를 찾으며 GCE 메타데이터 서버를 부른다(`transport.Creds`, `GODEBUG=netdns=go+2`로 확인, `TestFirebaseAdminLooksForNoCredentials`). `FIREBASE_AUTH_EMULATOR_HOST`가 있으면 SDK가 우리 transport를 거치지 않으므로 기동을 거부한다.
+  - **재시도**: FCM과 같다(위 'G5 3단계 뒷부분'의 표). Java 규칙(503만 최대 4회 더, 0.5·1·2·4초, `Retry-After` 60초 이하, 401이면 토큰을 새로 받음)을 `auth.API`가 SDK의 첫 시도 안에서 하고, 마지막 답이 Go SDK가 다시 보낼 답이면 context를 끊어 SDK는 한 번만 시도한다. 이 처리는 FCM 송신기에서 `auth.SDKCall`·`auth.SDKTransport`로 옮겨 둘이 함께 쓴다.
+  - **분류**(마지막 HTTP 답을 Java SDK `FirebaseUserManager.deleteUser` → `ErrorHandlingHttpClient` → `AuthErrorHandler`처럼 읽는다. 9.11.0 바이트코드로 확인. Go SDK가 만든 오류 값은 쓰지 않는다):
+
+    | 답 | Java SDK | Kotlin `FirebaseAuthAdmin` + `processDeletions` | Go |
+    |---|---|---|---|
+    | 2xx, 첫 JSON 값이 객체나 null(`parseAndClose(GenericJson)`, 결과는 쓰지 않음, 뒤 내용은 읽지 않음) | 성공 | 완료 | 같음 |
+    | 2xx, 빈 본문이나 다른 JSON 값(배열·문자열 등) | `IllegalArgumentException` | `runCatching`이 잡아 실패, 경고 로그 | 같음(`errUnchecked`) |
+    | 2xx, 읽을 수 없는 본문(구문 오류) | `handleParseException` → 아래 오류 코드 | 아래 줄 | 같음 |
+    | 그 밖의 답, 오류 코드가 `USER_NOT_FOUND` | 그 코드 | 완료(이미 없는 계정) | 같음 |
+    | 다른 코드, 코드 없음 | 그 코드나 코드 없음 | 실패 | 같음 |
+    | `error`가 객체·null이 아닌 값, `message`가 문자열이 아닌 값, 공백만 있는 본문 | 검사 예외가 아닌 예외 | 실패, 경고 로그 | 같음 |
+    | 전송·읽기·토큰 받기 실패 | `handleIOException`: 코드 없음 | 실패 | 같음 |
+
+    오류 코드는 `AuthErrorHandler.getCode`처럼 `error.message`의 첫 `:` 앞을 `String.trim`한 값이다(`:`가 없으면 전체). 본문은 Jackson이 멤버마다 채우고 구문 오류에서 멈추므로, 그 앞에서 읽은 `error`는 남는다(`safeParse`). 빈 본문은 코드 없음이다.
+- **시나리오**(`parity/g6p2_test.go`, `g6p2b_test.go`):
+  - `rights-export`(교차): 최근 로그인 먼저, 대기 중인 작업은 하나, 남의 작업 404, 정기 작업이 만든 파일(보낸 사람과 다른 사람 이름을 뺌), 헤더와 함께 15분 안에 받기, 창이 끝나는 시각에는 아직 `READY`이고 1초 뒤 `EXPIRED`(행의 파일도 그때 지워짐을 단언), 그 뒤 새 내보내기.
+  - `rights-deletion`(교차): Owner인 alice(그룹 둘, 휴대폰 둘, 개인 알람, 공유 알람, 대기 중인 내보내기)의 삭제. 최근 로그인·확인·승계 선택 거부, Family는 선택한 사람에게, Solo(자기 자신 선택은 거부)는 보관, 세션 종료와 다른 휴대폰의 푸시, 상태 토큰으로만 읽힘. 정기 작업은 그 푸시를 기다리고, 내보내기를 실패시키고, 10분 뒤 데이터를 지운다. Family는 알람을 지킨다.
+  - `deletion-status-limit`: 주소마다 1분에 30회(작업을 보기 전), 다음 1분에 다시.
+  - `auth-deletion`(K와 G만): 두 서버의 정기 작업이 운영 삭제기(Kotlin은 Java SDK 9.11.0의 `FirebaseAuthAdmin`, Go는 `auth.FirebaseAdmin`)로 가짜 Identity Toolkit(`/_test/auth-admin`)에 지운다. Kotlin 쪽은 그 `FirebaseApp`의 `HttpTransport`만 바꾸고(자격 증명은 고정 액세스 토큰), Go 쪽은 `auth.API`의 transport만 바꾼다. 받은 요청은 메서드·URL, `identityCompared` 헤더(`authorization`, `content-type`의 미디어 타입, `x-goog-user-project`), 정규 JSON 본문으로 비교하고(`renderIdentity`), 답마다 요청 수와 작업 결과(`COMPLETED 0 -` 또는 `PENDING 1 AUTH_PROVIDER`, 다음 정기 작업 뒤 `COMPLETED 1 AUTH_PROVIDER`)를 단언한다. 경우 20개: 지움, 2xx의 null·빈 본문·배열·JSON 아님·`USER_NOT_FOUND` 앞에서 끊긴 본문, 400·404 `USER_NOT_FOUND`(`USER_NOT_FOUND : 설명`, 앞 공백 포함), 다른 코드, `USER_NOT_FOUND` 뒤 구문 오류, 끊긴 본문, 문자열인 `error`, 수인 `message`, `Location` 없는 302, 503 뒤 200(요청 2), 503 다섯 번(요청 5), 마지막이 `USER_NOT_FOUND`인 503 다섯 번(요청 5, 완료), `Retry-After: 61`(요청 1), `USER_NOT_FOUND`가 든 Bearer challenge 401(요청 1, 완료), 끊긴 연결. 실행마다 8초 남짓의 실제 재시도 대기가 있다.
+  - `web-contract`에 `WebContractTest`의 권리 단계를 넣었다(위 '웹 계약 골든').
+- **Go만 보는 시험**: `internal/server` `TestProcessDeletions`, `internal/auth` `TestFirebaseAdminWire`(URL·헤더·본문), `TestFirebaseAdminDeleteUser`(22가지: 상태·본문, 503 재시도 대기 0.5·1·2·4초, 401에서 토큰을 새로 받음, 매개변수 없는 Bearer challenge는 새로 받지 않음, 끊긴 연결), `TestFirebaseAdminNothingSent`(토큰 없음, 빈 subject와 129자는 보내지 않음, 128자는 보냄), `TestFirebaseAdminCancelled`, `TestNewFirebaseAdmin`(프로젝트·API·에뮬레이터 변수), `TestReadsAsGenericJSON`, `TestAuthErrorCode`(33가지), `TestDeletedWithoutAnswer`, `TestFirebaseAdminLooksForNoCredentials`(unix: `GOOGLE_APPLICATION_CREDENTIALS`를 FIFO로 두면 자격 증명을 찾을 때 막힌다. 토큰 소스를 빼면 실패함을 확인), `parity` `TestRenderNamesDeletionTokens`.
+- **정규화**: 계정 삭제의 `"statusToken":"…"`과 `X-Deletion-Token` 머리글은 같은 이름(`deletion#n`)이고, 행의 해시도 그 이름으로 다시 계산한다.
+- **변이**(로컬, Go끼리와 단위 시험): 16개 모두 잡혔다. 삭제 유예 경계 `<=`, Firebase 오류를 완료로, 내보내기 만료 경계, 승계 기록의 이름 남기기, 행위자 이름 남기기, 같은 승계 선택 두 번 받기, 삭제 상태 한도 빼기, `departAccount`가 선택을 무시, 내보내기 만료 빼기(처음에는 잡히지 않아 `rights-export`에 행 단언을 더함), 만료 SQL의 `<=`, `USER_NOT_FOUND` 무시, 코드 trim 빼기, 끊긴 본문의 앞부분 버리기, 2xx null을 못 읽음, 다른 형의 `error`를 받음, 공백 본문을 코드 없음으로.
+
 ## 웹 계약 골든 (계획서 3.3, G4 4단계)
 
 Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응답을 `<Schema>[.<case>].json`으로 쓰고, `pnpm -C web test:contract`가 웹의 zod 스키마로 읽는다(빠진 필드, 틀린 타입, 웹 스키마가 모르는 필드는 실패). Go 쪽은 같은 단계를 비교 시험 시나리오 `web-contract`(`parity/g4p4_test.go`)로 옮겼다.
@@ -303,7 +341,7 @@ Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응�
 - **K·G 대조**: 시나리오가 두 서버에 같은 단계를 보내므로, 비교 시험의 판정(정규화한 기록이 글자까지 같음, 3.2)이 곧 Kotlin 골든과 Go 골든의 대조다. 단계마다 기대 상태와 거부 코드(Kotlin 기준)를 적어 둔다.
 - **Go 골든 쓰기**: G 실행이 그 응답 본문을 `PARITY_WEB_CONTRACT_DIR`(없으면 쓰지 않음)에 `WebContractTest`와 같은 이름으로 쓰고, 마지막에 `manifest.json`(파일 목록, 시각, `"server":"go"`, `pending`)을 쓴다.
 - **웹 검사**: `LARMU_WEB_CONTRACT_DIR=<그 폴더> pnpm -C web test:contract`. Go manifest이면 골든이 없는 스키마가 `pending`과 정확히 같아야 하고, 소스 신선도는 `server-go/{cmd,internal,parity,go.mod}`로 본다(`web/src/api/contract.golden.test.ts`). `ApiStatus.json`은 서버 응답이 아니라 공용 Kotlin `ApiStatus.of` 표라 Go는 쓰지 않는다.
-- **아직 없는 골든**(`contractNotYet`, 라우트가 생기는 단계에서 지운다): 권리(`ApiError.reauthRequired`, `AccountData`, `JobAccepted`·`.deletion`, `JobStatus`·`.pending`·`.ready`·`.deletion`, G6 2단계), `ApiStatus`. 동기화(G5)의 것은 G5 1단계에서, QR 로그인의 것 5개는 G6 1단계에서 지웠다. 시나리오는 쓴 골든과 이 목록을 합치면 `WebContractTest`의 골든 65개(`ApiStatus` 포함)와 정확히 같은지 본다(둘 다이거나 둘 다 아니면 실패). 그래서 지금 Go 골든은 56개이고(G5 1단계에서 `SyncPage`·`ApiError.webAck`를, G6 1단계에서 `PairingCreated`, `PairingStatus`·`.approved`, `WebSessionResponse.pairing`, `ApiError.pairingExpired`를 더함), 스키마 단위로는 `AccountData`·`ApiStatus`·`JobAccepted`·`JobStatus`가 `pending`이다. QR 단계의 코드는 대본으로 정한다(아래 'G6 1단계').
+- **아직 없는 골든**(`contractNotYet`): `ApiStatus`만 남았다. 동기화(G5)의 것은 G5 1단계에서, QR 로그인의 것 5개는 G6 1단계에서, 권리의 것 8개(`ApiError.reauthRequired`, `AccountData`, `JobAccepted`·`.deletion`, `JobStatus`·`.pending`·`.ready`·`.deletion`)는 G6 2단계에서 지웠다. G5 몫은 남아 있지 않다. 시나리오는 쓴 골든과 이 목록을 합치면 `WebContractTest`의 골든 65개(`ApiStatus` 포함)와 정확히 같은지 본다(둘 다이거나 둘 다 아니면 실패). 그래서 지금 Go 골든은 64개이고, 스키마 단위로는 `ApiStatus`만 `pending`이다. QR 단계의 코드는 대본으로 정한다(아래 'G6 1단계').
 - **`WebContractTest`와 다른 점**: 플랜 한도(Kotlin 시험은 FREE에 웹 세션 2·울림 1, 비교 시험 서버는 운영 표라 ann을 DB에서 PAID(3·3)로 두고, 두 번째 울림 거부는 FREE로 내려서, 교체는 네 번째 브라우저로), 날짜(시작 2026-12-22, 매일 서울 07:30), 알람 ID(목록·계획·ring-plan이 알람 ID 순이라 ann의 무작위 ID 알람은 하나만: `AlarmDto.personal`은 cat이 만든 것, ann의 개인 알람은 고정 ID로 가져온 것이고 목록보다 먼저 가져오며 웹 스누즈도 그것), resync는 빈 본문.
 - **확인**: 로컬 Go끼리와 웹 검사 통과(51개, `ApiStatus` 건너뜀). 웹 검사는 `pending`에서 하나 빼기·하나 더하기, `server` 빼기, 오래된 시각, 모르는 필드, 골든 하나 지우기에서 실패하고, 시나리오는 골든 하나를 쓰지 않으면 실패한다.
 - **CI**: `parity` 잡에서 비교 시험 뒤 같은 잡에서 웹 검사(`./.github/actions/web`).
@@ -396,6 +434,14 @@ Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응�
     - 프로젝트 ID가 없으면(키 파일에도 `GOOGLE_CLOUD_PROJECT`류에도 없음) Go는 기동을 거부하고(`PUSH_SENDER=fcm: …`), Kotlin은 첫 보내기에서 실패한다.
     - 비교 시험에서 Kotlin은 고정 액세스 토큰(`GoogleCredentials.create(AccessToken)`)을 써서 토큰을 새로 받을 수 없다. 그래서 401은 `invalid_token`이 없는 Bearer challenge와 함께만 비교하고, challenge 없는 401(둘 다 토큰을 새로 받아 다시 보냄)은 Go 단위 시험(`TestFCMClassify`)만 본다.
 24. QR 로그인 긴 대기와 서버 종료(G6 1단계, Kotlin은 소스로 확인, 재지 않음): Go는 종료할 때 기다리는 `GET /pairings/{id}`를 바로 풀어, 그때 읽은 상태로 답한다(`StopPairingWaits`, `TestPairingWaitsStop`). Kotlin은 `server.stop(1_000, 10_000)`(`Application.kt:166`)이라 남은 요청을 그 제한 안에서 끊는다. PC는 어느 쪽이든 다시 읽는다. Go가 대기를 그대로 두면 최대 25초 대기가 종료 제한 10초(`shutdownTimeout`)를 넘어 Shutdown이 실패한다.
+25. Firebase 계정 삭제(G6 2단계, ADR 0039 덧붙임). URL, Identity Toolkit이 따르는 헤더(`Authorization`, `Content-Type`의 미디어 타입, `x-goog-user-project`), 본문 `{"localId":…}`, 답마다의 요청 수와 작업 결과는 같다(비교 시험 `auth-deletion`). 다음은 같게 하지 않았다.
+    - 요청마다 20초(검증기의 `auth.API` 클라이언트, 알려진 차이 16의 계정 조회와 같음). Java는 `FirebaseOptions` 기본값 0(제한 없음)이다. 정기 작업은 그동안 기다린다.
+    - 요청의 나머지 헤더: 클라이언트 이름·판(`User-Agent`, `X-Client-Version`은 `Java/Admin/9.11.0`과 `Go/Admin/4.23.0`, Go만 `x-goog-api-client`), `Accept-Encoding`, `Content-Type`의 `charset=UTF-8`(Java만). 비교 시험은 이 헤더를 빼고 비교하고, 목록 밖의 헤더가 생기면 실패한다(`identityIgnored`).
+    - 응답 본문: Go는 1MiB까지 읽고 넘으면 실패(다음 정기 작업이 다시)다. Java는 상한이 없다. Java는 응답 `Content-Type`의 charset으로 읽고 Go는 UTF-8로 읽는다(FCM도 같음). Jackson의 읽기 한도(`StreamReadConstraints`, 중첩 1000단 등)는 옮기지 않았다. Identity Toolkit이 보내지 않는 본문이다.
+    - 리디렉션: google-http-client는 `Location`이 있는 3xx를 따라가고, Go는 그 답을 분류한다(실패). `Location` 없는 302는 둘 다 실패(비교 시험).
+    - subject가 비었거나 128자를 넘으면 Go SDK는 보내지 않는다(`validateUID`, 실패와 경고 로그). Java는 빈 값만 거부하고 긴 값은 보낸다. subject는 검증한 ID 토큰의 `sub`(1~128자)라 닿지 않는다.
+    - 재시도를 모두 쓴 뒤의 401과 액세스 토큰 캐시는 23과 같다. Kotlin은 검증기·FCM·삭제가 `GoogleCredentials` 하나를, Go는 검증기와 삭제가 한 `auth.API`의 토큰을, FCM이 따로 둔다.
+    - 비교 시험의 Kotlin은 고정 액세스 토큰이라, challenge 없는 401(둘 다 토큰을 새로 받아 다시 보냄)은 Go 단위 시험(`TestFirebaseAdminDeleteUser`)만 본다.
 
 ## 도메인과 fixture 러너 (G2)
 
@@ -453,7 +499,7 @@ G1에는 해당 DTO·마이그레이션이 없어 지금은 동작에 영향이 
 - (G4 3단계에서 맞춤) 비교 시험 정규화의 UUIDv5 재계산: 이제 실행에 나온 알람 ID × schedule version × 초 단위로 떨어지는 시각으로 회차 ID 이름을, 행동 ID × 사용자 ID × `DISMISS`·`SNOOZE`로 effect ID 이름을 만들어 후보에 더한다(`parity/normalize.go` `harvest`·`derivedNames`, `TestRenderRecomputesOccurrenceAndEffectIDs`). 행 정렬 키도 다시 계산한 이름을 쓴다. 아래는 그 전의 기록이다. 지금 후보 이름은 실행에 나온 문자열과 별칭 값, `uuid:문자열` 조합뿐이다. 실제 회차 ID의 이름 `<alarmId>|<scheduleVersion>|<plannedAt>`(SPEC.md 3.3)과 effect ID의 이름 `<originActionId>|<targetUserId>|<type>`은 후보에 없어서, 두 서버가 같은 회차 ID를 만들어도 원래 값 그대로 남는다. 그 값은 실행마다 다른 알람 ID에서 나오므로 K와 G가 다르게 보인다(맞는 ID도 차이로 판정). 회차가 생기는 G4에서 이 꼴의 이름을 후보에 더하고, 합성 입력 시험을 함께 넣는다. (G4 3단계 뒷부분) 다시 계산한 ID가 경로·해시 입력·감사 참조 안에 있을 때도 이름을 붙인다.
 - (G4 1단계에서 맞춤) `GET /devices`의 `pendingAlarms`·`failedAlarms`: Kotlin처럼 참여 알람과 기기별 적용 상태(`applyStates`)로 센다(`internal/service/applystatus.go`, 비교 시험 `apply-states`).
 - (S10 뒤 정리 후보, G4 2단계 리뷰) `requireManager`는 멤버십을 잠그지 않고 읽은 뒤 그룹 행을 잠근다(`Groups.kt:120-126`과 같음). 그래서 그 사이에 강등된 Admin의 고치기·초대가 끝날 수 있다. Kotlin과 같게 두었고, Kotlin을 지운 뒤 그룹 행을 먼저 잠그고 멤버십을 다시 읽는 순서로 바꿀지 정한다.
-- (계정 삭제·복원을 옮길 때, G4 2단계 리뷰) Go `endMembership`에는 Kotlin의 `journaled` 인자가 없다(늘 기록한다). 복원 때 기록을 다시 쓰지 않는 `departAccount(journaled = false)`와 `handOverOnRestore`를 옮기는 단계에서 더한다.
+- (G6 2단계에서 맞춤, G4 2단계 리뷰) Go `endMembership`에 Kotlin의 `journaled` 인자를 더했고 `departAccount`도 옮겼다(계정 삭제는 `journaled = true`). 복원 때 기록을 다시 쓰지 않는 `departAccount(journaled = false)`와 `handOverOnRestore`는 운영 명령(G6 3단계)에서 쓴다.
 - (G4 3단계에서 맞춤, 알려진 차이 17의 읽기 경로) 읽기 경로의 시간대: Kotlin `prefs`(`Alarms.kt:476-485`)는 계획·today·ring-plan·그룹 회차 조회의 `displayZoneId` 쿼리 값에도, 쿼리가 없을 때 쓰는 계정의 저장 값에도 `Zones.requireIana`를 적용한다(400 `INVALID_REQUEST`). 그래서 Go의 그 읽기 경로도 `EST`·`HST`·`MST`·`ROC`를 400으로 거부해야 Kotlin과 같다(알려진 차이 17의 결정과 같은 집합, `writableZone`을 쓰면 됨). `SystemV/*`는 Kotlin이 받고 Go는 거부하는 알려진 차이로 남는다. G4 1단계 재리뷰의 남은 이슈.
 - (G5 1단계 리뷰, 정상 데이터에서는 생기지 않음) `GroupActionReaches`(`internal/domain/fanout.go`): 저장된 데이터가 어긋나 있으면(본인 상태·게이트의 음수 값, SNOOZED인데 `snoozeUntil` 없음 등, 알려진 차이 11) Go는 `ErrInvalidInput`을 돌려 그 요청이 500이 된다. Kotlin은 생성자 검사가 없어 그대로 계산해 boolean을 돌려준다.
 - (G5 1단계 리뷰, 결과는 같음) 전달 ACK(`POST /sync/acks`의 `acks`): Go는 `INSERT … ON CONFLICT DO UPDATE` 한 문장이고, Kotlin은 `insertIgnore` 다음 `update`다. 남는 행과 응답은 같고, 행을 잠그는 시점만 다르다.
