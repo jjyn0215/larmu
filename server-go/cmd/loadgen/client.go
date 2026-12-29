@@ -27,6 +27,20 @@ type client struct {
 	http   *http.Client // ordinary requests, each bounded
 	stream *http.Client // event streams, unbounded
 	rec    *recorder
+	phase  atomic.Pointer[string] // the phase each request is recorded under (setup steps name themselves)
+}
+
+func (c *client) setPhase(p string) { c.phase.Store(&p) }
+
+// key is the name op is recorded under: "<phase>: <op>", setup steps as they are.
+func (c *client) key(op string) string {
+	if strings.HasPrefix(op, "setup: ") {
+		return op
+	}
+	if p := c.phase.Load(); p != nil {
+		return *p + ": " + op
+	}
+	return op
 }
 
 func newClient(base string, rec *recorder) *client {
@@ -126,6 +140,7 @@ func (c *client) do(ctx context.Context, op string, p *person, method, path stri
 	if method != http.MethodGet && !strings.HasPrefix(path, "/account/enroll") && path != "/devices" {
 		req.Header.Set("Idempotency-Key", "load-"+uuid.NewString())
 	}
+	op = c.key(op)
 	start := time.Now()
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -196,16 +211,17 @@ func (c *client) streamOnce(ctx context.Context, p *person, cursor *string, st *
 	req.Header.Set("Authorization", "Bearer "+p.token)
 	req.Header.Set("X-Forwarded-For", p.addr)
 	req.Header.Set("Accept", "text/event-stream")
+	op := c.key("GET /events")
 	start := time.Now()
 	resp, err := c.stream.Do(req)
 	if err != nil {
 		if ctx.Err() == nil {
-			c.rec.record("GET /events", []int{200}, 0, 0, err)
+			c.rec.record(op, []int{200}, 0, 0, err)
 		}
 		return
 	}
 	defer resp.Body.Close()
-	c.rec.record("GET /events", []int{200}, resp.StatusCode, time.Since(start), nil)
+	c.rec.record(op, []int{200}, resp.StatusCode, time.Since(start), nil)
 	if resp.StatusCode != http.StatusOK {
 		st.refused.Add(1)
 		_, _ = io.Copy(io.Discard, resp.Body)

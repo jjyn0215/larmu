@@ -30,9 +30,6 @@ on:
         default: ""
 permissions:
   contents: read
-concurrency:
-  group: load-${{ github.ref }}
-  cancel-in-progress: false
 jobs:
   load:
     name: load (${{ matrix.server }})

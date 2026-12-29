@@ -12,9 +12,10 @@ import (
 	"time"
 )
 
-// sampler reads the server container's cgroup (v2) once a second: memory.current (what the kernel charges the container,
-// the figure mem_limit bounds: anonymous memory, page cache, kernel memory) and cpu.stat's usage. At the end memory.peak,
-// memory.events (an OOM kill fails the run) and memory.stat's anon and file.
+// sampler reads a container's cgroup (v2) once a second: memory.current (what the kernel charges the container, the figure
+// mem_limit bounds: anonymous memory, page cache, kernel memory) and cpu.stat (the CPU used, and how often the cpus limit
+// throttled it). At the end memory.peak, memory.events (an OOM kill fails the run) and memory.stat's anon and file. The
+// run samples the server's container and, when given, PostgreSQL's.
 type sampler struct {
 	dir string
 
@@ -24,11 +25,13 @@ type sampler struct {
 }
 
 type sample struct {
-	At       time.Time
-	Phase    string
-	Memory   int64 // memory.current, bytes
-	CPUUsec  int64 // cpu.stat usage_usec, cumulative
-	Disabled bool
+	At        time.Time
+	Phase     string
+	Memory    int64 // memory.current, bytes
+	CPUUsec   int64 // cpu.stat usage_usec, cumulative
+	Periods   int64 // cpu.stat nr_periods: CFS periods (100 ms) with the container runnable, cumulative
+	Throttled int64 // cpu.stat nr_throttled: of those, the ones the cpus limit cut short
+	Disabled  bool
 }
 
 func newSampler(dir string) *sampler { return &sampler{dir: dir, phase: "start"} }
@@ -57,20 +60,25 @@ func (s *sampler) run(ctx context.Context) {
 
 func (s *sampler) take() {
 	mem, err1 := readInt(filepath.Join(s.dir, "memory.current"))
-	cpu, err2 := statField(filepath.Join(s.dir, "cpu.stat"), "usage_usec")
+	stat := filepath.Join(s.dir, "cpu.stat")
+	cpu, err2 := statField(stat, "usage_usec")
+	periods, _ := statField(stat, "nr_periods") // absent without a cpus limit
+	throttled, _ := statField(stat, "nr_throttled")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.samples = append(s.samples, sample{At: time.Now(), Phase: s.phase, Memory: mem, CPUUsec: cpu, Disabled: err1 != nil || err2 != nil})
+	s.samples = append(s.samples, sample{At: time.Now(), Phase: s.phase, Memory: mem, CPUUsec: cpu, Periods: periods,
+		Throttled: throttled, Disabled: err1 != nil || err2 != nil})
 }
 
-// phaseSummary is one phase's memory and CPU: the largest memory.current seen, the last one, and the CPU the container
-// used over the phase as a share of one core.
+// phaseSummary is one phase's memory and CPU: the largest memory.current seen, the last one, the CPU the container used
+// over the phase as a share of one core, and the share of its CFS periods the cpus limit throttled.
 type phaseSummary struct {
-	Phase      string  `json:"phase"`
-	Seconds    float64 `json:"seconds"`
-	MaxMiB     float64 `json:"maxMiB"`
-	EndMiB     float64 `json:"endMiB"`
-	CPUPercent float64 `json:"cpuPercentOfOneCore"`
+	Phase            string  `json:"phase"`
+	Seconds          float64 `json:"seconds"`
+	MaxMiB           float64 `json:"maxMiB"`
+	EndMiB           float64 `json:"endMiB"`
+	CPUPercent       float64 `json:"cpuPercentOfOneCore"`
+	ThrottledPercent float64 `json:"throttledPercentOfPeriods"`
 }
 
 type memoryReport struct {
@@ -111,6 +119,9 @@ func (s *sampler) report() memoryReport {
 		if span := samples[j].At.Sub(samples[from].At).Seconds(); span > 0 {
 			p.Seconds = round1(span)
 			p.CPUPercent = round1(float64(samples[j].CPUUsec-samples[from].CPUUsec) / 1e6 / span * 100)
+		}
+		if n := samples[j].Periods - samples[from].Periods; n > 0 {
+			p.ThrottledPercent = round1(float64(samples[j].Throttled-samples[from].Throttled) / float64(n) * 100)
 		}
 		r.Phases = append(r.Phases, p)
 		i = j + 1

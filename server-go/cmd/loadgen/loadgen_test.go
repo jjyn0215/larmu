@@ -48,7 +48,7 @@ func TestSamplerReadsTheCgroup(t *testing.T) {
 		}
 	}
 	write("memory.current", "104857600\n")
-	write("cpu.stat", "usage_usec 1000000\nuser_usec 800000\n")
+	write("cpu.stat", "usage_usec 1000000\nuser_usec 800000\nnr_periods 100\nnr_throttled 10\nthrottled_usec 5000\n")
 	write("memory.peak", "209715200\n")
 	write("memory.stat", "anon 52428800\nfile 10485760\nkernel 1\n")
 	write("memory.events", "low 0\nhigh 0\nmax 3\noom 0\noom_kill 0\n")
@@ -57,7 +57,7 @@ func TestSamplerReadsTheCgroup(t *testing.T) {
 	s.take()
 	s.samples[0].At = time.Unix(100, 0)
 	write("memory.current", "157286400\n")
-	write("cpu.stat", "usage_usec 3000000\n")
+	write("cpu.stat", "usage_usec 3000000\nnr_periods 140\nnr_throttled 20\n")
 	s.take()
 	s.samples[1].At = time.Unix(104, 0)
 	r := s.report()
@@ -65,7 +65,7 @@ func TestSamplerReadsTheCgroup(t *testing.T) {
 		t.Fatalf("report %+v", r)
 	}
 	p := r.Phases[0]
-	if p.MaxMiB != 150 || p.EndMiB != 150 || p.Seconds != 4 || p.CPUPercent != 50 {
+	if p.MaxMiB != 150 || p.EndMiB != 150 || p.Seconds != 4 || p.CPUPercent != 50 || p.ThrottledPercent != 25 {
 		t.Fatalf("phase %+v", p)
 	}
 	if r.PeakMiB != 200 || r.AnonMiB != 50 || r.FileMiB != 10 || r.Max != 3 || r.OOMKill != 0 {
@@ -150,5 +150,19 @@ func TestDecimalLess(t *testing.T) {
 		if got := decimalLess(c.a, c.b); got != c.want {
 			t.Errorf("decimalLess(%s, %s) = %t", c.a, c.b, got)
 		}
+	}
+}
+
+func TestRequestsAreRecordedByPhase(t *testing.T) {
+	c := newClient("http://127.0.0.1:1", newRecorder())
+	if got := c.key("GET /sync"); got != "GET /sync" {
+		t.Fatalf("before any phase: %q", got)
+	}
+	c.setPhase("steady")
+	if got := c.key("GET /sync"); got != "steady: GET /sync" {
+		t.Fatalf("in the steady phase: %q", got)
+	}
+	if got := c.key("setup: POST /devices"); got != "setup: POST /devices" {
+		t.Fatalf("a setup step: %q", got)
 	}
 }

@@ -47,6 +47,7 @@ type config struct {
 	setupWorkers int
 	seed         uint64
 	cgroup       string
+	dbCgroup     string
 	out          string
 	label        string
 }
@@ -71,6 +72,7 @@ func main() {
 	flag.IntVar(&c.setupWorkers, "setup-workers", 8, "people set up at once")
 	flag.Uint64Var(&c.seed, "seed", 1, "the operation mix's random seed")
 	flag.StringVar(&c.cgroup, "cgroup", "", "the server container's cgroup v2 directory (memory.current, cpu.stat); empty: no memory figures")
+	flag.StringVar(&c.dbCgroup, "db-cgroup", "", "PostgreSQL's container's cgroup v2 directory; empty: no database figures")
 	flag.StringVar(&c.out, "out", "", "the JSON report's file (the Markdown summary goes to stdout)")
 	flag.StringVar(&c.label, "label", "", "the report's name for the server under load")
 	flag.Parse()
@@ -125,6 +127,7 @@ type report struct {
 	Edits    map[string]int `json:"edits"`
 	Acks     map[string]int `json:"acks"`
 	Memory   *memoryReport  `json:"memory,omitempty"`
+	DB       *memoryReport  `json:"database,omitempty"`
 	Failures []string       `json:"failures,omitempty"`
 }
 
@@ -150,18 +153,26 @@ func run(ctx context.Context, c config) (rep report, err error) {
 		"users": c.users, "groupSize": c.groupSize, "personal": c.personal, "groupAlarms": c.groupAlarms, "streams": c.streams,
 		"rps": c.rps, "steady": c.steady.String(), "burst": c.burst.String(), "fanout": c.fanout, "cool": c.cool.String(),
 		"inflight": c.inflight, "seed": c.seed}}
-	var smp *sampler
+	var smp, dbs *sampler
 	sctx, scancel := context.WithCancel(context.Background())
 	var swg sync.WaitGroup
-	if c.cgroup != "" {
-		smp = newSampler(c.cgroup)
-		swg.Add(1)
-		go func() { defer swg.Done(); smp.run(sctx) }()
+	for _, x := range []struct {
+		dir string
+		s   **sampler
+	}{{c.cgroup, &smp}, {c.dbCgroup, &dbs}} {
+		if x.dir != "" {
+			*x.s = newSampler(x.dir)
+			swg.Add(1)
+			go func(s *sampler) { defer swg.Done(); s.run(sctx) }(*x.s)
+		}
 	}
 	phase := func(name string) func() {
-		if smp != nil {
-			smp.setPhase(name)
+		for _, s := range []*sampler{smp, dbs} {
+			if s != nil {
+				s.setPhase(name)
+			}
 		}
+		cl.setPhase(name)
 		start := time.Now()
 		return func() { rep.Phases = append(rep.Phases, phaseTime{name, round1(time.Since(start).Seconds())}) }
 	}
@@ -179,6 +190,11 @@ func run(ctx context.Context, c config) (rep report, err error) {
 			m := smp.report()
 			rep.Memory = &m
 			rep.Failures = append(rep.Failures, m.Problems...)
+		}
+		if dbs != nil {
+			m := dbs.report()
+			rep.DB = &m
+			rep.Failures = append(rep.Failures, prefixed("database: ", m.Problems)...)
 		}
 		for _, o := range rep.Ops {
 			if o.Unexpected > 0 {
@@ -635,4 +651,12 @@ func mustJSON(v any) string {
 		panic(err)
 	}
 	return string(b)
+}
+
+func prefixed(prefix string, l []string) []string {
+	out := make([]string, len(l))
+	for i, x := range l {
+		out[i] = prefix + x
+	}
+	return out
 }

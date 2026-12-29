@@ -7,7 +7,8 @@
 #   .github/ci/server-load.sh kotlin|go [loadgen flags…]
 # The images are made before (load.yaml). AUTH_VERIFIER=dev-insecure, PUSH_SENDER=log (each push is logged, not sent), a
 # master key made here. Everything goes to $LOAD_OUT (default $RUNNER_TEMP/load-<server>): report.md and report.json
-# (loadgen), gc.json, outbox.txt, the server's stdout and stderr, compose state. The stack is removed with its volumes.
+# (loadgen: the server's and PostgreSQL's cgroup figures, the requests by phase), gc.json, outbox.txt, the server's stdout
+# and stderr, compose state. The stack is removed with its volumes.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 server=${1:-}
@@ -63,11 +64,17 @@ if [ ! -r "$cg/memory.current" ]; then
   cg=$(find /sys/fs/cgroup -maxdepth 4 -type d -name "*$full*" 2> /dev/null | head -n 1)
 fi
 [ -n "$cg" ] && [ -r "$cg/memory.current" ] || { echo "::error::no readable cgroup for the server container"; exit 1; }
-echo "server $server at $ip, cgroup $cg, memory.max $(cat "$cg/memory.max"), cpu.max $(cat "$cg/cpu.max")"
+pgfull=$(docker inspect -f '{{.Id}}' "$("${compose[@]}" ps -q postgres)")
+pgcg=/sys/fs/cgroup/system.slice/docker-$pgfull.scope
+if [ ! -r "$pgcg/memory.current" ]; then
+  pgcg=$(find /sys/fs/cgroup -maxdepth 4 -type d -name "*$pgfull*" 2> /dev/null | head -n 1)
+fi
+[ -n "$pgcg" ] && [ -r "$pgcg/memory.current" ] || { echo "::error::no readable cgroup for the postgres container"; exit 1; }
+echo "server $server at $ip, cgroup $cg, memory.max $(cat "$cg/memory.max"), cpu.max $(cat "$cg/cpu.max"); postgres cpu.max $(cat "$pgcg/cpu.max")"
 "${compose[@]}" ps
 
 status=0
-"$bin/loadgen" -base "http://$ip:8080" -cgroup "$cg" -label "$server" -out "$out/report.json" "$@" > "$out/report.md" || status=$?
+"$bin/loadgen" -base "http://$ip:8080" -cgroup "$cg" -db-cgroup "$pgcg" -label "$server" -out "$out/report.json" "$@" > "$out/report.md" || status=$?
 
 docker logs "$id" > "$out/server-stdout.log" 2> "$out/server-stderr.log" || true
 "$bin/loadgen" gc -format "$gc" < "$out/server-stderr.log" > "$out/gc.json" || status=1

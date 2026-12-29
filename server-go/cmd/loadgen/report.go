@@ -17,10 +17,17 @@ func writeMarkdown(w io.Writer, r report) {
 	if len(r.Failures) > 0 {
 		fmt.Fprintf(w, "**Failed:** %s\n\n", strings.Join(r.Failures, "; "))
 	}
-	if m := r.Memory; m != nil {
-		fmt.Fprintf(w, "| phase | seconds | memory max (MiB) | memory at end (MiB) | CPU (%% of one core) |\n|---|---:|---:|---:|---:|\n")
+	for _, x := range []struct {
+		name string
+		m    *memoryReport
+	}{{"Server", r.Memory}, {"PostgreSQL", r.DB}} {
+		m := x.m
+		if m == nil {
+			continue
+		}
+		fmt.Fprintf(w, "%s:\n\n| phase | seconds | memory max (MiB) | memory at end (MiB) | CPU (%% of one core) | throttled (%% of periods) |\n|---|---:|---:|---:|---:|---:|\n", x.name)
 		for _, p := range m.Phases {
-			fmt.Fprintf(w, "| %s | %.0f | %.1f | %.1f | %.1f |\n", p.Phase, p.Seconds, p.MaxMiB, p.EndMiB, p.CPUPercent)
+			fmt.Fprintf(w, "| %s | %.0f | %.1f | %.1f | %.1f | %.1f |\n", p.Phase, p.Seconds, p.MaxMiB, p.EndMiB, p.CPUPercent, p.ThrottledPercent)
 		}
 		fmt.Fprintf(w, "\nmemory.peak %.1f MiB, at the end anon %.1f MiB and file %.1f MiB; memory.events max %d, oom %d, oom_kill %d.\n\n",
 			m.PeakMiB, m.AnonMiB, m.FileMiB, m.Max, m.OOM, m.OOMKill)
