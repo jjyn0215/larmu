@@ -202,8 +202,33 @@ func TestMaintenanceCommands(t *testing.T) {
 			t.Fatal(err)
 		}
 		if code, logs, _ := command("reapply-revocations", dir); code != 0 || !strings.Contains(logs, `"entries":3,"applied":1`) ||
-			!strings.Contains(logs, `"file":"revocations-2026-12-30.jsonl","line":1,"bytes":28`) {
+			!strings.Contains(logs, `"file":"revocations-2026-12-30.jsonl","line":1,"seq":3,"bytes":28`) {
 			t.Errorf("a repaired line: exit %d\n%s", code, logs)
+		}
+		// A cut entry no file holds in full (a later export missed it, G6 3b review) refuses, nothing applied.
+		lost := t.TempDir()
+		if err := os.WriteFile(filepath.Join(lost, "revocations-2026-12-30.jsonl"), []byte(`{"seq":9,"kind":"ACCOUNT_SES`+
+			`{"seq":8,"kind":"ACCOUNT_SESSIONS_REVOKED","userId":"`+user.String()+`","epoch":9,"at":"2026-12-30T00:00:00Z"}`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if code, logs, _ := command("reapply-revocations", lost); code != 1 || !strings.Contains(logs, "revocations-2026-12-30.jsonl line 1: the entry of seq 9") {
+			t.Errorf("a cut entry in no file: exit %d\n%s", code, logs)
+		}
+		if got := value(`SELECT account_epoch::text FROM users WHERE id = $1`, user); got != "4" {
+			t.Errorf("account epoch after the refusal %s", got)
+		}
+		// An entry whose ID is not a canonical UUID is skipped with a warning naming its seq and kind, not the value.
+		odd := t.TempDir()
+		if err := os.WriteFile(filepath.Join(odd, "revocations-2026-12-30.jsonl"), []byte(
+			`{"seq":4,"kind":"ACCOUNT_SESSIONS_REVOKED","userId":"1-2-3-4-5","epoch":9,"at":"2026-12-30T00:00:00Z"}`+"\n"+
+				`{"seq":5,"kind":"SHARING_OFF","userId":"`+user.String()+`","subjectId":"0-0-0-0-77","epoch":9,"at":"2026-12-30T00:00:00Z"}`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if code, logs, _ := command("reapply-revocations", odd); code != 0 || !strings.Contains(logs, `"entries":2,"applied":0`) ||
+			!strings.Contains(logs, `"msg":"revocation journal: skipped an entry whose userId is not a canonical UUID","seq":4,"kind":"ACCOUNT_SESSIONS_REVOKED"`) ||
+			!strings.Contains(logs, `"msg":"revocation journal: skipped an entry whose subjectId is not a canonical UUID","seq":5,"kind":"SHARING_OFF"`) ||
+			strings.Contains(logs, "1-2-3-4-5") || strings.Contains(logs, "0-0-0-0-77") {
+			t.Errorf("IDs not canonical: exit %d\n%s", code, logs)
 		}
 		if err := os.WriteFile(filepath.Join(dir, "revocations-2026-12-31.jsonl"), []byte(cut), 0o644); err != nil {
 			t.Fatal(err)

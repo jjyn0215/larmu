@@ -213,8 +213,8 @@ func execMaintenance(ctx context.Context, cmd maintenance, app *service.App) (su
 			return summary{}, err
 		}
 		for _, r := range repairs {
-			app.Log.Warn("revocation journal: dropped an entry cut off by a crash during an export (written again after it)",
-				"file", r.File, "line", r.Line, "bytes", r.Dropped)
+			app.Log.Warn("revocation journal: dropped an entry cut off by a crash during an export (the journal holds that seq in full)",
+				"file", r.File, "line", r.Line, "seq", r.Seq, "bytes", r.Dropped)
 		}
 		applied, err := app.ReapplyRevocations(ctx, entries)
 		if err != nil {

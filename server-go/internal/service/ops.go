@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -166,12 +167,13 @@ type JournalEntry struct {
 	At        string
 }
 
-// JournalRepair is a cut-off entry ReadJournal dropped: the export that wrote it stopped part-way through the line, and
-// the next export appended after it.
+// JournalRepair is a cut-off entry ReadJournal dropped: the export that wrote it stopped part-way through the line, the
+// next export appended after it, and the journal holds the entry of that seq in full.
 type JournalRepair struct {
 	File    string
 	Line    int
-	Dropped int // bytes
+	Seq     int64 // the cut entry's
+	Dropped int   // bytes
 }
 
 // JournalError is a journal file ReadJournal cannot read; nothing is applied.
@@ -200,10 +202,14 @@ var journalEntryStart = []byte(`{"seq":`)
 // fails the command there, so a crash during an export blocks the restore until the file is edited by hand):
 //
 //   - The export appends whole lines and marks the rows exported only after the fsync, in the same transaction. A crash
-//     while writing leaves an entry cut off without its line end; the rows stay unexported, so the next export writes
-//     them again in full, right after the cut part. Such a line — entries that do not decode followed by one that does,
-//     split where each entry starts — keeps the entries that decode and drops the cut parts (each a JournalRepair, for
-//     the command's warning): nothing is lost, as every cut entry was written again.
+//     while writing leaves an entry cut off without its line end; the rows stay unexported, and a later export writes
+//     them again in full, the first ones right after the cut part. Such a line — entries that do not decode followed by
+//     one that does, split where each entry starts — keeps the entries that decode and drops a cut part (a JournalRepair,
+//     for the command's warning) only when the part still shows its seq whole (`{"seq":N,`) and the journal holds the
+//     entry of that seq in full, in any file. Not a proof that the cut entry was written again: the next export takes the
+//     500 lowest unexported seqs, and a smaller seq committed late can push the cut one out of it; were the database lost
+//     before the export after, that entry would be in no file. So a cut part whose seq cannot be read, or whose seq no
+//     whole entry has, refuses the whole journal (G6 3b review), as Kotlin does.
 //   - A line that still does not decode after that (a cut-off last line no export followed, or anything else) refuses
 //     the whole journal (*JournalError with the file and line), before any change: its entry may hold a revocation found
 //     nowhere else, so the operator has to look at it.
@@ -241,13 +247,17 @@ func ReadJournal(dir string) ([]JournalEntry, []JournalRepair, error) {
 			if isBlankLine(line) {
 				continue
 			}
-			got, dropped, ok := decodeJournalLine(line)
+			got, cuts, ok := decodeJournalLine(line)
 			if !ok {
 				return nil, nil, &JournalError{File: name, Line: i + 1, Reason: "an entry that cannot be read (cut off by a crash " +
 					"during an export, or edited); its revocation may be recorded nowhere else — check it, fix or remove the line, then run again"}
 			}
-			if dropped > 0 {
-				repairs = append(repairs, JournalRepair{File: name, Line: i + 1, Dropped: dropped})
+			for _, c := range cuts {
+				if !c.known {
+					return nil, nil, &JournalError{File: name, Line: i + 1, Reason: "an entry cut off by a crash during an export before its " +
+						"seq is whole; its revocation may be recorded nowhere else — check it, fix or remove the line, then run again"}
+				}
+				repairs = append(repairs, JournalRepair{File: name, Line: i + 1, Seq: c.seq, Dropped: c.bytes})
 			}
 			for _, e := range got {
 				if !seen[e.Seq] {
@@ -255,6 +265,14 @@ func ReadJournal(dir string) ([]JournalEntry, []JournalRepair, error) {
 					entries = append(entries, e)
 				}
 			}
+		}
+	}
+	// Every dropped entry is in the journal in full (in any file): else it may be in none.
+	for _, r := range repairs {
+		if !seen[r.Seq] {
+			return nil, nil, &JournalError{File: r.File, Line: r.Line, Reason: fmt.Sprintf("the entry of seq %d is cut off by a crash during "+
+				"an export and no file holds it in full (a later export can miss it when a smaller seq commits late); its revocation "+
+				"may be recorded nowhere else — check it, fix or remove the line, then run again", r.Seq)}
 		}
 	}
 	return entries, repairs, nil
@@ -299,11 +317,33 @@ func isBlankLine(b []byte) bool {
 	return true
 }
 
+// journalCut is a part of a line that does not decode, before one that does: an entry an export's crash cut off. known
+// when the part shows its seq whole (journalCutSeq).
+type journalCut struct {
+	seq   int64
+	known bool
+	bytes int
+}
+
+// journalCutSeq is the seq of a cut part that is whole up to the comma after it, as JournalLine writes it: `{"seq":N,`
+// with N in the export's form (a seq cut short would read as a smaller one).
+var journalCutSeq = regexp.MustCompile(`^\{"seq":(0|-?[1-9][0-9]*),`)
+
+func cutOf(part []byte) journalCut {
+	c := journalCut{bytes: len(part)}
+	if m := journalCutSeq.FindSubmatch(part); m != nil {
+		if n, err := strconv.ParseInt(string(m[1]), 10, 64); err == nil {
+			c.seq, c.known = n, true
+		}
+	}
+	return c
+}
+
 // decodeJournalLine is one line's entries: the line itself, or else the entries of a line an export appended to after a
-// cut-off entry (ReadJournal); dropped counts the bytes of the cut parts. False when the line is not one of those.
-func decodeJournalLine(line []byte) (entries []JournalEntry, dropped int, ok bool) {
+// cut-off entry (ReadJournal), with the cut parts. False when the line is not one of those.
+func decodeJournalLine(line []byte) (entries []JournalEntry, cuts []journalCut, ok bool) {
 	if e, err := decodeJournalEntry(line); err == nil {
-		return []JournalEntry{e}, 0, true
+		return []JournalEntry{e}, nil, true
 	}
 	var starts []int
 	for at := 0; ; {
@@ -315,7 +355,7 @@ func decodeJournalLine(line []byte) (entries []JournalEntry, dropped int, ok boo
 		at += i + len(journalEntryStart)
 	}
 	if len(starts) == 0 {
-		return nil, 0, false
+		return nil, nil, false
 	}
 	if starts[0] > 0 {
 		starts = append([]int{0}, starts...) // the cut part of an entry from before its "seq"
@@ -330,12 +370,12 @@ func decodeJournalLine(line []byte) (entries []JournalEntry, dropped int, ok boo
 		case err == nil:
 			entries = append(entries, e)
 		case k == len(starts)-1:
-			return nil, 0, false // the last part is cut off: no export wrote after it
+			return nil, nil, false // the last part is cut off: no export wrote after it
 		default:
-			dropped += to - from
+			cuts = append(cuts, cutOf(line[from:to]))
 		}
 	}
-	return entries, dropped, true
+	return entries, cuts, true
 }
 
 var errJournalEntry = errors.New("not a journal entry")
@@ -455,22 +495,23 @@ type ownerChoice struct {
 }
 
 // decodeOwnerChoice is OwnerChoice.decode: "archive" among the detail's words (split at single spaces), else the first
-// word starting with "successor=" holding an ID; nil otherwise.
-func decodeOwnerChoice(detail *string) *ownerChoice {
+// word starting with "successor=" holding an ID; nil otherwise. unreadable reports a first "successor=" word whose ID
+// journalUUID does not read (the choice is then ignored, for the caller's warning).
+func decodeOwnerChoice(detail *string) (choice *ownerChoice, unreadable bool) {
 	words := detailWords(detail)
 	if slices.Contains(words, "archive") {
-		return &ownerChoice{archive: true}
+		return &ownerChoice{archive: true}, false
 	}
 	for _, w := range words {
 		if rest, ok := strings.CutPrefix(w, "successor="); ok {
 			id, err := journalUUID(rest)
 			if err != nil {
-				return nil
+				return nil, true
 			}
-			return &ownerChoice{successor: &id}
+			return &ownerChoice{successor: &id}, false
 		}
 	}
-	return nil
+	return nil, false
 }
 
 // detailWords is `detail?.split(' ').orEmpty()`.
@@ -550,10 +591,17 @@ func cmpInt64(a, b int64) int {
 	return 0
 }
 
+// skippedID warns of an entry reapply skips because its userId or subjectId is not a canonical UUID (journalUUID): its
+// seq and kind, never the value (G6 3b review). Kotlin skips an ID UUID.fromString does not read, silently.
+func (a *App) skippedID(e JournalEntry, field string) {
+	a.Log.Warn("revocation journal: skipped an entry whose "+field+" is not a canonical UUID", "seq", e.Seq, "kind", e.Kind)
+}
+
 // reapplyEntry is one turn of reapply's loop: how much it adds to applied.
 func (a *App) reapplyEntry(ctx context.Context, q *store.Queries, e JournalEntry, now time.Time) (int, error) {
 	user, err := journalUUID(e.UserID)
 	if err != nil {
+		a.skippedID(e, "userId")
 		return 0, nil
 	}
 	userRow, err := q.UserByIDForUpdate(ctx, user)
@@ -569,7 +617,11 @@ func (a *App) reapplyEntry(ctx context.Context, q *store.Queries, e JournalEntry
 			return uuid.UUID{}, false
 		}
 		id, err := journalUUID(*e.SubjectID)
-		return id, err == nil
+		if err != nil {
+			a.skippedID(e, "subjectId")
+			return uuid.UUID{}, false
+		}
+		return id, true
 	}
 	switch e.Kind {
 	case "ACCOUNT_DELETED":
@@ -756,7 +808,12 @@ func (a *App) reapplyMembershipEnded(ctx context.Context, q *store.Queries, e Jo
 		return 0, err
 	}
 	if m != nil && m.RemovedAt == nil && m.MembershipEpoch < epoch && memberRole(m) == api.RoleOwner {
-		if err := a.handOverOnRestore(ctx, q, group, user, decodeOwnerChoice(e.Detail), slices.Contains(words, accountDeletedReason)); err != nil {
+		choice, unreadable := decodeOwnerChoice(e.Detail)
+		if unreadable {
+			a.Log.Warn("revocation journal: an owner choice's successor is not a canonical UUID; the automatic rule hands over",
+				"seq", e.Seq, "kind", e.Kind)
+		}
+		if err := a.handOverOnRestore(ctx, q, group, user, choice, slices.Contains(words, accountDeletedReason)); err != nil {
 			return 0, err
 		}
 	}

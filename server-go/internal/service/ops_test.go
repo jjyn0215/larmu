@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -77,20 +78,24 @@ func TestReadJournal(t *testing.T) {
 }
 
 // TestReadJournalRepairs: a line an export appended to after an entry a crash cut off keeps the entries that decode and
-// drops the cut parts; a line that still does not decode refuses the whole journal with its file and line.
+// drops a cut part only when it shows its seq whole and the journal holds that seq's entry in full (in any file); a cut
+// part without that, or a line that still does not decode, refuses the whole journal with its file and line.
 func TestReadJournalRepairs(t *testing.T) {
 	full := line(7, "SESSION_REVOKED", userA, `,"epoch":3`)
 	cut := full[:25]
+	const file = "revocations-2026-12-01.jsonl"
 	for _, c := range []struct {
 		name, content string
 		want          string
-		dropped       []int
+		dropped       []int // the bytes of each cut part, all of seq 7
 	}{
 		{"cut, then the next export", cut + full + "\n" + line(8, "SHARING_OFF", userA, "") + "\n", "7:SESSION_REVOKED 8:SHARING_OFF", []int{25}},
-		{"cut before seq's colon", `{"se` + full + "\n", "7:SESSION_REVOKED", []int{4}},
+		{"cut right after seq's comma", full[:9] + full + "\n", "7:SESSION_REVOKED", []int{9}},
 		{"two cuts in a row", cut + full[:40] + full + "\n", "7:SESSION_REVOKED", []int{25, 40}},
 		{"a whole entry without its line end", line(6, "SHARING_OFF", userA, "") + full + "\n", "6:SHARING_OFF 7:SESSION_REVOKED", nil},
 		{"cut between two whole entries", line(6, "SHARING_OFF", userA, "") + cut + full + "\n", "6:SHARING_OFF 7:SESSION_REVOKED", []int{25}},
+		{"cut, its seq written in full on a later line", cut + line(6, "SHARING_OFF", userA, "") + "\n" + full + "\n",
+			"6:SHARING_OFF 7:SESSION_REVOKED", []int{25}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -102,37 +107,54 @@ func TestReadJournalRepairs(t *testing.T) {
 			if got := seqs(entries); got != c.want {
 				t.Errorf("entries %q, want %q", got, c.want)
 			}
-			total := 0
+			var want []JournalRepair
 			for _, d := range c.dropped {
-				total += d
+				want = append(want, JournalRepair{File: file, Line: 1, Seq: 7, Dropped: d})
 			}
-			switch {
-			case total == 0 && len(repairs) != 0:
-				t.Errorf("repairs %+v, want none", repairs)
-			case total > 0 && (len(repairs) != 1 || repairs[0] != JournalRepair{File: "revocations-2026-12-01.jsonl", Line: 1, Dropped: total}):
-				t.Errorf("repairs %+v, want %d bytes dropped on line 1", repairs, total)
+			if !slices.Equal(repairs, want) {
+				t.Errorf("repairs %+v, want %+v", repairs, want)
 			}
 		})
 	}
-	for _, c := range []struct{ name, content, where string }{
-		{"a cut-off last line", line(6, "SHARING_OFF", userA, "") + "\n" + cut, "line 2"},
-		{"a cut-off last part", full + cut + "\n", "line 1"},
-		{"garbage", "not json\n", "line 1"},
-		{"a seq written as a string", `{"seq":"7","kind":"SHARING_OFF","userId":"` + userA + `","at":"x"}` + "\n", "line 1"},
-		{"a required member missing", `{"seq":7,"kind":"SHARING_OFF","at":"x"}` + "\n", "line 1"},
-		{"null for a required member", `{"seq":7,"kind":null,"userId":"` + userA + `","at":"x"}` + "\n", "line 1"},
-		{"a number for a string", `{"seq":7,"kind":7,"userId":"` + userA + `","at":"x"}` + "\n", "line 1"},
-		{"an exponent", `{"seq":7e0,"kind":"K","userId":"` + userA + `","at":"x"}` + "\n", "line 1"},
-		{"something after the object", full + " x\n", "line 1"},
-		{"an invalid earlier occurrence", `{"seq":"x","seq":7,"kind":"K","userId":"` + userA + `","at":"x"}` + "\n", "line 1"},
+	t.Run("cut, its seq written in full in a later file", func(t *testing.T) {
+		dir := t.TempDir()
+		writeJournal(t, dir, map[string]string{file: cut + line(6, "SHARING_OFF", userA, "") + "\n", "revocations-2026-12-02.jsonl": full + "\n"})
+		entries, repairs, err := ReadJournal(dir)
+		if err != nil || seqs(entries) != "6:SHARING_OFF 7:SESSION_REVOKED" ||
+			!slices.Equal(repairs, []JournalRepair{{File: file, Line: 1, Seq: 7, Dropped: 25}}) {
+			t.Errorf("%v %q %+v", err, seqs(entries), repairs)
+		}
+	})
+	const unseen, short, unread = "the entry of seq ", "an entry cut off by a crash during an export before its seq is whole", "an entry that cannot be read"
+	for _, c := range []struct{ name, content, where, reason string }{
+		// G6 3b review: the export after a crash takes the 500 lowest unexported seqs; a smaller one committed late can push
+		// the cut entry (seq 500) out of it, and the database can be lost before the export after: 500 is in no file.
+		{"the cut entry pushed out of the next export by a smaller seq committed late", line(500, "SESSION_REVOKED", userA, `,"epoch":3`)[:27] +
+			line(499, "SHARING_OFF", userA, "") + "\n" + line(501, "SHARING_OFF", userA, "") + "\n", "line 1", unseen + "500 "},
+		{"a seq kept only as cut parts", cut + line(6, "SHARING_OFF", userA, "") + "\n" + full[:30] + line(8, "SHARING_OFF", userA, "") + "\n", "line 1",
+			unseen + "7 "},
+		// A seq that cannot be read refuses even where a whole entry has the seq an unread one would default to.
+		{"cut before seq's colon", line(0, "SHARING_OFF", userA, "") + "\n" + `{"se` + full + "\n", "line 2", short},
+		{"cut inside the seq", line(0, "SHARING_OFF", userA, "") + "\n" + full[:8] + full + "\n", "line 2", short},
+		{"a cut seq written as a string", line(0, "SHARING_OFF", userA, "") + "\n" + `{"seq":"7","kind":"SES` + full + "\n", "line 2", short},
+		{"a cut-off last line", line(6, "SHARING_OFF", userA, "") + "\n" + cut, "line 2", unread},
+		{"a cut-off last part", full + cut + "\n", "line 1", unread},
+		{"garbage", "not json\n", "line 1", unread},
+		{"a seq written as a string", `{"seq":"7","kind":"SHARING_OFF","userId":"` + userA + `","at":"x"}` + "\n", "line 1", unread},
+		{"a required member missing", `{"seq":7,"kind":"SHARING_OFF","at":"x"}` + "\n", "line 1", unread},
+		{"null for a required member", `{"seq":7,"kind":null,"userId":"` + userA + `","at":"x"}` + "\n", "line 1", unread},
+		{"a number for a string", `{"seq":7,"kind":7,"userId":"` + userA + `","at":"x"}` + "\n", "line 1", unread},
+		{"an exponent", `{"seq":7e0,"kind":"K","userId":"` + userA + `","at":"x"}` + "\n", "line 1", unread},
+		{"something after the object", full + " x\n", "line 1", unread},
+		{"an invalid earlier occurrence", `{"seq":"x","seq":7,"kind":"K","userId":"` + userA + `","at":"x"}` + "\n", "line 1", unread},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
 			writeJournal(t, dir, map[string]string{"revocations-2026-12-01.jsonl": c.content})
-			_, _, err := ReadJournal(dir)
+			entries, _, err := ReadJournal(dir)
 			var je *JournalError
-			if !errors.As(err, &je) || !strings.Contains(err.Error(), "revocations-2026-12-01.jsonl "+c.where+":") {
-				t.Fatalf("err %v, want a JournalError at %s", err, c.where)
+			if !errors.As(err, &je) || !strings.Contains(err.Error(), "revocations-2026-12-01.jsonl "+c.where+": "+c.reason) || entries != nil {
+				t.Fatalf("err %v (entries %q), want a JournalError at %s: %s…", err, seqs(entries), c.where, c.reason)
 			}
 		})
 	}
@@ -202,13 +224,17 @@ func TestDecodeOwnerChoice(t *testing.T) {
 		"LEFT  successor=" + userB:                 {successor: &id}, // split at each space: an empty word between
 		"LEFT successor=1-2-3-4-5":                 nil,              // UUID.fromString takes it; skipped here (README)
 	} {
-		got := decodeOwnerChoice(&detail)
+		got, unreadable := decodeOwnerChoice(&detail)
 		if (got == nil) != (want == nil) || got != nil && (got.archive != want.archive || (got.successor == nil) != (want.successor == nil) ||
 			got.successor != nil && *got.successor != *want.successor) {
 			t.Errorf("decodeOwnerChoice(%q) = %+v, want %+v", detail, got, want)
 		}
+		// Unreadable: a first successor= word whose ID is not read (the choice ignored, a warning).
+		if wantUnreadable := strings.Contains(detail, "successor=nope") || strings.Contains(detail, "1-2-3-4-5"); unreadable != wantUnreadable {
+			t.Errorf("decodeOwnerChoice(%q) unreadable %v, want %v", detail, unreadable, wantUnreadable)
+		}
 	}
-	if decodeOwnerChoice(nil) != nil {
+	if got, unreadable := decodeOwnerChoice(nil); got != nil || unreadable {
 		t.Error("nil detail")
 	}
 }
