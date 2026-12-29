@@ -29,9 +29,11 @@ type App struct {
 	Clock    clock.Server
 	Keys     crypto.Keys
 	Verifier auth.Verifier
-	Limiter  *ratelimit.Limiter
-	Plans    PlanTable
-	Log      *slog.Logger
+	// AuthAdmin deletes accounts at the auth provider (Identity.kt AuthAdmin): Noop unless the server runs with Firebase.
+	AuthAdmin AuthAdmin
+	Limiter   *ratelimit.Limiter
+	Plans     PlanTable
+	Log       *slog.Logger
 	// Hub wakes the event streams (Events.kt SyncHub); the LISTEN connection feeds it (hub.Listener).
 	Hub *hub.Hub
 	// NewID makes row IDs (UUID version 4, as java.util.UUID.randomUUID).
@@ -48,7 +50,7 @@ type App struct {
 // NewApp wires an App on the server clock over src.
 func NewApp(cfg *config.Config, pool *pgxpool.Pool, src clock.Source, verifier auth.Verifier, log *slog.Logger) *App {
 	c := clock.NewServer(src)
-	return &App{Cfg: cfg, Pool: pool, Clock: c, Keys: cfg.Keys, Verifier: verifier, Limiter: ratelimit.New(c), Plans: DefaultPlans(),
+	return &App{Cfg: cfg, Pool: pool, Clock: c, Keys: cfg.Keys, Verifier: verifier, AuthAdmin: NoopAuthAdmin{}, Limiter: ratelimit.New(c), Plans: DefaultPlans(),
 		Log: log, Hub: hub.New(), NewID: uuid.New, pairings: newPairingWaits(config.MaxPairingWaits)}
 }
 

@@ -63,6 +63,7 @@ func testHooks(getenv func(string) string) func(context.Context, *slog.Logger, *
 		mux.HandleFunc("POST /_test/fcm", h.useFCM)
 		mux.HandleFunc("POST /_test/fcm-requests", h.fcmRequests)
 		mux.HandleFunc("POST /_test/pairing-draws", h.pairingDraws)
+		mux.HandleFunc("POST /_test/rights-jobs", h.rightsJobs)
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			return err
@@ -95,6 +96,7 @@ type hooks struct {
 	listener *hub.Listener
 	unlisten context.CancelFunc
 	worker   *worker.Worker
+	app      *service.App
 	sent     *pushRecorder
 	fcm      *fakeFCM
 	// draws are the pairing codes' scripted draws (POST /_test/pairing-draws), taken in order.
@@ -174,7 +176,7 @@ func (h *hooks) reset(w http.ResponseWriter, r *http.Request) {
 	sent := &pushRecorder{results: map[string][]string{}}
 	delivery := worker.New(app, sent, h.log, worker.Options{Parallelism: 1})
 	h.mu.Lock()
-	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.sent = srv, pool, listener, unlisten, delivery, sent
+	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.app, h.sent = srv, pool, listener, unlisten, delivery, app, sent
 	h.draws = nil
 	h.mu.Unlock()
 	writeHookJSON(w, map[string]string{"baseUrl": "http://" + ln.Addr().String()})
@@ -239,6 +241,29 @@ func (h *hooks) drainWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeHookJSON(w, map[string]int{"claimed": n})
+}
+
+// rightsJobs is POST /_test/rights-jobs: the rights part of a housekeeping pass (Housekeeping.kt runOnce: completeExports,
+// then processDeletions) at the scenario's clock → {"exports", "deletions"}: the jobs each one took.
+func (h *hooks) rightsJobs(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	app := h.app
+	h.mu.Unlock()
+	if app == nil {
+		http.Error(w, "no server", http.StatusConflict)
+		return
+	}
+	exports, err := app.CompleteExports(r.Context())
+	if err != nil {
+		http.Error(w, "exports: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	deletions, err := app.ProcessDeletions(r.Context())
+	if err != nil {
+		http.Error(w, "deletions: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeHookJSON(w, map[string]int{"exports": exports, "deletions": deletions})
 }
 
 // pushes is POST /_test/pushes: the messages the recording sender got since the last call, in order, and forgets them.
@@ -524,7 +549,7 @@ func scriptedResult(s string) (push.Result, error) {
 func (h *hooks) stop() {
 	h.mu.Lock()
 	srv, pool, unlisten := h.srv, h.pool, h.unlisten
-	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.sent, h.fcm = nil, nil, nil, nil, nil, nil, nil
+	h.srv, h.pool, h.listener, h.unlisten, h.worker, h.app, h.sent, h.fcm = nil, nil, nil, nil, nil, nil, nil, nil
 	h.mu.Unlock()
 	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

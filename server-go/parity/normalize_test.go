@@ -284,6 +284,45 @@ func TestRenderNamesPairingSecrets(t *testing.T) {
 	}
 }
 
+// deletionRun requests two account deletions and reads one's status with its token: the tokens are random, the job row keeps
+// the token's SHA-256, and which job was read must stay visible.
+func deletionRun(read int) Observation {
+	token := func() string { return randomInviteToken() + randomInviteToken()[:10] }
+	tokens := [2]string{token(), token()}
+	accepted := func(i int) Exchange {
+		return Exchange{Label: "delete", Method: "POST", Path: "/api/v1/account/deletion", Status: 202,
+			RespBody: `{"jobId":"j` + fmt.Sprint(i) + `","status":"PENDING","statusToken":"` + tokens[i] + `","acceptedAt":"2026-12-01T00:00:00Z"}`}
+	}
+	row := func(i int) string {
+		return `{"n":` + fmt.Sprint(i) + `,"status_token_hash":"` + sha256Hex(tokens[i]) + `"}`
+	}
+	return Observation{
+		Exchanges: []Exchange{accepted(0), accepted(1),
+			{Label: "status", Method: "GET", Path: "/api/v1/account/deletion/j", ReqHeaders: [][2]string{{"X-Deletion-Token", tokens[read]}}, Status: 200},
+			{Label: "status with another token", Method: "GET", Path: "/api/v1/account/deletion/j", ReqHeaders: [][2]string{{"X-Deletion-Token", "wrong"}},
+				Status: 404},
+		},
+		Tables: map[string][]string{"deletion_jobs": {row(0), row(1)}},
+	}
+}
+
+func TestRenderNamesDeletionTokens(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	a, b := NewNormalizer(master).Render(deletionRun(1)), NewNormalizer(master).Render(deletionRun(1))
+	if d := FirstDifference(a, b); d != "" {
+		t.Fatalf("two runs of the same behaviour differ:\n%s\n%s", d, a)
+	}
+	for _, want := range []string{`"statusToken":"deletion#1"`, `"statusToken":"deletion#2"`, `> X-Deletion-Token: deletion#2`,
+		`> X-Deletion-Token: wrong`, `"status_token_hash":"<sha256(deletion#1)>"`, `"status_token_hash":"<sha256(deletion#2)>"`} {
+		if !strings.Contains(a, want) {
+			t.Errorf("render lacks %s:\n%s", want, a)
+		}
+	}
+	if c := NewNormalizer(master).Render(deletionRun(0)); FirstDifference(a, c) == "" {
+		t.Fatal("reading the other job was normalised away")
+	}
+}
+
 func TestNetworkOf(t *testing.T) {
 	for in, want := range map[string]string{"203.0.113.7": "203.0.113.7", "::ffff:203.0.113.7": "203.0.113.7",
 		"2001:db8:1:2:3:4:5:6": "20:01:0d:b8:00:01:00:02::/64", "::1": "00:00:00:00:00:00:00:00::/64"} {

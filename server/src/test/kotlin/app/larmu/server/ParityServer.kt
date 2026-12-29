@@ -7,6 +7,7 @@ import app.larmu.server.push.PushResult
 import app.larmu.server.push.PushSender
 import app.larmu.server.service.App
 import app.larmu.server.service.ReceiptSeal
+import app.larmu.server.service.Rights
 import app.larmu.server.worker.DeliveryWorker
 import app.larmu.server.worker.Listener
 import com.google.api.client.http.HttpTransport
@@ -74,6 +75,8 @@ import kotlin.system.exitProcess
  *  POST /_test/fcm-requests          the requests [FakeFcm] got since the last call, in order (and forgets them) → {"requests", "left"}
  *  POST /_test/pairing-draws {draws}  the next draws of the pairing codes' random ([PairingDraws]), in order; a reset
  *                                    forgets the ones left
+ *  POST /_test/rights-jobs           the rights part of a housekeeping pass ([Housekeeping.runOnce]: completeExports, then
+ *                                    processDeletions) at the scenario's clock → {"exports", "deletions"}
  *
  * Every reset also starts the production [Listener] on that database (with a no-op outbox callback), so the event streams
  * wake as with WORKER_ENABLED; reset answers once it listens. The [DeliveryWorker] over a [RecordingPushSender] never runs in
@@ -94,6 +97,7 @@ object ParityServer {
     private var listener: Listener? = null
     private var listening: CoroutineScope? = null
     private var worker: DeliveryWorker? = null
+    private var rights: Rights? = null
     private var sent: RecordingPushSender? = null
     private var fcm: FakeFcm? = null
     private var fcmApp: FirebaseApp? = null
@@ -267,6 +271,14 @@ object ParityServer {
         }
         control.createContext("/_test/fcm") { ex -> handle(ex) { useFcm(it); null } }
         control.createContext("/_test/fcm-requests") { ex -> handle(ex) { checkNotNull(fcm) { "not on FCM" }.take() } }
+        control.createContext("/_test/rights-jobs") { ex ->
+            handle(ex) {
+                val r = checkNotNull(rights) { "no server" }
+                val exports = runBlocking { checkNotNull(db) { "no server" }.tx { with(r) { completeExports() } } }
+                val deletions = runBlocking { r.processDeletions() }
+                JsonObject(mapOf("exports" to JsonPrimitive(exports), "deletions" to JsonPrimitive(deletions)))
+            }
+        }
         control.createContext("/_test/pairing-draws") { ex ->
             handle(ex) { req ->
                 PairingDraws.add((req["draws"] as JsonArray).map { it.jsonPrimitive.content.toInt() })
@@ -331,6 +343,7 @@ object ParityServer {
         sent = recorder
         worker = DeliveryWorker(app, parallelism = 1)
         val api = Api(app)
+        rights = api.rights
         val started = embeddedServer(Netty, port = 0, host = "127.0.0.1") { module(api) }.start(wait = false)
         server = started
         val port = runBlocking { started.engine.resolvedConnectors().first().port }
@@ -344,6 +357,7 @@ object ParityServer {
         listening = null
         listener = null
         worker = null
+        rights = null
         sent = null
         fcm = null
         fcmApp?.delete()

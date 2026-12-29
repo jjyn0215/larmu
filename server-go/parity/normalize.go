@@ -72,6 +72,8 @@ func DeriveSubKeys(master []byte) []SubKey {
 //	"qrToken":"…"   a pairing's QR token and poll secret (Crypto.token(32): 43 characters) as JSON carries them, and the
 //	"pollSecret":"…" poll secret in `Authorization: Pairing …`: named qr#n and poll#n, the key or scheme stays (secretForms)
 //	Pairing …
+//	"statusToken":"…" an account deletion's status token (Crypto.token(24): 32 characters) in the deletion's answer (and its
+//	X-Deletion-Token: … sealed receipt) and in the status read's header: named deletion#n, the key or header name stays
 //	\\x…            a bytea in row_to_json text (a ciphertext; its nonce is random)
 //	sealed:vN:…     a sealed receipt body
 //	las_…           a session token (las_ + 32 random bytes, base64url)
@@ -81,7 +83,8 @@ func DeriveSubKeys(master []byte) []SubKey {
 //	UPPER-CASE UUID a client's upper-case copy of a named or recomputed id (Http.kt parseUuid takes either case):
 //	                upper(uuid4#n), upper(<uuid5:…>); one whose lower-case form has no name stays as it is
 //	hex run         a 64-character one is a SHA-256 or HMAC, a 24-character one an audit reference; others stay
-var token = regexp.MustCompile(`"token":"[A-Za-z0-9_-]{22}"|"qrToken":"[A-Za-z0-9_-]{43}"|"pollSecret":"[A-Za-z0-9_-]{43}"|Pairing [A-Za-z0-9_-]{43}|\\\\x[0-9a-f]*|sealed:v[0-9]+:[A-Za-z0-9+/=]*|las_[A-Za-z0-9_-]{43}|web-[A-Za-z0-9_-]{16}|` +
+var token = regexp.MustCompile(`"token":"[A-Za-z0-9_-]{22}"|"qrToken":"[A-Za-z0-9_-]{43}"|"pollSecret":"[A-Za-z0-9_-]{43}"|Pairing [A-Za-z0-9_-]{43}|` +
+	`"statusToken":"[A-Za-z0-9_-]{32}"|X-Deletion-Token: [A-Za-z0-9_-]{32}|\\\\x[0-9a-f]*|sealed:v[0-9]+:[A-Za-z0-9+/=]*|las_[A-Za-z0-9_-]{43}|web-[A-Za-z0-9_-]{16}|` +
 	`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}|[0-9a-f]+`)
 
 // secretForms are the forms a named secret travels in (a JSON member, an Authorization scheme): the form keeps its prefix
@@ -91,6 +94,8 @@ var secretForms = []struct{ prefix, suffix, kind string }{
 	{`"qrToken":"`, `"`, "qr"},
 	{`"pollSecret":"`, `"`, "poll"},
 	{`Pairing `, ``, "poll"},
+	{`"statusToken":"`, `"`, "deletion"},
+	{`X-Deletion-Token: `, ``, "deletion"},
 }
 
 var (

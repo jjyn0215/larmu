@@ -53,6 +53,7 @@ func Handler(d Deps) http.Handler {
 		api.accountRoutes(rt)
 		api.deviceRoutes(rt)
 		api.pairingRoutes(rt)
+		api.rightsRoutes(rt)
 		api.alarmRoutes(rt)
 		api.groupRoutes(rt)
 		api.planRoutes(rt)
