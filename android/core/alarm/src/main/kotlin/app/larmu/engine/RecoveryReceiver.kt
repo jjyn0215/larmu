@@ -4,11 +4,11 @@ import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.UserManager
 import app.larmu.core.alarm.AlarmEngine
 import app.larmu.core.alarm.EngineLog
 import app.larmu.core.alarm.PeriodicReconciles
 import app.larmu.core.alarm.RecoveryReconciles
+import app.larmu.core.alarm.UserUnlock
 import app.larmu.core.alarm.di.AlarmScope
 import app.larmu.core.alarm.ring.RingController
 import dagger.hilt.android.AndroidEntryPoint
@@ -31,25 +31,23 @@ import javax.inject.Inject
  * asked near the end of its window until the window closed. The trigger is judged as of when it came
  * ([app.larmu.core.alarm.DeliveredTrigger.receivedAt]), also while that pass still runs.
  *
- * Before the first unlock the ledger (credential-encrypted storage) cannot be read: `LOCKED_BOOT_COMPLETED` and anything else
- * then is only logged (the Direct Boot copy comes with the next part of R2 part 2 step 2), and `BOOT_COMPLETED` follows the
- * unlock. `USER_UNLOCKED` reaches only receivers registered at run time, so it is not listed here.
+ * Before the first unlock the ledger (credential-encrypted storage) cannot be read: the reconcile of `LOCKED_BOOT_COMPLETED`
+ * (and of anything else then) reads the Direct Boot copy and asks what it holds (ADR 0041), run by a JobScheduler job of its
+ * own as WorkManager cannot start then ([app.larmu.core.alarm.LockedReconciles]). `BOOT_COMPLETED` follows the unlock: its
+ * reconcile merges what the copy took meanwhile into the ledger first. `USER_UNLOCKED` reaches only receivers registered at
+ * run time, so it is not listed here.
  */
 @AndroidEntryPoint
 class RecoveryReceiver : BroadcastReceiver() {
     @Inject lateinit var recovery: RecoveryReconciles
     @Inject lateinit var periodic: PeriodicReconciles
     @Inject lateinit var log: EngineLog
+    @Inject lateinit var unlock: UserUnlock
     @Inject @AlarmScope lateinit var scope: CoroutineScope
 
     override fun onReceive(context: Context, intent: Intent) {
         val cause = CAUSES[intent.action] ?: return
-        val unlocked = context.getSystemService(UserManager::class.java).isUserUnlocked
-        log.event("RECOVERY", "cause" to cause, "unlocked" to unlocked)
-        if (!unlocked) {
-            log.event("RECOVERY_LOCKED", "cause" to cause)
-            return
-        }
+        log.event("RECOVERY", "cause" to cause, "unlocked" to unlock.unlocked())
         val pending = goAsync()
         scope.launch {
             try {

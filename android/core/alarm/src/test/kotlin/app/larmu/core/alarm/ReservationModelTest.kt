@@ -10,6 +10,7 @@ import app.larmu.core.alarm.ring.RingAction
 import app.larmu.core.alarm.ring.RingController
 import app.larmu.core.alarm.ring.RingPath
 import app.larmu.core.alarm.ring.Ringer
+import app.larmu.core.data.AlarmRepository
 import app.larmu.core.data.LedgerEntry
 import app.larmu.core.data.LedgerStore
 import app.larmu.core.data.MemberEvent
@@ -47,6 +48,8 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
 import java.time.format.DateTimeFormatter
 import java.util.PriorityQueue
 import java.util.Random
@@ -89,6 +92,13 @@ import kotlin.coroutines.CoroutineContext
  * the database past that end (the first case of the second review of step 2-1). A ring is snoozed, dismissed or left to run
  * out.
  *
+ * Some reboots stay locked a while (Direct Boot, ADR 0041): until the person unlocks, the app cannot be opened, nothing
+ * force-stops it, updates it or takes its permission back, and WorkManager does not run; `LOCKED_BOOT_COMPLETED`'s reconcile
+ * is a JobScheduler job (run again in the next process should this one end first), the triggers come and rings are answered
+ * as before, and the alarm core reads the Direct Boot copy ([World.ModelDirectBootStore], written whole or not at all, kept
+ * across processes and the reboot). Once unlocked, the first call merges what the copy took into the ledger, and
+ * `BOOT_COMPLETED` follows. Reading the ledger or the alarms before the unlock is a problem.
+ *
  * What is checked, for every run:
  * - No double ring: a due moment (an occurrence's, a snooze's end) starts one ring at most, inside its late ring window; a
  *   ring resumed is one cut short; nothing sounds a ring of an occurrence that sounds in the process already, nor a ring once
@@ -111,6 +121,9 @@ import kotlin.coroutines.CoroutineContext
  *   and was handled once the ring was over, or went with its process before it was handled, the process ending at or after
  *   that end (it waited behind a pass: ADR 0040, accepted).
  * - Within the budget: AlarmManager refuses nothing while it has room for the budget.
+ * - The Direct Boot copy at a reboot holds every occurrence the model waits to ring, as of the last pass, when that pass ran
+ *   to its end unlocked and wrote it; before the unlock, a ring the copy did not hold may be missed (nothing else is known
+ *   then), the other promises hold as unlocked.
  *
  * Run more seeds with `LARMU_MODEL_SEEDS=<count>`, one with `LARMU_MODEL_SEED=<seed>` (its trace is printed when it fails);
  * with `LARMU_MODEL_ALL` set every seed runs and the failure tells how many failed (a mutation's reach).
@@ -203,6 +216,23 @@ private class World(val seed: Long, private val config: Config) {
     private val repository = RoomAlarmRepository(Lazy { db })
     private val records = RoomLedgerStore(Lazy { db })
     private val ledger = SlowLedger(records)
+
+    /** Before the first unlock of a boot ([locked]) credential-encrypted storage cannot be read: the alarm core's reads of the alarms then are a problem. */
+    private val alarms: AlarmRepository = Proxy.newProxyInstance(AlarmRepository::class.java.classLoader, arrayOf(AlarmRepository::class.java)) { _, method, args ->
+        if (locked) problem("the alarms read before the first unlock: ${method.name}")
+        try {
+            method.invoke(repository, *(args ?: emptyArray()))
+        } catch (error: InvocationTargetException) {
+            throw error.targetException
+        }
+    } as AlarmRepository
+
+    /** The Direct Boot copy's file (ADR 0041): device-protected storage, kept across processes and reboots. */
+    private val deStore = ModelDirectBootStore()
+    /** Between a reboot and the first unlock after it: the alarm core reads the copy ([Process.de]), nothing opens the app. */
+    private var locked = false
+    /** Whether this run's reboot, if any, stays locked a while (drawn in [setUp]: a seed's first draws are much alike for seeds next to each other). */
+    private var lockedBoot = false
     /** The reservations as the pass running found them. */
     private var recordsAtPass: Map<String, Reservation> = emptyMap()
     /** Whether the pass running is the first of its process with the sentinel gone: it asks everything anew. */
@@ -245,6 +275,8 @@ private class World(val seed: Long, private val config: Config) {
             }
             when (name) {
                 "RECONCILED" -> passDone(field["recheckAt"] as String?, field["cause"] as String?)
+                "DIRECT_BOOT_COPIED" -> lastDone?.copied = true
+                "DIRECT_BOOT_MERGED" -> went("model: merged after the unlock")
                 "RING_ACTION" -> if (field["applied"] == true) (field["snoozeUntil"] as String?)?.let { snoozed(field["occurrenceId"] as String, Instant.parse(it)) }
                 "RING_STARTED" -> receipt?.outcome = "START"
                 "TRIGGER_ALREADY_RINGING" -> receipt?.outcome = "ALREADY"
@@ -365,7 +397,7 @@ private class World(val seed: Long, private val config: Config) {
      */
     private fun handOff(context: CoroutineContext): Boolean {
         val next = context[ReceiptKey] ?: return false
-        if (triggersRunning != 1 || holding > 0 || ledger.inTransaction || next.process.dead) return false
+        if (triggersRunning != 1 || holding > 0 || ledger.inTransaction || next.process.deSlow.inTransaction || next.process.dead) return false
         if (random.nextDouble() >= handOffOdds) return false
         went("model: a trigger taken up at once by the next")
         return true
@@ -430,6 +462,14 @@ private class World(val seed: Long, private val config: Config) {
         val lookedWriting = mutableMapOf<String, Long>()
         /** Whether it ran to its end (logged it), not cut short by its process ending. */
         var done = false
+        /** Before the first unlock: it read the Direct Boot copy, which held [copyIds] as it began. */
+        var locked = false
+        var copyIds: Set<String> = emptySet()
+        /** Whether it wrote the Direct Boot copy once done (`DIRECT_BOOT_COPIED`). */
+        var copied = false
+
+        /** Whether it could ring [o]: once unlocked any, before that only one the copy held. */
+        fun knows(o: String) = !locked || o in copyIds
 
         /**
          * When it judged [o] by the deadline guard: as it asked its alarm clock; once it wrote it, as it last looked at its
@@ -448,6 +488,8 @@ private class World(val seed: Long, private val config: Config) {
     private val runs = mutableListOf<PassRun>()
     /** The pass running; null: none. */
     private var running: PassRun? = null
+    /** The last pass that ran to its end. */
+    private var lastDone: PassRun? = null
     private var revokedAt: Long? = null
 
     // ---- The process.
@@ -462,13 +504,19 @@ private class World(val seed: Long, private val config: Config) {
         val scope = CoroutineScope(sim + SupervisorJob() + ProcessTag(this) + CoroutineExceptionHandler { _, error -> failed(this@Process, error) })
         val rings = ActiveRings()
         val ringer = ModelRinger(this)
+        /** The Direct Boot copy as this process reads it (from [deStore]), and as the alarm core's ledger before the first unlock. */
+        val de = DirectBootLedger(deStore, log)
+        val deSlow = SlowLedger(de, copy = true)
         private var core: AlarmEngine? = null
         val engine: AlarmEngine get() = checkNotNull(core)
         val reconciles = Reconciles(Lazy { engine }, scope, log, clock)
         val controller = RingController(Lazy { engine }, rings, ringer, reconciles, clock, log, scope)
 
         init {
-            core = AlarmEngine(repository, ledger, os, clock, log, config.budget, rings, reconciles)
+            core = AlarmEngine(
+                alarms, ledger, os, clock, log, config.budget, rings, reconciles,
+                directBoot = DirectBoot(UserUnlock { !locked }, de, deSlow),
+            )
         }
     }
 
@@ -595,6 +643,11 @@ private class World(val seed: Long, private val config: Config) {
         override fun bootCount(): Int {
             val p = checkNotNull(current) { "a pass outside a process" }
             val run = PassRun(elapsed)
+            if (locked) {
+                run.locked = true
+                run.copyIds = p.de.snapshot().entries.mapTo(HashSet()) { it.occurrenceId }
+                went("model: a pass before the first unlock")
+            }
             runs += run
             running = run
             passNo++
@@ -747,7 +800,7 @@ private class World(val seed: Long, private val config: Config) {
      * moment, now and then a second or two. Time spent outside a transaction is a delay (the rest of the process goes on);
      * inside one it blocks ([hold]: only the broadcasts reach the process meanwhile).
      */
-    private inner class SlowLedger(private val ledger: LedgerStore) : LedgerStore by ledger {
+    private inner class SlowLedger(private val ledger: LedgerStore, private val copy: Boolean = false) : LedgerStore by ledger {
         private var depth = 0
         val inTransaction: Boolean get() = depth > 0
 
@@ -839,8 +892,13 @@ private class World(val seed: Long, private val config: Config) {
             wrote()
         }
 
-        /** The process's first read or write opens the database ([opening] for the episode's process). */
+        /**
+         * The process's first read or write opens the database ([opening] for the episode's process). Not the Direct Boot copy
+         * ([copy]: one file, read once); the database not before the first unlock (credential-encrypted storage).
+         */
         private suspend fun opened() {
+            if (copy) return
+            if (locked) problem("the ledger read before the first unlock")
             val p = current ?: return
             if (p.opened) return
             p.opened = true
@@ -877,6 +935,22 @@ private class World(val seed: Long, private val config: Config) {
                 delay(millis)
                 alive()
             }
+        }
+    }
+
+    /**
+     * The Direct Boot copy's file: a write takes a moment, now and then longer (it is synced), and is whole or not at all
+     * (`AtomicFile`): a process that ends while it writes leaves the copy as it was. It blocks ([hold]): only the broadcasts
+     * reach the process meanwhile.
+     */
+    private inner class ModelDirectBootStore : DirectBootStore {
+        var copy: DirectBootCopy? = null
+
+        override fun read(): DirectBootCopy? = copy
+
+        override fun write(copy: DirectBootCopy) {
+            hold(if (random.nextDouble() < 0.05) 50L + random.nextInt(400) else 1L + random.nextInt(15))
+            this.copy = copy
         }
     }
 
@@ -973,10 +1047,13 @@ private class World(val seed: Long, private val config: Config) {
             if (t > END) break
             at(t, "the process ends") { kill("idle") }
         }
-        if (random.nextDouble() < 0.25) at(minutes(random.nextInt(90)), "force-stop") { forceStop() }
-        if (random.nextDouble() < 0.2) at(minutes(random.nextInt(90)), "reboot") { reboot() }
-        if (random.nextDouble() < UPDATE_ODDS) at(minutes(random.nextInt(90)), "the app is updated") { update() }
-        if (config.revocable && random.nextDouble() < 0.3) at(minutes(random.nextInt(90)), "the exact permission is taken back") { revoke() }
+        // Before the first unlock nobody reaches the app's settings or the app store: no force-stop, update or permission then.
+        if (random.nextDouble() < 0.25) at(minutes(random.nextInt(90)), "force-stop") { if (!locked) forceStop() }
+        // A reboot that stays locked comes before most moments, so that some ring before the unlock.
+        lockedBoot = random.nextDouble() < LOCKED_ODDS
+        if (random.nextDouble() < REBOOT_ODDS) at(minutes(random.nextInt(if (lockedBoot) 40 else 90)), "reboot") { reboot() }
+        if (random.nextDouble() < UPDATE_ODDS) at(minutes(random.nextInt(90)), "the app is updated") { if (!locked) update() }
+        if (config.revocable && random.nextDouble() < 0.3) at(minutes(random.nextInt(90)), "the exact permission is taken back") { if (!locked) revoke() }
     }
 
     /** Now and then someone opens the app a few seconds before the late ring window of [due] ends. */
@@ -1008,6 +1085,7 @@ private class World(val seed: Long, private val config: Config) {
         val due = elapsedOf(occ.dues.first().at)
         val back = due + AlarmRules.LATE_RING_WINDOW.toMillis() - (8_000L + random.nextInt(24_000))
         at(due - (5_000L + random.nextInt(115_000)), "force-stop, and the app stays closed until ${time(back)}") {
+            if (locked) return@at
             forceStop()
             closedSpans += elapsed..back
             closedUntil = back
@@ -1042,9 +1120,10 @@ private class World(val seed: Long, private val config: Config) {
         }
     }
 
-    /** The person opens the app (MainActivity): a reconcile, and the periodic one made sure of. */
+    /** The person opens the app (MainActivity): a reconcile, and the periodic one made sure of. Not before the first unlock. */
     private fun open(cause: String) {
         if (elapsed < closedUntil) return note("  (the app stays closed)")
+        if (locked) return note("  (locked: the app cannot be opened)")
         stopped = false
         val p = live()
         p.scope.launch { p.engine.reconcileAll(cause) }
@@ -1099,6 +1178,11 @@ private class World(val seed: Long, private val config: Config) {
             at(downUntil + 1_000L + random.nextInt(30_000), "the periodic reconcile, after the reboot", whileDown = true) { periodicRuns(due) }
             return
         }
+        if (locked) {
+            // WorkManager keeps its database in credential-encrypted storage: nothing of it runs before the first unlock.
+            at(unlockAt + 1_000L + random.nextInt(30_000), "the periodic reconcile, after the unlock", whileDown = true) { periodicRuns(due) }
+            return
+        }
         periodicAt(elapsed + PERIOD)
         went("model: periodic reconcile")
         val p = live()
@@ -1150,6 +1234,7 @@ private class World(val seed: Long, private val config: Config) {
             return
         }
         receiving = b
+        if (locked) went("model: a trigger before the first unlock")
         val receipt = Receipt(b.id, elapsed, p, occurrences[b.id]?.cut?.takeIf { p.rings[b.id] == null })
         receipts += receipt
         p.scope.launch(receipt, CoroutineStart.UNDISPATCHED) {
@@ -1311,13 +1396,53 @@ private class World(val seed: Long, private val config: Config) {
         delivering = false
     }
 
+    /**
+     * The device reboots. Unlocked at once (no lock screen, or unlocked right away): `LOCKED_BOOT_COMPLETED` and
+     * `BOOT_COMPLETED` follow, each a WorkManager work. Or it stays locked for a while ([lockedBoot], ADR 0041):
+     * `LOCKED_BOOT_COMPLETED`'s reconcile is a JobScheduler job of its own that reads the Direct Boot copy, the triggers ring
+     * from it, and the first call after the unlock merges what the copy took into the ledger; `BOOT_COMPLETED` follows the
+     * unlock.
+     */
     private fun reboot() {
         kill("reboot", retryWorks = false)
+        checkCopy()
         os.reboot()
         dropBroadcasts()
         stopped = false
         downUntil = elapsed + 20_000L + random.nextInt(70_000)
-        at(downUntil + 3_000L + random.nextInt(60_000), "boot: the recovery broadcast") { recover("BOOT") }
+        if (!lockedBoot) {
+            at(downUntil + 3_000L + random.nextInt(60_000), "boot: the recovery broadcasts") {
+                recover("LOCKED_BOOT")
+                recover("BOOT")
+            }
+            return
+        }
+        locked = true
+        unlockAt = downUntil + 15_000L + random.nextInt(40 * 60_000)
+        went("model: locked boot")
+        at(downUntil + 1_000L + random.nextInt(9_000), "locked boot: the recovery broadcast") { recoverLocked("LOCKED_BOOT") }
+        at(unlockAt, "the person unlocks the device", whileDown = true) { unlock() }
+    }
+
+    /** When the device that rebooted locked is unlocked ([locked]). */
+    private var unlockAt = Long.MAX_VALUE
+
+    /** The first unlock since the reboot: `BOOT_COMPLETED` follows, and now and then the person opens the app at once. */
+    private fun unlock() {
+        locked = false
+        at(elapsed + 1_000L + random.nextInt(20_000), "boot: the recovery broadcast after the unlock") { recover("BOOT") }
+        if (random.nextBoolean()) at(elapsed + 500L + random.nextInt(60_000), "open the app after the unlock") { open("APP_START") }
+    }
+
+    /**
+     * A recovery broadcast before the first unlock (`LockedReconciles`): a JobScheduler job of its own runs the reconcile in the
+     * process at once, and should the process end before it is done, JobScheduler runs it again in the next one (as WorkManager
+     * would, [work]). No periodic reconcile: WorkManager cannot start before the unlock.
+     */
+    private fun recoverLocked(cause: String) {
+        live()
+        work(cause, 20L + random.nextInt(400))
+        deliverSoon()
     }
 
     /** The app is updated: the process ends, the alarms and the sentinel stay (ADR 0040), and the recovery broadcast follows. */
@@ -1440,15 +1565,40 @@ private class World(val seed: Long, private val config: Config) {
     private fun excused(o: String, from: Long, last: Long): Boolean {
         if (held.any { it.first < last && it.last > last - HELD_REACH }) return true
         if (receipts.any { it.id == o && it.receivedAt in from..last && (it.lost ?: Long.MIN_VALUE) >= last }) return true
+        // Before the first unlock the alarm core knows only the Direct Boot copy (ADR 0041): after a pass whose copy did not
+        // hold the occurrence (checked at the reboot: [checkCopy]), only a pass that knew it could still ring it.
+        val unknown = runs.lastOrNull { it.locked && o !in it.copyIds && it.start < last }?.start
+        if (unknown != null && runs.none { it.start > unknown && it.knows(o) && it.at(o) <= last - GUARD }) {
+            went("model: a ring the copy did not hold, missed before the unlock")
+            return true
+        }
         val fault = (faults.filter { it < last } + closedSpans.filter { it.first < last }.map { minOf(it.last, last - 1) }).maxOrNull() ?: return false
         if (fault < from - 3 * 60_000) return false
-        val chance = runs.lastOrNull { it.start > fault && it.at(o) <= last - GUARD } ?: return true
+        val chance = runs.lastOrNull { it.start > fault && it.knows(o) && it.at(o) <= last - GUARD } ?: return true
         val slow = os.all.any {
             it.id == o && it.alarm == OsAlarm.ALARM_CLOCK && (it.displacedAt ?: Long.MAX_VALUE) >= last && (it.over ?: Long.MAX_VALUE) > fault &&
                 (it.over ?: it.fireAt) > last && it.spent() > SLACK
         }
         if (slow) return true
         return chance.recheckAt?.let { it + RECHECK_LAG + GUARD <= last + 2 } == true
+    }
+
+    /**
+     * At a reboot (ADR 0041): the Direct Boot copy holds every occurrence the model waits to ring (a moment not rung whose
+     * window was still open, a ring cut short before its deadline) as of the last pass, when that pass ran to its end
+     * unlocked and wrote the copy: what it left to ring, kept up to date by every trigger, answer and timeout since. Otherwise
+     * (a process that ended before its pass wrote the copy) a ring the copy lacks may be missed before the unlock ([excused]).
+     */
+    private fun checkCopy() {
+        val last = runs.lastOrNull() ?: return
+        if (!last.done || last.locked || !last.copied) return
+        val held = deStore.copy?.entries?.mapTo(HashSet()) { it.occurrenceId }.orEmpty()
+        for (occ in occurrences.values) {
+            val open = occ.dues.any { !it.rang && elapsedOf(it.at) <= END && elapsedOf(it.at.plus(AlarmRules.LATE_RING_WINDOW)) > last.now + 1_000 } ||
+                occ.cut?.let { elapsedOf(it.deadline) > last.now + 1_000 } == true
+            if (open && occ.id !in held) problem("${short(occ.id)}: not in the Direct Boot copy at the reboot, though the pass at ${time(last.start)} left it to ring")
+        }
+        went("model: the copy checked at a reboot")
     }
 
     /** The pass running logged its end. */
@@ -1458,6 +1608,7 @@ private class World(val seed: Long, private val config: Config) {
         run.done = true
         run.recheckAt = recheckAt?.let { elapsedOf(Instant.parse(it)) }
         running = null
+        lastDone = run
         if (cause?.contains("RECHECK") == true) went("model: recheck")
     }
 
@@ -1539,6 +1690,10 @@ private class World(val seed: Long, private val config: Config) {
         const val PASS_BEFORE_TRIGGER_ODDS = 0.5
         /** How often a run updates the app. */
         const val UPDATE_ODDS = 0.15
+        /** How often a run reboots the device. */
+        const val REBOOT_ODDS = 0.3
+        /** How often a reboot stays locked a while (Direct Boot, ADR 0041). */
+        const val LOCKED_ODDS = 0.6
 
         /** The engine's events counted in [paths], by their `why`. */
         val COUNTED = setOf(

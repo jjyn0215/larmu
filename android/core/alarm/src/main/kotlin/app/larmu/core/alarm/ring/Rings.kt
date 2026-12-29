@@ -72,6 +72,11 @@ class ActiveRings @Inject constructor() {
         return removed
     }
 
+    /** Gives the ring of [occurrenceId] of [cycleId] its [title] (known once the device is unlocked); any other stays as it is. */
+    fun retitle(occurrenceId: String, cycleId: String, title: String) = state.update { list ->
+        list.map { if (it.occurrenceId == occurrenceId && it.cycleId == cycleId) it.copy(title = title) else it }
+    }
+
     operator fun get(occurrenceId: String): Ring? = state.value.firstOrNull { it.occurrenceId == occurrenceId }
 
     fun isActive(occurrenceId: String, cycleId: String?): Boolean = state.value.any { it.occurrenceId == occurrenceId && it.cycleId == cycleId }

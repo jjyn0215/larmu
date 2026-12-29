@@ -122,6 +122,9 @@ interface LedgerStore {
 
     suspend fun reservations(): List<Reservation>
 
+    /** The reservation of [occurrenceId]; null: none. */
+    suspend fun reservation(occurrenceId: String): Reservation?
+
     fun observeReservations(): Flow<List<Reservation>>
 
     suspend fun putReservation(reservation: Reservation)
@@ -176,6 +179,8 @@ class RoomLedgerStore @Inject constructor(private val database: Lazy<LarmuDataba
     }
 
     override suspend fun reservations(): List<Reservation> = dao.reservations().map { it.toModel() }
+
+    override suspend fun reservation(occurrenceId: String): Reservation? = dao.reservation(occurrenceId)?.toModel()
 
     override fun observeReservations(): Flow<List<Reservation>> = flow { emitAll(dao.observeReservations()) }.map { rows -> rows.map { it.toModel() } }
 

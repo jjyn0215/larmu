@@ -3,10 +3,10 @@ package app.larmu.engine
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.UserManager
 import app.larmu.core.alarm.AndroidOsAlarms
 import app.larmu.core.alarm.Arrivals
 import app.larmu.core.alarm.EngineLog
+import app.larmu.core.alarm.UserUnlock
 import app.larmu.core.alarm.di.AlarmScope
 import app.larmu.core.alarm.ring.RingController
 import dagger.Lazy
@@ -32,8 +32,8 @@ import javax.inject.Inject
  * behind it reach the process and are judged as of when they came too. Otherwise the broadcast ends once the trigger is
  * handled and its ring started. It is let go however its handling ends.
  *
- * Before the first unlock the ledger (credential-encrypted storage) cannot be read: such a trigger is only logged (the Direct
- * Boot copy comes with R2 part 2 step 3).
+ * Before the first unlock the ledger (credential-encrypted storage) cannot be read: such a trigger goes the same way, through
+ * the same hand and alarm core, which judge it by the Direct Boot copy then (ADR 0040 decision 8, ADR 0041).
  */
 @AndroidEntryPoint
 class AlarmReceiver : BroadcastReceiver() {
@@ -41,6 +41,7 @@ class AlarmReceiver : BroadcastReceiver() {
     @Inject lateinit var log: EngineLog
     @Inject @AlarmScope lateinit var scope: CoroutineScope
     @Inject lateinit var arrivals: Arrivals
+    @Inject lateinit var unlock: UserUnlock
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != AndroidOsAlarms.ACTION_TRIGGER) return
@@ -48,16 +49,10 @@ class AlarmReceiver : BroadcastReceiver() {
         val at = intent.getLongExtra(AndroidOsAlarms.EXTRA_AT, NO_MOMENT).takeIf { it != NO_MOMENT }?.let(Instant::ofEpochMilli)
         // In hand before when it came is read: a pass that judges by a later clock leaves its occurrence to it.
         val trigger = arrivals.arrive(occurrenceId, at)
-        val unlocked = context.getSystemService(UserManager::class.java).isUserUnlocked
         log.event(
             "TRIGGER", "occurrenceId" to occurrenceId, "kind" to intent.getStringExtra(AndroidOsAlarms.EXTRA_KIND), "at" to at?.toString(),
-            "unlocked" to unlocked,
+            "unlocked" to unlock.unlocked(),
         )
-        if (!unlocked) {
-            arrivals.leave(trigger)
-            log.event("TRIGGER_LOCKED", "occurrenceId" to occurrenceId)
-            return
-        }
         val alarmId = intent.getStringExtra(AndroidOsAlarms.EXTRA_ALARM)
         val pending = goAsync()
         val finished = AtomicBoolean(false)

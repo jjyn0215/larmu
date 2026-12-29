@@ -1,6 +1,7 @@
 package app.larmu
 
 import android.app.AlarmManager
+import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,6 +17,8 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import app.larmu.core.alarm.AndroidOsAlarms
 import app.larmu.core.alarm.EngineLog
 import app.larmu.core.alarm.LocalAlarms
+import app.larmu.core.alarm.LockedReconcileService
+import app.larmu.core.alarm.LockedReconciles
 import app.larmu.core.alarm.PeriodicReconciles
 import app.larmu.core.alarm.WorkManagerReconciles
 import app.larmu.core.alarm.di.EngineLogModule
@@ -37,6 +40,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -45,13 +49,16 @@ import org.robolectric.shadows.ShadowAlarmManager
 import java.time.DayOfWeek
 import java.time.LocalTime
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 /**
  * Recovery (PRD 6.3.6·6.3.7·6.3.9): each broadcast that may have taken the app's alarms or moved their moments runs the
  * reconcile every other start runs, as a WorkManager work, and the receiver ends once that work is written, not once the
- * reconcile is done (it would hold back the triggers behind it); before the first unlock nothing touches the ledger or
- * WorkManager. The periodic reconcile is one unique work, scheduled by recovery and app start alike.
+ * reconcile is done (it would hold back the triggers behind it); before the first unlock neither the ledger nor WorkManager can
+ * be opened, and the reconcile is a JobScheduler job of its own that reads the Direct Boot copy (ADR 0041). The periodic
+ * reconcile is one unique work, scheduled by recovery and app start alike, once unlocked.
  */
 @HiltAndroidTest
 @UninstallModules(EngineLogModule::class)
@@ -189,21 +196,82 @@ class RecoveryTest {
 
     private fun ShadowAlarmManager.ScheduledAlarm.isAlarmClock() = alarmClockInfo != null
 
+    private fun lock(locked: Boolean) = shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(!locked)
+
+    private val jobs get() = context.getSystemService(JobScheduler::class.java)
+
+    /**
+     * Before the first unlock (ADR 0041) neither WorkManager nor the ledger can be opened: every recovery broadcast ends once a
+     * JobScheduler job of its own is written, expedited (Robolectric's SDK), with its cause; the periodic reconcile waits for
+     * the unlock.
+     */
     @Test
-    fun beforeTheFirstUnlockNothingIsTouched() {
-        shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(false)
-        for (action in RecoveryReceiver.CAUSES.keys) {
-            val receiver = RecoveryReceiver()
-            receiver.onReceive(context, Intent(action))
-            assertFalse(action, shadowOf(receiver).wentAsync())
+    fun beforeTheFirstUnlockARecoveryIsAJobOfItsOwn() {
+        lock(true)
+        for ((action, cause) in RecoveryReceiver.CAUSES) {
+            events.clear()
+            val receiver = checkNotNull(receive(action)) { action }
+            assertTrue(action, shadowOf(receiver).wentAsync())
+            val job = checkNotNull(jobs.getPendingJob(LockedReconciles.JOB_ID)) { action }
+            assertEquals(action, cause, job.extras.getString(LockedReconciles.KEY_CAUSE))
+            assertEquals(LockedReconcileService::class.java.name, job.service.className)
+            assertTrue(action, job.isExpedited)
+            val scheduled = events.single { it.first == "RECOVERY_SCHEDULED" }.second
+            assertEquals(action, cause, scheduled["cause"])
+            assertEquals(action, true, scheduled["locked"])
         }
         Thread.sleep(200)
         assertEquals(emptyList<String>(), reconciled())
-        assertEquals(RecoveryReceiver.CAUSES.size, events.count { it.first == "RECOVERY_LOCKED" })
         assertEquals(emptyList<WorkInfo>(), uniqueWork())
         assertEquals(emptyList<WorkInfo>(), recoveryWork())
         periodic.ensure()
         assertEquals(emptyList<WorkInfo>(), uniqueWork())
+    }
+
+    /** Runs the locked job's pass ([LockedReconcileService.start]); whether it asks to run again. */
+    private fun runLockedJob(cause: String): Boolean {
+        val service = Robolectric.buildService(LockedReconcileService::class.java).create().get()
+        val done = LinkedBlockingQueue<Boolean>()
+        service.start(cause) { done += it }
+        return checkNotNull(done.poll(5, TimeUnit.SECONDS)) { "the locked job's pass ended" }
+    }
+
+    /**
+     * A reboot before the first unlock (ADR 0041): `LOCKED_BOOT_COMPLETED`'s job asks again what the Direct Boot copy holds (the
+     * ledger untouched); once unlocked, the boot's reconcile merges what the copy took meanwhile into the ledger first, so what
+     * the locked pass asked stands and is not asked again.
+     */
+    @Test
+    fun aLockedBootAsksWhatTheCopyHoldsAndTheUnlockMergesIt() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        runBlocking { local.create(AlarmDraft("Wake", LocalTime.of(7, 0), DayOfWeek.entries.toSet(), AlarmSettings())) }
+        val manager = context.getSystemService(AlarmManager::class.java)
+        val alarms = shadowOf(manager)
+        val deadline = System.currentTimeMillis() + 5_000
+        while ((alarms.scheduledAlarms.size < 2 || events.none { it.first == "DIRECT_BOOT_COPIED" }) && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertEquals(2, events.last { it.first == "DIRECT_BOOT_COPIED" }.second["entries"])
+        alarms.scheduledAlarms.toList().forEach { alarm -> alarm.operation?.let { manager.cancel(it); it.cancel() } }
+        val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
+        Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, boot + 1)
+        lock(true)
+        events.clear()
+
+        checkNotNull(receive(Intent.ACTION_LOCKED_BOOT_COMPLETED))
+        assertEquals("LOCKED_BOOT", jobs.getPendingJob(LockedReconciles.JOB_ID)?.extras?.getString(LockedReconciles.KEY_CAUSE))
+        assertFalse(runLockedJob("LOCKED_BOOT"))
+        assertEquals(2, alarms.scheduledAlarms.count { it.isAlarmClock() })
+        assertEquals(2, events.single { it.first == "RECONCILED" }.second["armed"])
+        // The ledger's records still tell of the boot before: only the copy holds what the locked pass asked.
+        assertTrue(events.none { it.first == "DIRECT_BOOT_COPIED" || it.first == "DIRECT_BOOT_MERGED" })
+
+        lock(false)
+        events.clear()
+        checkNotNull(receive(Intent.ACTION_BOOT_COMPLETED))
+        awaitReconciled("BOOT")
+        assertEquals(2, events.single { it.first == "DIRECT_BOOT_MERGED" }.second["reservations"])
+        assertEquals(0, events.single { it.first == "RECONCILED" }.second["armed"])
+        assertEquals(2, alarms.scheduledAlarms.count { it.isAlarmClock() })
+        assertEquals(2, events.single { it.first == "DIRECT_BOOT_COPIED" }.second["entries"])
     }
 
     @Test
@@ -257,6 +325,13 @@ class RecoveryTest {
         val startup = pm.getProviderInfo(ComponentName(context, "androidx.startup.InitializationProvider"), PackageManager.GET_META_DATA)
         assertFalse(startup.metaData?.containsKey("androidx.work.WorkManagerInitializer") ?: false)
         assertTrue(LarmuApp.WORK_JOB_IDS.last < AndroidOsAlarms.SENTINEL_JOB_ID)
+        assertTrue(LockedReconciles.JOB_ID !in LarmuApp.WORK_JOB_IDS && LockedReconciles.JOB_ID != AndroidOsAlarms.SENTINEL_JOB_ID)
+        // The locked reconcile's job (ADR 0041): Direct Boot aware, for JobScheduler only.
+        val locked = pm.getServiceInfo(ComponentName(context, LockedReconcileService::class.java), PackageManager.MATCH_DIRECT_BOOT_AWARE or PackageManager.MATCH_DIRECT_BOOT_UNAWARE)
+        assertEquals("app.larmu.core.alarm.LockedReconcileService", locked.name)
+        assertTrue(locked.directBootAware)
+        assertFalse(locked.exported)
+        assertEquals("android.permission.BIND_JOB_SERVICE", locked.permission)
         assertEquals("app.larmu.engine.ReconcileWorker", ReconcileWorker::class.java.name)
         assertEquals("larmu.reconcile", WorkManagerReconciles.UNIQUE_NAME)
     }

@@ -82,6 +82,9 @@ interface LedgerDao {
     @Query("SELECT * FROM os_reservation ORDER BY trigger_at, occurrence_id")
     suspend fun reservations(): List<ReservationEntity>
 
+    @Query("SELECT * FROM os_reservation WHERE occurrence_id = :occurrenceId")
+    suspend fun reservation(occurrenceId: String): ReservationEntity?
+
     @Query("SELECT * FROM os_reservation ORDER BY trigger_at, occurrence_id")
     fun observeReservations(): Flow<List<ReservationEntity>>
 

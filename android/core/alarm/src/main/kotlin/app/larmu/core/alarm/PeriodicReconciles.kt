@@ -2,7 +2,6 @@ package app.larmu.core.alarm
 
 import android.content.Context
 import android.os.Build
-import android.os.UserManager
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
@@ -49,18 +48,22 @@ fun interface RecoveryReconciles {
  * [RecoveryReconciles] by WorkManager too: one work per request ([recoveryRequest]), written to WorkManager's database before
  * [request] returns. Without constraints WorkManager starts it at once in this process, and its job (expedited from API 31)
  * keeps the process alive until the reconcile is done, or runs it in a new process should this one end first. Should
- * WorkManager fail, the reconcile runs in the process ([Reconciles]).
+ * WorkManager fail, the reconcile runs in the process ([Reconciles]). Before the first unlock neither WorkManager's database nor
+ * the ledger can be opened: a recovery reconcile is then a JobScheduler job of its own ([LockedReconciles]) that reads the
+ * Direct Boot copy (ADR 0041), and the periodic reconcile is not scheduled (the recovery broadcast after the unlock does).
  */
 @Singleton
 class WorkManagerReconciles @Inject constructor(
     @ApplicationContext private val context: Context,
     private val log: EngineLog,
     private val reconciles: Lazy<Reconciles>,
+    private val unlock: UserUnlock,
+    private val locked: LockedReconciles,
 ) : PeriodicReconciles, RecoveryReconciles {
     override suspend fun request(cause: String) {
-        // Not before the first unlock: neither WorkManager's database nor the ledger can be opened then.
-        if (!context.getSystemService(UserManager::class.java).isUserUnlocked) {
-            log.event("RECOVERY_NOT_SCHEDULED", "cause" to cause, "why" to "LOCKED")
+        // Before the first unlock WorkManager's database cannot be opened: the job of its own, which reads the copy.
+        if (!unlock.unlocked()) {
+            locked.request(cause)
             return
         }
         try {
@@ -74,7 +77,7 @@ class WorkManagerReconciles @Inject constructor(
     }
 
     override fun ensure() {
-        if (!context.getSystemService(UserManager::class.java).isUserUnlocked) return
+        if (!unlock.unlocked()) return
         try {
             // Its first run a period away too: whatever schedules it has just run a reconcile.
             val request = PeriodicWorkRequestBuilder<ReconcileWorker>(PERIOD).setInitialDelay(PERIOD).build()

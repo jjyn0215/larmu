@@ -6,6 +6,8 @@ plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    // The Direct Boot copy (ADR 0041) is kotlinx-serialization JSON, as :core:logic's protocol codec is.
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -71,6 +73,7 @@ androidComponents {
 dependencies {
     api(project(":core:data"))
     implementation(project(":core:logic"))
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     // The periodic reconcile (PRD 6.3.6): a unique periodic work whose worker Hilt builds (androidx.hilt).

@@ -21,8 +21,8 @@
         <!-- The ringing notification's buttons: action app.larmu.action.ALARM_ACTION, data larmu://action/<SNOOZE|DISMISS>/<id>. -->
         <receiver android:name="app.larmu.engine.AlarmActionReceiver" android:exported="false" android:directBootAware="true" />
         <!-- Recovery (PRD 6.3.6·6.3.7·6.3.9): a reconcile after a reboot, an update, a clock or time zone change, the exact
-             permission given. System broadcasts reach it unexported. Before the first unlock it only logs (the Direct Boot copy
-             comes next); USER_UNLOCKED reaches only receivers registered at run time. -->
+             permission given. System broadcasts reach it unexported. Before the first unlock its reconcile reads the Direct Boot
+             copy (ADR 0041); USER_UNLOCKED reaches only receivers registered at run time. -->
         <receiver android:name="app.larmu.engine.RecoveryReceiver" android:exported="false" android:directBootAware="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -40,6 +40,13 @@
             android:directBootAware="true"
             android:exported="false"
             android:foregroundServiceType="systemExempted|mediaPlayback" />
+        <!-- The reconcile of a recovery broadcast before the first unlock (LockedReconciles, ADR 0041): WorkManager cannot start
+             then, so a job of its own, Direct Boot aware, runs the pass that reads the Direct Boot copy. -->
+        <service
+            android:name="app.larmu.core.alarm.LockedReconcileService"
+            android:directBootAware="true"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- The sentinel job's service (AndroidOsAlarms.armSentinel): the job never runs; its absence tells a force-stop or a
              reboot (disabling or uninstalling the app cancels it too). Direct Boot aware so the job can be scheduled before the
              first unlock too. -->
