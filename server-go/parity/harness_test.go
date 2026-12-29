@@ -42,6 +42,8 @@ import (
 // Without the Kotlin classpath (a local run), Go runs against itself: the normalization must then find nothing random left.
 // PARITY_KOTLIN=required (CI) makes a missing classpath a failure. PARITY_OUT keeps every run's rendering and the servers'
 // logs (a CI artifact); they hold only values the test made up.
+//
+// PARITY_SHARD=i/n (CI) runs one part of the scenarios (Shard.Assign); each scenario still runs whole and in the same order.
 
 var start = time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
 
@@ -204,9 +206,21 @@ type scenario struct {
 }
 
 func TestParity(t *testing.T) {
+	shard, err := ParseShard(os.Getenv("PARITY_SHARD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, len(scenarios))
+	for i, sc := range scenarios {
+		names[i] = sc.name
+	}
+	assigned := shard.Assign(names)
 	h := newHarness(t)
 	h.checkCipherSchema(t)
-	for _, sc := range scenarios {
+	for i, sc := range scenarios {
+		if !shard.Runs(assigned[i]) {
+			continue
+		}
 		t.Run(sc.name, func(t *testing.T) {
 			if sc.known != nil {
 				h.checkKnown(t, sc)
@@ -215,7 +229,9 @@ func TestParity(t *testing.T) {
 			}
 		})
 	}
-	t.Run("receipt-seal-rule", func(t *testing.T) { h.checkSealRule(t) })
+	if shard.Runs(1) {
+		t.Run("receipt-seal-rule", func(t *testing.T) { h.checkSealRule(t) })
+	}
 }
 
 func (h *harness) check(t *testing.T, sc scenario) {
@@ -687,3 +703,33 @@ func (s *S) Refuse(label string, status int, code string, r Req) Resp {
 
 // H is a header.
 func H(name, value string) [2]string { return [2]string{name, value} }
+
+// TestShardsCoverScenarios: the scenario names are unique, each pinned name is a scenario, and two shards split the list
+// with nothing left out or run twice.
+func TestShardsCoverScenarios(t *testing.T) {
+	seen := map[string]bool{}
+	names := make([]string, len(scenarios))
+	for i, sc := range scenarios {
+		if seen[sc.name] {
+			t.Errorf("scenario %s twice", sc.name)
+		}
+		seen[sc.name] = true
+		names[i] = sc.name
+	}
+	for name := range shardPinned {
+		if !seen[name] {
+			t.Errorf("pinned %s is no scenario", name)
+		}
+	}
+	one, two := Shard{1, 2}.Assign(names), Shard{2, 2}.Assign(names)
+	if !slices.Equal(one, two) {
+		t.Fatal("the assignment depends on the shard asking")
+	}
+	count := map[int]int{}
+	for _, s := range one {
+		count[s]++
+	}
+	if count[1]+count[2] != len(names) || count[1] == 0 || count[2] == 0 {
+		t.Errorf("shards %v of %d", count, len(names))
+	}
+}

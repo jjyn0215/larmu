@@ -1627,3 +1627,7 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - Java SDK의 재시도를 하고 Go SDK의 재시도를 막는 처리를 FCM 송신기에서 `auth.SDKCall`·`auth.SDKTransport`로 옮겨 둘이 함께 쓴다. 답의 분류는 Java SDK 9.11.0 `AuthErrorHandler`를 바이트코드로 읽어 맞췄다(Jackson, 멤버마다 채우다 구문 오류에서 멈춤, `message`의 `:` 앞을 trim, `USER_NOT_FOUND`면 완료, 검사 예외가 아닌 예외는 경고 로그).
 - 시나리오 `rights-export`·`rights-deletion`(교차), `deletion-status-limit`, `auth-deletion`(가짜 Identity Toolkit, 경우 20개, 요청 wire·요청 수·작업 결과)과 `web-contract`의 권리 단계를 넣었다. 권리 골든 8개를 `contractNotYet`에서 지워 Go 골든이 64개가 됐고 `ApiStatus`만 남았다.
 - 변이 16개 모두 잡혔다(내보내기 만료 빼기는 처음에 잡히지 않아 `rights-export`에 행 단언을 더함). README 알려진 차이 25(요청마다 20초, 나머지 헤더, 1MiB·charset·Jackson 한도, 리디렉션, 128자 넘는 subject, 401과 토큰 캐시).
+
+## Go G6 3단계: 비교 시험 샤드, 정기 작업·운영 명령(2026-12-29, 브랜치 `server-go-g6`)
+
+- 비교 시험 잡을 샤드 두 개로 나눴다(`PARITY_SHARD`, `server-go/parity/shard.go`, 따로 커밋). G6 2단계 CI #131에서 잡 하나가 10분으로 가장 긴 잡이 됐기 때문이다. 시나리오는 목록 순서대로 번갈아 나누고(#131 시간으로 177초 대 177초), `web-contract`와 영수증 봉인 규칙은 웹 검사를 하는 첫 샤드에 고정한다. 각 시나리오는 한 샤드에서 전부, 전과 같은 순서로 돈다. 아티팩트는 `parity-1`·`parity-2`.

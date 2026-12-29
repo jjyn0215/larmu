@@ -235,9 +235,15 @@ jobs:
     # rollback gate, key derivation and ciphertexts both ways). The renderings and both servers' logs are the artifact (only
     # values the test made up). The scenario web-contract (WebContractTest's steps over the Go routes) also writes the Go
     # server's web contract goldens, which the web's zod schemas then read (docs/server-go-plan.md 3.3).
-    name: server parity (Kotlin vs Go)
+    # Two shards (PARITY_SHARD, parity/shard.go): the scenarios in turn, about the same time each; web-contract and the
+    # receipt seal rule in the first, which also runs the web check. Each scenario runs whole in one shard, as before.
+    name: server parity (Kotlin vs Go) ${{ matrix.shard }}/2
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/gradle
@@ -251,16 +257,19 @@ jobs:
         run: go test -tags parity -count=1 -v -run '^(TestParity|TestContractGoldensAreWebContractTests)$' ./parity
         env:
           PARITY_KOTLIN: required
+          PARITY_SHARD: ${{ matrix.shard }}/2
           PARITY_OUT: ${{ runner.temp }}/parity
           PARITY_WEB_CONTRACT_DIR: ${{ runner.temp }}/web-contract-go
-      - uses: ./.github/actions/web
-      - run: pnpm -C web test:contract
+      - if: matrix.shard == 1
+        uses: ./.github/actions/web
+      - if: matrix.shard == 1
+        run: pnpm -C web test:contract
         env:
           LARMU_WEB_CONTRACT_DIR: ${{ runner.temp }}/web-contract-go
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: parity
+          name: parity-${{ matrix.shard }}
           path: ${{ runner.temp }}/parity/
           retention-days: 7
 
