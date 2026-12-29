@@ -939,3 +939,39 @@ redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext` 디버�
 **화면과 로그까지 본 것이다. 실제 소리·진동은 확인하지 않았다.** redroid는 `locksettings set-pin`으로 키가드를 띄울 수 있었다(키가드 위 울림 화면 확인). 파일 기반 암호화로 CE 저장소가 실제로 잠기는지는 보지 않았다.
 
 사용자 실기기 몫: 제조사 화면(삼성 배터리 사용 화면, 앱 정보의 배터리 항목 위치)으로 `설정 열기`가 맞게 가는지, 알람 음량 0이 되는 기기에서 `Off`, 전원 버튼으로 다시 잠갔을 때 이름이 가려지는지(4대).
+
+### R2 2부 2단계 뒷부분 3 첫 리뷰 수정(울림 채널 중요도, 초점을 잃으면 이름을 가림), 2026-12-29
+
+앞 push의 CI:
+
+| 실행 | 커밋 | 결과 |
+|---|---|---|
+| [#146](https://github.com/jjyn0215/larmu/actions/runs/52533824755) | 원격 `5710b90e`(문서 `8e18bb4c`) | 18개 잡 모두 초록, 다시 돌린 잡 없음. 새 앱 시험은 실제로 돌았다 |
+
+바뀐 것(엔진·사본·판정 코드는 그대로):
+- 울림 채널(`alarm_ringing_v1`)의 중요도를 읽는다. 막힘이면 알림 꺼짐, 높음 미만이면 전체 화면 알림 꺼짐(Android는 그 채널의 전체 화면 인텐트를 열지 않는다, 모든 버전). 채널 때문이면 `설정 열기`가 그 채널의 설정 화면(`ACTION_CHANNEL_NOTIFICATION_SETTINGS`)을 먼저 연다. 전체 화면 권한도 없으면 권한 화면이 먼저다.
+- 울림 화면: 창이 초점을 잃으면(전원 메뉴, 알림창, 잠금 해제 화면) 바로 이름을 가리고, 초점이 돌아와 잠금을 다시 읽을 때까지 그대로 둔다. 잠금 읽기는 250 ms마다이고, 시작된 상태에서 화면이 켜져 있을 때만 한다(전에는 화면이 꺼져도 1초마다 돌았다).
+- 리뷰가 제안한 `KeyguardManager.addKeyguardLockedStateListener`(API 33)는 `SUBSCRIBE_TO_KEYGUARD_LOCKED_STATE` 권한이 있어야 한다. redroid의 `pm list permissions -f`로 보면 보호 수준이 `signature|role|module`이라 일반 앱은 받을 수 없다(API 36.1의 `addDeviceLockedStateListener`도 같은 권한). 그래서 모든 버전에서, 화면이 켜진 채 초점도 그대로인 잠금은 250 ms 안에 가린다.
+- 울림 알림: 이미 비공개(`VISIBILITY_PRIVATE`)에 제목 없는 공개 버전이었다(2-2a부터, 옛 앱과 같음). 코드는 바꾸지 않고 시험으로 고정했다. 다만 아래 redroid 결과처럼 기본 설정에서는 잠금 화면에 이름이 보인다.
+
+LXC(자동, 커밋 `5848e26c`):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:alarm` | 210 통과(208에서 늘어남). `ReadinessTest` 8(막힌 채널은 알림 꺼짐, 기본·낮음·최소는 전체 화면 꺼짐과 채널 원인, 권한도 없으면 권한이 먼저, 앱 알림이 꺼졌으면 채널 원인 아님, 읽기가 중요도를 그대로 읽음), `RingingNotificationsTest` 3(울림 FGS 알림과 제한 알림 모두 비공개, 공개 버전 제목은 일반 이름이고 알람 이름이 없음) |
+| `:feature:readiness` | 8 통과. 새 시험: 채널 원인이면 채널 설정 화면(패키지와 채널 ID)이 먼저, 화면에서 누르면 채널 설정, 권한도 없으면 전체 화면 인텐트 화면, 막힌 채널의 알림도 채널 설정 |
+| `:feature:ringing` | 12 통과. `HiddenByLockTest` 7: 전원 메뉴가 초점을 가져가면 바로 가리고(그동안 잠금 읽기가 풀었다고 해도), 메뉴만 닫으면 이름, 잠금 모드(초점을 잃은 채 잠김, 초점이 돌아옴)면 가린 채, 잠금 해제하면 이름. 화면을 켠 채 잠기면 한 번의 읽기(250 ms) 안에 가림. 화면이 꺼진 동안과 멈춘 동안은 읽지 않고, 다시 켜지거나 시작하면 바로 읽음. 초점 변화는 `ViewRootImpl.windowFocusChanged`로 시스템과 같게 준다 |
+| `:feature:today` 10, `:app` 28 | 모두 통과 |
+| 변이 12개 | 모두 시험에 걸린다. 끝난 뒤 소스 해시로 원래 상태인지 대조했다.<br>- 낮은 채널에도 전체 화면 정상 / 낮은 채널을 채널 원인으로 적지 않음 / 막힌 채널을 채널 원인으로 적지 않음 / 설정 열기가 채널을 무시 / 화면이 원인을 넘기지 않음 / 중요도를 읽지 않음<br>- 초점을 잃어도 가리지 않음 / 초점이 돌아와도 잠금을 읽지 않음 / 화면이 꺼져도 읽음 / 멈춰도 읽음 / 1초마다 읽음<br>- 공개 버전 없음(`VISIBILITY_PUBLIC`) |
+
+redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext` 디버그 APK, 2026-12-29 23:07~23:36):
+
+| 단계 | 결과 |
+|---|---|
+| 잠금 화면의 울림 알림(고치기 전 APK `444f20d4`, 전체 화면 인텐트 거부, 임시 PIN) | 기본값(`lock_screen_allow_private_notifications=1`, 모든 내용 표시)에서 잠금 화면 알림에 `Load 0` / `Ringing`. 민감한 내용 숨김(`0`)으로 바꾸자 `Alarm` / `Ringing`(공개 버전). 설정은 `1`로 되돌렸다. 앱이 채널에 정한 잠금 화면 공개 범위(`VISIBILITY_PRIVATE`)는 시스템에 `-1000`(재정의 없음)으로 저장돼 있었다(옛 앱 채널) |
+| 전원 메뉴와 잠금 모드(이 APK `5848e26c`, 임시 PIN, 울리는 중) | 길게 누르기는 이 기기에서 어시스턴트라 전원+볼륨 올리기(`input keycombination`)로 메뉴를 열었다. `screenrecord` 프레임: 메뉴가 나타나기 시작하는 첫 프레임에 이미 `Alarm`과 `Unlock to see details`. `Lockdown`을 누르자 잠금 화면이 몇 초 보인 뒤 울림 화면이 다시 덮었고 이름은 `Alarm`. PIN으로 풀자 `Load 0`. 그동안 울림은 이어졌다 |
+| 울림 채널 `Pop on screen` 끔(중요도 3) | 오늘 띠 `Full-screen alerts — tap to fix`. 울림 준비: 알림 정상, 전체 화면 `Off`. `Open settings`는 그 채널의 설정 화면(`Ringing alarms`, `SubSettings`) |
+| 울림 채널 `Show notifications` 끔(중요도 0) | 알림 `Off`(필수), 전체 화면 정상. `Open settings`는 그 채널의 설정 화면 |
+| 정리 | 배터리 최적화 예외 해제, 앱 삭제, PIN 지움, 기준 상태(Asia/Seoul, auto_time_zone=1, deviceidle 비활성, 알람 음량 6, 잠금 없음, 잠금 화면 모든 내용 표시, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
+
+**화면과 로그까지 본 것이다. 실제 소리는 확인하지 않았다.**
