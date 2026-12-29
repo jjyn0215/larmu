@@ -25,6 +25,7 @@ import (
 	"larmu.app/server/internal/clock"
 	"larmu.app/server/internal/config"
 	"larmu.app/server/internal/db"
+	"larmu.app/server/internal/domain"
 	"larmu.app/server/internal/push"
 	"larmu.app/server/internal/server"
 	"larmu.app/server/internal/service"
@@ -494,4 +495,97 @@ func TestPrepareDrops(t *testing.T) {
 
 	r.exec(`UPDATE devices SET push_token_cipher = '\x00'::bytea WHERE id = $1`, r.phone)
 	drop("an address that does not decrypt", item, "TOKEN_UNREADABLE")
+}
+
+// TestOversizedPayloadIsSentAsHint is DeliveryWorkerTest.oversizedPayloadDowngradesToFetchHint: a message whose data would
+// exceed FCM's budget (a REMOTE_EFFECT_REVOKED of 80 effects) is sent as a NORMAL SYNC_FETCH_HINT within the budget, and the
+// row says so (downgraded, error_code HINT).
+func TestOversizedPayloadIsSentAsHint(t *testing.T) {
+	r := newRig(t)
+	r.queue(1)
+	ids := make([]string, 80)
+	for i := range ids {
+		ids[i] = uuid.NewString()
+	}
+	body := domain.EncodeBody(domain.RemoteEffectRevoked{OccurrenceID: uuid.NewString(), EffectIDs: ids})
+	r.exec(`UPDATE sync_events SET type = 'REMOTE_EFFECT_REVOKED', channel = 'STATE', payload = $1`, string(body))
+	var got []push.Message
+	var mu sync.Mutex
+	sent := &recorder{send: func(ctx context.Context, m push.Message) push.Result {
+		mu.Lock()
+		got = append(got, m)
+		mu.Unlock()
+		return push.Result{Outcome: push.Sent}
+	}}
+	if n, err := r.worker(sent, Options{}).Drain(context.Background()); err != nil || n != 1 {
+		t.Fatalf("Drain = %d, %v", n, err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("%d messages", len(got))
+	}
+	m := got[0]
+	if m.Data["type"] != string(domain.MsgSyncFetchHint) || m.Priority != domain.PriorityNormal || !domain.FitsFCM(m.Data) {
+		t.Errorf("sent %s %s, %d bytes", m.Data["type"], m.Priority, domain.FCMSize(m.Data))
+	}
+	var downgraded bool
+	var code *string
+	if err := r.conn.QueryRow(context.Background(), `SELECT downgraded, error_code FROM delivery_outbox`).Scan(&downgraded, &code); err != nil ||
+		!downgraded || code == nil || *code != "HINT" {
+		t.Errorf("the row: downgraded %v, error_code %v (%v)", downgraded, code, err)
+	}
+}
+
+// TestConcurrentClaimsAreDisjoint is DeliveryWorkerTest.crashedClaim's concurrent part: two workers draining the same queue
+// at once claim disjoint rows (FOR UPDATE SKIP LOCKED), so each row is sent exactly once.
+func TestConcurrentClaimsAreDisjoint(t *testing.T) {
+	r := newRig(t)
+	seqs := r.queue(12)
+	// Each pass's first send waits until the other's has started too: both hold claims at once.
+	var both sync.WaitGroup
+	both.Add(2)
+	met := make(chan struct{})
+	go func() { both.Wait(); close(met) }()
+	slow := func() *recorder {
+		var once sync.Once
+		return &recorder{send: func(ctx context.Context, m push.Message) push.Result {
+			once.Do(func() {
+				both.Done()
+				select {
+				case <-met:
+				case <-time.After(5 * time.Second):
+					t.Error("the other pass never sent while this one held its claim")
+				}
+			})
+			return push.Result{Outcome: push.Sent}
+		}}
+	}
+	one, two := slow(), slow()
+	opt := Options{Parallelism: 2, BatchSize: 3}
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, s := range []*recorder{one, two} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = r.worker(s, opt).Drain(context.Background())
+		}()
+	}
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil {
+		t.Fatal(errs)
+	}
+	seen := map[string]int{}
+	for _, s := range []*recorder{one, two} {
+		for _, seq := range strings.Fields(s.sent()) {
+			seen[seq]++
+		}
+	}
+	for _, seq := range seqs {
+		if n := seen[strconv.FormatInt(seq, 10)]; n != 1 {
+			t.Errorf("event %d sent %d times", seq, n)
+		}
+	}
+	if got := r.rows(); strings.Count(got, "sent/1") != 12 {
+		t.Errorf("rows %q", got)
+	}
 }

@@ -39,6 +39,7 @@ func TestParseMaintenance(t *testing.T) {
 		{args: []string{"start-sync-generation", "--after-restore"}, refused: usage + " (one journal directory, got 0)"},
 		{args: []string{"start-sync-generation", "/a", "/b", "--after-restore"}, refused: usage + " (one journal directory, got 2)"},
 		{args: []string{"start-sync-generation", "/a", "--after-restore", "--force"}, refused: usage + " (unknown option --force)"},
+		{args: []string{"start-sync-generation", "/a", "--after-restor", "--after-restore"}, refused: usage + " (unknown option --after-restor)"},
 		{args: []string{"start-sync-generation", "/a"}, refused: startSyncGenerationEffect + "\nRe-run with --after-restore to confirm."},
 		// Go only: Kotlin ignores these.
 		{args: []string{"unseal-receipts", "now"}, refused: "usage: unseal-receipts (no arguments, got 1)"},
@@ -242,6 +243,8 @@ func TestMaintenanceCommands(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "revocations-2026-12-29.jsonl"), []byte(journal), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		generation := `SELECT COALESCE(max(GREATEST(event_seq, event_floor) >> 40), 0)::text FROM users`
+		before := value(generation)
 		if code, logs, _ := command("reapply-revocations", dir); code != 0 || !strings.Contains(logs, `"msg":"reapplied revocations","entries":2,"applied":1`) {
 			t.Fatalf("exit %d\n%s", code, logs)
 		}
@@ -250,6 +253,13 @@ func TestMaintenanceCommands(t *testing.T) {
 		}
 		if code, logs, _ := command("reapply-revocations", dir); code != 0 || !strings.Contains(logs, `"entries":2,"applied":0`) {
 			t.Errorf("again: exit %d\n%s", code, logs)
+		}
+		// Re-applying starts no sync generation (Kotlin reapplyRevocationsMigratesToThisImageButNeedsNoFirebase).
+		if _, err := os.Stat(filepath.Join(dir, "sync-generation")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("reapply wrote a sync-generation file: %v", err)
+		}
+		if got := value(generation); got != before {
+			t.Errorf("reapply moved the sync generation: %s, was %s", got, before)
 		}
 		// A cut entry the next export wrote again is dropped with a warning; a cut-off last line refuses, nothing applied.
 		cut := `{"seq":3,"kind":"ACCOUNT_SES`

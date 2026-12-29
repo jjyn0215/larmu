@@ -2,13 +2,16 @@ package api_test
 
 import (
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -20,12 +23,16 @@ import (
 var secretLike = regexp.MustCompile(`(?i)^.*(token|link|url|secret|code)s?$`)
 
 // secretLikeFields is every such member of the wire types in dirs (this package's DTOs and httpx's error body), as
-// Type.member → whether it is a list, read from the sources: Go cannot list a package's types at run time, and the
-// Kotlin test reads the protocol package's classes the same way, from where they are built.
+// Type.member → whether it is a list. Go cannot list a package's types at run time, and the Kotlin test reads the
+// protocol package's classes from where they are built, so the packages are type-checked from their sources (go/types):
+// a member counts by its type's kind, as reflect's Kind() == String would (string, a named string type, a pointer to
+// one), or a slice of those; the members of an embedded struct without a json name are the outer type's, as
+// encoding/json writes them.
 func secretLikeFields(t *testing.T, dirs ...string) map[string]bool {
 	t.Helper()
 	found := map[string]bool{}
 	fset := token.NewFileSet()
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
 	for _, dir := range dirs {
 		pkgs, err := parser.ParseDir(fset, dir, func(fi fs.FileInfo) bool {
 			return !strings.HasSuffix(fi.Name(), "_test.go")
@@ -33,81 +40,140 @@ func secretLikeFields(t *testing.T, dirs ...string) map[string]bool {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, p := range pkgs {
+		for name, p := range pkgs {
+			var files []*ast.File
 			for _, f := range p.Files {
-				ast.Inspect(f, func(n ast.Node) bool {
-					ts, ok := n.(*ast.TypeSpec)
-					if !ok {
-						return true
-					}
-					st, ok := ts.Type.(*ast.StructType)
-					if !ok || !wireType(st) {
-						return true
-					}
-					for _, field := range st.Fields.List {
-						isString, isList := stringish(field.Type)
-						if !isString && !isList {
-							continue
-						}
-						for _, name := range wireNames(field) {
-							if secretLike.MatchString(name) {
-								found[ts.Name.Name+"."+name] = isList
-							}
-						}
-					}
-					return true
-				})
+				files = append(files, f)
+			}
+			pkg, err := conf.Check(name, fset, files, nil)
+			if err != nil {
+				t.Fatalf("%s: %v", dir, err)
+			}
+			for _, typeName := range pkg.Scope().Names() {
+				obj, ok := pkg.Scope().Lookup(typeName).(*types.TypeName)
+				if !ok {
+					continue
+				}
+				st, ok := obj.Type().Underlying().(*types.Struct)
+				if !ok || !wireType(st) {
+					continue
+				}
+				collectSecretLike(found, typeName, st)
 			}
 		}
 	}
 	return found
 }
 
-// wireType: a struct with a json tag on some field is written as JSON (httpx.Error, say, is not: errorBody is).
-func wireType(st *ast.StructType) bool {
-	for _, f := range st.Fields.List {
-		if f.Tag != nil && strings.Contains(f.Tag.Value, `json:"`) {
+// collectSecretLike adds st's secret-like string members under owner, an embedded struct's (without a json name) too.
+func collectSecretLike(found map[string]bool, owner string, st *types.Struct) {
+	for i := 0; i < st.NumFields(); i++ {
+		f := st.Field(i)
+		name, ok := wireName(f.Name(), st.Tag(i))
+		if !ok {
+			continue
+		}
+		if f.Embedded() && !namedInTag(st.Tag(i)) {
+			if inner, ok := deref(f.Type()).Underlying().(*types.Struct); ok {
+				collectSecretLike(found, owner, inner)
+				continue
+			}
+		}
+		isString, isList := stringish(f.Type())
+		if (isString || isList) && secretLike.MatchString(name) {
+			found[owner+"."+name] = isList
+		}
+	}
+}
+
+// wireType: a struct with a json tag on some field (or on an embedded struct's) is written as JSON (httpx.Error, say, is
+// not: errorBody is).
+func wireType(st *types.Struct) bool {
+	for i := 0; i < st.NumFields(); i++ {
+		if strings.Contains(st.Tag(i), `json:"`) {
 			return true
+		}
+		if st.Field(i).Embedded() {
+			if inner, ok := deref(st.Field(i).Type()).Underlying().(*types.Struct); ok && wireType(inner) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// stringish: string, *string (a string member) or []string (a list of them).
-func stringish(e ast.Expr) (isString, isList bool) {
-	switch x := e.(type) {
-	case *ast.Ident:
-		return x.Name == "string", false
-	case *ast.StarExpr:
-		return stringish(x.X)
-	case *ast.ArrayType:
-		s, _ := stringish(x.Elt)
-		return false, s
+func deref(t types.Type) types.Type {
+	if p, ok := t.Underlying().(*types.Pointer); ok {
+		return p.Elem()
+	}
+	return t
+}
+
+// stringish: a string kind (string, a named string type, a pointer to one) is a string member; a slice of them a list.
+func stringish(t types.Type) (isString, isList bool) {
+	t = deref(t)
+	if b, ok := t.Underlying().(*types.Basic); ok {
+		return b.Info()&types.IsString != 0, false
+	}
+	if s, ok := t.Underlying().(*types.Slice); ok {
+		inner, _ := stringish(s.Elem())
+		return false, inner
 	}
 	return false, false
 }
 
-// wireNames is a field's JSON member names (its json tag, else the Go names); none for json:"-".
-func wireNames(f *ast.Field) []string {
-	if f.Tag != nil {
-		tag, err := strconv.Unquote(f.Tag.Value)
-		if err == nil {
-			if v, ok := reflect.StructTag(tag).Lookup("json"); ok {
-				name, _, _ := strings.Cut(v, ",")
-				if name == "-" {
-					return nil
-				}
-				if name != "" {
-					return []string{name}
-				}
-			}
+// wireName is a field's JSON member name (its json tag, else the Go name); false for json:"-".
+func wireName(goName, tag string) (string, bool) {
+	if v, ok := reflect.StructTag(tag).Lookup("json"); ok {
+		name, _, _ := strings.Cut(v, ",")
+		if name == "-" {
+			return "", false
+		}
+		if name != "" {
+			return name, true
 		}
 	}
-	var out []string
-	for _, n := range f.Names {
-		out = append(out, n.Name)
+	return goName, true
+}
+
+func namedInTag(tag string) bool {
+	v, ok := reflect.StructTag(tag).Lookup("json")
+	name, _, _ := strings.Cut(v, ",")
+	return ok && name != ""
+}
+
+// TestSecretLikeScan: the scan counts a named string type, a pointer to one and a slice of them, and an embedded struct's
+// members as the outer type's (unless the embedding has a json name, then it is one member), not a non-string member.
+func TestSecretLikeScan(t *testing.T) {
+	dir := t.TempDir()
+	src := `package wire
+
+type Secret string
+
+type Inner struct {
+	RefreshToken Secret ` + "`json:\"refreshToken\"`" + `
+}
+
+type Outer struct {
+	Inner
+	Links    []*Secret ` + "`json:\"links\"`" + `
+	Code     *Secret   ` + "`json:\"code\"`" + `
+	Count    int       ` + "`json:\"countCode\"`" + `
+	Hidden   string    ` + "`json:\"-\"`" + `
+}
+
+type Named struct {
+	Inner ` + "`json:\"innerCode\"`" + `
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "wire.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	return out
+	got := secretLikeFields(t, dir)
+	want := map[string]bool{"Inner.refreshToken": false, "Outer.refreshToken": false, "Outer.links": true, "Outer.code": false}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("scan: %v, want %v", got, want)
+	}
 }
 
 // TestSecretLikeFieldsAreSealedOrAllowed (ReceiptSecretsTest.kt secretLikeProtocolFieldsAreSealedOrAllowed): every wire

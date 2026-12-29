@@ -21,7 +21,7 @@ var scenarios = append(append([]scenario{
 	{name: "refresh", cross: true, run: refreshScenario},
 	{name: "revoke", cross: true, run: revokeScenario},
 	{name: "rate-limit", cross: true, run: rateLimitScenario},
-}, append(append(append(append(g3Part2, zoneScenarios()...), g4Part1...), g4Part2...), append(append(append(g4Part3, g4Part3b...), g4Part4...), append(append(append(g5Part1, g5Part2...), g5Part3...), append(append(append(append(g6Part1, g6Part2...), g6Part2b...), g6Part3...), g6Part3b...)...)...)...)...), append(append(append(append(g7Part1, g7Part2...), g7Part2Sync...), g7Part2More...), g7Part2Time...)...)
+}, append(append(append(append(g3Part2, zoneScenarios()...), g4Part1...), g4Part2...), append(append(append(g4Part3, g4Part3b...), g4Part4...), append(append(append(g5Part1, g5Part2...), g5Part3...), append(append(append(append(g6Part1, g6Part2...), g6Part2b...), g6Part3...), g6Part3b...)...)...)...)...), append(append(append(append(g7Part1, g7Part2...), g7Part2Sync...), g7Part2More...), append(append(g7Part2Time, g7Part2Gaps...), g7Part2Groups...)...)...)
 
 const (
 	origin     = "https://app.example"
@@ -212,7 +212,8 @@ func revokeScenario(s *S) {
 	s.Do("ios after sign-out everywhere", 401, get("/account/profile", bearer(tokB)))
 	s.Do("desktop after sign-out everywhere", 401, get("/account/profile", bearer(tokC)))
 	s.Do("browser after sign-out everywhere", 401, get("/account/profile", cookie(w.Cookie(cookieName))))
-	s.Do("sign in again", 201, post("/devices", deviceBody("dev:alice", "inst-alice-01", "ANDROID", `,"alarmEnabled":true`)))
+	again := s.Do("sign in again", 201, post("/devices", deviceBody("dev:alice", "inst-alice-01", "ANDROID", `,"alarmEnabled":true`)))
+	s.Do("the fresh session works", 200, get("/devices", bearer(again.Field("session.sessionToken"))))
 }
 
 func rateLimitScenario(s *S) {

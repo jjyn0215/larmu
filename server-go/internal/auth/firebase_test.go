@@ -408,6 +408,28 @@ func TestFirebaseRefusesBeforeFetching(t *testing.T) {
 		{"expired beats iat", token(nil, func(m map[string]any) { m["exp"] = now - 301; m["iat"] = now + 400 }), expired},
 		{"issued in the future", token(nil, set("iat", now+301)), invalid},
 		{"exp wraps negative", token(nil, set("exp", int64(9223372036854775807)-299)), expired},
+		// FirebaseRuntimeTest's own inputs, as it writes them (invalidInputIs401WithoutNetwork,
+		// sdkTokenParseFailureOnUncheckedClaimIs401WithoutNetwork, malformedClaimsAre401BeforeAnyHttpCall).
+		{"kotlin: x times 4097", strings.Repeat("x", 4097), invalid},
+		{"kotlin: not-a-jwt", "not-a-jwt", invalid},
+		{"kotlin: exp an hour ago", token(nil, set("exp", now-3600)), expired},
+		{"kotlin: some-other-project", token(nil, set("aud", "some-other-project")), invalid},
+		{"kotlin: HS256", token(set("alg", "HS256"), nil), invalid},
+		{"kotlin: nbf x", token(nil, set("nbf", "x")), invalid},
+		{"kotlin: wrong.invalid issuer", token(nil, set("iss", "https://wrong.invalid")), invalid},
+		{"kotlin: sub x times 129", token(nil, set("sub", strings.Repeat("x", 129))), invalid},
+		{"kotlin: iat an hour ahead", token(nil, set("iat", now+3600)), invalid},
+		{"kotlin: iat not-a-number", token(nil, set("iat", "not-a-number")), invalid},
+		{"kotlin: auth_time not-a-number", token(nil, set("auth_time", "not-a-number")), invalid},
+		{"kotlin: firebase invalid", token(nil, set("firebase", "invalid")), invalid},
+		{"kotlin: aud 123", token(nil, set("aud", 123)), invalid},
+		{"kotlin: email 123", token(nil, set("email", 123)), invalid},
+		{"kotlin: e30.e30.AA", "e30.e30.AA", invalid},
+		{"kotlin: W10.e30.AA", "W10.e30.AA", invalid},
+		{"kotlin: ew.e30.AA", "ew.e30.AA", invalid},
+		{"kotlin: e30.ew.AA", "e30.ew.AA", invalid},
+		{"kotlin: _w.e30.AA", "_w.e30.AA", invalid},
+		{"kotlin: e30.e30.!", "e30.e30.!", invalid},
 	}
 	for _, c := range cases {
 		_, err := r.v.Verify(context.Background(), c.token)
@@ -522,6 +544,7 @@ func TestFirebaseKeyFetchFailures(t *testing.T) {
 		{"an object value", keyDocument("max-age=60", `{"k":{}}`)},
 		{"not PEM", keyDocument("max-age=60", `{"k":"MIIB"}`)},
 		{"a PEM key, not a certificate", keyDocument("max-age=60", `{"k":"-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"}`)},
+		{"kotlin: not-a-certificate", keyDocument("max-age=60", `{"test":"not-a-certificate"}`)}, // publicKeyInvalidCertificateIs503
 		{"truncated", keyDocument("max-age=60", `{"k1":`+mustJSON(cert1))},
 		// The bound counts the whole body: a good object followed by whitespace past 1 MiB fails.
 		{"one byte over 1 MiB", keyDocument("max-age=60", padded(maxKeyDocument+1))},
