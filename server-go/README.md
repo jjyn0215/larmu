@@ -425,12 +425,13 @@ PRD 5.3·7.2의 보존 기간과 권리 작업을 도는 배경 작업. `interna
 
 ## G7 2단계 뒷부분: 동시성·권한 행렬·20명 전파 (계획서 4.2 1)
 
-범위표의 `g7:` 13줄(Kotlin 시험 13개)을 맡는 시나리오 14개다(`parity/g7p2b_test.go` 12개, `g7p2m_test.go` 2개, 모두 교차). 이로써 범위표에 `g7:`가 남지 않는다.
+범위표의 `g7:` 13줄(Kotlin 시험 13개)을 맡는 시나리오 14개다(`parity/g7p2b_test.go` 12개, `g7p2m_test.go` 2개, 모두 교차). 이로써 범위표에 `g7:`가 남지 않는다. 2b 리뷰 뒤(3단계 커밋) Kotlin 시험에 없는 경쟁 `race-group-full`을 하나 더했다(아래).
 
 - **동시 구간을 기록하는 법**(`parity/race_test.go`). 동시 구간 앞뒤의 결정적인 요청과 DB 덤프는 지금까지처럼 바이트로 비교한다. 동시 구간만 이렇게 다룬다.
   - `S.Race(label, want, reqs…)`: 요청을 한꺼번에 보내고, 응답 각각은 `(raced: counted in …)`로만 남긴 뒤 상태·코드 개수(`201 ×3, 422 DEVICE_LIMIT_EXCEEDED ×5`)를 한 줄로 기록하고 `want`와 대조한다. `S.RaceBy`는 개수 대신 요약 함수의 값을 기록한다.
   - `S.invariant`·`s.state`: 어느 쪽이 이기든 같아야 하는 값(최종 행 수, 역할, epoch, 감사 행 종류별 수, 셈 쿼리, 응답에서 뽑은 합계)을 기록하고 대조한다.
   - `S.Count(table, fold)`·`S.CountWhere`: 이긴 쪽에 따라 달라지는 열만 빼거나(`""`) 식으로 접고(`CASE WHEN … THEN 'raced' …`), 나머지 열은 그대로 묶어 셈과 함께 덤프한다. 표에 없는 열을 적으면 실패하고, 셈 쿼리도 덤프에 남는다.
+  - JSON 본문 열(`sync_events.payload`, `action_receipts.response_body`, 둘 다 TEXT)은 통째로 빼지 않고, 이긴 쪽을 가리키는 값만 `"raced"`로 바꾼 뒤 나머지를 바이트로 비교한다(2b 리뷰). `maskedValues`는 경쟁한 요청의 action ID, 경쟁한 사람의 ID와 이름(`"U3"`)을 글자 그대로 바꾸고, `maskedKeys`는 키의 값을 바꾼다. 키 쪽은 이긴 쪽에 따라 값이 정해지는 경우에만 쓰고(`onlyWhere`로 그 행만), 원격 명령(`source = 'GROUP_REMOTE'`)의 `effectId`·`originActionId`, 원격 스누즈 답의 `fanOut` 수(`targeted`·`skipped`)다. 어느 값을 가릴지는 `PARITY_RACE_SERIAL=1`(G와 G2의 승자가 다름)에서 열을 그대로 둔 채 돌려 나온 차이로 정했고, 가린 뒤 직렬·동시 모드 모두 통과한다. `race-web-sign-in`의 `payload`는 승자를 담지 않아 가리지 않는다.
   - `inOrder`(승계 시나리오): 이긴 쪽이 쓰는 내용 자체를 바꾸는 경우(Owner가 나가는 동안 승계 후보가 계정을 지우면, 앞선 쪽에 따라 그 사이 그룹을 누가 잠깐 쥐었는지가 달라짐)는 셈으로 접으면 너무 많이 가려진다. 그래서 시험이 그룹 행을 잡은 채 요청을 하나씩 보내고(앞 요청이 기다리는 것을 `pg_locks`로 확인한 뒤 다음), 행을 놓는다. 두 요청은 동시에 떠 있지만 PostgreSQL이 행을 기다린 순서대로 넘기므로 순서가 정해진다. 두 순서를 모두 돌리고 덤프 전체를 바이트로 비교한다.
   - `S.Hold`·`S.Send`·`waiters`·`rowFree`: 잠금 순서 자체를 보는 시나리오(`race-succession/locks`, `race-group-delete`)가 쓴다.
   - `PARITY_RACE_SERIAL=1`(로컬 확인 전용): 경쟁 요청을 차례로 보낸다. G·GG는 앞에서부터, G2는 거꾸로라 두 승자가 모두 나오고, 그래도 기록이 같아야 한다. 이번 시나리오는 모두 두 방식으로 통과했다.
@@ -440,6 +441,7 @@ PRD 5.3·7.2의 보존 기간과 권리 작업을 도는 배경 작업. `interna
   - `race-own-snooze`(`concurrentOwnSnoozesAcceptExactlyOne`): 같은 사람의 폰과 태블릿 스누즈 → `200 ×1, 409 MEMBER_REVISION_CONFLICT ×1`을 두 번(첫 행 삽입이 있는 첫 판과, 행이 이미 있어 행 잠금만 남는 둘째 판). 두 답의 모양, 상태 `SNOOZED 1 1`·`2 2`, 그 뒤 dismiss와 dismiss 뒤 스누즈 409.
   - `race-remote-snooze`(`concurrentRemoteSnoozesNeverExceedCaps`): 7명이 bob에게 원격 스누즈 → 모두 200, 대상이 된 답 2개·건너뛴 답 5개, 게이트 `2/2`, 효과 2개, 쿨다운 행.
   - `race-invite`(`invitesAreHmacStoredLimitedAndNeverGrantAdmin`의 동시 수락): 남은 1회에 5명 → `200 ×1, 410 INVITE_EXHAUSTED ×4`(Kotlin 시험은 410만 봄), 멤버 3명, 사용 `2/2`.
+  - `race-group-full`(Kotlin 시험 없음, 2b 리뷰): 멤버 한도(FREE 20)에 한 자리 남은 그룹에 사용이 넉넉한 초대(4회)로 4명이 동시에 수락 → `200 ×1, 422 GROUP_FULL ×3`. 가입한 사람의 답 `20 "MEMBER"`, 멤버 20명, 경쟁자 중 가입 1명, 초대 사용 `1/4`(거절된 셋은 사용을 쓰지 않음), 감사 행 종류별 수. 초대 사용이 남아 있어 조건부 UPDATE가 직렬화하지 않으므로, 수락의 그룹 행 잠금만이 둘을 가른다.
   - `race-group-delete`(`aRequestThatWaitedOnADeletedGroupIsNotFound`): 그룹 삭제를 기다린 요청 네 가지가 모두 404, 기다린 것 자체(`pg_locks`)와 남은 멤버십 0.
   - `race-pairing-complete`(`concurrentCompletionsSignInOnce`): 완료 4번 → `201 ×1, 410 PAIRING_EXPIRED ×3`, 세션 하나, 승인 3번 → 모두 200·감사 2행.
   - `race-succession/locks`(`deletionAndInviteAcceptTakeTheGroupBeforeTheUser`): 계정 삭제와 초대 수락이 그룹 행을 기다리는 동안 둘의 users 행이 잠기지 않았는지(`NOWAIT`).
@@ -454,8 +456,27 @@ PRD 5.3·7.2의 보존 기간과 권리 작업을 도는 배경 작업. `interna
 - **정규화**: 본문을 읽지 않는 라우트(`POST /devices/{id}/resync`)는 `"{}"`를 보내도 영수증 해시가 `"METHOD path\n"`(빈 본문) 위에 있다. 이 꼴도 다시 계산 후보에 넣었다(`TestRenderRecomputesBodilessReceiptHashes`, 빼면 실패).
 - **변이 확인**(로컬 Go끼리, 동시 모드, 되돌림):
   - 잡힘: users 행 잠금 빼기(`race-ringer` → `200 ×2`), 주체로 잡는 users 잠금 빼기(`race-device-limit` → `201 ×6`), 게이트와 본인 상태 잠금 둘 다 빼기(`race-own-snooze` 둘째 판에서 500, 처음에는 첫 판만 있어 살아남아 둘째 판을 더함), 그룹 행 잠금 빼기(`race-group-delete`·`race-succession/locks`), 계정 삭제 때 Owner면 넘기기 빼기(`leave-delete` Owner 없음), 셈 요약이 접기를 무시(`race-device-limit`·`race-own-snooze`·`race-web-sign-in` 기록 차이).
-  - 같은 결과(동등 변이): 초대 행 잠금 빼기(그룹 잠금과 함께 빼도), `used_count < max_uses` 조건부 UPDATE가 그 행을 잠가 직렬화한다. 게이트 잠금만 빼기는 본인 상태 잠금이 직렬화한다. `departAccount`의 그룹 잠금 빼기는 계정 삭제가 그 앞에서 그룹을 잠근다.
+  - 같은 결과(동등 변이): 초대 행 잠금 빼기(그룹 잠금과 함께 빼도)는 `race-invite`(남은 사용 1회를 다툼)에서만 동등하다. 거기서는 `used_count < max_uses` 조건부 UPDATE가 그 행을 잠가 직렬화한다. 사용이 남은 초대로 멤버 한도를 다투면 그 UPDATE가 막지 않으므로, 수락의 그룹 행 잠금을 빼면 `race-group-full`이 잡는다(3단계 커밋에서 확인: `200 ×4`·멤버 23명, 또는 `200 ×3`·22명). 게이트 잠금만 빼기는 본인 상태 잠금이 직렬화한다. `departAccount`의 그룹 잠금 빼기는 계정 삭제가 그 앞에서 그룹을 잠근다.
 - **시간**: Go끼리 비교 시험 전체가 로컬에서 365초(2a 끝 305초). 새 시나리오 중 `fanout-twenty`가 가장 길다(실행 셋에 37초, 요청 약 180개).
+
+## G7 3단계: 실서버 스모크 e2e (계획서 3.4)
+
+웹 e2e(`web/e2e`)는 Vite 개발 서버와 가짜 API(`?mock=`)로 돌아 서버를 보지 않는다. 그래서 빌드한 웹을 배포 스택 그대로 실제 서버에 붙여 한 사람의 흐름을 도는 스모크를 따로 두었다. 같은 단계를 Kotlin 서버와 Go 서버에 각각 돌린다.
+
+- **스택**(`.github/ci/server-e2e.sh kotlin|go`): `deploy/compose.yaml`(Go는 그 위에 `deploy/compose.server-go.yaml`: `migrate` 서비스, Go 이미지, `mem_limit` 512m)의 Caddy(고정 이미지, 배포 Caddyfile, `web/dist`)·서버·PostgreSQL(PITR 이미지, pgBackRest 서비스는 띄우지 않음)을 `up --no-build caddy`로 띄운다. 이미지와 웹 빌드는 CI 잡이 먼저 만든다(Kotlin `deploy/server.Dockerfile`, Go `deploy/server-go.Dockerfile`, `pnpm -C web build`).
+  - 환경: `AUTH_VERIFIER=dev-insecure`(`dev:<subject>` ID 토큰, 운영에서는 두 서버 모두 거부), `PUSH_SENDER=disabled`, 그 자리에서 만든 `APP_MASTER_KEY`, `WEB_ORIGINS=http://127.0.0.1:8088`(Caddy가 그 주소에만 게시), 나머지는 `deploy/.env.example`의 자리표시자.
+  - Caddy를 거친 `/api/health/ready`가 답하면 Playwright(`web/playwright.smoke.config.ts`, 러너의 Google Chrome, `LARMU_SMOKE_URL`)를 돌린다. 끝나면 compose 상태와 로그를 `$RUNNER_TEMP/server-e2e-<server>`에 남기고 볼륨까지 지운다.
+- **단계**(`web/smoke/server.spec.ts`, 시험 하나에 단계 다섯). "휴대폰"은 시험 자신의 API 클라이언트(ANDROID 기기 세션, Bearer)다. 웹에는 그룹 만들기가 없고 QR 로그인에는 승인할 휴대폰이 필요해서다.
+  1. QR 로그인: `/login`이 만든 QR(`POST /pairings/web` 응답의 토큰, 화면의 두 자리 코드)을 휴대폰이 미리보면 페이지의 긴 대기가 답해 "휴대폰에서 확인 중"이 되고, 승인하면 `/schedules`로 로그인된다. 휴대폰의 기기 목록에 `WEB` 기기가 생긴다.
+  2. 일정: 웹 편집기로 평일 07:30 "출근"을 저장(201)하고, 휴대폰의 `GET /alarms`가 같은 정의(`weekdays` 31)를 읽는다.
+  3. 웹 울림: 일정 피크의 "이 브라우저에서 울리기 켜기"와 안내 세 단계(알림 권한은 시험이 줌). 스위치가 켜지고, `GET /events`가 Caddy를 거쳐 `text/event-stream` 200으로 열리고, 휴대폰 목록에서 그 브라우저가 `ringerEnabled`다. 이어 휴대폰이 알람을 하나 더 만들면 10초 안에 그 제목이 든 ring-plan을 브라우저가 읽는다. 스트림이 없으면 15분마다만 다시 읽으므로(`ringing/scheduler.ts`) 스트림으로 온 변경만 이 단계를 통과한다.
+  4. 그룹과 초대: 휴대폰이 만든 그룹을 웹이 보여 주고, "멤버와 권한"에서 초대 링크를 만든다(201). 두 번째 사람은 다른 브라우저에서 Google 뒤에 웹이 하는 요청을 페이지에서 직접 보낸다(`POST /account/enroll` 200, `POST /sessions/web` 201, `session/webSignIn.ts`와 같은 두 요청). 그 브라우저로 링크를 열면 토큰이 주소에서 빠지고, 미리보기("앨리스님의 초대")에서 가입하면 "우리집 멤버 2명"이 된다. 휴대폰의 `GET /groups/{id}`가 두 멤버와 역할을 읽고, 첫 브라우저를 새로 고치면 멤버 표에 새 멤버가 있다.
+  5. 로그아웃: 계정 메뉴의 로그아웃이 `POST /sessions/revoke` 204, 울리던 브라우저라 "로그아웃됐어요" 안내 뒤 랜딩(`/`), 그 브라우저의 `GET /sessions/csrf`는 401, 휴대폰 목록에서 `WEB` 기기가 빠진다.
+  - 실행 내내 API 5xx와 Content-Security-Policy 위반(배포 Caddyfile의 헤더)이 하나도 없어야 한다.
+- **보지 않는 것**: Google 로그인 자체(Firebase, 외부), 푸시(꺼짐), 알람이 실제로 울리는 것(회차 시각을 기다리지 않음), 좁은 화면. 화면은 지금 운영 빌드의 기본인 옛 UI다(`VITE_WEB_V4` 꺼짐). V8에서 v4가 기본이 되면 이름·역할 선택자를 v4 화면에 맞춘다.
+- **변이 확인**(로컬, Go 서버를 호스트에서 띄우고 Caddy 컨테이너 앞에 둠, 되돌림): 이벤트 스트림이 envelope 프레임을 쓰지 않게 하면 3단계에서, 세션 쿠키의 `Path`를 `/api/v2`로 바꾸면 1단계(로그인이 안 됨)에서 실패한다.
+- **로컬에서 돌리기**: 스택이 떠 있으면 `LARMU_SMOKE_URL=<주소> pnpm -C web exec playwright test -c playwright.smoke.config.ts`. 서버의 `WEB_ORIGINS`가 그 주소의 origin이어야 하고 `AUTH_VERIFIER=dev-insecure`여야 한다. QR 생성에는 주소마다 속도 제한이 있어, 같은 서버 프로세스로 여러 번 돌리면 429가 날 수 있다(서버를 다시 띄우면 풀림). 스크립트(`server-e2e.sh`)는 이미지가 있어야 한다.
+- **CI**: 잡 `smoke`(`server smoke e2e (kotlin)`·`(go)`, push마다). 실패하면 Playwright 결과(추적 포함)와 compose 로그를 아티팩트 `smoke-<server>`로 올린다(시험이 만든 값만 있음).
 
 ## 웹 계약 골든 (계획서 3.3, G4 4단계)
 

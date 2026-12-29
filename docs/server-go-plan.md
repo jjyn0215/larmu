@@ -197,6 +197,7 @@
 
 - 지금 Playwright e2e는 Vite 개발 서버와 **가짜 API**(`?mock=e2e`)로 돈다(`web/playwright.config.ts`) [사실]. 그래서 서버를 바꿔도 그대로 통과하며, 서버 동등성의 근거가 되지 못한다.
 - 추가: **실서버 스모크 e2e**(새 파일 몇 개): 빌드한 웹 + Caddy + 서버(`dev-insecure`) + PostgreSQL을 CI에서 띄우고 로그인, 알람 만들기, 그룹·초대, 웹 울림 등록, QR 로그인 대기, 로그아웃을 돈다. 같은 스모크를 Kotlin·Go 각각에 돌린다.
+- 결과(G7 3단계, 2026-12-29): `web/smoke/server.spec.ts`(설정 `web/playwright.smoke.config.ts`)를 `.github/ci/server-e2e.sh kotlin|go`가 배포 compose 스택(Caddy, 서버 이미지, PITR PostgreSQL, Go는 `compose.server-go.yaml`의 migrate와 512m) 위에서 돌린다. CI 잡 `smoke` 두 개가 push마다 돈다. 휴대폰 쪽은 시험의 API 클라이언트가 맡고, 두 번째 사람의 웹 로그인은 Google 뒤에 웹이 보내는 두 요청을 페이지에서 직접 보낸다. 단계와 보지 않는 것은 `server-go/README.md` 'G7 3단계'.
 
 ### 3.5 지금 앱과의 확인
 

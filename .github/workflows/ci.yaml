@@ -323,6 +323,43 @@ jobs:
             web/playwright-report/
           retention-days: 7
 
+  smoke:
+    # The real-server smoke e2e (docs/server-go-plan.md 3.4): the built web behind the deploy Caddyfile in the deploy compose
+    # stack (.github/ci/server-e2e.sh), once with the Kotlin server and once with the Go server (its migrate service and the
+    # 512m limit of compose.server-go.yaml), the same Playwright steps (web/smoke) on the runner's Google Chrome: QR sign-in,
+    # an alarm, this browser ringing (its event stream through Caddy), a group's invite joined on the web, sign-out.
+    name: server smoke e2e (${{ matrix.server }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [kotlin, go]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/web
+      - run: pnpm -C web build
+      # As the image job, one flagged retry of the Kotlin image (Gradle inside reaching Maven Central).
+      - if: matrix.server == 'kotlin'
+        run: |
+          docker build -f deploy/server.Dockerfile --build-arg GRADLE_MAX_WORKERS=4 -t lets-alarm-server:local . || {
+            echo "::warning title=smoke kotlin::server image build failed once, retrying"
+            docker build -f deploy/server.Dockerfile --build-arg GRADLE_MAX_WORKERS=4 -t lets-alarm-server:local .
+          }
+      - if: matrix.server == 'go'
+        run: docker build -f deploy/server-go.Dockerfile -t lets-alarm-server-go:local .
+      - run: docker build -f deploy/postgres-pitr.Dockerfile -t lets-alarm-postgres:local .
+      - run: .github/ci/server-e2e.sh ${{ matrix.server }}
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-${{ matrix.server }}
+          path: |
+            web/test-results/smoke/
+            web/playwright-report/smoke/
+            ${{ runner.temp }}/server-e2e-${{ matrix.server }}/
+          retention-days: 7
+
   image:
     # deploy/server.Dockerfile (Gradle inside), the PostgreSQL + pgBackRest image (M3 PITR) and the Go server image
     # (deploy/server-go.Dockerfile, with the migrate service draft run against that PostgreSQL) for the A1 VM's arm64 and for

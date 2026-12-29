@@ -17,6 +17,7 @@ var g7Part2Races = []scenario{
 	{name: "race-own-snooze", cross: true, run: raceOwnSnoozeScenario},
 	{name: "race-remote-snooze", cross: true, run: raceRemoteSnoozeScenario},
 	{name: "race-invite", cross: true, run: raceInviteScenario},
+	{name: "race-group-full", cross: true, run: raceGroupFullScenario},
 	{name: "race-group-delete", cross: true, run: raceGroupDeleteScenario},
 	{name: "race-pairing-complete", cross: true, run: racePairingCompleteScenario},
 	{name: "race-succession/locks", cross: true, run: raceSuccessionLocksScenario},
@@ -142,11 +143,14 @@ func raceOwnSnoozeScenario(s *S) {
 	now := domainNow(s)
 	until := domainAt(s.Now().Add(5 * time.Minute))
 	s.Switch()
-	// Which device won is the run's: the member's state and receipts are counted without the action, key and answer they
-	// hold; the sync events and the outbox (the other device is told) without the event, action and device.
+	// Which device won is the run's: the member's state is counted without its last action, the receipts without their key
+	// and request hash and with the racers' action IDs (whichever won) written as raced in their bodies, the sync events
+	// without the event and action IDs and with the same in their payloads; the outbox (the other device is told) without
+	// the event and device.
 	s.Count("member_states", map[string]string{"last_action_id": ""})
-	s.Count("action_receipts", map[string]string{"idem_key": "", "request_hash": "", "response_body": ""})
-	s.Count("sync_events", map[string]string{"event_id": "", "origin_action_id": "", "payload": ""})
+	racers := []string{aid(1), aid(2), aid(5), aid(6)}
+	s.Count("action_receipts", map[string]string{"idem_key": "", "request_hash": "", "response_body": maskedValues("response_body", racers...)})
+	s.Count("sync_events", map[string]string{"event_id": "", "origin_action_id": "", "payload": maskedValues("payload", racers...)})
 	s.Count("delivery_outbox", map[string]string{"id": "", "event_id": "", "device_id": ""})
 	s.Count("audit_events", map[string]string{"id": "", "request_id": "", "target_ref": ""})
 	got := s.Race("bob's phone and tablet snooze at once", "200 ×1, 409 MEMBER_REVISION_CONFLICT ×1",
@@ -201,13 +205,16 @@ func raceRemoteSnoozeScenario(s *S) {
 	now := domainNow(s)
 	until := domainAt(s.Now().Add(5 * time.Minute))
 	s.Switch()
-	// Which two reached bob is the run's: his effects, their sync events and pushes are counted without the actor, action
-	// and payload; the receipts without what they hold.
+	// Which two reached bob is the run's: his effects, their sync events and pushes are counted without the actor and action,
+	// the remote commands' payloads with only the effect and its origin action written as raced; the receipts with only their
+	// fan-out's counts (targeted, skipped: which two were the winners) written as raced, the rest of each body as it is.
 	s.Count("remote_effects", map[string]string{"id": "", "origin_action_id": "", "actor_id": "", "visible_actor_id": ""})
-	s.Count("sync_events", map[string]string{"event_id": "", "origin_action_id": "", "effect_id": "", "aggregate_id": "", "payload": ""})
+	s.Count("sync_events", map[string]string{"event_id": "", "origin_action_id": "", "effect_id": "", "aggregate_id": "",
+		"payload": onlyWhere("source = 'GROUP_REMOTE'", maskedKeys("payload", "effectId", "originActionId"), "payload")})
 	s.Count("delivery_outbox", map[string]string{"id": "", "event_id": "", "effect_id": ""})
 	s.Count("remote_snooze_cooldowns", map[string]string{"actor_id": ""})
-	s.Count("action_receipts", map[string]string{"response_body": ""})
+	s.Count("action_receipts", map[string]string{
+		"response_body": onlyWhere("idem_key LIKE 'rrs-key-01%'", maskedKeys("response_body", "targeted", "skipped"), "response_body")})
 	s.Count("audit_events", map[string]string{"id": "", "request_id": ""})
 	reqs := make([]Req, 0, 7)
 	for i, p := range append(actors, a) {
@@ -232,6 +239,40 @@ func raceRemoteSnoozeScenario(s *S) {
 	s.state("bob's snooze effects", `SELECT count(*)::text FROM remote_effects WHERE target_user_id = $1::uuid AND type = 'SNOOZE'`, "2", b.id)
 	s.state("the actors' own states", `SELECT count(*) FILTER (WHERE own_kind = 'SNOOZED')::text || '/' || count(*) FROM member_states
 		WHERE occurrence_id = $1::uuid AND user_id <> $2::uuid`, "7/7", o, b.id)
+}
+
+// maskedKeys is col (JSON text) with the value of each of keys, wherever it stands in it, written as "raced" (a string, a
+// number or null): the parts of a raced row's body that name or count the winner, the rest of the body compared byte for
+// byte (the 2b review: not the whole column). For Count, usually under onlyWhere.
+func maskedKeys(col string, keys ...string) string {
+	expr := col
+	for _, k := range keys {
+		expr = "regexp_replace(" + expr + `, '"` + k + `":("[^"]*"|-?[0-9]+|null)', '"` + k + `":"raced"', 'g')`
+	}
+	return expr
+}
+
+// maskedValues is col with every occurrence of each of values (literal text: a racer's ID, its quoted name) written as raced.
+func maskedValues(col string, values ...string) string {
+	expr := col
+	for _, v := range values {
+		expr = "replace(" + expr + ", '" + strings.ReplaceAll(v, "'", "''") + "', 'raced')"
+	}
+	return expr
+}
+
+// onlyWhere is expr on the rows where cond holds (the raced requests' rows) and col as it is on the others.
+func onlyWhere(cond, expr, col string) string {
+	return "CASE WHEN " + cond + " THEN " + expr + " ELSE " + col + " END"
+}
+
+// sqlIn is "col IN ('v1', …)".
+func sqlIn(col string, values ...string) string {
+	quoted := make([]string, len(values))
+	for i, v := range values {
+		quoted[i] = "'" + v + "'"
+	}
+	return col + "::text IN (" + strings.Join(quoted, ", ") + ")"
 }
 
 // racedAmong folds col into "raced" where it is one of ids (the racers, whichever won), and leaves it as it is elsewhere:
@@ -263,15 +304,21 @@ func raceInviteScenario(s *S) {
 	}
 	s.Advance(time.Second)
 	s.Switch()
-	// Which one joined is the run's: every row naming a racer has the racer folded into "raced", and what the joiner's join
-	// wrote (its events, pushes, receipts, audit row) is counted without the IDs and bodies that name it.
+	// Which one joined is the run's: every row naming a racer has the racer folded into "raced", the events' payloads and the
+	// receipts' bodies with the racers' IDs and names written as raced (the rest of them as they are), and what the joiner's
+	// join wrote (its pushes, audit row) is counted without the IDs that name it.
 	who := racedAmong("user_id", ids...)
 	s.Count("memberships", map[string]string{"user_id": who})
 	s.Count("users", map[string]string{"id": racedAmong("id", ids...), "auth_subject": racedAmong("id", ids...), "email": racedAmong("id", ids...),
 		"display_name": racedAmong("id", ids...)})
-	s.Count("sync_events", map[string]string{"user_id": who, "event_id": "", "payload": "", "aggregate_id": ""})
+	names := []string{}
+	for i := range users {
+		names = append(names, fmt.Sprintf(`"U%d"`, i+1))
+	}
+	s.Count("sync_events", map[string]string{"user_id": who, "event_id": "", "payload": maskedValues("payload", append(ids, names...)...), "aggregate_id": ""})
 	s.Count("delivery_outbox", map[string]string{"id": "", "event_id": "", "user_id": who, "device_id": ""})
-	s.Count("action_receipts", map[string]string{"user_id": who, "idem_key": "", "request_hash": "", "response_body": ""})
+	s.Count("action_receipts", map[string]string{"user_id": who, "idem_key": "", "request_hash": "",
+		"response_body": maskedValues("response_body", append(ids, names...)...)})
 	s.Count("audit_events", map[string]string{"id": "", "request_id": "", "actor_ref": "", "target_ref": ""})
 	reqs := make([]Req, len(users))
 	for i, u := range users {
@@ -281,6 +328,66 @@ func raceInviteScenario(s *S) {
 	s.state("the club's members", `SELECT count(*)::text FROM memberships WHERE group_id = $1::uuid AND removed_at IS NULL`, "3", g)
 	s.state("the invite's uses", `SELECT used_count || '/' || max_uses FROM invites WHERE group_id = $1::uuid`, "2/2", g)
 	s.state("the racers who joined", `SELECT count(*)::text FROM memberships WHERE group_id = $1::uuid AND user_id = ANY($2::uuid[])`, "1", g, ids)
+}
+
+// raceGroupFullScenario (the 2b review: no Kotlin test, a race that can happen): a FREE group one place short of its member
+// limit (20) and an invite with uses to spare; four accounts accept it at once and exactly one joins, the other three are told
+// the group is full (422 GROUP_FULL) and the invite keeps their uses. Here only the group row's lock (AcceptInvite, Groups.kt
+// accept) keeps the joins apart: the invite's conditional use, which alone serializes race-invite's last use, has uses left.
+func raceGroupFullScenario(s *S) {
+	o := signUp(s, "own", "Own")
+	s.Advance(time.Second)
+	g := s.Do("own creates a group", 201, post("/groups", `{"name":"Full","color":1}`, o.auth, key("rgf-key-0001"))).Field("groupId")
+	fill := s.Do("own invites eighteen", 201, post("/groups/"+g+"/invites", `{"maxUses":18}`, o.auth, key("rgf-key-0002"))).Field("token")
+	for i := 1; i <= 18; i++ {
+		// Two sign-ins each from an address of their own (30 per address in 10 minutes).
+		s.ForwardedFor(fmt.Sprintf("198.51.100.%d", 10+i))
+		m := signUp(s, fmt.Sprintf("m%02d", i), fmt.Sprintf("M%02d", i))
+		s.Do(fmt.Sprintf("m%02d joins", i), 200, post("/invites/accept", tokenBody(fill), m.auth, key(fmt.Sprintf("rgf-key-%04d", 100+i))))
+	}
+	tok := s.Do("own invites four", 201, post("/groups/"+g+"/invites", `{"maxUses":4}`, o.auth, key("rgf-key-0003"))).Field("token")
+	users := make([]person, 4)
+	ids := make([]string, len(users))
+	names := make([]string, len(users))
+	for i := range users {
+		s.Advance(time.Second)
+		s.ForwardedFor(fmt.Sprintf("198.51.100.%d", 40+i))
+		users[i] = signUp(s, fmt.Sprintf("u%d", i+1), fmt.Sprintf("U%d", i+1))
+		ids[i], names[i] = users[i].id, fmt.Sprintf(`"U%d"`, i+1)
+	}
+	s.ForwardedFor("")
+	s.state("Full's members before", `SELECT count(*)::text FROM memberships WHERE group_id = $1::uuid AND removed_at IS NULL`, "19", g)
+	s.Advance(time.Second)
+	s.Switch()
+	// Which one joined is the run's, as in race-invite: every row naming a racer has it folded into "raced", the events'
+	// payloads and the receipts' bodies with the racers' IDs and names written as raced, the pushes and the audit rows
+	// without the IDs that name them.
+	who := racedAmong("user_id", ids...)
+	s.Count("memberships", map[string]string{"user_id": who})
+	s.Count("users", map[string]string{"id": racedAmong("id", ids...), "auth_subject": racedAmong("id", ids...), "email": racedAmong("id", ids...),
+		"display_name": racedAmong("id", ids...)})
+	s.Count("sync_events", map[string]string{"user_id": who, "event_id": "", "payload": maskedValues("payload", append(ids, names...)...), "aggregate_id": ""})
+	s.Count("delivery_outbox", map[string]string{"id": "", "event_id": "", "user_id": who, "device_id": ""})
+	s.Count("action_receipts", map[string]string{"user_id": who, "idem_key": "", "request_hash": "",
+		"response_body": maskedValues("response_body", append(ids, names...)...)})
+	s.Count("audit_events", map[string]string{"id": "", "request_id": "", "actor_ref": "", "target_ref": ""})
+	reqs := make([]Req, len(users))
+	for i, u := range users {
+		reqs[i] = post("/invites/accept", tokenBody(tok), u.auth, key(fmt.Sprintf("rgf-key-%04d", 10+i)))
+	}
+	got := s.Race("four accept the last place at once", "200 ×1, 422 GROUP_FULL ×3", reqs...)
+	joined := ""
+	for _, r := range got {
+		if r.Status == 200 {
+			joined = member(r, "memberCount") + " " + member(r, "role")
+		}
+	}
+	s.invariant("the joiner's group", joined, `20 "MEMBER"`)
+	s.state("Full's members", `SELECT count(*)::text FROM memberships WHERE group_id = $1::uuid AND removed_at IS NULL`, "20", g)
+	s.state("the racers who joined", `SELECT count(*)::text FROM memberships WHERE group_id = $1::uuid AND user_id = ANY($2::uuid[])`, "1", g, ids)
+	s.state("the invite's uses", `SELECT used_count || '/' || max_uses FROM invites WHERE group_id = $1::uuid AND max_uses = 4`, "1/4", g)
+	s.state("the joins audited", `SELECT string_agg(action || ' ' || result || ' ' || n, ', ' ORDER BY action, result) FROM (SELECT action, result,
+		count(*) AS n FROM audit_events WHERE action LIKE 'INVITE%' GROUP BY 1, 2) a`, "INVITE_ACCEPT OK 19, INVITE_CREATE OK 2")
 }
 
 // raceGroupDeleteScenario (GroupDeleteTest.aRequestThatWaitedOnADeletedGroupIsNotFound): a request that waits on the group
@@ -580,7 +687,7 @@ func raceSuccessionTransfersScenario(s *S) {
 // raceWebSignInScenario (S1dTest.concurrentWebSignInsLeaveExactlyOneLiveSession): six browsers sign in to a FREE account
 // (one web session) at once. All are taken, each replaced session is replaced once (five, counted and listed), exactly one
 // browser is still signed in, and five replacements are audited. Which one lives is the run's, so the browsers' rows are
-// counted without their IDs and tokens.
+// counted without their IDs and tokens; the sync events' payloads name none of them and are compared as they are.
 func raceWebSignInScenario(s *S) {
 	a := signUp(s, "ann", "Ann")
 	s.Switch()
@@ -588,7 +695,7 @@ func raceWebSignInScenario(s *S) {
 	s.Count("devices", map[string]string{"id": web("id"), "installation_id": web("installation_id"), "install_key_hash": web("install_key_hash")})
 	s.Count("sessions", map[string]string{"id": "", "device_id": "", "token_hash": ""})
 	s.Count("audit_events", map[string]string{"id": "", "request_id": "", "target_ref": ""})
-	s.Count("sync_events", map[string]string{"event_id": "", "payload": "", "aggregate_id": "", "event_seq": ""})
+	s.Count("sync_events", map[string]string{"event_id": "", "aggregate_id": "", "event_seq": ""})
 	s.Count("delivery_outbox", map[string]string{"id": "", "event_id": "", "event_seq": ""})
 	s.Advance(time.Second)
 	reqs := make([]Req, 6)

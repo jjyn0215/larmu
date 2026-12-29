@@ -1670,3 +1670,11 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 2a 재리뷰 남은 이슈: `pairing-gaps`가 QR 토큰을 poll 비밀로 보내는 세 요청, `rights-gaps`의 `groupId:"bad"` 400과 다른 그룹 멤버 승계자 선택의 대체 규칙, README 세는 법에 "호출되면 실패" 꼴을 세지 않는다는 한 줄.
 - 변이(로컬): 잠금 빼기 4종(users 행 두 가지, 게이트+본인 상태, 그룹 행)과 삭제 때 넘기기 빼기, 셈 요약 접기 무시가 잡혔다. 본인 스누즈 잠금 변이는 처음에 살아남아(첫 판은 행 첫 삽입이 직렬화) 행이 있는 둘째 판을 더했다. 초대 행 잠금, 게이트 잠금만, `departAccount`의 그룹 잠금은 다른 잠금·조건부 UPDATE가 직렬화해 같은 결과다.
 - 로컬 Go끼리 전체 365초 통과. README 'G7 2단계 뒷부분', 계획서 4.2 1 결과 줄.
+
+## Go G7 3단계: 실서버 스모크 e2e(2026-12-29, 브랜치 `server-go-g7`)
+
+- 계획서 3.4의 실서버 스모크: `web/smoke/server.spec.ts`, `web/playwright.smoke.config.ts`, `.github/ci/server-e2e.sh kotlin|go`, CI 잡 `smoke`(Kotlin·Go 두 개, push마다). 배포 compose 스택(Caddy·서버 이미지·PITR PostgreSQL, Go는 migrate·512m)을 `127.0.0.1:8088`에 띄우고 `dev-insecure`로 돈다.
+- 단계: QR 로그인(휴대폰 미리보기·승인, 긴 대기), 웹에서 일정 만들기, 웹 울림 켜기(이벤트 스트림, 휴대폰이 만든 알람이 10초 안에 ring-plan에 옴), 그룹 초대와 두 번째 사람 가입, 로그아웃(revoke, 쿠키 무효, 기기 빠짐). 실행 내내 API 5xx와 CSP 위반이 없어야 한다.
+- 로컬(Go 서버를 호스트에서, Caddy 컨테이너 앞에 둠): 통과 약 9초. 변이 두 개(스트림 envelope 프레임 빼기, 쿠키 `Path` 바꾸기)가 각각 울림 단계와 로그인 단계에서 잡혔고 되돌렸다.
+- 2b 리뷰 남은 이슈: 동시성 셈 요약 네 곳(`race-own-snooze`·`race-remote-snooze`·`race-invite`·`race-web-sign-in`)이 `payload`·`response_body`를 통째로 빼지 않고 이긴 쪽에 따라 달라지는 값만 가린다(`maskedValues`·`maskedKeys`·`onlyWhere`, web-sign-in은 가릴 것이 없어 그대로 비교). 새 교차 시나리오 `race-group-full`(멤버 19명 그룹의 마지막 자리를 넷이 동시에 수락: `200 ×1, 422 GROUP_FULL ×3`), 수락의 그룹 행 잠금을 빼면 이 시나리오만 잡는다(`race-invite`는 통과). README 동등 변이 1이 `race-invite`에서만 성립한다고 밝혔다. `DrainSorted`의 uuid 가림은 그대로.
+- README 'G7 3단계', 'G7 2단계 뒷부분' 갱신, 계획서 3.4 결과 줄, AGENTS.md 검증 목록 한 줄.
