@@ -23,8 +23,8 @@ data class ReadyFacts(
     /**
      * The ringing notification's channel importance (`NotificationManager.IMPORTANCE_*`, the person can change it; a channel not
      * made yet reads as [NotificationManager.IMPORTANCE_HIGH], what it is made with). [NotificationManager.IMPORTANCE_NONE]:
-     * blocked, the ring shows no notification and no screen. Below high: the notification shows, but Android opens no full-screen
-     * intent for it (on every version: not important enough) and it does not pop on screen.
+     * blocked, the ring shows no notification and no full-screen intent. Below high: the notification shows, but Android opens no
+     * full-screen intent for it (on every version: not important enough) and it does not pop on screen.
      */
     val ringingChannelImportance: Int,
     /** API 33+, the permission not granted and never asked: Android's prompt can still show. */
@@ -40,17 +40,24 @@ data class ReadyFacts(
 /**
  * Each check's state ([of]); [issues] are the checks not [ReadyState.OK], in order: what 오늘 counts and the screen lists first.
  * [byChannel]: the checks off only because of the ringing channel, whose fix is that channel's settings screen.
+ * [byNotifications]: the checks off only because the app's notifications are off, whose fix is the notifications' own.
  */
-data class Readiness(val states: Map<ReadyItem, ReadyState>, val byChannel: Set<ReadyItem> = emptySet()) {
+data class Readiness(
+    val states: Map<ReadyItem, ReadyState>,
+    val byChannel: Set<ReadyItem> = emptySet(),
+    val byNotifications: Set<ReadyItem> = emptySet(),
+) {
     val issues: List<ReadyItem> get() = ReadyItem.entries.filter { state(it) != ReadyState.OK }
 
     fun state(item: ReadyItem): ReadyState = states.getValue(item)
 
     companion object {
         /**
-         * The ringing channel blocked is 알림 꺼짐 (notifications on, the channel off). The channel on but below high is 전체 화면
-         * 꺼짐: the notification still shows, the ringing screen does not open over the lock screen. When the full-screen
-         * permission is off too, its fix comes first (the channel's next, once it is back).
+         * A full-screen intent needs its notification shown, at high importance. So the app's notifications off are 알림 and 전체
+         * 화면 꺼짐 both, the fix of each the notifications' (Android's prompt, the app's notification settings). The ringing channel
+         * blocked is 알림 꺼짐 (notifications on, the channel off) and 전체 화면 꺼짐; below high it is 전체 화면 꺼짐 only (the
+         * notification still shows, the ringing screen does not open over the lock screen); either way the fix is the channel's
+         * settings. When the full-screen permission is off too, its page comes first (the other cause's next, once it is back).
          */
         fun of(facts: ReadyFacts): Readiness {
             val blocked = facts.ringingChannelImportance == NotificationManager.IMPORTANCE_NONE
@@ -64,7 +71,8 @@ data class Readiness(val states: Map<ReadyItem, ReadyState>, val byChannel: Set<
                         !facts.notificationsEnabled && facts.notificationsAskable -> ReadyState.ASK
                         else -> ReadyState.OFF
                     },
-                    ReadyItem.FULL_SCREEN to if (facts.fullScreenAllowed && !low) ReadyState.OK else ReadyState.OFF,
+                    ReadyItem.FULL_SCREEN to
+                        if (facts.fullScreenAllowed && facts.notificationsEnabled && !blocked && !low) ReadyState.OK else ReadyState.OFF,
                     ReadyItem.VOLUME to if (facts.alarmVolume > 0) ReadyState.OK else ReadyState.OFF,
                     ReadyItem.BATTERY to when {
                         facts.backgroundRestricted -> ReadyState.LIMITED
@@ -74,8 +82,9 @@ data class Readiness(val states: Map<ReadyItem, ReadyState>, val byChannel: Set<
                 ),
                 byChannel = buildSet {
                     if (facts.notificationsEnabled && blocked) add(ReadyItem.NOTIFICATIONS)
-                    if (facts.fullScreenAllowed && low) add(ReadyItem.FULL_SCREEN)
+                    if (facts.fullScreenAllowed && facts.notificationsEnabled && (blocked || low)) add(ReadyItem.FULL_SCREEN)
                 },
+                byNotifications = if (facts.fullScreenAllowed && !facts.notificationsEnabled) setOf(ReadyItem.FULL_SCREEN) else emptySet(),
             )
         }
     }

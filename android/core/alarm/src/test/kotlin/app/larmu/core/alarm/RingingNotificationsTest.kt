@@ -24,14 +24,13 @@ import java.time.Instant
 
 /**
  * The ringing notification's buttons (ADR 0038): each ring's own PendingIntents, its cycle in their identity, so the button of an
- * earlier cycle tells that cycle (and is refused, `STALE_CYCLE`), and a ring's buttons are cancelled once it ends. Its lock
- * screen version names no alarm.
+ * earlier cycle tells that cycle (and is refused, `STALE_CYCLE`), and a ring's buttons are cancelled once it ends. No ringing
+ * notification names its alarm (2026-12-30).
  */
 @RunWith(RobolectricTestRunner::class)
 class RingingNotificationsTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val texts = object : RingingTexts {
-        override fun title(ring: Ring) = ring.title ?: generic()
         override fun generic() = "Alarm"
         override fun ringing() = "Ringing"
         override fun alsoRinging(others: Int) = "$others more"
@@ -104,24 +103,49 @@ class RingingNotificationsTest {
         assertNotNull(buttonIntent("cycle-2", RingAction.DISMISS))
     }
 
+    /** Every word [this] shows or tells: its extras (title, text, big text and the rest), ticker, buttons, and its public version's. */
+    private fun Notification.words(): List<String> = buildList {
+        for (key in extras.keySet()) {
+            when (val value = extras.get(key)) {
+                is Array<*> -> value.forEach { add(it.toString()) }
+                null -> Unit
+                else -> add(value.toString())
+            }
+        }
+        tickerText?.let { add(it.toString()) }
+        actions.orEmpty().forEach { add(it.title.toString()) }
+        publicVersion?.let { addAll(it.words()) }
+    }
+
     /**
-     * PRD 4 (over the lock screen only the generic name), as the old app: private, with a public version that names no alarm.
-     * Android shows the public version where the person hides sensitive content on the lock screen; where they show it (the
-     * default) the private one shows, name and all, and an app cannot force the redaction (a channel's lock screen visibility
-     * the app sets is reset by the system).
+     * 2026-12-30 (PRD 4): no ringing notification names its alarm, on the lock screen or not; the generic name is its title. A
+     * public version is what the lock screen shows only when the person hid sensitive content there: Android's default shows
+     * all of it, and a channel's lock screen visibility the app sets is cleared by the system. The public version and the
+     * private visibility stay (the old app's).
      */
     @Test
-    fun theLockScreenVersionNamesNoAlarm() {
-        val service = notifications.ringing(ring("cycle-1"), 1, shown = false)
-        notifications.showLimited(ring("cycle-1"))
-        val limited = shadowOf(context.getSystemService(android.app.NotificationManager::class.java))
-            .getNotification(RingingNotifications.limitedId(occurrence))
-        for (notification in listOf(service, limited)) {
-            assertEquals("Wake", notification.extras.getString(Notification.EXTRA_TITLE))
-            assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
-            val public = checkNotNull(notification.publicVersion)
-            assertEquals("Alarm", public.extras.getString(Notification.EXTRA_TITLE))
-            assertFalse(public.extras.keySet().any { public.extras.get(it)?.toString()?.contains("Wake") == true })
+    fun noRingingNotificationNamesItsAlarm() {
+        val manager = shadowOf(context.getSystemService(android.app.NotificationManager::class.java))
+        val rings = buildList {
+            for (count in listOf(1, 3)) {
+                for (front in listOf(true, false)) add(notifications.ringing(ring("cycle-1"), count, shown = front))
+            }
+            for (mode in RingMode.entries) {
+                notifications.showLimited(ring("cycle-1").copy(mode = mode))
+                add(manager.getNotification(RingingNotifications.limitedId(occurrence)))
+            }
         }
+        assertEquals(7, rings.size)
+        for (notification in rings + notifications.placeholder()) {
+            val words = notification.words()
+            assertEquals("Alarm", notification.extras.getString(Notification.EXTRA_TITLE))
+            assertTrue(words.toString(), words.none { it.contains("Wake") })
+        }
+        for (notification in rings) {
+            assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
+            assertEquals("Alarm", checkNotNull(notification.publicVersion).extras.getString(Notification.EXTRA_TITLE))
+        }
+        // An alarm with no title takes the same name.
+        assertEquals("Alarm", notifications.ringing(ring("cycle-1").copy(title = null), 1, shown = false).extras.getString(Notification.EXTRA_TITLE))
     }
 }

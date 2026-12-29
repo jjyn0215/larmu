@@ -5,13 +5,11 @@ import android.content.Intent
 
 /**
  * The words of the ringing notifications, from the module that has the contract strings (`:feature:ringing`, ADR 0038): the
- * alarm core depends on no strings itself (ADR 0034).
+ * alarm core depends on no strings itself (ADR 0034). None of them is an alarm's title: a ringing notification never names
+ * its alarm ([RingingNotifications]).
  */
 interface RingingTexts {
-    /** The ring's name: its alarm's title, or the generic one when it is not known. */
-    fun title(ring: Ring): String
-
-    /** The name shown on the lock screen instead of the title (`ring.generic`). */
+    /** The ringing notifications' name, in place of the alarm's (`ring.generic`). */
     fun generic(): String
 
     /** `ring.ringing`. */

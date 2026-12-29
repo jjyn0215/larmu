@@ -66,7 +66,7 @@ class ReadinessTest {
     @Test
     fun theIssuesComeInTheDesignsOrder() {
         val readiness = Readiness.of(ready.copy(ignoringBatteryOptimizations = false, exactAllowed = false, notificationsEnabled = false))
-        assertEquals(listOf(ReadyItem.EXACT, ReadyItem.NOTIFICATIONS, ReadyItem.BATTERY), readiness.issues)
+        assertEquals(listOf(ReadyItem.EXACT, ReadyItem.NOTIFICATIONS, ReadyItem.FULL_SCREEN, ReadyItem.BATTERY), readiness.issues)
     }
 
     @Test
@@ -109,10 +109,15 @@ class ReadinessTest {
     }
 
     @Test
-    fun theRingingChannelBlockedIsNotificationsOffAndBelowHighIsFullScreenOff() {
+    fun theRingingChannelBlockedIsNotificationsAndFullScreenOffAndBelowHighIsFullScreenOff() {
+        // Blocked: no notification, so no full-screen intent either (the permission granted or not); both fixes are the channel's.
         val blocked = Readiness.of(ready.copy(ringingChannelImportance = NotificationManager.IMPORTANCE_NONE))
-        assertEquals(listOf(ReadyItem.NOTIFICATIONS), blocked.issues)
-        assertEquals(setOf(ReadyItem.NOTIFICATIONS), blocked.byChannel)
+        assertEquals(listOf(ReadyItem.NOTIFICATIONS, ReadyItem.FULL_SCREEN), blocked.issues)
+        assertEquals(ReadyState.OFF, blocked.state(ReadyItem.FULL_SCREEN))
+        assertEquals(setOf(ReadyItem.NOTIFICATIONS, ReadyItem.FULL_SCREEN), blocked.byChannel)
+        val blockedNoPermission = Readiness.of(ready.copy(ringingChannelImportance = NotificationManager.IMPORTANCE_NONE, fullScreenAllowed = false))
+        assertEquals(ReadyState.OFF, blockedNoPermission.state(ReadyItem.FULL_SCREEN))
+        assertEquals("the permission's page first", setOf(ReadyItem.NOTIFICATIONS), blockedNoPermission.byChannel)
 
         // Shown, but Android opens no full-screen intent for a channel below high (and it does not pop on screen), on every version.
         for (importance in listOf(NotificationManager.IMPORTANCE_DEFAULT, NotificationManager.IMPORTANCE_LOW, NotificationManager.IMPORTANCE_MIN)) {
@@ -128,7 +133,25 @@ class ReadinessTest {
         assertEquals(ReadyState.OFF, both.state(ReadyItem.FULL_SCREEN))
         assertEquals(emptySet<ReadyItem>(), both.byChannel)
         // Notifications off for the app: that is their fix, not the channel's.
-        assertEquals(emptySet<ReadyItem>(), Readiness.of(ready.copy(ringingChannelImportance = NotificationManager.IMPORTANCE_NONE, notificationsEnabled = false)).byChannel)
+        val appOff = Readiness.of(ready.copy(ringingChannelImportance = NotificationManager.IMPORTANCE_NONE, notificationsEnabled = false))
+        assertEquals(emptySet<ReadyItem>(), appOff.byChannel)
+        assertEquals(setOf(ReadyItem.FULL_SCREEN), appOff.byNotifications)
+    }
+
+    @Test
+    fun theAppsNotificationsOffAreFullScreenOffTooFixedByTheNotifications() {
+        for (askable in listOf(true, false)) {
+            val off = Readiness.of(ready.copy(notificationsEnabled = false, notificationsAskable = askable))
+            assertEquals("askable $askable", listOf(ReadyItem.NOTIFICATIONS, ReadyItem.FULL_SCREEN), off.issues)
+            assertEquals(ReadyState.OFF, off.state(ReadyItem.FULL_SCREEN))
+            assertEquals(setOf(ReadyItem.FULL_SCREEN), off.byNotifications)
+            assertEquals(emptySet<ReadyItem>(), off.byChannel)
+        }
+        // The full-screen permission off too: its own page first, the notifications' once it is back.
+        val both = Readiness.of(ready.copy(notificationsEnabled = false, fullScreenAllowed = false))
+        assertEquals(ReadyState.OFF, both.state(ReadyItem.FULL_SCREEN))
+        assertEquals(emptySet<ReadyItem>(), both.byNotifications)
+        assertEquals(emptySet<ReadyItem>(), Readiness.of(ready).byNotifications)
     }
 
     @Test

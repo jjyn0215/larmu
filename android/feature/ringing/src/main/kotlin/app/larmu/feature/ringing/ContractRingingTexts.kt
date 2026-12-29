@@ -1,7 +1,6 @@
 package app.larmu.feature.ringing
 
 import android.content.Context
-import app.larmu.core.alarm.ring.Ring
 import app.larmu.core.alarm.ring.RingingNotifications
 import app.larmu.core.alarm.ring.RingingTexts
 import dagger.Binds
@@ -18,8 +17,6 @@ import app.larmu.core.designsystem.R as Contract
  * module's channel names. Read when a notification is made, so a language change applies to the next one.
  */
 class ContractRingingTexts @Inject constructor(@ApplicationContext private val context: Context) : RingingTexts {
-    override fun title(ring: Ring): String = ring.title ?: generic()
-
     override fun generic(): String = context.getString(Contract.string.ring_generic)
 
     override fun ringing(): String = context.getString(Contract.string.ring_ringing)

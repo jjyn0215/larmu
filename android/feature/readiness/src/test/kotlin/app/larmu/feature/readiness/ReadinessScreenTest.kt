@@ -187,7 +187,8 @@ class ReadinessScreenTest {
         assertEquals(listOf<Any?>(Manifest.permission.POST_NOTIFICATIONS), asked)
         assertTrue(store.notificationsAsked)
         compose.onAllNodesWithText("Needs permission").assertCountEquals(0)
-        compose.onAllNodesWithText("Off").assertCountEquals(2)
+        // Exact alarms, notifications, and full-screen alerts (no notification, no full-screen intent).
+        compose.onAllNodesWithText("Off").assertCountEquals(3)
 
         val activity = shadowOf(context as Activity)
         while (activity.nextStartedActivity != null) Unit
@@ -195,7 +196,49 @@ class ReadinessScreenTest {
         assertEquals(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, activity.nextStartedActivity.action)
         compose.onNodeWithContentDescription("Open Notifications settings").performClick()
         assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, activity.nextStartedActivity.action)
+        compose.onNodeWithContentDescription("Open Full-screen alerts settings").performClick()
+        assertEquals("the notifications' fix", Settings.ACTION_APP_NOTIFICATION_SETTINGS, activity.nextStartedActivity.action)
         assertNull("asked once only", asked.getOrNull(1))
+    }
+
+    @Test
+    fun fullScreenOffBecauseNotificationsAreTakesTheNotificationsFix() {
+        val reader = FakeReader(ready.copy(notificationsEnabled = false, notificationsAskable = true))
+        val store = Store()
+        val model = ReadinessViewModel(ReadinessMonitor(reader, store))
+        val asked = mutableListOf<Any?>()
+        val registry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                asked += input
+                reader.facts = reader.facts.copy(notificationsAskable = false)
+                dispatchResult(requestCode, Activity.RESULT_OK, Intent().putExtra("androidx.activity.result.contract.extra.PERMISSION_GRANT_RESULTS", intArrayOf(-1)))
+            }
+        }
+        var context: Context? = null
+        compose.setContent {
+            context = LocalContext.current
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides object : ActivityResultRegistryOwner {
+                override val activityResultRegistry = registry
+            }) {
+                ReadinessScreen(first = false, onBack = {}, viewModel = model)
+            }
+        }
+        compose.onNodeWithText("Allow full-screen alarms on the lock screen.").assertIsDisplayed()
+        // Never asked: the full-screen row shows Android's notification prompt, as the notifications row does.
+        compose.onNodeWithContentDescription("Open Full-screen alerts settings").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf<Any?>(Manifest.permission.POST_NOTIFICATIONS), asked)
+
+        val activity = shadowOf(context as Activity)
+        while (activity.nextStartedActivity != null) Unit
+        compose.onNodeWithContentDescription("Open Full-screen alerts settings").performClick()
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, activity.nextStartedActivity.action)
+
+        // The full-screen permission off too: its page first.
+        reader.facts = reader.facts.copy(fullScreenAllowed = false)
+        model.refresh()
+        compose.onNodeWithContentDescription("Open Full-screen alerts settings").performClick()
+        assertEquals(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, activity.nextStartedActivity.action)
     }
 
     @Test
@@ -230,11 +273,18 @@ class ReadinessScreenTest {
         compose.onNodeWithContentDescription("Open Full-screen alerts settings").performClick()
         assertEquals(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, activity.nextStartedActivity.action)
 
-        // The channel blocked: notifications are off, and theirs is the channel's screen too.
+        // The channel blocked: notifications and full-screen alerts are off, and both fixes are the channel's screen.
         reader.facts = ready.copy(ringingChannelImportance = NotificationManager.IMPORTANCE_NONE)
         model.refresh()
+        compose.onAllNodesWithText("Off").assertCountEquals(2)
+        compose.onAllNodesWithText("OK").assertCountEquals(3)
         compose.onNodeWithContentDescription("Open Notifications settings").performClick()
         assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, activity.nextStartedActivity.action)
+        compose.onNodeWithContentDescription("Open Full-screen alerts settings").performClick()
+        activity.nextStartedActivity.let {
+            assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, it.action)
+            assertEquals("alarm_ringing_v1", it.getStringExtra(Settings.EXTRA_CHANNEL_ID))
+        }
     }
 
     private class FakeReader(var facts: ReadyFacts) : ReadinessReader {

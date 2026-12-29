@@ -19,8 +19,12 @@ import javax.inject.Singleton
 
 /**
  * The ringing notifications (PRD 5.2·6.3.4·6.3.5, ADR 0016), on the old app's channel IDs: a person's sound and importance
- * settings of a channel stay with an update (native-migration-plan 2.2). On the lock screen only the generic name shows (PRD 4).
- * Channel settings and Do Not Disturb are never overridden.
+ * settings of a channel stay with an update (native-migration-plan 2.2). Channel settings and Do Not Disturb are never overridden.
+ *
+ * They never name the alarm, locked or not: the generic name (`ring.generic`) is their title, the alarm's shows on the ringing
+ * screen only (PRD 4, decided 2026-12-30). A private notification's public version is what the lock screen shows only when the
+ * person hid sensitive content there; Android's default shows all of it, and a channel's lock screen visibility set by the
+ * app is cleared by the system. The public version and [Notification.VISIBILITY_PRIVATE] stay, for what Android does with them.
  *
  * - The ringing service's notification: full-screen intent to the ringing screen, snooze and dismiss. Its channel is silent
  *   (the service plays). While the ringing screen is in front it goes on [CHANNEL_RINGING_SHOWN], with no heads-up over it.
@@ -103,7 +107,7 @@ class RingingNotifications @Inject constructor(
         val screen = PendingIntent.getActivity(context, SCREEN_REQUEST, RingScreen.intent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val builder = Notification.Builder(context, channel)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle(texts.title(ring))
+            .setContentTitle(texts.generic())
             .setContentText(text)
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PRIVATE)

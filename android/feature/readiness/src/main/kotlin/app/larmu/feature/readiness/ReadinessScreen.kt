@@ -59,7 +59,9 @@ internal fun ReadinessScreen(first: Boolean, onBack: () -> Unit, viewModel: Read
     val scope = rememberCoroutineScope()
     val noScreen = stringResource(DesignR.string.app_ready_noScreen)
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { viewModel.refresh() }
-    ReadinessScreen(first, readiness, snackbar, onBack = onBack, onFix = { item ->
+    ReadinessScreen(first, readiness, snackbar, onBack = onBack, onFix = { row ->
+        // Full-screen alerts off because the app's notifications are: the notifications' fix brings both back.
+        val item = if (readiness?.byNotifications.orEmpty().contains(row)) ReadyItem.NOTIFICATIONS else row
         if (item == ReadyItem.NOTIFICATIONS && readiness?.state(item) == ReadyState.ASK && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             viewModel.askingNotifications()
             ask.launch(Manifest.permission.POST_NOTIFICATIONS)
