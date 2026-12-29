@@ -76,6 +76,30 @@ func TestRenderNamesRandomValuesAndRecomputesHashes(t *testing.T) {
 	}
 }
 
+// A receipt of a route that reads no body is over "METHOD path\n" whatever was sent: it is still recomputed, and told
+// apart from one over the body sent.
+func TestRenderRecomputesBodilessReceiptHashes(t *testing.T) {
+	run := func(device, hashed string) Observation {
+		path := "/api/v1/devices/" + device + "/resync"
+		return Observation{
+			Exchanges: []Exchange{{Label: "resync", Method: "POST", Path: path, ReqBody: "{}", Status: 204}},
+			Tables:    map[string][]string{"action_receipts": {`{"request_hash":"` + sha("POST "+path+"\n"+hashed) + `"}`}},
+		}
+	}
+	master := []byte("0123456789abcdef0123456789abcdef")
+	a := NewNormalizer(master).Render(run("0b8f8b1e-2a1c-4c7e-9a52-3f1d2e4c5b6a", ""))
+	b := NewNormalizer(master).Render(run("5d3c2b1a-9e8f-4a7b-8c6d-1e2f3a4b5c6d", ""))
+	if d := FirstDifference(a, b); d != "" {
+		t.Fatalf("two runs of the same behaviour differ:\n%s\n%s", d, a)
+	}
+	if !strings.Contains(a, "\"<sha256(POST /api/v1/devices/uuid4#1/resync\n)>\"") {
+		t.Fatalf("bodiless receipt hash not recomputed:\n%s", a)
+	}
+	if c := NewNormalizer(master).Render(run("0b8f8b1e-2a1c-4c7e-9a52-3f1d2e4c5b6a", "{}")); FirstDifference(a, c) == "" {
+		t.Fatalf("a hash over the body and one over none render alike:\n%s", c)
+	}
+}
+
 // A hash made with another key (a key-derivation difference) is not recognised, so it stays raw and the runs differ.
 func TestRenderKeepsUnrecognisedHashes(t *testing.T) {
 	master := []byte("0123456789abcdef0123456789abcdef")

@@ -23,7 +23,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
+      # As ci.yaml: its own limit, a hung fetch fails in minutes.
       - uses: actions/checkout@v7
+        timeout-minutes: 10
       # jpackage's .deb needs fakeroot; packageRpm needs rpmbuild; publish.sh apt-ftparchive, rpmsign and createrepo_c.
       - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends fakeroot rpm createrepo-c apt-utils
       - uses: ./.github/actions/gradle

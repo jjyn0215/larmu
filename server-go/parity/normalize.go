@@ -422,12 +422,15 @@ func (n *Normalizer) Render(o Observation) string {
 	// Sources: everything the client sent.
 	for _, e := range o.Exchanges {
 		// An audit row's target can be the route (a refused request: the path without its query), a receipt's hash is
-		// over "METHOD path\nbody".
+		// over "METHOD path\nbody", or over no body where the route reads none (a resync sent with "{}").
 		n.AddSource(e.Path)
 		if route, _, ok := strings.Cut(e.Path, "?"); ok {
 			n.AddSource(route)
 		}
 		n.AddSource(e.Method + " " + e.Path + "\n" + e.ReqBody)
+		if e.ReqBody != "" {
+			n.AddSource(e.Method + " " + e.Path + "\n")
+		}
 		for _, h := range e.ReqHeaders {
 			n.AddSource(h[1])
 		}

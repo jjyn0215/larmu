@@ -174,3 +174,54 @@ func TestForLanguageTag(t *testing.T) {
 		}
 	}
 }
+
+// TestKotlinLabelsTest: the label assertions of the Kotlin LabelsTest, literally (the instant is 15:00 in Seoul and Tokyo,
+// 14:00 in Taipei, 07:00 in Berlin). TestGolden holds the rest against the JDK's own output.
+func TestKotlinLabelsTest(t *testing.T) {
+	at := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
+	zone := func(name string) *time.Location {
+		loc, err := time.LoadLocation(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return loc
+	}
+	str := func(s string) *string { return &s }
+	for _, c := range []struct {
+		zone, locale string
+		h23          bool
+		ui           *string
+		suffix       string
+	}{
+		{"Asia/Seoul", "ko-KR", false, nil, "(수) 오후 3:00"},
+		{"Asia/Seoul", "en-US", false, nil, "(Wed) 3:00 PM"},
+		{"Asia/Seoul", "ko-KR", true, nil, " 15:00"},
+		{"Asia/Seoul", "en-US", true, nil, " 15:00"},
+		{"Asia/Seoul", "ja-JP", true, nil, " 15:00"},
+		{"Asia/Seoul", "zh-CN", true, nil, " 15:00"},
+		{"Asia/Seoul", "de-DE", true, nil, " 15:00"},
+		{"Asia/Tokyo", "ja-JP", false, nil, "午後3:00"},
+		{"Asia/Taipei", "zh-Hant-TW", false, nil, "下午2:00"},
+		{"Europe/Berlin", "de-DE", true, nil, " 07:00"},
+		// Words in the UI language, formats in the format locale's region (ko + en-US → ko-US, en + ko-KR → en-KR).
+		{"Asia/Seoul", "en-US", false, str("ko"), "(수) 오후 3:00"},
+		{"Asia/Seoul", "ko-KR", false, str("en"), "(Wed) 3:00 PM"},
+		// A well-formed tag the JDK has no data for: root patterns, the time still there.
+		{"UTC", "xx-YY", true, str("xx"), "06:00"},
+		{"UTC", "tlh", true, str("xx"), "06:00"},
+		{"UTC", "en-150", true, str("xx"), "06:00"},
+	} {
+		got, err := Label(at, zone(c.zone), c.locale, c.h23, c.ui)
+		if err != nil || !strings.HasSuffix(got, c.suffix) {
+			t.Errorf("%s %s h23=%v ui=%v: %q %v, want …%q", c.zone, c.locale, c.h23, c.ui, got, err, c.suffix)
+		}
+	}
+	// No UI language, or an unusable one: the format locale alone.
+	for _, locale := range []string{"ko-KR", "en-US"} {
+		alone, err1 := Label(at, zone("Asia/Seoul"), locale, false, nil)
+		empty, err2 := Label(at, zone("Asia/Seoul"), locale, false, str(""))
+		if err1 != nil || err2 != nil || alone != empty {
+			t.Errorf("%s: %q %v and with an empty UI language %q %v", locale, alone, err1, empty, err2)
+		}
+	}
+}

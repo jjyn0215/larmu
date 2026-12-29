@@ -1830,3 +1830,54 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 사용자 결정(2026-12-30): 울림 알림(FGS와 제한)은 늘 일반 이름(`ring.generic`)이고 알람 이름은 울림 화면에서만 보인다. Android 기본값(잠금 화면에 모든 내용 표시)에서는 공개 버전이 쓰이지 않고 채널의 잠금 화면 공개 범위도 시스템이 지워서다. 비공개와 공개 버전은 그대로 두고, `RingingTexts.title()`을 없앴다. 결정은 `android/README.md`와 `docs/android-next-verification.md`에 적었다(② 수정과 겹치지 않게 ADR은 쓰지 않음). PRD 4절은 오케스트레이터가 고친다.
 - 제한 울림 채널 3개의 중요도는 울림 준비에 넣지 않았다(남은 이슈).
 - 검증: LXC `:core:alarm` 211·`:feature:readiness` 9·`:feature:ringing` 12·`:feature:today` 10·`:app` 28 통과, 변이 13개 모두 잡힘. redroid에서 잠금 화면 기본값으로도 울림 알림이 `Alarm`이고 울림 화면에만 이름, 채널을 막으면 알림·전체 화면 모두 `Off`이고 둘 다 채널 설정, 앱 알림을 끄면 전체 화면 행이 권한 요청 뒤 앱 알림 설정을 여는 것을 확인했다.
+
+
+## Go G7 1단계: 롤백 게이트, 복구 런북, Owner 선택 경고(2026-12-29, 브랜치 `server-go-g7`)
+
+- 단계 나눔: 1단계 롤백 게이트와 넘겨받은 남은 이슈 2건, 2단계 Kotlin 시험 285개 범위표와 빈 곳 시나리오, 3단계 실서버 스모크 e2e(Kotlin·Go), 4단계 부하·메모리 측정(512m, NFR-006 축소판, CI).
+- 넘겨받은 남은 이슈(따로 커밋): deploy/README "M3 복구 런북" 5·6과 일일 dump 복원 줄을 이미지별 순서로 고쳤다(Go: 복원 → `migrate` → `reapply-revocations` → `start-sync-generation`, 거부 때 끝 상태와 로그). 운영은 건드리지 않았다. `TestMaintenanceCommands`에 Owner 선택을 읽지 못하는 경우를 로그 경고(seq·종류만)부터 그룹 결과(보관, 읽힌 선택은 `TRANSFER`)까지 따라가는 경우를 더했다. 경고 줄을 끄는 변이가 잡혔다.
+- 롤백 게이트: 엄격 교차 시나리오 `rollback-gate`(`parity/g7_test.go`). 계획서 4.3의 대상 여섯 가지(동기화 로그·푸시 대기열 JSON, 봉인 영수증, 갱신 재생 암호문, 푸시 토큰 암호문·색인, 초대·QR·설치 키 HMAC, 철회 원장 파일)를 앞 서버가 쓰고 전환 뒤 다른 서버가 읽고 쓴다. 단계마다 기대 상태와 값을 적었다. README 'G7 롤백 게이트'에 대상별로 게이트 단계와 같은 방향을 보는 G3~G6 교차 시나리오를 표로 적었다. 계획서 4.3·4.2 7에 결과를 적었다.
+- 1단계 리뷰 반려 수정: PITR 복구 런북 5번의 Go `migrate` 줄이 `.env`의 `JDBC_URL`(compose `postgres`, 원래 볼륨)에 돌던 것을 고쳤다. 4번에서 복원 컨테이너 `<restored>`를 프로젝트 네트워크에 띄우고, 5·6번의 모든 명령이 그것을 가리키게 적었다(`migrate`는 `-e FLYWAY_URL=…<restored>…`, 서버 이미지 명령은 `-e JDBC_URL=…<restored>…`, 리허설 `pitr-rehearsal.sh`와 같은 방식). `migrate`는 G8에서 `compose.oracle.yaml`에 넣는 서비스 기준으로 고쳤다(지금은 없음). 일일 dump 복원은 운영 DB 자신이 대상이라 그대로 돌린다고 덧붙였다.
+
+## Go G7 2단계 앞부분: Kotlin 시험 범위표와 빈 곳 시나리오(2026-12-29, 브랜치 `server-go-g7`)
+
+- 범위표 `server-go/parity/coverage.md`: Kotlin 서버 `@Test` 284개마다 그 동작을 보는 비교 시나리오(`s:`)·Go 시험(`go:`)·2단계 뒷부분 시나리오(`g7:`)·해당 없음(`na`, 9줄: Gradle 경계 2, 스키마 이행 SQL 7)을 적었다. 1단계 기록의 "285개"는 284개가 맞다.
+- 검사 `TestCoverageTable`·`TestCheckCoverage`(`parity/coverage_test.go`): Kotlin 소스의 `@Test` 목록과 표가 한 줄씩 같은지, 적은 시나리오와 Go 시험이 있는지 본다. CI `parity` 잡의 `-run`에 넣었다. `g7:` 참조 13개(시나리오 11개)는 뒷부분 몫이다.
+- 빈 곳이던 Go 시험 5개: 비밀 같은 응답 필드의 봉인·허용 목록, 세대 파일을 못 쓸 때 되돌림, Firebase 네트워크 실패, Firebase 로그인 라우트, orb 계약 예시.
+- 빈 곳 비교 시나리오 26개(23개 교차, `parity/g7p2{,s,p,t}_test.go`): 기기·세션 9, 동기화·행동 7, QR·권리·그룹 6, 시간(DST, 울림 하한, 재적용 기간) 4. 알람 목록·같은 순간의 ring-plan이 알람 ID 순이라 고정된 낮은 ID와 만드는 순서로 기록을 결정적으로 했다. 색 없는 그룹의 orb는 무작위 ID에서 나와 Go 시험이 맡는다.
+- 변이 10개(로컬 Go끼리)가 모두 잡혔다. Go끼리 두 번 연속 26개 모두 통과.
+- README 'G7 2단계 앞부분'.
+- 2a 리뷰 반려(범위표 거짓 대응, 표본 28줄 중 3줄) 수정: 표 전체를 시험 본문의 단언 단위로 다시 대조했다. `.expect(`·`.expectCode(`·`assert…(`·`fail(`·`.revoked()`를 글자 그대로 세어 284개 시험에 2,338개, 단언마다 같은 상태의 같은 요청을 보내는 시나리오 단계나 같은 규칙의 Go 시험을 찾았다. 빈 곳이 있던 줄 81줄(참조를 더한 줄 75, 기존 참조에 단계·입력을 더한 줄 6).
+- 더한 것: 새 시나리오 26개(`parity/g7p2g_test.go` 10, `g7p2h_test.go` 16, 23개 교차, 요청 단계 314곳·DB 확인 108곳), `revoke`에 전체 로그아웃 뒤 새 세션 확인 한 단계, 새 Go 시험 6개(Kotlin 라벨 문자열, 영수증 봉인 바이트, 크기 초과 강등, 동시 클레임, 끝난 페어링 긴 대기, 봉인 필드 검사의 합성 패키지), 기존 Go 시험에 Kotlin 입력 그대로의 사례(Firebase 21, 로캘 4, 명령줄 1, 재적용이 세대를 시작하지 않는다는 단언).
+- 리뷰 남은 이슈: 봉인 필드 검사(`TestSecretLikeFieldsAreSealedOrAllowed`)가 소스를 형 검사(`go/types`)해 멤버 종류로 판정하게 바꿨다(이름 붙은 문자열 형, 포인터, 슬라이스, json 이름 없는 임베드 구조체의 멤버).
+- 변이(로컬): 끝난 페어링 판정 빼기, 임베드 따라가기 빼기, 포인터 벗기기 빼기가 모두 잡혔다.
+
+## Go G7 2단계 뒷부분: 동시성·권한 행렬·20명 전파(2026-12-29, 브랜치 `server-go-g7`)
+
+- 범위표의 `g7:` 13줄을 맡는 비교 시나리오 14개(`parity/g7p2b_test.go` 12, `g7p2m_test.go` 2, 모두 교차): `race-device-limit`, `race-own-snooze`, `race-remote-snooze`, `race-invite`, `race-group-delete`, `race-pairing-complete`, `race-succession/{locks,leave-delete,owners,transfers}`, `race-web-sign-in`, `race-ringer`, `authorization-matrix`(143행), `fanout-twenty`. 표의 `g7:`를 모두 `s:`로 바꾸고 검사가 `g7:`를 거부하게 했다.
+- 하니스(`parity/race_test.go`): 동시 구간은 상태·코드 개수(`Race`·`RaceBy`), 이긴 쪽과 상관없는 값(`invariant`, `state`), 이긴 쪽에 따라 달라지는 열만 빼거나 접은 셈 요약(`Count`·`CountWhere`, 없는 열은 실패)으로 기록하고, 앞뒤의 결정적인 부분은 그대로 바이트로 비교한다. 승계처럼 이긴 쪽이 쓰는 내용이 달라지는 경우는 그룹 행을 잡고 하나씩 보내 순서를 고정(`inOrder`)하고 두 순서를 모두 돌려 전부 비교한다. `PARITY_RACE_SERIAL=1`(로컬)로 두 승자 순서를 모두 확인했다. 여러 사람에게 가는 전파는 `DrainSorted`(이름표로 바꿔 정렬)로 기록한다.
+- 정규화: 본문을 읽지 않는 라우트(resync)의 영수증 해시(빈 본문 위)도 다시 계산한다(`TestRenderRecomputesBodilessReceiptHashes`).
+- 2a 재리뷰 남은 이슈: `pairing-gaps`가 QR 토큰을 poll 비밀로 보내는 세 요청, `rights-gaps`의 `groupId:"bad"` 400과 다른 그룹 멤버 승계자 선택의 대체 규칙, README 세는 법에 "호출되면 실패" 꼴을 세지 않는다는 한 줄.
+- 변이(로컬): 잠금 빼기 4종(users 행 두 가지, 게이트+본인 상태, 그룹 행)과 삭제 때 넘기기 빼기, 셈 요약 접기 무시가 잡혔다. 본인 스누즈 잠금 변이는 처음에 살아남아(첫 판은 행 첫 삽입이 직렬화) 행이 있는 둘째 판을 더했다. 초대 행 잠금, 게이트 잠금만, `departAccount`의 그룹 잠금은 다른 잠금·조건부 UPDATE가 직렬화해 같은 결과다.
+- 로컬 Go끼리 전체 365초 통과. README 'G7 2단계 뒷부분', 계획서 4.2 1 결과 줄.
+
+## Go G7 3단계: 실서버 스모크 e2e(2026-12-29, 브랜치 `server-go-g7`)
+
+- 계획서 3.4의 실서버 스모크: `web/smoke/server.spec.ts`, `web/playwright.smoke.config.ts`, `.github/ci/server-e2e.sh kotlin|go`, CI 잡 `smoke`(Kotlin·Go 두 개, push마다). 배포 compose 스택(Caddy·서버 이미지·PITR PostgreSQL, Go는 migrate·512m)을 `127.0.0.1:8088`에 띄우고 `dev-insecure`로 돈다.
+- 단계: QR 로그인(휴대폰 미리보기·승인, 긴 대기), 웹에서 일정 만들기, 웹 울림 켜기(이벤트 스트림, 휴대폰이 만든 알람이 10초 안에 ring-plan에 옴), 그룹 초대와 두 번째 사람 가입, 로그아웃(revoke, 쿠키 무효, 기기 빠짐). 실행 내내 API 5xx와 CSP 위반이 없어야 한다.
+- 로컬(Go 서버를 호스트에서, Caddy 컨테이너 앞에 둠): 통과 약 9초. 변이 두 개(스트림 envelope 프레임 빼기, 쿠키 `Path` 바꾸기)가 각각 울림 단계와 로그인 단계에서 잡혔고 되돌렸다.
+- 2b 리뷰 남은 이슈: 동시성 셈 요약 네 곳(`race-own-snooze`·`race-remote-snooze`·`race-invite`·`race-web-sign-in`)이 `payload`·`response_body`를 통째로 빼지 않고 이긴 쪽에 따라 달라지는 값만 가린다(`maskedValues`·`maskedKeys`·`onlyWhere`, web-sign-in은 가릴 것이 없어 그대로 비교). 새 교차 시나리오 `race-group-full`(멤버 19명 그룹의 마지막 자리를 넷이 동시에 수락: `200 ×1, 422 GROUP_FULL ×3`), 수락의 그룹 행 잠금을 빼면 이 시나리오만 잡는다(`race-invite`는 통과). README 동등 변이 1이 `race-invite`에서만 성립한다고 밝혔다. `DrainSorted`의 uuid 가림은 그대로.
+- README 'G7 3단계', 'G7 2단계 뒷부분' 갱신, 계획서 3.4 결과 줄, AGENTS.md 검증 목록 한 줄.
+
+## Go G7 3단계 리뷰 뒤 정리와 CI checkout 제한(2026-12-30, 브랜치 `server-go-g7`)
+
+- README 'G7 3단계': 스트림 없이 다시 읽는 때를 바로잡았다(15분 주기와, 스트림이 닫힌 뒤 30초 `EVENTS_RETRY_MS`, 둘 다 10초 창 밖). 스모크의 휴대폰 역할 요청도 5xx면 그 자리에서 실패한다.
+- CI: `ci.yaml` 12곳과 `package.yaml` 1곳의 `actions/checkout`에 단계 제한 10분. 지난 CI 40번(checkout 1022번)에서 끝난 것 가운데 가장 느린 것이 301초였고 거의 다 35초 아래였다. 멈춘 fetch 4번(27~40분, 셋은 잡 제한에 끊김)은 이제 10분에 실패해 그 잡만 다시 돌린다. 재시도 래퍼는 넣지 않았다.
+
+## Go G7 4단계: 부하·메모리 측정(2026-12-30, 브랜치 `server-go-g7`)
+
+- 부하 생성기 `server-go/cmd/loadgen`(표준 라이브러리만)과 손으로 돌리는 워크플로 `.github/workflows/load.yaml`(`workflow_dispatch`, 서버마다 러너 하나), 스크립트 `.github/ci/server-load.sh kotlin|go`. 배포 compose 스택을 운영 한도 그대로 띄우고(Kotlin 2g, Go 512m·`GOMEMLIMIT 400MiB`, 둘 다 0.55 CPU, PostgreSQL 3g·0.60), Caddy 없이 서버 주소로 바로 보낸다(사람마다 `X-Forwarded-For`). GC 기록만 더 켠다.
+- 기본 부하는 PRD NFR-006 목표(스트림 200, 20 req/s, 전파 100/s 버스트). 단계별 지연, 서버·PostgreSQL cgroup(메모리, CPU, CFS 제한), GC 요약, outbox 상태를 남긴다. 기대하지 않은 응답이나 끊긴 스트림, OOM이면 실패.
+- 워크플로는 GitHub에 한 번 돌아야 dispatch가 되어(그 전에는 404) 이 브랜치·이 파일에만 거는 임시 push 트리거로 등록하고, 다음 커밋에서 뺐다. 그 push 실행이 기본 부하로 한 번 돌았다.
+- 결과(1배 run 52568790321, 5배 run 52568802761, 실패 0): 서버 메모리 최대 Go 36.6·43.6 MiB, Kotlin 223.4·252.0 MiB. 1배 steady 읽기 p95 Go 1.3~2.1ms, Kotlin 31.5~34.6ms. 5배에서 Kotlin 서버는 CPU 한도(주기의 85% 제한), Go는 PostgreSQL이 한도(burst 주기의 99%)에 걸린다. GC 멈춤 합(1배) Kotlin 3.1초, Go 22ms.
+- 권장: G8 리허설까지 512m 그대로, 운영 데이터로 잰 뒤 줄일지 정함. README 'G7 4단계', 계획서 4.2 3·4.4 결과 줄, AGENTS.md 검증 목록 한 줄.

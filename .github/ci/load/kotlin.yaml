@@ -1,0 +1,6 @@
+# The load test only (.github/ci/server-load.sh): the Kotlin server as deploy/compose.yaml runs it, with the JVM's GC log on
+# stderr (the application logs to stdout), for `loadgen gc -format jvm`.
+services:
+  server:
+    environment:
+      JAVA_OPTS: -Xmx1280m -XX:MaxDirectMemorySize=192m -Xlog:gc:stderr

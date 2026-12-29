@@ -1,0 +1,77 @@
+name: load
+# The load and memory test (docs/server-go-plan.md 4.2 3 and 4.4, G7 stage 4): by hand only, the same load
+# (server-go/cmd/loadgen) against the Kotlin server and the Go server, each on its own runner in the deploy compose stack with
+# the production limits (.github/ci/server-load.sh). The default load is PRD NFR-006's verification target: 200 event
+# streams, 20 requests a second, a fan-out burst of 100 a second. The summary goes to the run's page and the artifact
+# load-<server> (only values the run made up). Shared runners vary, so a run is a measurement, not a gate; the results are
+# written down in server-go/README.md 'G7 4단계'.
+on:
+  workflow_dispatch:
+    inputs:
+      server:
+        description: The servers to load
+        type: choice
+        options: [both, go, kotlin]
+        default: both
+      users:
+        description: People (loadgen -users)
+        default: "200"
+      streams:
+        description: Event streams held open (loadgen -streams, at most 200 and at most the people)
+        default: "200"
+      rps:
+        description: Requests a second in the steady mix (loadgen -rps)
+        default: "20"
+      steady:
+        description: The steady phase (loadgen -steady)
+        default: 10m
+      extra:
+        description: More loadgen flags, space-separated (e.g. -burst 2m -fanout 200)
+        default: ""
+permissions:
+  contents: read
+jobs:
+  load:
+    name: load (${{ matrix.server }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        server: ${{ fromJSON(inputs.server == 'both' && '["kotlin","go"]' || format('["{0}"]', inputs.server)) }}
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 10
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
+      # As ci.yaml's image job, one flagged retry of the Kotlin image (Gradle inside reaching Maven Central).
+      - if: matrix.server == 'kotlin'
+        run: |
+          docker build -f deploy/server.Dockerfile --build-arg GRADLE_MAX_WORKERS=4 -t lets-alarm-server:local . || {
+            echo "::warning title=load kotlin::server image build failed once, retrying"
+            docker build -f deploy/server.Dockerfile --build-arg GRADLE_MAX_WORKERS=4 -t lets-alarm-server:local .
+          }
+      - if: matrix.server == 'go'
+        run: docker build -f deploy/server-go.Dockerfile -t lets-alarm-server-go:local .
+      - run: docker build -f deploy/postgres-pitr.Dockerfile -t lets-alarm-postgres:local .
+      - run: nproc; free -m; uname -r
+      # The inputs go through the environment, not into the script's text.
+      - env:
+          LOAD_OUT: ${{ runner.temp }}/load-${{ matrix.server }}
+          LOAD_USERS: ${{ inputs.users }}
+          LOAD_STREAMS: ${{ inputs.streams }}
+          LOAD_RPS: ${{ inputs.rps }}
+          LOAD_STEADY: ${{ inputs.steady }}
+          LOAD_EXTRA: ${{ inputs.extra }}
+          SERVER: ${{ matrix.server }}
+        run: |
+          read -ra extra <<< "$LOAD_EXTRA"
+          .github/ci/server-load.sh "$SERVER" -users "$LOAD_USERS" -streams "$LOAD_STREAMS" -rps "$LOAD_RPS" -steady "$LOAD_STEADY" "${extra[@]}"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: load-${{ matrix.server }}
+          path: ${{ runner.temp }}/load-${{ matrix.server }}/
+          retention-days: 30

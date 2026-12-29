@@ -64,13 +64,13 @@ func TestNames(t *testing.T) {
 
 func TestValidLocale(t *testing.T) {
 	for _, ok := range []string{"ko", "ko-KR", "zh-Hans-CN", "en-US-x-test", "de-1996", "abcdefgh", "unde", "ko-aaaaaaaa-bbbbbbbb-cccccccc-ddddd",
-		"UND", "Und", "UND-KR", "UND-x", "und-cmn", "und-cmn-Hans", "und-CMN", "zh-min-nan", "art-lojban", "un", "iw"} {
+		"UND", "Und", "UND-KR", "UND-x", "und-cmn", "und-cmn-Hans", "und-CMN", "zh-min-nan", "art-lojban", "un", "iw", "zh-Hant-TW", "es-419"} {
 		if err := validLocale(ok); err != nil {
 			t.Errorf("validLocale(%q): %v", ok, err)
 		}
 	}
 	for _, bad := range []string{"", "k", "ko_KR", "ko-", "-ko", "abcdefghi", "und", "und-KR", "und-Hans", "und-Hans-cmn", "und-x-foo",
-		"und-001", "und-ab-cde", "1a", "ko-" + strings.Repeat("a", 9), "ko-aaaaaaaa-bbbbbbbb-cccccccc-dddddd", "i-default", "x-foo"} {
+		"und-001", "und-ab-cde", "1a", "ko-" + strings.Repeat("a", 9), "ko-aaaaaaaa-bbbbbbbb-cccccccc-dddddd", "i-default", "x-foo", "123", strings.Repeat("x", 36)} {
 		if err := validLocale(bad); err == nil {
 			t.Errorf("validLocale(%q) accepted", bad)
 		}

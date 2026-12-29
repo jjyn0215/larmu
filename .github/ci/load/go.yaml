@@ -1,0 +1,6 @@
+# The load test only (.github/ci/server-load.sh): the Go server as deploy/compose.server-go.yaml runs it (512m, GOMEMLIMIT
+# 400MiB), with the runtime's GC trace on stderr (slog writes stdout), for `loadgen gc -format go`.
+services:
+  server:
+    environment:
+      GODEBUG: gctrace=1

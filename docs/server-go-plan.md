@@ -156,6 +156,7 @@
 새 시험 묶음 `server-go/parity/`(Go `testing`, 별도 빌드 태그). 틀은 G3 1단계에서 만들었다(2026-12-22, 설계·CI 비용·정규화는 `server-go/README.md` '비교 시험'). LISTEN 연결과 그 알림 버리기 갈고리(`/_test/listener`)는 G5 2단계(2026-12-28)에서 더했고, 이벤트 스트림은 프레임 단위로 읽어 비교한다(README 'G5 2단계'). 워커 한 번 비우기(`/_test/worker`)·보낸 푸시 목록(`/_test/pushes`)과 송신 결과 대본(`/_test/push-results`)은 G5 3단계 앞부분(2026-12-28)에서 더했다(README 'G5 3단계 앞부분', 재시도 대기는 범위를 확인한 뒤 가린다). 가짜 FCM(`/_test/fcm`·`/_test/fcm-requests`: 두 서버의 운영 FCM 송신기를 각자 가짜 FCM에 붙여 wire·요청 수·분류를 비교)은 G5 3단계 뒷부분(2026-12-29)에서 더했다(README 'G5 3단계 뒷부분'). QR 로그인 코드 대본(`/_test/pairing-draws`: 두 서버의 코드·보기 난수를 같은 값으로 정함)은 G6 1단계(2026-12-29)에서 더했다(README 'G6 1단계'). 권리 작업 한 번(`/_test/rights-jobs`: 내보내기 만료와 계정 삭제 처리)과 가짜 Identity Toolkit(`/_test/auth-admin`·`/_test/auth-admin-requests`: 두 서버의 운영 Firebase 계정 삭제기를 각자 가짜 주소에 붙여 wire·요청 수·분류를 비교)은 G6 2단계(2026-12-29)에서 더했다(README 'G6 2단계'). 정기 작업 한 번(`/_test/housekeeping`: 그 서버의 `Housekeeping.runOnce`, 철회 원장 폴더는 실행마다 하나를 주고 전환해도 넘김)은 G6 3단계 앞부분(2026-12-29)에서 더했다(README 'G6 3단계 앞부분'). 운영 명령 한 번(`/_test/command`: 그 서버의 시나리오 앱으로 `unseal-receipts`·`reapply-revocations`·`start-sync-generation`을 돌려 로그의 수나 명령줄 거부 메시지를 돌려줌, 원장 폴더는 실행의 것)은 G6 3단계 뒷부분(2026-12-29)에서 더했다(README 'G6 3단계 뒷부분').
 
 1. 시나리오 = HTTP 요청 순서 + 시계 조작 + 워커·정기 작업 실행 + 기대(상태 코드, 본문, DB 상태). 기존 Kotlin 테스트 285개의 HTTP 흐름을 옮겨 적는다(`TestSupport.kt`의 `call`·`enroll`·`login`·`web` 도우미와 같은 모양).
+   결과(G7 2단계 앞부분, 2026-12-29): 지금 Kotlin `@Test`는 284개다. 시험마다 그 동작을 보는 비교 시나리오·Go 시험을 `server-go/parity/coverage.md`에 한 줄씩 적고, `TestCoverageTable`이 CI에서 Kotlin 소스와 대조한다. 해당 없음은 9개(Gradle 경계 2, Kotlin이 실행하는 스키마 이행 SQL 7)다. 2단계 뒷부분에서 동시성·권한 행렬·20명 전파 시나리오 14개를 넣어 표의 `g7:` 13줄을 모두 시나리오로 바꿨고, 검사는 이제 `g7:`를 거부한다(동시 구간은 상태 개수·불변식·셈 요약, 이긴 쪽이 쓰는 내용을 바꾸는 승계는 순서를 고정해 두 순서 모두 바이트 비교, `server-go/README.md` 'G7 2단계 뒷부분'). 2a 리뷰 반려(표본 28줄 중 3줄이 Kotlin 단언 일부를 보지 않음) 뒤 표 전체를 시험 본문의 단언 2,338개 단위로 다시 대조해 81줄을 보강했다(시나리오 26개, Go 시험 6개, 기존 시나리오·Go 시험에 단계와 입력, 방법은 `server-go/README.md` 'G7 2단계 앞부분').
 2. 같은 시나리오를 **Kotlin 서버와 Go 서버에 각각** 새 DB(같은 Flyway 마이그레이션)로 돌리고, 결과를 정규화해 비교한다.
    - 정규화: 요청 ID, 무작위 토큰·UUID(등장 순서로 별칭), 서버 시각(시험 시계로 고정)을 바꿔 쓴 뒤 바이트 비교.
    - DB 비교: 시나리오 끝에 주요 테이블을 정렬해 덤프하고(무작위 값 별칭), 두 서버 결과를 비교. **`sync_events`·`delivery_outbox`의 JSON payload와 암호문 형식**도 대상이다.
@@ -196,6 +197,7 @@
 
 - 지금 Playwright e2e는 Vite 개발 서버와 **가짜 API**(`?mock=e2e`)로 돈다(`web/playwright.config.ts`) [사실]. 그래서 서버를 바꿔도 그대로 통과하며, 서버 동등성의 근거가 되지 못한다.
 - 추가: **실서버 스모크 e2e**(새 파일 몇 개): 빌드한 웹 + Caddy + 서버(`dev-insecure`) + PostgreSQL을 CI에서 띄우고 로그인, 알람 만들기, 그룹·초대, 웹 울림 등록, QR 로그인 대기, 로그아웃을 돈다. 같은 스모크를 Kotlin·Go 각각에 돌린다.
+- 결과(G7 3단계, 2026-12-29): `web/smoke/server.spec.ts`(설정 `web/playwright.smoke.config.ts`)를 `.github/ci/server-e2e.sh kotlin|go`가 배포 compose 스택(Caddy, 서버 이미지, PITR PostgreSQL, Go는 `compose.server-go.yaml`의 migrate와 512m) 위에서 돌린다. CI 잡 `smoke` 두 개가 push마다 돈다. 휴대폰 쪽은 시험의 API 클라이언트가 맡고, 두 번째 사람의 웹 로그인은 Google 뒤에 웹이 보내는 두 요청을 페이지에서 직접 보낸다. 단계와 보지 않는 것은 `server-go/README.md` 'G7 3단계'.
 
 ### 3.5 지금 앱과의 확인
 
@@ -216,6 +218,7 @@
 1. CI: Go 단위·fixture·비교 시험·계약 골든·실서버 스모크 초록, amd64·arm64 이미지.
 2. 운영 데이터 리허설: VM에서 최신 백업 덤프를 **우리 postgres 컨테이너 안의 별도 데이터베이스**(예: `alarm_rehearsal`)로 복원하고, Go 이미지를 일회성 컨테이너(`docker compose run --rm`, 푸시 끔, 워커 끔)로 그 DB에 붙여 읽기 경로(프로필, 알람 목록, 동기화 스냅샷, 계획)를 Kotlin 응답과 비교한다. 끝나면 DB를 지운다. 운영 데이터를 VM 밖으로 옮기지 않는다(7절 S6).
 3. 메모리 실측: 리허설과 CI 부하 시험에서 RSS·GC를 재고 `mem_limit`을 정한다.
+   결과(G7 4단계, 2026-12-29): CI 부하 시험(`load.yaml`, 손으로)으로 같은 부하를 두 서버에 따로 걸었다. PRD NFR-006 부하(스트림 200, 20 req/s, 전파 100/s 버스트)에서 서버 메모리 최대가 Go 36.6 MiB·Kotlin 223.4 MiB, 그 5배에서 Go 43.6 MiB·Kotlin 252.0 MiB였고 두 서버 모두 실패 0이다. 5배에서는 Kotlin 서버가 CPU 한도에 걸리고, Go에서는 PostgreSQL이 걸린다. `mem_limit`은 리허설(2)에서 운영 데이터로 RSS를 잰 뒤 정하고, 그때까지 512m을 둔다. 수치와 해석은 `server-go/README.md` 'G7 4단계'.
 4. **저장된 시간대 이름 대조**: 리허설 DB에서 보존된 모든 `alarm_versions.zone_id`와 `users.display_zone_id`(둘 다 Kotlin `Zones.requireIana`를 거쳐 저장됨, `Accounts.kt:187,222`)의 서로 다른 값을 뽑아 Go 허용 목록(`server-go/internal/domain/zonenames.go`)과 대조한다. Go가 쓰기에서 받는 목록은 S10까지 여기서 `EST`·`HST`·`MST`·`ROC`를 뺀 것이다(3.2 6 결정). 이 네 이름은 Kotlin도 거부하므로 저장된 값에 없어야 하고, 있으면 그 값도 보고한다.
    목록에 없는 값(예: `SystemV/*`)이 있으면 처리 방침(예: 읽기는 그대로 두고 편집만 거부, 같은 시간대의 정식 이름으로 바꾸는 마이그레이션, Go 목록에 예외로 추가)을 사용자와 정한 뒤 전환한다. 없으면 그 결과(값 수, 대조한 목록의 tzdb 버전)를 기록한다.
 5. **스누즈 끝이 없는 SNOOZED 본인 상태 대조**: 리허설 DB에서 `SELECT count(*) FROM member_states WHERE own_kind = 'SNOOZED' AND own_snooze_until IS NULL`의 행 수를 센다.
@@ -223,6 +226,7 @@
    Kotlin은 그 상태를 그대로 판정에 넣는다(`Member.kt` `OwnState`에 생성자 검사 없음). 0이 아니면 처리 방침(행 정리, Go가 그 행만 건너뜀 등)을 사용자와 정한 뒤 전환한다. 0이면 그 결과를 기록한다.
 6. **정기 작업이 운영 경로에서 도는지 확인**(G6 2단계 리뷰, 2026-12-29): 권리 작업(`CompleteExports`·`ProcessDeletions`)을 포함한 정기 작업(Kotlin `Housekeeping.runOnce`)이 Go 운영 바이너리의 `serve`에서 `WORKER_ENABLED`일 때 실제로 돌아야 한다. 연결되지 않은 채 전환하면 계정 삭제 요청이 처리되지 않고(데이터와 Firebase 계정이 남음), 내보내기 파일이 만들어지지 않으며, 보존 기간(개인정보 처리방침 4)이 지켜지지 않는다. 그래서 운영 빌드로 `serve`를 띄워 정기 작업이 돈 것을 확인하는 시험이 CI에서 초록이기 전에는 전환하지 않는다. 연결과 그 시험(`cmd/server` `TestServeHousekeeping`: `WORKER_ENABLED`면 내보내기·계정 삭제·원장 파일·90일 감사 정리가 돌고, 끄면 돌지 않음)은 G6 3단계 앞부분에서 넣었다. 전환 리허설에서는 운영 이미지의 로그에 `housekeeping` 줄이 1분마다 찍히는지도 본다.
 7. **복구 런북의 migrate 순서**(G6 3단계 뒷부분, 사용자 결정 2026-12-29): Kotlin 이미지의 `reapply-revocations`는 복원된 DB를 그 이미지의 스키마로 올리는 migrate를 먼저 하지만, Go 이미지는 운영 명령에서도 마이그레이션을 하지 않고 스키마가 V13인지 확인만 한다(아니면 1로 끝남, `server-go/README.md` 알려진 차이 27). 그래서 전환 전에 deploy/README "M3 복구 런북" 5·6과 일일 dump 복원 절차를 Go 이미지용으로 고친다: 복원 → `migrate` 서비스(Flyway CLI 일회성) → `reapply-revocations <journal-dir>` → `start-sync-generation <journal-dir> --after-restore` → 서비스 개방. 원장 폴더가 없거나 읽을 수 없는 줄이 있으면 Go는 아무것도 바꾸지 않고 1로 끝나므로(README 'G6 3단계 뒷부분'), 리허설에서 그 경우의 로그를 운영자가 읽고 조치하는 순서도 런북에 적는다.
+   결과(G7 1단계, 2026-12-29): deploy/README "M3 복구 런북" 5·6과 일일 dump 복원 줄을 이미지별 순서로 고쳤다(Go: 복원 → `migrate` → `reapply-revocations` → `start-sync-generation`). 거부(없는 원장 디렉터리, 읽을 수 없는 줄)는 끝 상태 1과 로그의 파일·줄을 보고 고친 뒤 다시 돌린다고 적었다. 운영은 건드리지 않았다.
 
 ### 4.3 운영 전환 절차(롤백 가능)
 
@@ -234,6 +238,8 @@
 
 **롤백 게이트(전환 전 필수)**: Go 서버가 쓴 행을 Kotlin 서버가 읽을 수 있어야 한다. 비교 시험에 "Go로 시나리오 실행 → 같은 DB로 Kotlin 기동 → Kotlin API로 읽기·쓰기" 묶음을 둔다. 대상은 `sync_events`·`delivery_outbox`의 JSON(Kotlin이 strict로 읽음), 봉인 영수증(AES-GCM + AAD 형식), 세션 갱신 재생 암호문, 푸시 토큰 암호문·색인, 초대·QR·설치 키 HMAC, 철회 원장 파일 형식.
 
+결과(G7 1단계, 2026-12-29): 대상 여섯 가지를 한 DB에서 먼저 쓰고 전환 뒤 다른 서버가 읽고 쓰는 엄격 교차 시나리오 `rollback-gate`를 비교 시험에 두었다(GK가 롤백 방향, CI `parity` 잡에서 매 push). 대상마다 같은 방향을 보는 G3~G6 교차 시나리오와의 대응표는 `server-go/README.md` 'G7 롤백 게이트'.
+
 ### 4.4 메모리 상한 변화
 
 | | 지금 [사실] | Go [추정] |
@@ -241,6 +247,8 @@
 | `server` | `mem_limit 2g`, `cpus 0.55`, `-Xmx1280m -XX:MaxDirectMemorySize=192m` | 시작 `mem_limit 512m`, `GOMEMLIMIT` 약 400MiB, `cpus` 그대로. 실측 뒤 줄이거나 늘림 |
 | `migrate` | 없음(서버 JVM 안에서 Flyway) | 일회성, JVM 기반 Flyway CLI라 `mem_limit 512m` 정도, 끝나면 내려감 |
 | 공용 VM | — | 상주 메모리가 약 1.5GB 줄어 PRD 6.6 여유분이 늘어난다(실측으로 확인) |
+
+실측(G7 4단계, CI 부하 시험, 4.2 3): 같은 부하에서 Go 서버는 37~44 MiB, Kotlin 서버는 220~250 MiB를 썼다(Kotlin JVM은 2코어 미만이라 SerialGC, 힙 50~67 MiB). 위 "약 1.5GB"는 한도끼리의 차이이고, 이 부하에서 실제로 줄어드는 상주 메모리는 약 180~210 MiB다. 운영 데이터와 오래 돈 Kotlin의 메모리는 G8 리허설에서 잰다. 자세한 것은 `server-go/README.md` 'G7 4단계'.
 
 ---
 
@@ -323,4 +331,4 @@ native-migration-plan 3.5절의 "Kotlin 서버를 서버 전용으로 좁히기"
 
 외부 라이브러리(이름만, 버전은 착수 때 고정): Go 표준 `net/http`·`log/slog`·`encoding/json`·`crypto/*`·`time/tzdata`, pgx v5, sqlc, testcontainers-go, Firebase Admin Go SDK(`firebase.google.com/go/v4`, FCM과 계정 삭제: ADR 0039, ID 토큰 검증에는 쓰지 않음: ADR 0036), Flyway CLI 공식 이미지.
 
-확인하지 못한 것: Go `encoding/json`과 kotlinx strict의 경계 동작 차이 전부(중복 키, 큰 수, 빈 객체·null 처리, 비교 시험으로 확인), Flyway CLI 이미지의 arm64 지원과 크기(착수 때 확인), Go 서버 실제 메모리(4.4는 추정).
+확인하지 못한 것: Go `encoding/json`과 kotlinx strict의 경계 동작 차이 전부(중복 키, 큰 수, 빈 객체·null 처리, 비교 시험으로 확인), Flyway CLI 이미지의 arm64 지원과 크기(착수 때 확인), 운영 데이터에서의 Go 서버 메모리(CI 부하 실측은 4.4 아래, 운영 데이터는 G8 리허설).
