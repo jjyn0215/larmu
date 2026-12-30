@@ -36,7 +36,9 @@ if "JAVA_OPTS" not in s.get("environment", {}) or "server-go" in s.get("image", 
 print(s["image"])') || die "$compose does not run the Kotlin server"
 docker image inspect -f "image $kimage {{.Id}} {{.Architecture}}" "$kimage" || die "no image $kimage on this host"
 dry=$(dcf up -d --no-build --no-deps --dry-run server 2>&1) || { echo "$dry"; die "dry-run failed"; }
-others=$(grep -oE 'Container [A-Za-z0-9_.-]+' <<< "$dry" | awk '{print $2}' | sort -u | grep -vx 'letsalarm-server-1' || true)
+# (a recreate shows the old container as <id12>_letsalarm-server-1 for a moment)
+others=$(grep -oE 'Container [A-Za-z0-9_.-]+' <<< "$dry" | awk '{print $2}' | sed -E 's/^[0-9a-f]{12}_//' | sort -u \
+  | grep -vx 'letsalarm-server-1' || true)
 [ -z "$others" ] || die "the dry-run touches other containers: $others"
 
 since=$(date -u +%FT%TZ)
