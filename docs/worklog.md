@@ -1936,3 +1936,4 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 번들(gzip, vite 보고): 앱 첫 진입 JS 180.4KB(`app` 93.7, `react` 58.5, `zod` 26.5, `schemeCore` 1.1, `preload-helper` 0.7), V0 176.6KB에서 +3.8KB(기준 +20KB 이하). `app.css` 27.7KB(V0 27.5). v4 화면 CSS(`v4.css` 24.4KB)와 화면 청크는 지금처럼 지연 로드다.
 - 스모크(`web/smoke/server.spec.ts`) 선택자를 v4로 바꿨다. 실서버 스택이 필요해 CI smoke 잡에서만 돈다.
 - 로컬: v4 프로젝트 전체 390개 통과(15.3분), 넘침 검사 36개, 날값 검사 4개, `lint-b2` 0, vitest는 sparse checkout에 `server/`가 없어 `legal.test.ts` 하나만 실패(파일 없음). 이 LXC의 headless Chrome은 한 페이지로 dev 서버를 수십 번 열면 `net::ERR_INSUFFICIENT_RESOURCES`로 빈 화면이 된다(master도 같음, CI에서는 없음). 실기기 확인(6.1)은 사용자 몫으로 남았다.
+- 첫 CI(#177)에서 스모크 두 잡이 같은 곳에서 실패했다: 새로 고친 뒤 "멤버와 권한" 탭 클릭이 먹지 않음. 추적을 보니 울리는 브라우저의 소리 잠김 띠가 첫 `pointerdown`에 사라지며 화면이 올라가 클릭이 다른 곳에 떨어졌다(실사용자도 겪는 앱 버그). 소리 풀기를 클릭으로 옮기고 단위 시험을 더했다(되돌리면 실패).
