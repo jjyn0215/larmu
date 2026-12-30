@@ -1928,3 +1928,13 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - `:app`: 빌드 속성 `-PlarmuApiBaseUrl`(debug 기본 에뮬레이터 호스트, release는 주지 않으면 로그인 없음), `-PlarmuDevAuth`(debug만), `-PlarmuFirebase`(`src/<buildType>/google-services.json`에서 그 applicationId의 웹 클라이언트와 API 키, 값은 출력하지 않음), debug만 평문 HTTP. 새 `:feature:account`(오늘 머리의 사람 아이콘)와 계약 문구 `app.acct.title`·`app.login.noGoogle`(ko·en·ja).
 - CI `android contract (go)`(`.github/ci/android-contract.sh`): 배포 compose의 Go 서버(dev-insecure, `PUSH_SENDER=log`)를 127.0.0.1:18080에 열고 `:core:data`의 계약 시험 8개를 앱의 클라이언트로, 엄격 디코딩으로 돌린다. 하나도 안 돌았거나 건너뛰었으면 실패.
 - 로컬(LXC): `:core:data` 27(계약 시험은 건너뜀), `:feature:account` 8, `:feature:today` 10, `:app` 28 통과. 결과는 `docs/android-next-verification.md`.
+
+### R3-1 첫 리뷰 반영(2026-12-30)
+
+- 백업·이전: Android 12+에서 `allowBackup=false`는 기기 간 이전을 막지 못한다. `data_extraction_rules.xml`(cloud-backup, device-transfer)과 `backup_rules.xml`로 앱 데이터의 모든 도메인을 뺐다(세션만 빼면 원장과 세션이 어긋나므로). 설치 ID는 `noBackupFilesDir` 파일로 옮기고, 세션은 저장할 때의 설치 ID에 묶어 다른 설치 ID에서는 읽지 않고 지운다. `BackupRulesTest`는 AGP가 Robolectric에 넘기는 병합 매니페스트를 읽는다(Robolectric의 `ApplicationInfo`는 `dataExtractionRulesRes`를 채우지 않음).
+- 로그인 직후 프로필 읽기의 401을 공통 판정에 태웠다. 세션은 그 뒤에 저장한다.
+- 401 갱신: 같은 토큰의 호출들이 갱신 하나와 그 결과를 함께 쓰고(실패해도 다시 시도하지 않음), 세션에 세대를 두어 기다리는 사이 다른 로그인이 되면 옛 요청을 새 토큰으로 보내지 않는다(`SESSION_CHANGED`). 사람이 필요한 갱신은 세션을 끝낸다(`app.ended.unknown`).
+- 사람 없는 갱신은 Credential Manager 대신 Firebase 갱신 토큰(`securetoken.googleapis.com`)으로 한다. `GetGoogleIdOption` 1.2.1에는 계정 힌트가 없어(javap로 공개 메서드 확인) 로그인한 계정을 지정할 수 없고, activity 없이 부르면 화면이 뜰 수 있어서다. 데스크톱 M10 L8과 같은 방식. ADR 0043 결정 10, 갱신 토큰의 위험은 "받아들인 것".
+- 계약 시험은 오류 몸체도 엄격히 읽는다(`apiCall(errors)`, `AccountRepository(errors)`), 이전 토큰 401의 코드까지 단언한다.
+- dev 토큰(`DevIdTokens`, `DevAuthModule`)을 `:core:data` debug 소스셋으로 옮겼다(Hilt `@Multibinds`). 계약 시험은 `src/testDebug`로.
+- 로컬(LXC): `:core:data` 45(+계약 8 건너뜀), `:app` 31, `:feature:account` 8, `:app:hiltJavaCompileRelease` 통과, 변이 9개 모두 잡힘. 결과는 `docs/android-next-verification.md`.

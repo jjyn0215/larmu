@@ -1134,3 +1134,17 @@ CI(R3-1):
 | 항목 | 결과 |
 |---|---|
 | CI #177(로컬 `da7cadd0`, 원격 `85c98309`) | 23개 잡 중 21개 초록(https://github.com/jjyn0215/larmu/actions/runs/52754559131). `android (new app)` 초록. 새 `android contract (go)`는 Go 서버를 띄워 계약 시험 7개를 실제로 돌렸고 2개가 실패했다. 시험의 가짜 기기들이 같은 설치 키를 써서, 서버가 두 번째부터를 같은 기기의 재설치로 보고 넘겨받았다(서버 V11). 그래서 네 번째 기기가 알람을 받았고, 전체 로그아웃 시험은 `SESSION_REVOKED` 대신 넘겨받기로 끝난 세션의 401을 받아 조용히 갱신했다. 앱 코드가 아니라 시험 결함이다. 기기마다 설치 키를 나누고, 넘겨받기 자체를 확인하는 시험을 더했다(8개). `web e2e 1/6`은 R0 때도 흔들린 `landing.spec.ts:536`(가짜 Google 버튼 5초 대기)이고 웹 코드는 그대로다 |
+| CI #178(로컬 `1fcabfa7`, 원격 `6feb86b8`) | 23개 잡 모두 초록, 재실행 없음(https://github.com/jjyn0215/larmu/actions/runs/52756683874). `android contract (go)`: 계약 시험 8개 실행, 건너뜀 0, 실패 0(잡 로그의 XML 확인 줄). `android (new app)`의 `:core:data` 시험은 실제 실행, 다른 모듈은 #177 결과 FROM-CACHE |
+
+### R3-1 첫 리뷰 반영(2026-12-30)
+
+바뀐 것: 백업·기기 간 이전 규칙과 설치 ID 위치·세션 묶기, 로그인 직후 프로필 401 판정, single-flight 갱신과 세대, 사람 없는 갱신을 Firebase 갱신 토큰으로, 계약 시험 오류 몸체 엄격 디코딩, dev 토큰을 debug 소스셋으로(ADR 0043 결정 2·3·6·7·8·10).
+
+LXC(자동):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:data` | 45 통과 + 계약 시험 8 건너뜀(서버 주소 없음). 새로: `AccountRepositoryTest` 21(11에서: 같은 토큰의 동시 401 다섯이 갱신 하나와 그 실패를 같이 씀, 새 토큰을 같이 씀, 기다리는 사이 세대가 바뀌면 다시 보내지 않고 받은 세션은 서버에서 끝냄, 사람이 필요한 갱신은 세션을 끝내고 더 묻지 않음, 다른 계정 토큰도 끝냄, 답 없는 갱신은 세션 유지, 계정의 403은 이유와 함께 끝냄, 갱신 토큰을 쓰고 바뀐 것을 저장, 로그인 직후 프로필 `SESSION_REVOKED`·`UNAUTHENTICATED`는 저장 안 함, 프로필 답이 없으면 토큰 이름으로 저장, 로그인마다 새 세대), `PrefsSessionStoreTest` 5(설치 ID는 `noBackupFilesDir`, 다른 설치 ID에서 읽힌 세션·끝난 이유는 지움), `FirebaseTokensTest` 4(Robolectric: 로그인 응답의 갱신 토큰, 갱신 요청 모양과 바뀐 갱신 토큰, 400·401·403은 사람 필요·503은 실패·연결 없음, Google 갱신은 갱신 토큰 없거나 다른 계정이면 사람 필요), `ApiResultTest` 3(앱은 모르는 멤버를 무시, 엄격 모드는 `UNREADABLE_RESPONSE`) |
+| `:app` | 31 통과(`BackupRulesTest` 3: 병합된 매니페스트의 `allowBackup=false`와 두 규칙, 두 규칙 모두 모든 도메인 제외). `:app:hiltJavaCompileRelease` 통과(release에는 dev 토큰 클래스 없음, 빌드 산출물로 확인) |
+| `:feature:account` | 8 통과 |
+| 변이 확인 | 9개를 하나씩 넣고 해당 시험 클래스를 돌렸고 모두 실패했다(끝난 뒤 소스 해시 대조): single-flight 없앰, 세대 확인 없앰, 프로필 `SESSION_REVOKED` 무시, 프로필 `UNAUTHENTICATED` 무시, `NeedsUser`에 세션 유지, 바뀐 갱신 토큰 버림, 설치 ID 묶기 없앰, 설치 ID를 `filesDir`로, 엄격 오류 디코딩 무시 |
