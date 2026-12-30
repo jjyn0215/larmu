@@ -42,6 +42,9 @@ flyway_state() {  # rows:sha256 of flyway_schema_history (cutover-go.sh compares
   rows=$(pg "SELECT installed_rank, coalesce(version, ''), checksum, success FROM flyway_schema_history ORDER BY installed_rank")
   echo "$(printf '%s\n' "$rows" | wc -l):$(printf '%s\n' "$rows" | sha256sum | cut -c1-16)"
 }
+for t in curl python3; do  # check-go.sh's HTTP checks, the scripts' parsing: missing, the switch would fail after the up
+  command -v "$t" > /dev/null || die "this host has no $t (the switch scripts need it)"
+done
 case $(uname -m) in aarch64 | arm64) arch=arm64 ;; x86_64 | amd64) arch=amd64 ;; *) die "unknown machine $(uname -m)" ;; esac
 
 echo "## $(date -u +%FT%TZ) prepare $ID (current $prev)"
