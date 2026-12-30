@@ -97,7 +97,9 @@ cutover() {  # cutover <ID> [public urls]: rc in $rc, output in $work/<ID>-cutov
 
 # 1. the switch
 A=20261230T100000Z
+echo "cutover trial: the stand-in runs at ${SECONDS}s"
 release "$A" "$tag" "$id"
+echo "cutover trial: prepare-go at ${SECONDS}s"
 for want in "migrations: 12 files, byte for byte the running Kotlin jar's" "added SERVER_GO_IMAGE=$tag" \
   "server: running = compose.oracle.kotlin.yaml's" "caddy: same apart from the release path" \
   "server: changed depends_on, environment, healthcheck, image, mem_limit, pull_policy; environment +GOMEMLIMIT,ZONEINFO -JAVA_OPTS" \
@@ -117,7 +119,7 @@ done
 [ "$(server_image)" = "$tag healthy" ] || fail "the server is $(server_image) after the switch"
 [ "$(history)" = "$h0" ] || fail "flyway_schema_history changed in the switch"
 expect "$base/records/$A-cutover.txt" "cutover-go.sh finished"
-echo "cutover trial: the switch ok ($(grep -m1 'healthy .*s after up' "$work/$A-cutover.txt"))"
+echo "cutover trial: the switch ok at ${SECONDS}s ($(grep -m1 'healthy .*s after up' "$work/$A-cutover.txt"))"
 
 # 2. the rollback by hand
 "$base/releases/$A/deploy/release/rollback-go.sh" "$P" > "$work/rollback.txt" 2>&1 || { cat "$work/rollback.txt"; fail "rollback-go.sh"; }
@@ -125,7 +127,7 @@ expect "$work/rollback.txt" "rollback-go.sh finished"
 [ "$(current)" = "$P" ] || fail "current is $(current) after the rollback"
 [ "$(server_image)" = "$kotlin_image healthy" ] || fail "the server is $(server_image) after the rollback"
 [ "$(history)" = "$h0" ] || fail "flyway_schema_history changed in the rollback"
-echo "cutover trial: the rollback ok"
+echo "cutover trial: the rollback ok at ${SECONDS}s"
 
 # 3. a switch whose up fails: rolled back by cutover-go.sh
 printf 'FROM %s\nENTRYPOINT ["/app/server", "no-such-command"]\n' "$tag" | docker build -q -t "$badtag" - >/dev/null
@@ -136,7 +138,7 @@ cutover "$B"
 expect "$work/$B-cutover.txt" "FAILED (switch): the Go server did not become healthy"
 expect "$work/$B-cutover.txt" "ROLLED BACK"
 [ "$(current)" = "$P" ] && [ "$(server_image)" = "$kotlin_image healthy" ] || fail "after the failed up: $(current), $(server_image)"
-echo "cutover trial: a failed up rolled back"
+echo "cutover trial: a failed up rolled back at ${SECONDS}s"
 
 # 4. a switch whose checks fail: rolled back by cutover-go.sh
 C=20261230T120000Z
@@ -152,4 +154,4 @@ ls "$base/backups"/alarm-*.dump | wc -l | xargs echo "cutover trial: dumps"
 for k in DB_PASSWORD APP_MASTER_KEY; do
   ! grep -rqF -- "$(sed -n "s/^$k=//p" "$base/.env")" "$work"/*.txt "$base/records" || fail "$k is in an output"
 done
-echo "cutover trial: ok"
+echo "cutover trial: ok at ${SECONDS}s"
