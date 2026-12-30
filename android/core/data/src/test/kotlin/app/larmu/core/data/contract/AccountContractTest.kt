@@ -35,7 +35,7 @@ import org.junit.Test
  * compose stack (AUTH_VERIFIER=dev-insecure, PUSH_SENDER=log) and passes its `/api/v1` as -PlarmuContractBaseUrl; without it
  * these are skipped (and that job fails when any is). The app's own Retrofit client and repository, decoding strictly: a member
  * the server writes that this app does not model fails here. Each test signs in subjects of its own; the server allows 30
- * sign-ins per address in 10 minutes, these use about 20.
+ * sign-ins per address in 10 minutes, these use 23.
  */
 class AccountContractTest {
     private val baseUrl: String? = System.getProperty("larmu.contract.baseUrl")?.takeIf { it.isNotBlank() }
@@ -49,8 +49,15 @@ class AccountContractTest {
 
     private fun subject() = "ct-" + UUID.randomUUID().toString().replace("-", "").take(20)
 
-    private fun device(store: MemorySessionStore = MemorySessionStore()) =
-        AccountRepository(api, store, listOf(DevIdTokens()), { FACTS }, POLICY) to store
+    private fun installKey() = (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "")
+
+    /**
+     * One phone: its own installation ID ([store]) and install key. The server takes a device over when a new installation
+     * brings an install key the account's live device holds (a reinstall, V11), so phones that are meant to be different
+     * never share one.
+     */
+    private fun device(store: MemorySessionStore = MemorySessionStore(), key: String = installKey()) =
+        AccountRepository(api, store, listOf(DevIdTokens()), { FACTS.copy(installKey = key) }, POLICY) to store
 
     @Test
     fun aNewAccountEnrollsSignsInAndReadsItsProfile() = runTest {
@@ -88,6 +95,25 @@ class AccountContractTest {
         assertNotEquals(first.token, second.token)
         val old = apiCall { api.profile(LarmuApi.bearer(first.token)) } as ApiResult.Failure
         assertEquals(401, old.status) // the device's earlier session ended with the new sign-in
+    }
+
+    @Test
+    fun aReinstallWithTheSameInstallKeyTakesTheDeviceOver() = runTest {
+        val who = subject()
+        val key = installKey()
+        val (before, beforeStore) = device(key = key)
+        before.signIn(SignInRequest.Dev(who))
+        val first = beforeStore.session.value!!
+        val (after, afterStore) = device(key = key) // a new installation ID, the same phone and signing key
+
+        assertEquals(SignInResult.Done(receiving = true, enrolled = false), after.signIn(SignInRequest.Dev(who)))
+
+        val second = afterStore.session.value!!
+        assertNotEquals(beforeStore.installationId, afterStore.installationId)
+        assertEquals(first.deviceId, second.deviceId)
+        assertEquals("2", second.epoch)
+        val old = apiCall { api.profile(LarmuApi.bearer(first.token)) } as ApiResult.Failure
+        assertEquals(401, old.status)
     }
 
     @Test
