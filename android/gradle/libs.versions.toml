@@ -2,6 +2,7 @@
 # checked together (android/README.md 「버전」 has the reasons and the compatibility checks). Only what the build uses now:
 # Retrofit + OkHttp come with R3. R1 adds kotlinx-serialization-json (the same version as -core) to :core:logic; it uses
 # java.time, not kotlinx-datetime. R2 adds Room (the ledger), coroutines-test and AndroidX Test core (2026-12-21, the same check).
+# R3-1 adds Retrofit, OkHttp, Credential Manager and Google ID (2026-12-30, the same check; android/README.md 「버전」).
 [versions]
 agp = "9.5.3"
 # Not the newest (2.5.0): Hilt 2.61 cannot read Kotlin 2.5 class metadata (kotlin-metadata-jvm 2.3.21 reads up to 2.4), so
@@ -21,6 +22,12 @@ room = "2.8.5"
 coroutines = "1.11.0"
 androidx-test-core = "1.7.0"
 work = "2.12.0"
+# Retrofit 3.0.0 asks for OkHttp 4.12; OkHttp 5 is its binary-compatible successor (the newest, 5.5.1, is what resolves).
+retrofit = "3.0.0"
+okhttp = "5.5.1"
+# Credential Manager 1.6.0: the newest stable (1.7.0 is alpha). googleid 1.2.1: the newest.
+credentials = "1.6.0"
+googleid = "1.2.1"
 # SDK levels: minSdk as the old app (29) so every device that has it gets the update; target as the old app (37). Compiled
 # against 37.2 (the newest stable platform): Compose 1.13 (this BOM) requires 37.1+. Behaviour follows targetSdk, not this.
 android-minSdk = "29"
@@ -53,10 +60,18 @@ androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref =
 androidx-test-core = { module = "androidx.test:core", version.ref = "androidx-test-core" }
 androidx-work-runtime = { module = "androidx.work:work-runtime", version.ref = "work" }
 androidx-work-testing = { module = "androidx.work:work-testing", version.ref = "work" }
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "serialization" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+retrofit = { module = "com.squareup.retrofit2:retrofit", version.ref = "retrofit" }
+retrofit-kotlinx-serialization = { module = "com.squareup.retrofit2:converter-kotlinx-serialization", version.ref = "retrofit" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+okhttp-mockwebserver = { module = "com.squareup.okhttp3:mockwebserver3", version.ref = "okhttp" }
+androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "credentials" }
+androidx-credentials-play-services-auth = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "credentials" }
+googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

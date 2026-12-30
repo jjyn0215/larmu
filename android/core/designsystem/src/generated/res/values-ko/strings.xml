@@ -13,6 +13,7 @@
     <string name="act_snooze">스누즈</string>
     <string name="alarm_default">알람</string>
     <string name="alarm_groupDefault">그룹 알람</string>
+    <string name="app_acct_title">계정</string>
     <string name="app_ago_days">%1$s일 전</string>
     <string name="app_ago_hour">%1$s시간 전</string>
     <string name="app_ago_min">%1$s분 전</string>
@@ -116,6 +117,7 @@
     <string name="app_legal_terms">이용약관</string>
     <string name="app_login_devices">기기 정리</string>
     <string name="app_login_failed">로그인 실패. 다시 시도하세요.</string>
+    <string name="app_login_noGoogle">이 휴대폰에서는 Google 로그인을 쓸 수 없어요. 이 기기의 알람은 그대로 울려요.</string>
     <string name="app_login_notReceiving">로그인했어요. 알람 받을 기기가 다 차서 이 기기는 아직 알람을 받지 않아요.</string>
     <string name="app_mem_callout">역할은 일정 관리 권한이에요. 소유자와 관리자도 다른 멤버의 알람을 끌 수 없고, 원격 해제와 스누즈는 각 멤버가 알람마다 직접 허용했을 때만 적용돼요.</string>
     <string name="app_onNoRingHere">이 기기에서는 울리지 않아요.</string>

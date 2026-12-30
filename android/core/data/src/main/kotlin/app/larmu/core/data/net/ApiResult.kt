@@ -1,0 +1,65 @@
+package app.larmu.core.data.net
+
+import java.io.IOException
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.serialization.SerializationException
+import retrofit2.Response
+
+/**
+ * One answer of the server, judged in one place: [Ok], an HTTP [Failure] with the error body's code (and, with 401
+ * SESSION_REVOKED, its reason), or [Failure] without a status — no connection, a timeout, an answer this app cannot read.
+ */
+sealed interface ApiResult<out T> {
+    data class Ok<T>(val value: T) : ApiResult<T>
+
+    data class Failure(val status: Int?, val code: String, val reason: String? = null) : ApiResult<Nothing> {
+        /** 401 SESSION_REVOKED: the session was ended on purpose (signed out elsewhere, device removed, account deleted). */
+        val revoked: Boolean get() = status == 401 && code == SESSION_REVOKED
+
+        /** Any other 401: the token is unknown or expired — a renewal may help. */
+        val unauthenticated: Boolean get() = status == 401 && !revoked
+
+        /** Worth asking again later: no answer, 429 or 5xx. */
+        val transient: Boolean get() = status == null || status == 429 || status >= 500
+    }
+
+    companion object {
+        const val SESSION_REVOKED = "SESSION_REVOKED"
+        const val NO_CONNECTION = "NO_CONNECTION"
+        const val UNREADABLE = "UNREADABLE_RESPONSE"
+    }
+}
+
+/** Runs one Retrofit call and judges its answer; a coroutine's cancellation passes through. */
+suspend fun <T : Any> apiCall(block: suspend () -> Response<T>): ApiResult<T> = try {
+    val response = block()
+    if (response.isSuccessful) {
+        response.body()?.let { ApiResult.Ok(it) } ?: ApiResult.Failure(response.code(), ApiResult.UNREADABLE)
+    } else {
+        failureOf(response)
+    }
+} catch (e: CancellationException) {
+    throw e
+} catch (e: SerializationException) {
+    ApiResult.Failure(null, ApiResult.UNREADABLE)
+} catch (e: IllegalArgumentException) {
+    ApiResult.Failure(null, ApiResult.UNREADABLE) // kotlinx's MissingFieldException and friends
+} catch (e: IOException) {
+    ApiResult.Failure(null, ApiResult.NO_CONNECTION)
+}
+
+/** [apiCall] for an answer without a body (204): Ok(Unit). */
+suspend fun apiCallNoBody(block: suspend () -> Response<Unit>): ApiResult<Unit> = try {
+    val response = block()
+    if (response.isSuccessful) ApiResult.Ok(Unit) else failureOf(response)
+} catch (e: CancellationException) {
+    throw e
+} catch (e: IOException) {
+    ApiResult.Failure(null, ApiResult.NO_CONNECTION)
+}
+
+private fun failureOf(response: Response<*>): ApiResult.Failure {
+    val text = runCatching { response.errorBody()?.string() }.getOrNull()
+    val body = text?.let { runCatching { ApiJson.app.decodeFromString(ApiErrorBody.serializer(), it) }.getOrNull() }
+    return ApiResult.Failure(response.code(), body?.code ?: "HTTP_${response.code()}", body?.reason)
+}

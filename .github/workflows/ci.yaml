@@ -148,6 +148,33 @@ jobs:
             android/**/build/test-results/**/*.xml
           retention-days: 7
 
+  android-contract:
+    # The new Android app's account contract (ADR 0043 decision 6): the Go server from the deploy compose stack (dev-insecure
+    # ID tokens, PUSH_SENDER=log) and the app's own client against it, decoding strictly (.github/ci/android-contract.sh). Fails
+    # unless every contract test ran (none skipped). Pure JVM tests: no Robolectric jars.
+    name: android contract (go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 10
+      - uses: ./.github/actions/gradle
+        with:
+          android: 'true'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" > /dev/null'
+      - run: docker build -f deploy/server-go.Dockerfile -t lets-alarm-server-go:local .
+      - run: docker build -f deploy/postgres-pitr.Dockerfile -t lets-alarm-postgres:local .
+      - run: .github/ci/android-contract.sh
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-contract
+          path: |
+            android/core/data/build/reports/tests/
+            android/core/data/build/test-results/**/*.xml
+            ${{ runner.temp }}/android-contract/
+          retention-days: 7
+
   ui:
     name: shared UI ${{ matrix.shard }}
     runs-on: ubuntu-latest
