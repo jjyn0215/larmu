@@ -86,8 +86,10 @@ const NO_SPACES = (lang: Lang) => lang === 'ja' || lang.startsWith('zh');
  */
 const cut = (page: Page, orphans: boolean) => page.evaluate((orphans) => {
   const out: [string, string][] = [];
-  // Data the design cuts: web v4's week ends an alarm's name with an ellipsis and shows it whole in a tooltip (plan U10).
-  const byDesign = (el: Element) => el.closest('.wk-body .flag') !== null;
+  // Data the design cuts: web v4's week ends an alarm's name with an ellipsis and shows it whole in a tooltip (plan U10), and
+  // the schedules' today panel (its agenda) ends one on its line, whole in the list beside it and in the peek it opens. Which
+  // names are in today's agenda follows the day and the hour (a mock alarm called “스터디 접속” reads as `{ago} 접속`).
+  const byDesign = (el: Element) => el.closest('.wk-body .flag, .agenda .ag-n') !== null;
   if (orphans) {
     const letter = /[\p{L}\p{N}]/u;
     const rect = (node: Text, i: number) => { const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + 1); return r.getBoundingClientRect(); };
