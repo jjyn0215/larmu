@@ -20,6 +20,17 @@
 | A 시간대·시계 | 시간대 수동 변경, 시계 앞뒤로, DST 경계 | `cmd alarm set-timezone`·시계 설정 뒤 대사 로그와 예약 시각(IANA 계획대로, 중복·누락 없음) | 설정 앱에서 바꾼 뒤 같은 확인, 4대 |
 | A 부하(PRD 6.3.2, ADR 0037) | 알람 600개, 같은 시각 100개, 앱당 한도 | redroid에서 디버그 빌드의 시험용 수신기(`LoadProbeReceiver`, adb에서만): `PROBE_LIMIT`로 한도, `LOAD`로 첫 대사의 예약 수·시간, 같은 시각 100개의 연속 트리거와 채우기(`dumpsys alarm`의 `Pending alarms per uid`) | 제조사 한도가 다른지(`PROBE_LIMIT`, 디버그 APK와 adb), 실기기의 대사 시간 |
 
+### 매트릭스 B(계정, R3)를 누가 하나
+
+서버: CI와 에이전트는 dev-insecure Go 서버(`dev:<subject>` 토큰, `PUSH_SENDER=log`), 실기기 B는 이 LXC의 Go 서버를 Tailscale 주소(100.73.169.73)에만 열어 쓴다(ADR 0043 결정 4, 그 단계에서만 띄우고 끔). 운영 서버와 운영 계정에는 붙지 않는다. Firebase는 `letsalarm-dev`(사용자 결정 2026-12-30).
+
+| 시나리오 | CI(`android contract (go)`) | 에이전트(redroid) | 사용자 실기기 |
+|---|---|---|---|
+| 로그인(가입, 재로그인, 기기 한도, 갱신, 철회 뒤 끝남) | 앱의 클라이언트와 리포지토리로 Go 서버에(엄격 디코딩) | debug `-PlarmuDevAuth=true` APK로 로컬 Go 서버에 dev 로그인, 화면·세션 | Google 로그인(Credential Manager, `letsalarm-dev`), S24+·A40·K11 |
+| Google Play 서비스 없음 | — | — | J2 Pro: 로그인 대신 `app.login.noGoogle`, 로컬 알람은 그대로 |
+| 다른 기기에서 해제 → 이 기기 정지(FCM), 오프라인 해제 → 재연결 뒤 전송, 세션 철회 푸시 | 봉투·ACK 형식(R3-3·4) | SSE·동기화 로그(R3-2·3) | FCM 실제 수신과 정지(R3-3 뒤) |
+| 사용자 할 일 | — | — | 실기기 B 때 휴대폰의 Tailscale 켜기 |
+
 ## 2. 결과
 
 ### R2 1부(편집·저장·예약), 2026-12-21
@@ -1097,3 +1108,23 @@ redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext` 디버�
 | 정리 | 앱 삭제, PIN 지움, 기준 상태(Asia/Seoul, auto_time_zone=1, deviceidle 비활성, 잠금 없음, 잠금 화면 모든 내용 표시, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
 
 **화면과 로그까지 본 것이다. 실제 소리는 확인하지 않았다.**
+
+### R2 2부 2단계 뒷부분 3 2차 리뷰 수정 CI
+
+| run | 커밋 | 결과 |
+|---|---|---|
+| [#156](https://github.com/jjyn0215/larmu/actions/runs/52564676767) | 원격 `be416a0a`(코드 `cd6f93ce`, 문서 `e3309623`) | 18개 잡 모두 초록, 다시 돌린 잡 없음. 새 앱 시험은 실제로 돌았다 |
+
+### R3-1 인증·기기 등록(ADR 0043), 2026-12-30
+
+바뀐 것: `:core:data`에 계정(세션 저장소, Retrofit·OkHttp API, Google·dev ID 토큰, 로그인·가입·기기 한도·401 처리), 새 `:feature:account`(오늘 머리의 사람 아이콘), 계약 문구 2개(`app.acct.title`, `app.login.noGoogle`, ko·en·ja), CI `android contract (go)`. 알람 엔진·예약·울림 코드는 그대로다.
+
+LXC(자동, 커밋 전 작업 트리):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:data` | 27 통과(8에서 늘어남) + 계약 시험 7 건너뜀(서버 주소 없음). `AccountRepositoryTest` 11(새 계정 가입 뒤 로그인과 요청 몸체, 기기 한도, 실패 종류, 공급자·서버 없음, `SESSION_REVOKED`로 끝남·갱신 안 함, 401 갱신 한 번 뒤 다시, 사람이 필요한 갱신은 세션 유지, 다른 계정의 갱신 토큰은 안 씀, 갱신 뒤 철회, 옛 토큰의 철회는 아무것도 안 끝냄, 세션 없으면 묻지 않음), `DeviceIdentityTest` 4(설치 키는 밖에서 계산한 SHA-256과 같음, SSAID 없음·상수, 이름 다듬기, 주소 가리기), `PrefsSessionStoreTest` 4(설치 ID 한 번, 다음 프로세스가 세션을 읽음, 끝난 이유는 확인까지, 토큰은 `toString`에 없음), 기존 `AlarmRepositoryTest` 8 |
+| `:feature:account` | 8 통과(Google 버튼과 약관 링크, Google Play 서비스 없음, 로그인 중 버튼 꺼짐, dev 로그인, 로그인 상태와 알람 받지 않음, 끝난 이유와 확인, 결과 스낵바는 사라진 뒤 소비, 문구 대응) |
+| `:feature:today` 10, `:app` 28 | 모두 통과(오늘 머리에 계정 진입점, 앱 Hilt 그래프) |
+| 문구 | `android-res.mjs --check`, `strings.mjs --check` 통과(ja 1676/1676) |
+

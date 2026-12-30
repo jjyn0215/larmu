@@ -1920,3 +1920,11 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 전환 전 수정 `d39a7e2d`(CI #172 초록, 전환 시험 215초에 새 경우 포함) 뒤, 사용자 승인(2026-12-30) 범위에서 실행했다. LXC에서 CI #172 arm64 아티팩트를 VM에 `docker load`(태그 `letsalarm-server-go:e451e61ee37b`, VM ID `1fbb83dc4f04`)하고 release를 보낸 뒤, VM screen에서 `prepare-go.sh` → `cutover-go.sh`(둘 다 종료 0).
 - 결과: 롤백 없음. 중단 약 4초(밖에서 잰 502 두 번), Go healthy는 `up` 6초 뒤, `check-go.sh` 전부 통과(tzdb 2026c, 스키마 13, Firebase·FCM 준비, ERROR 0, `delivery_outbox` 비어 있음, 정기 작업, 두 주소의 공개 확인). 메모리 10 MiB(peak 25.9 MB). dump `alarm-20261230T103208-105716.dump`. 자세한 것은 deploy/README 운영 기록 (21).
 - 이때 본 스크립트 버그(정보 출력만, 판정 아님): `check-go.sh`가 V2에서 지워진 `outbox` 테이블을 셈하려다 psql 오류를 찍었고, 정기 작업 줄의 `changed`가 비면 `None`으로 찍었다. 다음 커밋에서 고쳤다(이번 release의 사본은 그대로, 판정에는 영향 없음).
+
+## Android R3-1: 인증·기기 등록(2026-12-30, ADR 0043)
+
+- R3 계획 승인(R3-1~R3-5, 실기기 B, 그룹은 R4)과 결정 1~6(오케스트레이터·사용자 결정)을 ADR 0043에 적었다. 브랜치 `android-r3`.
+- `:core:data`: 서버 API(Retrofit 3.0.0·OkHttp 5.5.1·kotlinx-serialization, `server-go` 몸체와 같은 모양, 판정은 `ApiResult` 한곳), 세션 저장소(CE `SharedPreferences`, 동기 쓰기, 처음 쓸 때 열기, 설치 ID `android-<uuid>`), ID 토큰(Credential Manager 1.6.0·googleid 1.2.1 → Identity Toolkit REST, debug 전용 dev 토큰), `AccountRepository`(가입·기기 한도·`SESSION_REVOKED`로 끝냄·그 밖의 401은 한 번 갱신, 갱신과 로그인은 한 줄로), 설치 키(옛 앱과 같은 SHA-256)와 기기 이름 다듬기. 정책 판은 `docs/legal/effective.json`을 빌드할 때 읽는다.
+- `:app`: 빌드 속성 `-PlarmuApiBaseUrl`(debug 기본 에뮬레이터 호스트, release는 주지 않으면 로그인 없음), `-PlarmuDevAuth`(debug만), `-PlarmuFirebase`(`src/<buildType>/google-services.json`에서 그 applicationId의 웹 클라이언트와 API 키, 값은 출력하지 않음), debug만 평문 HTTP. 새 `:feature:account`(오늘 머리의 사람 아이콘)와 계약 문구 `app.acct.title`·`app.login.noGoogle`(ko·en·ja).
+- CI `android contract (go)`(`.github/ci/android-contract.sh`): 배포 compose의 Go 서버(dev-insecure, `PUSH_SENDER=log`)를 127.0.0.1:18080에 열고 `:core:data`의 계약 시험 7개를 앱의 클라이언트로, 엄격 디코딩으로 돌린다. 하나도 안 돌았거나 건너뛰었으면 실패.
+- 로컬(LXC): `:core:data` 27(계약 7은 건너뜀), `:feature:account` 8, `:feature:today` 10, `:app` 28 통과. 결과는 `docs/android-next-verification.md`.
