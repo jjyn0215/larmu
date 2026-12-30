@@ -144,6 +144,9 @@ class AccountContractTest {
         accounts.signIn(SignInRequest.Dev(who))
         val signedIn = store.session.value!!
         store.save(signedIn.copy(token = "not-a-session-token"))
+        // The 401 itself, read strictly: a body this app does not model would be UNREADABLE_RESPONSE here (and is never renewed
+        // past, ApiResult.unauthenticated), so the renewal below cannot hide it.
+        assertEquals(ApiResult.Failure(401, "UNAUTHENTICATED"), apiCall(STRICT) { api.profile(LarmuApi.bearer("not-a-session-token")) })
 
         val answer = accounts.authorized { apiCall(STRICT) { api.profile(it) } }
 

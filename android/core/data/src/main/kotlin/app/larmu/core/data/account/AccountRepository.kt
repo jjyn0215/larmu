@@ -12,6 +12,7 @@ import app.larmu.core.data.net.apiCall
 import app.larmu.core.data.net.apiCallNoBody
 import app.larmu.core.logic.AlarmRules
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.StateFlow
@@ -79,13 +80,22 @@ class AccountRepository(
     /** Every `POST /devices` with this installation (sign-in and renewal): each one replaces the device's earlier sessions. */
     private val serverLogin = Mutex()
 
-    /** The renewal running for one stale token, joined by every call that got a 401 with it ([renewed]). */
-    private class Flight(val stale: String) {
+    /** The renewal of one session token, joined by every call whose 401 finds that token in use ([renewed]). */
+    private class Flight(val session: Session) {
         val done = CompletableDeferred<Boolean>()
     }
 
+    /** Guards [running] and [lastFailure]. */
     private val flights = Mutex()
-    private var flight: Flight? = null
+
+    /** The renewal running for each token, until it ends; never replaced while it runs. */
+    private val running = mutableMapOf<String, Flight>()
+
+    /** Renewals ended so far: a call notes it before asking, to know which ended after its request went out. */
+    private val renewalsEnded = AtomicLong()
+
+    /** The token whose last renewal failed, and that renewal's number in [renewalsEnded]. */
+    private var lastFailure: Pair<String, Long>? = null
 
     /** Whether [provider]'s sign-in can run in this build and on this phone. */
     fun canSignIn(provider: String): Boolean = api != null && source(provider)?.available() == true
@@ -140,7 +150,7 @@ class AccountRepository(
                     sessionChange.withLock { store.clear(read.reason ?: SessionStore.ENDED_UNKNOWN) }
                     return SignInResult.Failed(read.code)
                 }
-                read.unauthenticated -> return SignInResult.Failed(read.code)
+                read.status == 401 -> return SignInResult.Failed(read.code)
                 else -> null
             }
         }
@@ -169,6 +179,7 @@ class AccountRepository(
      */
     suspend fun <T> authorized(call: suspend (bearer: String) -> ApiResult<T>): ApiResult<T> {
         val now = store.session.value ?: return ApiResult.Failure(401, NOT_SIGNED_IN)
+        val sent = renewalsEnded.get()
         val first = call(LarmuApi.bearer(now.token))
         if (first !is ApiResult.Failure) return first
         if (first.revoked) {
@@ -176,7 +187,7 @@ class AccountRepository(
             return first
         }
         if (!first.unauthenticated) return first
-        val renewed = when (val r = renewed(now)) {
+        val renewed = when (val r = renewed(now, sent)) {
             Renewal.Failed -> return first
             Renewal.Changed -> return ApiResult.Failure(401, SESSION_CHANGED)
             is Renewal.Done -> r.session
@@ -206,20 +217,40 @@ class AccountRepository(
     }
 
     /**
-     * The renewal of [stale] (whose token got a 401), single-flight: the first call runs it, every call that got a 401 with the
-     * same token while it runs waits for it and shares its outcome — a failure is not tried again by them. A later 401 starts
-     * a new one. The outcome is the stored session of [stale]'s generation, if any.
+     * The renewal after [stale]'s token got a 401 on a request sent when [sent] renewals had ended. Single-flight by the token
+     * in use now, not by the one that failed:
+     * - a renewal of the token in use now is running: wait for it and share its outcome (a late 401 of an older token joins it
+     *   too, and never displaces it);
+     * - the token in use now is newer than [stale]'s (already renewed) and nothing runs: ask again with it;
+     * - the renewal of the token in use now failed after this request went out: share that failure, try nothing;
+     * - else this call runs one. A failure is shared with every call that waited for it or whose request it outlived; a 401 on
+     *   a request sent after it starts a new one.
+     * The outcome is the stored session of [stale]'s generation, if any.
      */
-    private suspend fun renewed(stale: Session): Renewal {
+    private suspend fun renewed(stale: Session, sent: Long): Renewal {
         val (joined, runs) = flights.withLock {
-            flight?.takeIf { it.stale == stale.token }?.let { it to false } ?: (Flight(stale.token).also { flight = it } to true)
+            val current = store.session.value ?: return Renewal.Failed
+            if (current.generation != stale.generation) return Renewal.Changed
+            val inFlight = running[current.token]
+            when {
+                inFlight != null -> inFlight to false
+                current.token != stale.token -> return Renewal.Done(current)
+                lastFailure?.let { (token, at) -> token == current.token && at > sent } == true -> return Renewal.Failed
+                else -> Flight(current).also { running[current.token] = it } to true
+            }
         }
         if (runs) {
             var ok = false
             try {
-                ok = serverLogin.withLock { renewNow(stale) }
+                ok = serverLogin.withLock { renewNow(joined.session) }
             } finally {
-                withContext(NonCancellable) { flights.withLock { if (flight === joined) flight = null } }
+                withContext(NonCancellable) {
+                    flights.withLock {
+                        if (running[joined.session.token] === joined) running.remove(joined.session.token)
+                        val at = renewalsEnded.incrementAndGet()
+                        lastFailure = if (ok) null else joined.session.token to at
+                    }
+                }
                 joined.done.complete(ok)
             }
         }

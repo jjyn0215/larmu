@@ -1,6 +1,7 @@
 package app.larmu.core.data.account
 
 import app.larmu.core.data.net.ApiClient
+import app.larmu.core.data.net.ApiJson
 import app.larmu.core.data.net.ApiResult
 import app.larmu.core.data.net.LarmuApi
 import app.larmu.core.data.net.apiCall
@@ -296,6 +297,85 @@ class AccountRepositoryTest {
         assertEquals(1, tokens.silentAsked.size)
         assertEquals("one POST /devices", 1, server.requestCount)
         assertEquals(List(5) { "Bearer t1" } + List(5) { "Bearer t2" }, bearers.sorted())
+    }
+
+    @Test
+    fun aLateOlderTokens401JoinsTheRunningRenewalAndNeverDisplacesIt() = runTest {
+        signedIn("tA")
+        val aAnswers = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        tokens.silentGate = gate
+        tokens.silentAnswer = IdToken.NoConnection
+        val bearers = mutableListOf<String>()
+        fun failing(bearer: String): ApiResult<Unit> = bearers.add(bearer).let { ApiResult.Failure(401, "UNAUTHENTICATED") }
+
+        // A request with tA, its answer late.
+        val late = async { accounts.authorized { bearer -> aAnswers.await(); failing(bearer) } }
+        runCurrent()
+        // tA was renewed meanwhile into tB, and tB's renewal is running now.
+        store.save(store.session.value!!.copy(token = "tB", epoch = "2"))
+        val first = async { accounts.authorized { bearer -> failing(bearer) } }
+        runCurrent()
+        assertEquals(1, tokens.silentAsked.size)
+        // tA's 401 arrives: it joins tB's renewal. Then another tB request gets its 401: it joins too.
+        aAnswers.complete(Unit)
+        runCurrent()
+        val second = async { accounts.authorized { bearer -> failing(bearer) } }
+        runCurrent()
+        gate.complete(Unit)
+        val answers = listOf(late, first, second).awaitAll()
+
+        assertEquals("tB is renewed once, its failure shared", 1, tokens.silentAsked.size)
+        assertTrue(answers.all { it is ApiResult.Failure && it.code == "UNAUTHENTICATED" })
+        assertEquals(listOf("Bearer tA", "Bearer tB", "Bearer tB"), bearers.sorted())
+        assertEquals("tB", store.session.value!!.token)
+    }
+
+    @Test
+    fun aRequestTheFailedRenewalOutlivedSharesItsFailureAndALaterOneTriesAgain() = runTest {
+        signedIn("t1")
+        val gate = CompletableDeferred<Unit>()
+        tokens.silentGate = gate
+        tokens.silentAnswer = IdToken.NoConnection
+        val outlivedAnswers = CompletableDeferred<Unit>()
+
+        val first = async { accounts.authorized { ApiResult.Failure(401, "UNAUTHENTICATED") } }
+        runCurrent()
+        val outlived = async { accounts.authorized { outlivedAnswers.await(); ApiResult.Failure(401, "UNAUTHENTICATED") } }
+        runCurrent()
+        gate.complete(Unit)
+        first.await()
+        outlivedAnswers.complete(Unit) // its 401 comes after the renewal failed
+        assertTrue((outlived.await() as ApiResult.Failure).unauthenticated)
+        assertEquals("the failure it outlived is shared", 1, tokens.silentAsked.size)
+
+        tokens.silentGate = null
+        accounts.authorized { ApiResult.Failure(401, "UNAUTHENTICATED") } // sent after the failure
+        assertEquals("a request sent later tries again", 2, tokens.silentAsked.size)
+    }
+
+    @Test
+    fun a401WhoseBodyDoesNotReadStrictlyIsTheAnswerNotRenewed() = runTest {
+        val strict = AccountRepository(api, store, listOf(tokens), { FACTS }, POLICY, errors = ApiJson.strict)
+        signedIn("t1")
+        server.enqueue(json(401, """{"code":"UNAUTHENTICATED","messageKey":"error.unauthenticated","requestId":"r1","hint":"new"}"""))
+
+        val answer = strict.authorized { bearer -> apiCall(ApiJson.strict) { api.profile(bearer) } }
+
+        assertEquals(ApiResult.Failure(401, ApiResult.UNREADABLE), answer)
+        assertTrue(tokens.silentAsked.isEmpty())
+        assertEquals(1, server.requestCount)
+        assertEquals("t1", store.session.value!!.token)
+    }
+
+    @Test
+    fun aSignInWhoseProfile401DoesNotReadKeepsNothing() = runTest {
+        val strict = AccountRepository(api, store, listOf(tokens), { FACTS }, POLICY, errors = ApiJson.strict)
+        server.enqueue(json(200, login("t1", alarm = true)))
+        server.enqueue(json(401, """{"code":"UNAUTHENTICATED","messageKey":"error.unauthenticated","requestId":"r1","hint":"new"}"""))
+
+        assertEquals(SignInResult.Failed(ApiResult.UNREADABLE), strict.signIn(SignInRequest.Dev("alice")))
+        assertNull(store.session.value)
     }
 
     @Test

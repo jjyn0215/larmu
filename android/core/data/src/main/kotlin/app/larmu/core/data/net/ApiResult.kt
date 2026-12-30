@@ -17,8 +17,12 @@ sealed interface ApiResult<out T> {
         /** 401 SESSION_REVOKED: the session was ended on purpose (signed out elsewhere, device removed, account deleted). */
         val revoked: Boolean get() = status == 401 && code == SESSION_REVOKED
 
-        /** Any other 401: the token is unknown or expired — a renewal may help. */
-        val unauthenticated: Boolean get() = status == 401 && !revoked
+        /**
+         * Any other 401 the server explained: the token is unknown or expired — a renewal may help. Not a 401 whose body did
+         * not read ([UNREADABLE], only with strict error bodies, the contract tests): that answer is the finding, never renewed
+         * past.
+         */
+        val unauthenticated: Boolean get() = status == 401 && !revoked && code != UNREADABLE
 
         /** Worth asking again later: no answer, 429 or 5xx. */
         val transient: Boolean get() = status == null || status == 429 || status >= 500
