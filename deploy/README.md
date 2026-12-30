@@ -1,7 +1,8 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-12-21 04:21 UTC = 13:21 KST~):** `current`는 release **`20261221T042002Z`**다(운영 기록 (20)). 0.2.4다.
-> - 서버: 이미지 `letsalarm-server:20261221T005608Z`(master `21061c86`, 운영 기록 (18)), **Firebase 모드(`auth=FIREBASE, push=FCM`)**. Flyway는 **V1~V9, V11~V13**이다(V10 없음, 아래 운영 기록 (10)의 번호 주의. V13은 `device_pairings` 플랫폼 제약에 `WEB`을 더함). 웹 QR 로그인과 그룹 삭제가 들어갔다.
+> **현재 상태(2026-12-30 10:32 UTC = 19:32 KST~):** `current`는 release **`20261230T103051Z`**다(운영 기록 (21)). **서버가 Go다**(G8 전환). 웹·Caddyfile·DB는 0.2.4 그대로다.
+> - 서버: **Go** 이미지 `letsalarm-server-go:e451e61ee37b`(VM ID `1fbb83dc4f04`, 브랜치 `server-go-g8` CI #172 아티팩트, `.env`의 `SERVER_GO_IMAGE`), `mem_limit 512m`·`GOMEMLIMIT 400MiB`, tzdb 2026c(`/app/zoneinfo.zip`), Firebase 검증기·FCM 송신기 켬. 관찰 기간(S8, 4주) 중이다. **이전 release `20261221T042002Z` 폴더는 지우지 않는다**(caddy·backup이 bind mount로 쓰고, Kotlin 롤백 경로다).
+>   Go 전 Kotlin 서버: 이미지 `letsalarm-server:20261221T005608Z`(master `21061c86`, 운영 기록 (18), `.env`의 `SERVER_IMAGE`로 남음), **Firebase 모드(`auth=FIREBASE, push=FCM`)**. Flyway는 **V1~V9, V11~V13**이다(V10 없음, 아래 운영 기록 (10)의 번호 주의. V13은 `device_pairings` 플랫폼 제약에 `WEB`을 더함). 웹 QR 로그인과 그룹 삭제가 들어갔다.
 > - 웹: master `31808638`의 `build:release`(랜딩 Google 버튼 켬 `VITE_LANDING_GIS=1`, 클라이언트 ID는 `gis-*`·`googleSignIn-*` 청크에만). 랜딩은 로그아웃한 방문자에게 Google 버튼을 그린다(첫 페이지에서 Google 스크립트·스타일·버튼 프레임 요청, 처리방침 7절).
 >   대기 중인 버튼 자리는 첫 화면부터 잡혀 있고 투명·`aria-hidden`·`inert`라 버튼이 와도 히어로가 움직이지 않는다((19). (18)의 `visibility: hidden`에서는 Google이 버튼 크기를 정하지 않아 버튼이 끝내 보이지 않았다). 버튼 칸은 `color-scheme: light`라 다크 화면에서도 Google 프레임 둘레가 희게 칠해지지 않는다((20)). 웹 v4는 `?ui=v4` 플래그 뒤(기본 꺼짐).
 > - 개인정보처리방침 2026-12-21 시행(개정 B·D, 새 계정 정책 버전 `2026-12-21`), 약관 2026-12-04 그대로. `/support/#delete`에 계정 삭제 안내(ko·en·ja).
@@ -11,7 +12,8 @@
 > 웹은 그 밖에 v3 앱과 랜딩(B2, 아침 하늘·밤 하늘, 3D 폰 무대), 서드파티 고지(`/third-party-notices.txt`), Larmu 알람음 7개(`/assets/*.ogg`, Safari는 `.wav`)다. 인앱 브라우저에는 실제 브라우저로 가라는 안내가 나온다.
 > 응답 헤더는 `Referrer-Policy: no-referrer`다(모든 경로). 랜딩 HTML 3개(`/`·`/en/`·`/ja/`)의 referrer meta만 `strict-origin`(Google 버튼이 출처만 받음), 그 밖의 HTML은 `no-referrer`. 공개 페이지 CSP에만 Cloudflare Web Analytics 비컨 경로가 있다(운영 기록 (14)).
 > auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
-> 되돌릴 때(아래 운영 기록 (20)·(19)·(18)·(17)·(16)·(15)·(14)·(13)·(12)·(11)·(10)):
+> 되돌릴 때(아래 운영 기록 (21)·(20)·(19)·(18)·(17)·(16)·(15)·(14)·(13)·(12)·(11)·(10)):
+> - **Go 서버를 Kotlin으로(DB 작업 없음, 아래 "Go 서버 전환 런북"의 롤백)**: screen 안에서 `~/letsalarm/releases/20261230T103051Z/deploy/release/rollback-go.sh 20261221T042002Z`. Kotlin compose로 `--no-deps server`를 올리고 `current`를 `20261221T042002Z`로 돌린다. 실패하면 같은 런북의 "롤백 실패". 전환 직전 dump는 `alarm-20261230T103208-105716.dump`(지우지 않는다).
 > - 다크 흰 상자 수정만 되돌리기(서버·DB·`.env`·Caddyfile 무관): release `20261221T013345Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261221T013345Z`로(다크 화면에서 버튼 둘레가 다시 흰 상자로 보일 뿐이라 쓸 일은 없다).
 > - Google 버튼 표시 수정만 되돌리기(서버·DB·`.env`·Caddyfile 무관): release `20261221T005608Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261221T005608Z`로(랜딩 버튼이 다시 안 보이게 될 뿐이라 쓸 일은 없다).
 > - 0.2.4 웹을 (17)의 웹으로(DB·서버 무관): release `20261209T055326Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261209T055326Z`로. 2026-12-21 판 방침과 랜딩 버튼이 함께 빠진다(그 번들은 버튼이 꺼진 빌드와 12-04 판).
@@ -45,7 +47,19 @@
 > - 2026-12-03 17:36 UTC(2026-12-04 02:36 KST) **`20261203T173424Z`**(0.2.3: 서버·웹·Caddyfile, 약관·방침 시행 2026-12-04, DB 변경 없음, 아래 운영 기록 (14)).
 > - 2026-12-09 04:20 UTC(13:20 KST) **`20261209T041822Z`**(caddy만: Linux 저장소 apt·rpm, 데스크톱 0.1.1, 아래 운영 기록 (15)) → 04:38 UTC(13:38 KST) **`20261209T043745Z`**(caddy·backup: 웹 web-fedcm·Caddyfile CSP, 아래 운영 기록 (16)) → 05:54 UTC(14:54 KST) **`20261209T055326Z`**(caddy·backup: 웹 fedcm-dismiss, 방침 `larmu:fedcmSkip`, 아래 운영 기록 (17)).
 > - 2026-12-21 00:57 UTC(09:57 KST) **`20261221T005608Z`**(0.2.4: 서버 Flyway V13·웹 랜딩 Google 버튼 켬·방침 시행 2026-12-21, 리눅스 0.1.2 01:10 UTC, 아래 운영 기록 (18)) → 01:34 UTC(10:34 KST) **`20261221T013345Z`**(caddy·backup: 랜딩 Google 버튼이 보이게, 아래 운영 기록 (19)) → 04:21 UTC(13:21 KST) **`20261221T042002Z`**(caddy·backup: 다크 화면 Google 버튼 흰 상자 없앰, 아래 운영 기록 (20)).
+> - 2026-12-30 10:32 UTC(19:32 KST) **`20261230T103051Z`**(server만 Kotlin → Go, G8, 아래 운영 기록 (21)).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-30 (21) — release `20261230T103051Z` (server만 Kotlin → Go, G8 전환, DB·웹·Caddyfile 변경 없음, 사용자 승인 2026-12-30)
+
+- 전환: 10:32:18 UTC(19:32 KST) `up --no-deps --wait server`, 6초 뒤 healthy. 밖에서 1.4초 간격으로 읽은 `/api/health`는 10:32:18.4 마지막 200 → 10:32:19.9·21.3에 502(Tailscale 두 번, `larmu.app` 한 번) → 10:32:22.7부터 두 주소 모두 200. 중단은 약 4초였다.
+- 순서: LXC에서 `send-go-image.sh --image-only 52729507820`(CI #172, `server-go-g8` `e451e61e`, 로컬 `d39a7e2d`) → `make-go-release.sh 20261230T103051Z`(32파일, 마이그레이션 12) → VM screen에서 `prepare-go.sh`(모두 통과, Kotlin 상대 사전 확인 16개 통과, 이미지 ID 규칙은 "같은 ID") → `cutover-go.sh`(종료 0).
+- dump `alarm-20261230T103208-105716.dump`(173,751 B, 600, sha256·`pg_restore --list` 통과). migrate는 `No migration necessary`, `flyway_schema_history` 전후 `12:8bc314e96aa5e3a6`로 같음.
+- `check-go.sh` 전부 통과: 이미지·ID, healthy·재시작 0, 512m·0.55 CPU, uid 10001, `DEPLOY_ENV=production`·`GOMEMLIMIT=400MiB`·`ZONEINFO`, tzdb `2026c` 이름 595개(sha256 `b2d18a7c8fa81420`, go1.27.5), 스키마 13, Firebase 검증기·FCM 송신기 준비, ERROR·WARN 0, `delivery_outbox` 비어 있음, 정기 작업 한 번(바뀐 것 없음), 두 주소의 공개 API·`/login`·가짜 ID 토큰 401 `INVALID_ID_TOKEN`.
+- 메모리: 10.1 MiB(cgroup peak 25.9 MB, 한도 512 MiB). Kotlin은 같은 자리에서 169 MiB 안팎이었다(G8 1부 B). VM 사용 메모리 1.7Gi → 1.5Gi.
+- `snap.sh` 전후: 다른 컨테이너·포트·네트워크 그대로. 다른 서비스의 `sikr-backup-1`만 StartedAt·재시작 수가 바뀌었는데, 원래 재시작을 되풀이하는 컨테이너다(17878 → 17879회, 우리와 무관, 건드리지 않음).
+- `.env`: `.env.bak-20261230T103051Z`(600)를 만든 뒤 `SERVER_GO_IMAGE` 한 줄만 더함. 실기기 확인(Android 로그인·동기화·FCM 원격 해제, 웹 로그인·알람 저장, QR)은 사용자가 한다(런북 "사용자 실기기 확인").
+- 롤백 지점: 위 "현재 상태"의 첫 되돌리기(`rollback-go.sh 20261221T042002Z`). 관찰 기간에는 `20261221T042002Z` 폴더와 Kotlin 이미지 `letsalarm-server:20261221T005608Z`를 지우지 않는다.
 
 ## 운영 기록 2026-12-21 (20) — release `20261221T042002Z` (caddy·backup: 다크 화면 Google 버튼 흰 상자 없앰, 서버·DB·`.env`·Caddyfile 변경 없음, 사용자 승인 2026-12-21)
 
@@ -1009,6 +1023,161 @@ dc exec -T postgres dropdb -U alarm "$restore_db"
 OCI Object Storage 자격증명 확보 후 암호화 pgBackRest/S3·지속 WAL·21일 PITR/최대30일 보존,
 외부 철회 원장·키의 VM 외부 보관·외부 백업 실패 경보를 연결한다. pgbackrest.conf.example은 후속 참고일 뿐 활성 설정이 아니다.
 
+## G8 운영 데이터 리허설 — 준비 (2026-12-30, 브랜치 `server-go-g8`, 스크립트 리뷰가 승인된 뒤 VM에서 실행)
+
+근거: docs/server-go-plan.md 4.2 2·3·4·5·6, 사용자 승인 2026-12-30. 실제 전환(4.3)은 하지 않는다. 운영 데이터는 VM 밖으로 나가지 않는다(S6).
+
+```bash
+# LXC: CI가 초록인 server-go-g8 커밋의 CI run ID로. image arm64 잡이 남긴 아티팩트 server-go-image-arm64를 받아 VM에 로드한다(VM에서 빌드하지 않음).
+deploy/rehearsal/send-go-image.sh <run id>     # 마지막 줄에 VM에서 돌릴 명령이 나온다(이미지 ID는 VM이 보는 값)
+# VM(ubuntu@oracle-test3): 트래픽이 적은 시간대에, tmux(또는 screen) 안에서. 약 10분. 출력은 ~/letsalarm/rehearsal/<UTC>-g8-rehearsal.log에도 남는다.
+tmux new -s g8-rehearsal
+~/letsalarm/rehearsal/<sha12>/data-rehearsal.sh letsalarm-server-go:<sha12> sha256:<image id>
+# ssh가 끊겼거나 정리 확인에 LEFT가 나오면, 다시 접속해서(다음 실행도 남은 것이 있으면 멈춘다):
+~/letsalarm/rehearsal/<sha12>/data-rehearsal.sh --cleanup
+```
+
+이미지 ID: CI 러너의 docker(기존 저장소)는 이미지 ID로 설정(config) digest를, VM의 docker 29(containerd 이미지 저장소)는 매니페스트 digest를 낸다. 그래서
+`send-go-image.sh`는 tar 안에서 태그의 매니페스트가 그 digest로 해시되고 설정이 아티팩트의 `image-id`인지 확인한 뒤, VM에 로드된 ID가 둘 중 하나면 받고 VM의
+ID를 넣은 명령을 출력한다.
+
+실행 조건:
+- 트래픽이 적은 시간대에 돌린다. 복원과 두 리허설 서버의 읽기가 운영 postgres(CPU 0.6, 운영 DB와 같은 컨테이너)를 같이 쓴다.
+- tmux나 screen 안에서 돌린다. ssh가 끊기면 HUP을 받아 정리가 돌지만(아래 9번, CI 시험), 정리 결과를 화면으로 볼 수 없다. 끊긴 뒤에는 다시 접속해
+  로그 끝의 정리 확인을 보고, 끝을 못 봤거나 LEFT가 있으면 `--cleanup`을 돌린다.
+- 멈추려면 Ctrl-C를 한 번만 누른다. `cleanup` 줄이 나온 뒤(정리 중)에는 누르지 않는다(9번).
+- 실행하는 동안(약 10분) 두 리허설 서버는 dev 로그인(`AUTH_VERIFIER=dev-insecure`, 아무 subject로나 세션을 만들 수 있음)이 열려 있다. 게시 포트가 없고 caddy가
+  가리키지 않아(`server` 별칭 없음) 프로젝트 네트워크 `letsalarm_default` 안(그 네트워크의 컨테이너와 VM 호스트)에서만 닿고, 붙은 DB는 사본 `alarm_rehearsal`뿐이다.
+- `.env`의 `DB_PASSWORD`가 작은따옴표 없이 `$`를 품으면 compose는 변수로 풀고(`$$`는 `$` 하나) 스크립트의 `env_get`은 적힌 그대로 읽어 둘이 달라진다.
+  그래서 그런 값이면 아무것도 만들기 전에 멈춘다(값은 출력하지 않음). 지금 운영 값이 그렇다면 리허설 전에 정한다.
+
+`data-rehearsal.sh`가 하는 일(순서대로, 출력은 수·판정·고정 문구뿐):
+
+1. 사전 확인: 우리 프로젝트의 postgres·server·backup 컨테이너가 하나씩, 두 이미지(Kotlin은 지금 운영 서버 컨테이너의 이미지 ID, Go는 받은 태그와 ID·arm64),
+   MemAvailable 3 GiB·디스크 5 GiB 이상, 지난 실행이 남긴 것 없음. 운영 컨테이너(ID·시작 시각·재시작 수·상태)와 운영 DB `alarm`의 Flyway 기록을 적어 둔다(읽기만).
+2. 복원: backup 컨테이너의 최신 일일 dump(그 안에서 `sha256sum -c`)를 postgres 컨테이너 안의 새 DB `alarm_rehearsal`로 `pg_restore`(backup 컨테이너의
+   `cat`을 파이프로, 호스트에 dump 사본 없음). V13 확인, 표별 행 수.
+3. 4.2 4: `users.display_zone_id`, 살아 있는 알람의 현재 판, 모든 판의 `alarm_versions.zone_id`의 서로 다른 값을 Go 이미지의 `check-zone-names`(그 이미지의
+   zoneinfo.zip, ADR 0042)로 판정한다. `ok`가 아닌 이름은 이름과 행 수를 출력한다(시간대 이름은 개인정보가 아님).
+4. 4.2 5: `own_kind='SNOOZED' AND own_snooze_until IS NULL` 행 수.
+5. 4.2 2: Kotlin(운영 이미지)과 Go를 `alarm_rehearsal`에 붙인 일회성 컨테이너로 띄운다(`docker run`, 라벨 `larmu.rehearsal=g8`, 프로젝트 네트워크, 게시 포트 없음,
+   `DEPLOY_ENV=rehearsal`, `AUTH_VERIFIER=dev-insecure`, `PUSH_SENDER=disabled`, `WORKER_ENABLED=false`, 실행마다 새로 만든 `APP_MASTER_KEY`, 메모리 한도는 운영 값
+   (Kotlin 2g와 `JAVA_OPTS`, Go 512m·`GOMEMLIMIT 400MiB`), CPU는 둘이 합쳐 0.5). `compare_reads.py`가 활성 사용자마다 사본 안에서만 세션을 하나 만들고
+   (Kotlin `POST /devices`, 알람을 받지 않는 ANDROID 기기라 기기 한도 없음, 사용자마다 다른 `X-Forwarded-For`), 두 서버의 읽기를 두 번씩 비교한다:
+   프로필, 알람 목록(모든 페이지), 동기화 스냅숏과 첫 페이지, 계획·ring-plan(지금부터 2일), 그룹 목록과 그룹마다 상세·그룹 회차(모든 페이지), 기기, today, 기록(모든 페이지).
+   읽기마다 Kotlin → Go → Kotlin 순이고, 두 Kotlin 답이 다른 자리(시각, requestId)만 가린다. 나머지는 상태·오류 코드·본문이 같아야 한다. 차이는 사용자 값이
+   아니라 JSON 경로(배열 첨자·모르는 키는 접음)와 종류, 사용자 수로만 출력한다. 토큰은 메모리에만 있다.
+6. 4.2 3: 5번 뒤 두 리허설 서버와 운영 서버(읽기만)의 `docker stats`와 cgroup `memory.peak`.
+7. 4.2 6: Go 이미지를 `DEPLOY_ENV=production`, `AUTH_VERIFIER=disabled`(Firebase 호출 없음, 계정 삭제는 Noop), `PUSH_SENDER=disabled`, `WORKER_ENABLED=true`,
+   원장은 tmpfs로 `alarm_rehearsal`에 띄워 `housekeeping` 줄이 두 번(1분 간격) 찍히는지와 WARN·ERROR(정기 작업·전달·LISTEN 실패)가 없는지 본다.
+   NOTIFY는 DB마다 따로라 운영 `alarm`의 리스너와 섞이지 않는다.
+8. `firebase.env`의 `FIREBASE_CREDENTIALS_B64`를 풀어 JSON `type` 값과 필드 이름(있는지)만 출력한다(G3 알려진 차이 16).
+9. 정리(2번부터, 정상 종료·실패·Ctrl-C·`kill`·ssh 끊김 곧 EXIT·INT·TERM·HUP 모두): 라벨 붙은 컨테이너, `alarm_rehearsal`(`dropdb --force`), 작업 폴더
+   (`~/letsalarm/rehearsal-work.*`, 600 env 파일)를 지우고, 남은 것이 없는지와 운영 컨테이너·`alarm`의 Flyway 기록이 1번과 같은지 확인해 출력한다. 정리
+   자체는 INT·TERM·HUP·PIPE를 무시해서 로그 파이프가 끊겨도 끝까지 간다. 로그를 쓰는 `tee`도 INT·TERM·HUP을 무시해서 터미널의 Ctrl-C(프로세스 그룹 전체에
+   감)에 먼저 죽지 않는다. 다만 docker CLI는 물려받은 INT 무시를 되돌리므로(Go `signal.Notify`) **정리 중(`cleanup` 줄 뒤)에는 Ctrl-C를 누르지 않는다.**
+   누르면 컨테이너 삭제·`dropdb`·확인 명령이 끊길 수 있다. 확인 명령이 실패하면 빈 답으로 읽지 않고 LEFT로 친다(`(or the check failed)`). 운영 확인은 명령이
+   끊기면 기록이 달라져 CHANGED로 나온다. 종료 코드는 신호면 130·143·129, 정리 확인에 LEFT나 CHANGED가 있으면 1이다. LEFT가 나오면 `--cleanup`을 돌린다.
+   CI 시험이 프로세스 그룹 전체에 INT와 HUP을 보내 정리가 출력과 로그 끝까지 가고 남는 것이 없는지 확인한다.
+
+건드리지 않는 것: 운영 서버·postgres·caddy·backup·cloudflared 컨테이너(재시작·재생성 없음), 운영 DB `alarm`(SELECT만), compose 파일, `.env`·`firebase.env`(읽기만),
+다른 프로젝트의 컨테이너·포트·방화벽·호스트 패키지. sudo를 쓰지 않는다. `docker compose run --rm` 대신 `docker run`을 쓰는 것은 compose가 의존 서비스를
+다시 만들지 않게 하고(알려진 제약), 운영 env(Firebase·FCM·마스터 키)가 리허설 서버에 들어가지 않게 하려는 것이다.
+
+남는 것: Go 이미지 `letsalarm-server-go:<sha12>`(전환 때 다시 쓸 수 있음, 지우려면 `docker rmi letsalarm-server-go:<sha12>`), `~/letsalarm/rehearsal/`의 스크립트와
+로그(개인정보·비밀 없음). CI는 같은 스크립트를 VM 모양의 가짜(`rtrial` 프로젝트, Kotlin을 운영으로)에 arm64에서 끝까지 한 번, 중간에 끊어(INT, HUP) 두 번
+돌린다(`.github/ci/rehearsal-trial.sh`, image 잡).
+
+결과(2026-12-30 17:43~17:46 KST, CI #165 아티팩트 `letsalarm-server-go:2681f2356318`, VM ID `8346fced3850`, 로그
+`~/letsalarm/rehearsal/20261230T084355Z-g8-rehearsal.log`, 종료 0): 시간대 이름 1개 모두 ok, SNOOZED·끝 없음 0행, 활성 사용자 1명의 읽기 10종 다름 0,
+메모리 Go 사본 10 MiB(최대 15)·운영 Kotlin 169 MiB(최대 207), 정기 작업 2번·실패 0, 자격 증명 `type=service_account`, 정리 확인·운영 불변 확인 통과.
+수치는 docs/server-go-plan.md 4.2의 결과 줄. 첫 시도는 `send-go-image.sh`의 이미지 ID 대조에서 멈췄다(VM의 docker 29는 containerd 저장소, 위 "이미지 ID").
+
+## Go 서버 전환 런북 (G8 2부, 2026-12-30, 브랜치 `server-go-g8`, 스크립트 리뷰가 승인된 뒤 VM에서 실행)
+
+근거: docs/server-go-plan.md 4.3, 사용자 승인 2026-12-30("전환 준비 뒤 진행", `mem_limit 512m`·`GOMEMLIMIT 400MiB`, 그룹 비교 한계 수용). 리허설 결과는 위 "G8 운영 데이터 리허설"과 계획서 4.2.
+
+**바뀌는 것**: `server` 컨테이너 하나(Kotlin → Go). postgres·caddy·backup·cloudflared 컨테이너, Caddyfile, `web/dist`, DB 스키마(V1~V9, V11~V13), `firebase.env`는 그대로다.
+- `compose.oracle.yaml`의 `server`: `SERVER_GO_IMAGE`(VM에서 빌드하거나 pull하지 않고 CI 아티팩트를 `docker load`, `pull_policy: never`), `mem_limit 512m`·`cpus 0.55`, `GOMEMLIMIT 400MiB`, `ZONEINFO=/app/zoneinfo.zip`(ADR 0042), 헬스체크는 바이너리 자신(`/app/server healthcheck`, 이미지에 셸·curl 없음), `revocations` 볼륨 그대로(두 이미지 모두 uid 10001).
+- 새 일회성 서비스 `migrate`(Flyway CLI 11.8.1, digest 고정): Kotlin 서버가 기동 때 하던 Flyway를 대신한다. `run --rm --no-deps migrate`로만 쓰고 `up`하지 않는다. release가 마이그레이션 파일을 저장소와 같은 경로(`server/src/main/resources/db/migration`)로 싣는다.
+- `compose.oracle.kotlin.yaml`: 지금 배포된 Kotlin compose(master `31808638`, 머리 주석만 다름)를 얼린 것. 관찰 기간(S8, 4주) 동안 모든 Go release가 싣는 롤백 경로다. G9에서 Kotlin과 함께 지운다.
+
+**운영 `.env`에 새로 넣는 값**(값은 여기 적지 않는다): `SERVER_GO_IMAGE` 하나(Go 이미지 태그 `letsalarm-server-go:<commit12>`, `prepare-go.sh`가 `.env.bak-<ID>`를 만든 뒤 한 줄 더함).
+그 밖의 새 값은 없다. `SERVER_IMAGE`는 Kotlin 이미지로 남겨 롤백이 `.env`를 고치지 않고 된다. Go 서버는 Kotlin과 같은 이름의 변수(`DEPLOY_ENV`·`APP_MASTER_KEY`·`JDBC_URL`·`DB_*`·`AUTH_VERIFIER`·`PUSH_SENDER`·`FIREBASE_*`·`WEB_ORIGINS`·`WEB_COOKIE_SECURE`)를 읽고, `GOMEMLIMIT`·`ZONEINFO`는 compose에 고정했다. 운영 자격 증명은 `type=service_account`(G8 1부 B)라 Go가 받는다.
+
+스크립트(`deploy/release/`, 비밀값을 출력하지 않음. compose의 해석된 설정은 메모리에서만 비교):
+
+| 스크립트 | 어디서 | 하는 일 |
+|---|---|---|
+| `deploy/rehearsal/send-go-image.sh --image-only <run id>` | LXC | CI image arm64 잡의 아티팩트를 받아 sha256·태그·매니페스트를 확인하고 VM에 `docker load`, VM이 보는 이미지 ID를 출력 |
+| `make-go-release.sh <ID>` | LXC | 그 커밋의 `git archive`(배포 파일과 마이그레이션만, 웹 빌드·Kotlin jar·비밀 없음)를 `releases/letsalarm-<ID>.tgz`(+`.sha256`)로, `prepare-go.sh`를 `records/<ID>-prepare-go.sh`로 보내고 VM에서 sha256 확인 |
+| `prepare-go.sh <ID> <tag> <image id>` | VM | release 풀기(`web/dist`는 현재 release 것), Caddyfile·`backup/`·`linux-repo/empty`가 현재와 같음, 마이그레이션이 운영 Kotlin jar의 것과 바이트까지 같음, 이미지 ID·아키텍처·`ZONEINFO`·사용자, `.env.bak-<ID>`와 `SERVER_GO_IMAGE` 한 줄(다른 키 그대로), 실행 중인 컨테이너 설정 해시 = 현재 release compose(새 `.env`로) = `compose.oracle.kotlin.yaml`(server), 새 compose는 server(와 migrate)만 다르고 바뀐 키가 예상대로, 서비스 지정 dry-run이 server만, `check-go.sh --before`(아래 "전환" 2), Flyway 이미지 pull, Flyway `info`·`validate`(읽기만: 모두 Success, 체크섬 일치), 마지막에 상태 파일 `records/<ID>-go.state`(실패하면 없음) |
+| `cutover-go.sh <ID>` | VM, screen 안 | 아래 "전환" 3~6. 출력은 `records/<ID>-cutover.txt`에도 |
+| `check-go.sh <ID> <since>` | VM | 전환 뒤 확인(읽기만, 다시 돌려도 됨). 아래 "확인 항목" |
+| `check-go.sh --before <auth>` | VM | `prepare-go.sh`가 부른다. 실행 중인 Kotlin 서버를 상대로, 어느 서버에도 성립하는 확인(공개 API·웹 전부)과 이미지 ID 규칙 |
+| `rollback-go.sh <Kotlin release ID> [compose]` | VM | Kotlin compose로 `--no-deps server`, 헬스·ready·모드 확인, `current`를 그 release로. 출력은 `records/<UTC>-rollback-go.txt`에도 |
+
+CI image amd64 잡의 `.github/ci/cutover-trial.sh`가 VM 모양의 가짜(프로젝트 `letsalarm`, Kotlin 서버를 운영으로, 이전 release는 `compose.oracle.kotlin.yaml`과 Kotlin 이미지의 jar)에서 이 스크립트들을 끝까지 돌린다: 전환 → 손 롤백 → 건강해지지 않는 이미지의 전환(스크립트가 롤백) → 확인이 실패하는 전환(스크립트가 롤백). 매번 `current`·서버 이미지·`flyway_schema_history`를 확인한다. 끝으로 Kotlin 상대 사전 확인이 실패하는 `prepare-go.sh`가 상태 파일 없이 멈추고, 그 ID의 `cutover-go.sh`가 시작하지 않는 것을 본다. caddy는 VM의 Tailscale 주소에 묶여 있어 띄우지 않고, 공개 확인은 서버 컨테이너에 직접 한다(`CUTOVER_PUBLIC_URLS=@server`).
+
+**전환**(리뷰 승인 뒤. 05:00~10:00 KST는 피한다: `cutover-go.sh`도 그 시간이면 멈춘다):
+
+```bash
+# LXC: 리뷰한 server-go-g8 커밋의 worktree에서, 그 커밋의 CI run(초록)으로.
+deploy/rehearsal/send-go-image.sh --image-only <run id>   # 마지막 줄: for prepare-go.sh: <tag> <VM의 image id>
+ID=$(date -u +%Y%m%dT%H%M%SZ); deploy/release/make-go-release.sh "$ID"
+# VM(ubuntu@oracle-test3), screen 안에서(VM에 tmux가 없다):
+screen -S g8-cutover
+~/letsalarm/records/<ID>-prepare-go.sh <ID> <tag> <image id> 2>&1 | tee ~/letsalarm/records/<ID>-prepare.txt
+~/letsalarm/releases/<ID>/deploy/release/cutover-go.sh <ID>
+```
+
+1. 사전 조건: CI 초록(전환 시험 포함), 리뷰 승인, VM MemAvailable 2GB 이상·디스크 80% 미만(위 "빌드와 배포"), 진행 중인 배포 없음.
+2. `prepare-go.sh`가 끝까지 통과해야 한다. 실패하면 Kotlin 서버는 그대로이고 `.env`에는 `SERVER_GO_IMAGE` 한 줄만 더해져 있다(Kotlin compose는 읽지 않음). 상태 파일은 마지막에 쓰므로 실패한 ID로는 `cutover-go.sh`가 시작하지 않는다. 원인을 고친 뒤 새 ID로 다시 한다.
+   - **Kotlin 상대 사전 확인**(`check-go.sh --before`): 전환 뒤 확인 가운데 어느 서버에도 성립하는 것, 곧 공개 확인 전부(두 주소의 `/api/health`·`ready`, 세션 없는 401, `ORIGIN_DENIED`, `/login`, 가짜 ID 토큰 401 `INVALID_ID_TOKEN`. Kotlin도 같은 상태·코드를 낸다: `Routes.kt:221-224`, `Routes.kt:155-158`, `auth/Identity.kt:100-128`)와 이미지 ID 규칙을 실행 중인 Kotlin 서버에 먼저 돌린다. Caddy·Cloudflare·VM 망·이미지 저장소 탓으로 실패할 확인이 Go 전환을 거짓으로 롤백시키지 않게, 여기서 멈춘다. 가짜 ID 토큰 확인은 그 주소의 로그인 속도 제한을 한 번 더 쓴다.
+   - **이미지 ID 규칙**: 컨테이너의 `.Image`가 이미지 ID와 같거나, 다르면 Docker가 그 digest를 같은 이미지 ID로 풀어야 한다. classic 저장소는 같은 값을 주지만 containerd 저장소(VM의 Docker 29)는 같은 이미지의 다른 digest(설정·매니페스트)를 줄 수 있다(`send-go-image.sh`와 같은 사정). 같은 규칙을 Kotlin 컨테이너로 먼저 시험하고, 어느 쪽으로 맞았는지 출력한다.
+3. `cutover-go.sh` 가드: screen·tmux 안, 05:00~10:00 KST 밖, `current`와 실행 중인 서버가 `prepare-go.sh` 때 그대로, `.env`의 `SERVER_GO_IMAGE`와 이미지 ID가 같음. 어긋나면 아무것도 하지 않고 멈춘다.
+4. **직전 수동 dump**: backup 컨테이너의 `backup-once.sh`(일일 백업과 같은 `pg_dump -Fc`, `pg_restore --list` 검사, 원자 rename)로 만들고, 스크립트가 `sha256sum -c`로 다시 확인한다. 이름은 출력과 로그에 남는다. 지우지 않는다(일일 백업의 7일 정리에만 맡김).
+5. **migrate**: `run --rm --no-deps migrate`가 `Schema "public" is up to date. No migration necessary.`로 끝나야 하고 `flyway_schema_history`(행 수와 해시)가 전후로 같아야 한다. 아니면 여기서 멈춘다(서버는 Kotlin 그대로).
+6. **서버 교체**: `up -d --no-build --no-deps --wait --wait-timeout 180 server`. 앞뒤로 `snap.sh`(다른 컨테이너·포트·자원)를 `records/<ID>-snap-{before,after}.txt`에 남긴다. 중단은 Kotlin이 멈추는 시간(`stop_grace_period` 20초 안)과 Go가 healthy가 되는 몇 초다. SSE는 `retry: 15000`으로 다시 붙고, 앱은 이미 예약된 알람을 그대로 울린다.
+   이어서 `check-go.sh`. 모두 통과하면 `current`를 새 release로 바꾼다. **`up`부터 하나라도 실패하면(Ctrl-C·끊김 포함) 스크립트가 곧바로 `rollback-go.sh <이전 release>`를 돌린다**(`current`는 바꾸지 않은 채). 롤백 중에는 Ctrl-C를 누르지 않는다(docker CLI가 신호를 받아 멈출 수 있음).
+
+**확인 항목**(`check-go.sh`, 하나라도 실패면 롤백):
+- 컨테이너: `prepare-go.sh`가 확인한 이미지·ID(위 이미지 ID 규칙), running·healthy·재시작 0, 512m·0.55 CPU, uid 10001, `DEPLOY_ENV=production`·`GOMEMLIMIT=400MiB`·`ZONEINFO=/app/zoneinfo.zip`, 안에서 `/api/health/ready`.
+- 로그(`up` 이후): `tzdb` 한 줄이 `/app/zoneinfo.zip`(판·이름 수·sha256 출력), `database schema` 13, `listening`, Firebase 검증기와 FCM 송신기 준비 줄(compose가 켤 때), ERROR 0(WARN은 메시지 종류만 출력), 마지막에 정기 작업(`housekeeping`) 한 번(기동 1분 뒤, 100초까지 기다림)과 그때도 ERROR 0.
+- 워커: `delivery_outbox`의 상태별 수, 2분 넘게 밀린 pending·retry와 2분 넘게 만료된 lease가 없음(60초까지 기다림). `outbox`·`export_jobs`·`deletion_jobs` 상태별 수(출력만).
+- 메모리: `docker stats`, cgroup `memory.peak`(못 읽으면 n/a).
+- 공개 API·웹(`https://larmu.app`과 Tailscale `http://100.89.229.73`): `/api/health`·`/api/health/ready`(`ready`), 세션 없이 `ring-plan`·`groups`·`account/profile` 401, 다른 출처의 `POST /api/v1/pairings/web` 403 `ORIGIN_DENIED`, `/login`이 웹 앱(`<div id="root"`)으로 200, 첫 주소에서만 가짜 ID 토큰의 `POST /api/v1/sessions/web` 401 `INVALID_ID_TOKEN`(Google 공개 키 조회까지 확인, 그 주소의 로그인 속도 제한을 한 번 씀).
+
+**사용자 실기기 확인**(전환 뒤, 사용자가 한다. 하나라도 이상하면 알려 주면 바로 롤백):
+1. Android(옛 0.2.4): 로그인 상태 유지, 알람 목록·동기화(다른 기기에서 바꾼 것이 들어옴), 웹에서 회차를 끄면 폰이 원격 해제(FCM)되는지.
+2. 웹 `https://larmu.app`: Google 로그인, 알람 하나 만들기·저장·지우기, 설정의 기기 목록.
+3. QR 로그인: 웹 로그인 화면의 QR을 폰으로 승인(웹 QR), 데스크톱 0.1.x가 있으면 PC QR.
+4. 다음 알람 하나가 실제로 울리는지(서버 전환은 이미 예약된 알람에 영향이 없어야 한다).
+
+**롤백**(데이터베이스 작업 없음: 스키마·`.env`의 Kotlin 값·`flyway_schema_history`는 Go 서버와 Flyway CLI가 바꾸지 않는다. Go가 쓴 행을 Kotlin이 읽는 것은 롤백 게이트(계획서 4.3)로 확인했다):
+
+```bash
+# VM, screen 안에서. 이전 release(지금 20261221T042002Z)의 compose로 Kotlin 이미지를 다시 올리고 current를 그리로.
+~/letsalarm/releases/<ID>/deploy/release/rollback-go.sh 20261221T042002Z
+# 이전 release 폴더가 없어졌으면(관찰 기간에 Go release가 여럿 쌓인 뒤 등): 지금 release가 싣는 얼린 Kotlin compose로.
+~/letsalarm/releases/<ID>/deploy/release/rollback-go.sh <ID> ~/letsalarm/releases/<ID>/deploy/compose.oracle.kotlin.yaml
+```
+- `rollback-go.sh`는 compose가 Kotlin 서버(`JAVA_OPTS`, Go가 아닌 이미지)인지, 이미지가 VM에 있는지, dry-run이 server만인지 본 뒤 `up -d --no-build --no-deps --wait --wait-timeout 300 server`, healthy·`/api/health/ready`·모드 줄(`auth=FIREBASE, push=FCM`)·ERROR 수를 보고 `current`를 옮긴다. Kotlin은 기동 때 자기 Flyway로 기록을 검증한다(적용할 것 없음).
+- `.env`의 `SERVER_GO_IMAGE`는 남겨도 된다(Kotlin compose는 읽지 않음). 원래대로 하려면 `.env.bak-<ID>`를 `cp -p`로 되돌린다.
+- **얼린 compose로 롤백하면 `current`는 Go release(`<ID>`)를 가리킨 채 남는다**(그 release의 `compose.oracle.yaml`은 Go 서버다. 스크립트도 `NOTE`로 알린다). 그 뒤에는 `current`의 compose로 server를 `up`하지 않는다(위 "검증·자원 예산"의 `dc`도 `current`를 쓰므로 server에는 쓰지 않는다). 다음 작업 전에 Kotlin compose를 실은 release를 새로 만들어 `current`를 옮기거나, 다시 전환한다.
+- **관찰 기간(S8, 4주)에는 이전 Kotlin release 폴더(지금 `20261221T042002Z`)를 지우지 않는다.** 전환은 server만 다시 만들므로 caddy(`Caddyfile`, `web/dist`)와 backup(`backup/` 스크립트)은 그 폴더를 bind mount 원본으로 계속 쓴다. 지우면 다음에 그 컨테이너가 다시 만들어질 때 깨지고, 첫 번째 롤백 명령도 쓸 수 없다. 그 폴더를 정리하는 것은 caddy·backup을 새 release로 다시 만든 뒤다.
+- 롤백 뒤에 다시 전환할 때는 원인을 고친 커밋으로 새 ID부터 다시 한다.
+
+**롤백 실패**(`cutover-go.sh`가 `ROLLBACK FAILED`로 끝남(종료 3), 또는 손으로 돌린 `rollback-go.sh`가 실패). 롤백 중에도 Ctrl-C를 누르지 않는다(docker CLI가 신호를 받아 중간에 멈출 수 있음):
+1. 어디서 실패했는지 본다: 출력과 `records/<UTC>-rollback-go.txt`의 `rollback-go: …` 줄(dry-run, 이미지 없음, healthy 안 됨, ready 실패 등), `docker ps -a --filter name=letsalarm-server`, `docker logs --tail 100 letsalarm-server-1`(화면에서만 보고 저장소·보고에 붙이지 않는다).
+2. 원인이 일시적이면(시간 초과 등) screen 안에서 `rollback-go.sh <이전 release>`를 한 번 더 돌린다.
+3. 그래도 Kotlin이 뜨지 않고 **방금 Go가 healthy였다면**(실패가 `up` 뒤의 확인이었던 경우) Go로 임시 복구한다:
+   `docker compose -p letsalarm --env-file ~/letsalarm/.env --env-file ~/letsalarm/firebase.env -f ~/letsalarm/releases/<ID>/deploy/compose.oracle.yaml up -d --no-build --no-deps --wait --wait-timeout 180 server`
+   뒤에 `check-go.sh <ID> <그 up의 UTC 시각>`으로 상태를 보고, `current`는 옮기지 않는다. Go가 healthy가 된 적이 없었다면(`up` 실패) 이 길은 없다. DB는 전환에서 바뀌지 않았으므로 Kotlin 로그의 원인을 먼저 고친다.
+4. 어느 경우든 바로 보고한다(실패한 줄, 지금 도는 서버 이미지, `current`).
+
+끝나면: 위 "현재 상태"와 운영 기록 (21)을 쓴다(release, 이미지, 시각, 중단 시간, dump 이름, 확인 결과, 메모리).
+
 ## postgres `init: true` — 준비만 (2026-12-21, 브랜치 `pg-init`, 배포하지 않음, 시점은 따로 정함)
 
 - **바뀐 것**: `deploy/compose.yaml`의 postgres에 `init: true`를 넣었다. PID 1은 docker-init이 되고 postmaster는 그 자식이 된다.
@@ -1034,6 +1203,8 @@ OCI Object Storage 자격증명 확보 후 암호화 pgBackRest/S3·지속 WAL·
 server-go 브랜치의 CI 스모크 덧붙임(`.github/ci/compose.smoke.yaml`)은 이 변경이 master에 들어가 필요 없어져 지웠다(2026-12-22, `server-go-g3`). 충돌 재시작 검사는 스모크에 남아 있다.
 
 ## 업데이트·롤백
+
+Go 서버로 바꾸는 전환과 그 롤백은 위 "Go 서버 전환 런북"이다. 아래는 Kotlin 서버 release의 방법이다.
 
 - 업데이트: 로컬 빌드/테스트→새 release 전송→VM 런타임 이미지 빌드→수동 백업→새 이미지 태그와 새 실제 release 경로로 `up -d --no-build --no-deps --wait server`, 이어서 `… caddy backup`(알려진 제약)→검증→current 교체.
   - 스키마 변경 확인: VM에 unzip이 없으므로 python3 zipfile로 이전/새 `lib/server.jar`의 `db/migration/*.sql` 목록·해시를 비교한다.
@@ -1478,11 +1649,37 @@ dcf up -d --no-build --no-deps --wait --wait-timeout 180 server
 
 ## M3 복구 런북 (PRD 6.7)
 
+> **운영(oracle-test3)에는 PITR(pgBackRest)을 아직 도입하지 않았다.** 2026-12-30 사용자 결정: Go 전환(G8) 뒤 관찰 기간(S8, 4주)이 끝나면
+> 도입한다. `compose.oracle.yaml`의 postgres는 pgBackRest가 없는 `postgres:17.5`이고 WAL 보관도 없다. 그래서 아래 3·4번(시각 T로 PITR 복원)은 운영에서
+> 지금 쓸 수 없고 로컬 `compose.yaml` 구성에만 해당한다. 그동안 운영의 복구 경로는 아래 **"PITR 도입 전 복구 경로"**의 둘이다(되돌릴 수 있는 시점은
+> dump를 뜬 때뿐이다).
+
+### PITR 도입 전 복구 경로 (운영, 2026-12-30부터 PITR 도입까지)
+
+- **일일 dump**: backup 서비스가 매일 03:15 KST(18:15 UTC)에 뜨고 7일 보존한다(위 "일일 백업·복원"). 잃는 쓰기는 최대 마지막 dump 이후(26시간 안팎)다.
+- **전환·위험 작업 직전 수동 dump**: Go 전환(server-go-plan 4.3)과 같은 위험 작업 바로 전에 뜬다. 그 작업을 되돌릴 때 잃는 쓰기가 없거나 거의 없다.
+  `dc exec -T backup /bin/sh /scripts/backup-once.sh` → `docker logs --tail 5 letsalarm-backup-1`의 `Backup complete: <파일>` → `cd "$base/backups" && sha256sum -c <파일>.sha256`.
+  파일 이름과 sha256 결과를 `records/`에 적는다.
+
+어느 dump든 운영 DB로 되돌리는 순서(쓰기를 멈춘 채, 원래 DB는 지우지 않고 이름만 바꿔 둔다):
+
+1. `dc stop caddy server backup`(쓰기와 백업 중지) → 영향 공지. 고를 dump의 `sha256sum -c`를 먼저 확인한다.
+2. 원래 DB 보존: `dc exec -T postgres psql -U alarm -d postgres -c 'ALTER DATABASE alarm RENAME TO alarm_before_<UTC>'`(연결이 남아 있으면 거부되므로 1번 뒤에).
+3. 빈 DB에 복원: `dc exec -T postgres createdb -U alarm alarm` → `dc exec -T postgres pg_restore -U alarm -d alarm --no-owner --no-acl --exit-on-error < "$base/backups/<파일>"`.
+4. 아래 5번(스키마 맞추기와 철회 원장 재적용)과 6번(`start-sync-generation --after-restore`)을 **이 운영 DB에** 그 순서로 돌린다. 대상이 compose의
+   `postgres` 자신이므로 5번의 `<restored>` 지정(`-e JDBC_URL`, `-e FLYWAY_URL`)은 하지 않는다. 이미지는 지금 운영 이미지를 쓴다(Go 전환 뒤면 Go
+   이미지와 `migrate`, 롤백으로 Kotlin에 돌아가는 중이면 Kotlin 이미지).
+5. `dc up -d --no-build --no-deps --wait server`(healthcheck가 healthy가 될 때까지 기다림) → `dc up -d --no-build --no-deps --wait caddy backup`.
+6. 확인이 끝나기 전에는 `alarm_before_<UTC>`를 지우지 않는다. 지우는 것은 사용자 승인 뒤 `dc exec -T postgres dropdb -U alarm alarm_before_<UTC>`.
+
+아래 1~8번은 PITR을 도입한 뒤의 순서다(5·6번은 위 경로도 쓴다).
+
 1. 외부 경보/장애 확인 → `dc stop caddy server`(쓰기 중지) → 영향 공지.
 2. 대상 시각 T 결정(장애 직전 또는 오류 쓰기 직전). 기존 볼륨은 지우지 않는다.
 3. 새 볼륨에 복원: `docker run --rm --user postgres --env-file <pgbr env> -v <new-vol>:/var/lib/postgresql/data -v <repo or S3 env> <pitr image>
    pgbackrest --stanza=alarm --type=time --target="T" --target-action=promote restore`.
-4. 복원 볼륨으로 postgres 기동(원본과 같은 `max_connections` 이상), 승격 확인(`SELECT NOT pg_is_in_recovery()`).
+4. 복원 볼륨으로 postgres 기동(원본과 같은 `max_connections` 이상), 승격 확인(`SELECT NOT pg_is_in_recovery()`). **운영에는 아직 도입하지 않음(관찰 기간 뒤 도입,
+   2026-12-30 사용자 결정)**: 3·4번은 운영에 pgBackRest와 WAL 보관이 생긴 뒤에만 쓴다. 그 전에는 위 "PITR 도입 전 복구 경로"를 쓴다.
    compose의 `postgres`가 아니라 따로 띄운 컨테이너다(아래에서 `<restored>`, 볼륨 교체는 7번). 5·6번이 붙을 수 있게 프로젝트 네트워크에 둔다:
    `docker run -d --name <restored> --network letsalarm_default --user postgres -v <new-vol>:/var/lib/postgresql/data <pitr image> postgres -c archive_mode=off`
    (리허설 `pitr-rehearsal.sh`와 같음).

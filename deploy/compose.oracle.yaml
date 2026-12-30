@@ -1,5 +1,10 @@
 # Runtime-only OCI deployment. Fixed Tailscale bind; never publish DB/API.
 #
+# Server (G8, 2026-12-30, docs/server-go-plan.md 4.3): the Go server (SERVER_GO_IMAGE, an image loaded from CI's arm64 artifact,
+# never built or pulled on the VM) and the Flyway CLI `migrate` one-off service that replaces the Kotlin server's own Flyway.
+# The Kotlin server's compose is compose.oracle.kotlin.yaml (frozen, the rollback path; it reads SERVER_IMAGE, kept in .env).
+# Switch, checks and rollback: deploy/README "Go 서버 전환 런북" (deploy/release/*-go.sh).
+#
 # PITR status (M3, review M-7): NOT enabled here. The only backup on oracle-test3 is the daily logical pg_dump below
 # (same VM, ≤24h RPO), so PRD NFR-005 RPO ≤5 min is NOT met yet. Design to switch on once OCI Object Storage credentials exist:
 #   1. postgres → the arm64 `deploy/postgres-pitr.Dockerfile` image built by CI buildx and pulled by digest (the VM never builds),
@@ -58,9 +63,48 @@ services:
       options:
         max-size: 10m
         max-file: '3'
+  # One-off: `docker compose … run --rm --no-deps migrate` before the server (deploy/README "Go 서버 전환 런북"); never up.
+  # Flyway 11.8.1, the minor of the Kotlin server's flyway-core 11.8.2: the same checksums and flyway_schema_history rows, so the
+  # Kotlin image (rollback) reads the history as its own. Multi-arch (amd64, arm64). Pulled by digest once (prepare-go.sh).
+  migrate:
+    image: flyway/flyway:11.8.1-alpine@sha256:e5c941be8cda7f641cdd80f267bc45297fb6d04ea9275f60d408cd4ba4f52354
+    mem_limit: 512m
+    cpus: 0.55
+    restart: "no"
+    command: [migrate]
+    environment:
+      # Flyway takes the JDBC URL as it is: the same .env as the server.
+      FLYWAY_URL: ${JDBC_URL:-jdbc:postgresql://postgres:5432/alarm}
+      FLYWAY_USER: ${DB_USER:-alarm}
+      FLYWAY_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD required}
+      FLYWAY_LOCATIONS: filesystem:/flyway/sql
+      FLYWAY_CONNECT_RETRIES: "10"
+      JAVA_ARGS: -Xmx256m
+      # No usage reports to Redgate from our deploy.
+      REDGATE_DISABLE_TELEMETRY: "true"
+    volumes:
+    # The Kotlin server's migrations, unchanged (one source, server-go-plan S3): the release carries them at the repository's
+    # path (deploy/release/make-go-release.sh). A missing folder stops the run instead of Docker creating an empty one.
+    - type: bind
+      source: ../server/src/main/resources/db/migration
+      target: /flyway/sql
+      read_only: true
+      bind:
+        create_host_path: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
   server:
-    image: ${SERVER_IMAGE:?SERVER_IMAGE required}
-    mem_limit: 2g
+    image: ${SERVER_GO_IMAGE:?SERVER_GO_IMAGE required (the Go server image, deploy/README "Go 서버 전환 런북")}
+    # Only the image docker load put on the VM (send-go-image.sh); a missing one stops `up` instead of a registry lookup.
+    pull_policy: never
+    # S9 (user decision 2026-12-30): 512m with the Go heap's soft limit below it; the rehearsal measured 15 MiB at most.
+    mem_limit: 512m
     cpus: 0.55
     restart: unless-stopped
     environment:
@@ -79,20 +123,29 @@ services:
       WEB_ORIGINS: ${WEB_ORIGINS:-http://oracle-test3}
       WEB_COOKIE_SECURE: ${WEB_COOKIE_SECURE:-false}
       REVOCATION_JOURNAL_DIR: /var/lib/letsalarm/revocations
-      JAVA_OPTS: -Xmx1280m -XX:MaxDirectMemorySize=192m
+      GOMEMLIMIT: 400MiB
+      # ADR 0042: the zones come from the zip of the Go toolchain that built the binary (tzdb 2026c for Go 1.27.5). The image
+      # sets the same; production refuses to start without it, and the server logs the tzdb it read ("msg":"tzdb").
+      ZONEINFO: /app/zoneinfo.zip
     volumes:
+    # The same volume as the Kotlin server's (both images run as uid 10001): the revocation journal carries over both ways.
     - revocations:/var/lib/letsalarm/revocations
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
+      # The image has no shell or curl: the binary probes /api/health/ready itself.
       test:
-      - CMD-SHELL
-      - curl --fail --silent "http://localhost:$${SERVER_PORT}/api/health/ready"
+      - CMD
+      - /app/server
+      - healthcheck
       interval: 20s
       timeout: 5s
       retries: 3
       start_period: 30s
+      start_interval: 2s
     stop_grace_period: 20s
     logging:
       driver: json-file

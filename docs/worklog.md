@@ -1881,3 +1881,42 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 워크플로는 GitHub에 한 번 돌아야 dispatch가 되어(그 전에는 404) 이 브랜치·이 파일에만 거는 임시 push 트리거로 등록하고, 다음 커밋에서 뺐다. 그 push 실행이 기본 부하로 한 번 돌았다.
 - 결과(1배 run 52568790321, 5배 run 52568802761, 실패 0): 서버 메모리 최대 Go 36.6·43.6 MiB, Kotlin 223.4·252.0 MiB. 1배 steady 읽기 p95 Go 1.3~2.1ms, Kotlin 31.5~34.6ms. 5배에서 Kotlin 서버는 CPU 한도(주기의 85% 제한), Go는 PostgreSQL이 한도(burst 주기의 99%)에 걸린다. GC 멈춤 합(1배) Kotlin 3.1초, Go 22ms.
 - 권장: G8 리허설까지 512m 그대로, 운영 데이터로 잰 뒤 줄일지 정함. README 'G7 4단계', 계획서 4.2 3·4.4 결과 줄, AGENTS.md 검증 목록 한 줄.
+
+## Go G8 1부 A: tzdb 고정, PITR 미도입 복구 경로, 운영 데이터 리허설 스크립트(2026-12-30, 브랜치 `server-go-g8`)
+
+- 사용자 결정(2026-12-30): 운영 데이터 리허설 승인(계획서 4.2 2·4·5·6과 메모리), tzdb는 Go 내장본, PITR은 전환 뒤. 실제 전환(4.3)은 하지 않는다. 스크립트 리뷰가 승인된 뒤 VM에서 돌린다.
+- tzdb(ADR 0042): 이미지가 빌드에 쓴 Go의 `lib/time/zoneinfo.zip`을 `/app/zoneinfo.zip`·`ZONEINFO`로 쓴다. 빌드는 Go의 tzdb 판과 `zonenames.go`가 다르면 멈춘다. `serve`는 DB 연결 전에 그 zip이 이름 595개를 모두 주는지 확인하고(운영은 `ZONEINFO`가 없어도 거부) 판·sha256을 로그에 남긴다. 새 명령 `server check-zone-names`(ok·write-refused·unknown). 이미지 스모크가 zip·환경·판정·로그·없는 zip 거부를 본다.
+- deploy/README 복구 런북: 운영에 PITR이 없다는 것과 3·4번을 운영에서 못 쓴다는 것을 적고, 그동안의 경로(일일 dump, 위험 작업 직전 수동 dump, 원래 DB를 이름만 바꿔 두고 복원한 뒤 5·6번)를 적었다.
+- 리허설: `deploy/rehearsal/send-go-image.sh`(LXC → VM `docker load`, CI 아티팩트 `server-go-image-arm64`), `data-rehearsal.sh`(VM, 복원 → 시간대 → SNOOZED → 읽기 비교 → 메모리 → 정기 작업 → 자격 증명 `type` → 정리와 운영 불변 확인), `compare_reads.py`(+단위 시험 11개, CI checks 잡). CI image arm64 잡이 `.github/ci/rehearsal-trial.sh`로 VM 모양의 가짜(Kotlin을 운영으로, `SystemV/EST5` 사람 하나)에 끝까지 돌린다.
+- `docker compose run --rm` 대신 라벨 붙인 `docker run`: compose가 의존 서비스를 다시 만들지 않게, 운영 env의 Firebase·FCM·마스터 키가 리허설 서버에 들어가지 않게.
+- 로컬 시험(LXC, Go 이미지를 운영 서버 자리에도 둔 가짜): 끝까지 통과(exit 0), 스크립트 프로세스에만 SIGTERM을 보내 끊어도 정리 뒤 남은 것 없음(exit 130, Ctrl-C와 같지 않았음: 아래 수정), `--cleanup`이 남은 DB·컨테이너·작업 폴더를 지움, DB가 남아 있으면 지우지 않고 멈춤.
+- 발견: 저장소에 V10 마이그레이션 파일이 없다(커밋 `d8bef4f5`에서 비움, 계획서 출처에 이미 적힘). 리허설의 V13 확인은 버전 13 한 줄과 실패 0으로 본다.
+
+## Go G8 1부 A 리뷰 반려 수정: Ctrl-C·ssh 끊김에도 정리(2026-12-30, 브랜치 `server-go-g8`)
+
+- 반려: 터미널의 Ctrl-C는 프로세스 그룹 전체에 INT를 보낸다. 로그를 쓰는 `exec > >(tee …)`의 tee가 같은 그룹이라 먼저 죽고, 정리의 첫 출력이 끊긴 파이프에 써서 bash가 SIGPIPE로 끝났다. 그래서 컨테이너·`alarm_rehearsal`·작업 폴더가 남을 수 있었다(운영 PG 안에 개인정보 사본). 앞 로컬 시험은 스크립트 PID에만 신호를 보내 이 경로를 보지 못했다.
+- 수정(`data-rehearsal.sh`): tee는 INT·TERM·HUP을 무시하고, 정리는 첫머리에서 INT·TERM·HUP·PIPE를 무시한다(두 번째 Ctrl-C도 정리를 멈추지 못함, 정리가 부르는 명령도 물려받음). HUP(ssh 끊김)에도 정리가 돌게 `trap 'exit 129' HUP`. 머리말 9번을 동작에 맞췄다.
+- 함께: `.env`의 `DB_PASSWORD`가 작은따옴표 없이 `$`를 품으면 compose와 `env_get`이 다르게 읽으므로 아무것도 만들기 전에 멈춘다(값은 출력하지 않음, `--cleanup`에는 적용하지 않음). deploy/README에 실행 조건(트래픽이 적은 시간대, tmux·screen, 끊긴 뒤 `--cleanup`, 약 10분 동안 dev 로그인이 프로젝트 네트워크 안에서만 열림, `$` 암호)과 9번 정리 설명을 적었다.
+- CI 시험(`rehearsal-trial.sh`): 끝까지 도는 실행 뒤 두 번 더 돌려 끊는다. 스크립트를 자기 프로세스 그룹(`set -m`, 터미널의 전경 작업처럼)으로 띄우고 그룹 전체에 신호를 보낸다: 두 서버가 뜬 뒤 INT(정리 중 두 번째 INT 포함) → 130, 정기 작업 컨테이너가 뜬 뒤 HUP → 129. 정리 확인·운영 불변 줄이 출력과 그 실행의 로그 둘 다에 있고, 끝까지 가지 않았으며, 컨테이너·DB·작업 폴더가 남지 않았는지 본다. `REHEARSAL_TRIAL_SCRIPT`로 다른 사본을 시험할 수 있다.
+- 로컬 확인(LXC, Go 이미지를 운영 자리에도 둔 가짜, 시험 함수는 커밋한 파일에서 그대로 뽑아 씀): 고친 스크립트는 INT·HUP 둘 다 통과(정리 1초 안팎, 남은 것 없음). 고치기 전 스크립트(`88c81c11`)는 둘 다 141(SIGPIPE)로 끝나 시험이 실패했고, 출력에 `cleanup` 줄조차 없었다(정리가 첫 출력에서 죽음). `$` 암호 검사는 실행에서 멈추고 `--cleanup`·작은따옴표 값은 통과하는 것을 확인했다.
+- 재리뷰 승인 뒤 작은 수정: docker CLI는 물려받은 INT 무시를 되돌리므로(Go `signal.Notify`) 정리 중 Ctrl-C가 `docker rm`·`dropdb`·확인 명령을 끊을 수 있다. 정리 확인 명령이 실패하면 빈 답이 아니라 LEFT로 친다(운영 확인은 끊기면 기록이 달라져 이미 CHANGED). deploy/README에 정리 중 Ctrl-C 금지를 적고, 스크립트 주석을 정정했다. CI 시험의 정리 중 두 번째 INT는 빼었다(docker 명령이 끊겨 LEFT로 나올 수 있어 시험이 흔들림).
+- B 첫 시도(2026-12-30 17:30 KST): `send-go-image.sh`가 VM에 `docker load`는 했지만 ID 대조에서 멈췄다(스크립트 복사 전). CI 러너의 docker는 이미지 ID로 설정 digest를, VM의 docker 29.9.2(containerd snapshotter)는 매니페스트 digest를 낸다. 아티팩트 tar의 `index.json`이 그 태그의 매니페스트로 VM의 ID를 가리키고, 그 매니페스트 바이트가 그 digest로 해시되며 설정이 CI의 `image-id`인 것을 확인했다(같은 이미지). 스크립트가 이 관계를 확인하고 둘 중 하나를 받으며 VM의 ID로 명령을 내게 고쳤다.
+- B 실행(2026-12-30 17:43~17:46 KST, VM, screen 안에서: VM에 tmux가 없고 호스트 패키지는 설치하지 않음): CI #165(`2681f235`)의 arm64 아티팩트를 `send-go-image.sh`로 로드(VM ID `8346fced3850`), 첫 시도가 남긴 `letsalarm-server-go:ae6052afb20a`는 지웠다. 결과: dump 169 KiB 복원·V13, 시간대 이름 1개 모두 ok(unknown·write-refused 없음), SNOOZED·끝 없음 0행, 활성 사용자 1명의 읽기 10종 각 2번 다름 0(그룹 목록이 비어 그룹 상세·회차는 운영 데이터로 못 봄), 메모리 Go 사본 10 MiB(최대 15)·Kotlin 사본 133 MiB(최대 151)·운영 Kotlin 169 MiB(최대 207), 정기 작업 1분 간격 2번·실패 0, 자격 증명 `type=service_account`(필드 project_id·private_key·client_email·token_uri), 정리 확인·운영 불변 확인 통과, 종료 0. 따로 확인: 라벨 컨테이너 0, `alarm_rehearsal` 없음, 작업 폴더 0, 운영 컨테이너 5개 그대로(재시작 없음).
+
+## Go G8 2부 A: 운영 전환 준비(2026-12-30, 브랜치 `server-go-g8`)
+
+- 사용자 결정(2026-12-30): G8 전환 승인("전환 준비 뒤 진행"), `mem_limit 512m`·`GOMEMLIMIT 400MiB`, 운영 데이터로 그룹 비교를 못 한 한계 수용(오케스트레이터 권장). 전환 실행(B)은 이 준비의 리뷰 승인 뒤.
+- `deploy/compose.oracle.yaml`: `server`를 Go로(`SERVER_GO_IMAGE`, `pull_policy: never`, 512m·0.55 CPU, `GOMEMLIMIT`, `ZONEINFO`, 바이너리 헬스체크에 `start_interval 2s`), `migrate` 일회성 서비스(Flyway CLI 11.8.1 digest, 마이그레이션은 release의 `server/src/main/resources/db/migration`을 `create_host_path: false`로). `server`는 `migrate` 완료에 의존하지만 운영은 늘 `--no-deps`라 `run`으로 따로 돌린다(로컬 dry-run으로 server만 나오는 것 확인).
+- `deploy/compose.oracle.kotlin.yaml`: 배포된 Kotlin compose(`31808638`)를 얼린 것(머리 주석만 다름, `config --hash server`가 원본과 같음). 롤백이 `.env`를 고치지 않게 Go 이미지는 새 변수 `SERVER_GO_IMAGE`로 두고 `SERVER_IMAGE`(Kotlin)는 남긴다. `.env.example`에 자리값.
+- 스크립트(`deploy/release/`): `make-go-release.sh`(LXC, `git archive`로 배포 파일·마이그레이션만), `prepare-go.sh`(VM, release·마이그레이션=Kotlin jar·이미지·`.env.bak`+`SERVER_GO_IMAGE`·설정 해시=실행 중·dry-run·Flyway `info`/`validate` 읽기만), `cutover-go.sh`(screen·05~10시 KST 가드, 수동 dump+sha256, `migrate` "No migration necessary"와 기록 전후 같음, `up --no-deps --wait server`, `check-go.sh`, `up`부터 실패·신호면 즉시 `rollback-go.sh`), `check-go.sh`, `rollback-go.sh`. `send-go-image.sh --image-only`. 로그 tee는 리허설에서 배운 대로 INT·TERM·HUP을 무시하고 끝나기 전에 기다린다.
+- Flyway CLI 출력 형식(`info` 표의 State 열, `Successfully validated 12 migrations`, `Schema "public" is up to date. No migration necessary.`)은 로컬 임시 postgres에 V1~V13을 적용해 확인했다(컨테이너·네트워크·이미지는 지움).
+- CI: `web and contract checks`에 `compose.oracle.yaml`·`compose.oracle.kotlin.yaml` config 검사, image amd64 잡에 `.github/ci/cutover-trial.sh`(VM 모양 가짜에서 전환 → 손 롤백 → 건강해지지 않는 이미지 전환의 자동 롤백 → 확인 실패 전환의 자동 롤백, 매번 `current`·서버 이미지·Flyway 기록 확인, 출력에 DB 암호·마스터 키 없음).
+- 문서: deploy/README "Go 서버 전환 런북"(바뀌는 것, `.env` 새 값 목록, 스크립트 표, 전환 순서, 확인 항목, 사용자 실기기 확인, 롤백), `deploy/release/README.md`, 계획서 4.3 준비 줄·4.4 결정 줄, `server-go/README.md` 'G8 2부', `compose.server-go.yaml` 머리말, AGENTS.md 검증 목록.
+- CI에서 고친 것: (1) 재생성의 dry-run은 옛 컨테이너를 잠깐 `<id12>_letsalarm-server-1`로 보여서 "다른 컨테이너를 건드린다"로 멈췄다. 그 이름은 server로 친다(prepare·rollback). (2) `snap.sh`의 TCP 확인이 시간 제한 없이 `/dev/tcp`로 연결해서, 러너처럼 그 주소(VM의 Tailscale IP)가 패킷을 버리는 곳에서는 커널 SYN 재시도(약 2분)만큼 멈췄다(전환 시험의 snap 세 번으로 image amd64 잡이 16분). 확인마다 `timeout 3`. (3) `prepare-go.sh`는 `curl`·`python3`가 없으면 일찍 멈춘다(전환 뒤 `check-go.sh`가 쓰므로, 없으면 쓸데없이 롤백함).
+- 리뷰 승인 뒤 전환 전 수정(안전 쪽): (1) 런북에 "롤백 실패" 손 절차(실패 줄과 로그 확인, `rollback-go.sh` 다시, 방금 healthy였던 Go로 임시 복구, Ctrl-C 금지, 바로 보고). (2) `check-go.sh --before <auth>`: 전환 뒤 확인 가운데 어느 서버에도 성립하는 공개 확인 전부(Kotlin 근거 `Routes.kt:221-224`·`155-158`, `auth/Identity.kt:100-128`)와 이미지 ID 규칙을 `prepare-go.sh`가 실행 중인 Kotlin 서버에 먼저 돌린다. 실패하면 prepare가 멈추고, 상태 파일을 마지막에 쓰므로 그 ID의 `cutover-go.sh`는 시작하지 않는다. (3) 이미지 ID 규칙: 컨테이너 `.Image`가 이미지 ID와 같거나 Docker가 그 digest를 같은 ID로 풀면 받는다(containerd 저장소). (4) 런북: 얼린 compose 롤백 뒤 `current`는 Go release에 남음(스크립트도 `NOTE`), 관찰 기간에 이전 release 폴더(caddy·backup bind mount 원본) 지우지 않음. 전환 시험에 "Kotlin 상대 사전 확인이 실패한 prepare는 상태 파일이 없고 cutover가 시작하지 않음"을 더했다.
+
+## Go G8 2부 B: 운영 전환(2026-12-30 19:32 KST, release `20261230T103051Z`)
+
+- 전환 전 수정 `d39a7e2d`(CI #172 초록, 전환 시험 215초에 새 경우 포함) 뒤, 사용자 승인(2026-12-30) 범위에서 실행했다. LXC에서 CI #172 arm64 아티팩트를 VM에 `docker load`(태그 `letsalarm-server-go:e451e61ee37b`, VM ID `1fbb83dc4f04`)하고 release를 보낸 뒤, VM screen에서 `prepare-go.sh` → `cutover-go.sh`(둘 다 종료 0).
+- 결과: 롤백 없음. 중단 약 4초(밖에서 잰 502 두 번), Go healthy는 `up` 6초 뒤, `check-go.sh` 전부 통과(tzdb 2026c, 스키마 13, Firebase·FCM 준비, ERROR 0, `delivery_outbox` 비어 있음, 정기 작업, 두 주소의 공개 확인). 메모리 10 MiB(peak 25.9 MB). dump `alarm-20261230T103208-105716.dump`. 자세한 것은 deploy/README 운영 기록 (21).
+- 이때 본 스크립트 버그(정보 출력만, 판정 아님): `check-go.sh`가 V2에서 지워진 `outbox` 테이블을 셈하려다 psql 오류를 찍었고, 정기 작업 줄의 `changed`가 비면 `None`으로 찍었다. 다음 커밋에서 고쳤다(이번 release의 사본은 그대로, 판정에는 영향 없음).

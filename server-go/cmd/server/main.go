@@ -2,8 +2,9 @@
 // (server/src/main/kotlin/app/larmu/server/Application.kt main), checks that Flyway has migrated the database to the
 // expected version instead of migrating it, and serves until SIGTERM.
 //
-//	server              serve
-//	server healthcheck  exit 0 when http://localhost:$SERVER_PORT/api/health/ready answers 200 (the image has no curl)
+//	server                   serve
+//	server healthcheck       exit 0 when http://localhost:$SERVER_PORT/api/health/ready answers 200 (the image has no curl)
+//	server check-zone-names  what this server does with each zone name read from stdin (tzdb.go)
 package main
 
 import (
@@ -47,12 +48,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		switch {
 		case args[0] == "healthcheck":
 			return healthcheck(os.Getenv("SERVER_PORT"))
+		case args[0] == "check-zone-names":
+			return checkZoneNames(args[1:], os.Stdin, stdout, stderr, os.Getenv)
 		case isMaintenance(args):
 			return runMaintenance(args, log, stderr, os.Getenv)
 		default:
 			// Unlike the Kotlin main (an unknown word starts the service), a mistyped runbook command must not start a second
 			// server on the same database.
-			fmt.Fprintln(stderr, "usage: server [healthcheck | unseal-receipts | reapply-revocations <journal-dir> | "+
+			fmt.Fprintln(stderr, "usage: server [healthcheck | check-zone-names | unseal-receipts | reapply-revocations <journal-dir> | "+
 				"start-sync-generation <journal-dir> "+afterRestore+"]")
 			return 2
 		}
@@ -76,6 +79,9 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string) er
 		log.Warn(w)
 	}
 	log.Info("starting", "config", cfg)
+	if err := checkTzdb(log, cfg, getenv); err != nil {
+		return err
+	}
 	if hooks := testHooks(getenv); hooks != nil {
 		return hooks(ctx, log, cfg) // the parity build (-tags testhooks): per-scenario servers behind a control port
 	}

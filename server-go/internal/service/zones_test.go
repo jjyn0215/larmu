@@ -57,3 +57,16 @@ func TestZonesRefusedUntilS10(t *testing.T) {
 		}
 	}
 }
+
+// check-zone-names' verdicts (the G8 rehearsal, docs/server-go-plan.md 4.2 4).
+func TestZoneNameVerdict(t *testing.T) {
+	for zone, want := range map[string]string{
+		"Asia/Seoul": ZoneOK, "US/Eastern": ZoneOK, "UTC": ZoneOK, "Etc/GMT+5": ZoneOK,
+		"EST": ZoneWriteRefused, "HST": ZoneWriteRefused, "MST": ZoneWriteRefused, "ROC": ZoneWriteRefused,
+		"SystemV/EST5": ZoneUnknown, "Mars/Olympus": ZoneUnknown, "": ZoneUnknown, "Local": ZoneUnknown, "est": ZoneUnknown,
+	} {
+		if got := ZoneNameVerdict(zone); got != want {
+			t.Errorf("%q: %s, want %s", zone, got, want)
+		}
+	}
+}

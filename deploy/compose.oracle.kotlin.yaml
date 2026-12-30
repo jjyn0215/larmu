@@ -1,0 +1,242 @@
+# FROZEN (G8, 2026-12-30): the Kotlin server's production compose as deployed on oracle-test3 until the switch to the Go
+# server (release 20261221T042002Z, master 31808638; only this header differs). It is the rollback path to the Kotlin image
+# for the observation period (docs/server-go-plan.md 4.3 step 5, S8 four weeks): every Go release carries it, so the Kotlin
+# server can be brought back whatever release is current. Never edited; deleted with the Kotlin server (G9, plan 6).
+#   docker compose -p letsalarm --env-file ~/letsalarm/.env --env-file ~/letsalarm/firebase.env \
+#     -f ~/letsalarm/releases/<ID>/deploy/compose.oracle.kotlin.yaml up -d --no-build --no-deps --wait server
+# (deploy/release/rollback-go.sh does this; deploy/README "Go 서버 전환 런북"). Its server reads SERVER_IMAGE, the Kotlin image,
+# which the switch keeps in .env; the Go server reads SERVER_GO_IMAGE. prepare-go.sh checks that this file and the previous
+# release's compose give the running Kotlin container's config hash.
+#
+# Runtime-only OCI deployment. Fixed Tailscale bind; never publish DB/API.
+#
+# PITR status (M3, review M-7): NOT enabled here. The only backup on oracle-test3 is the daily logical pg_dump below
+# (same VM, ≤24h RPO), so PRD NFR-005 RPO ≤5 min is NOT met yet. Design to switch on once OCI Object Storage credentials exist:
+#   1. postgres → the arm64 `deploy/postgres-pitr.Dockerfile` image built by CI buildx and pulled by digest (the VM never builds),
+#      plus `wal_level=replica`, `archive_mode=on`, `archive_timeout=60`, `archive_command=pgbackrest --stanza=alarm archive-push %p`
+#      and the volumes pg_socket/pgbackrest_spool exactly as in compose.yaml.
+#   2. a `pgbackrest` sidecar (pitr-loop.sh, healthcheck pitr-health.sh, 500m / 0.10 CPU) as in compose.yaml.
+#   3. repo1 = OCI S3 via env only: PGBACKREST_REPO1_TYPE=s3, _PATH=/letsalarm, _S3_BUCKET, _S3_ENDPOINT=<namespace>.compat.objectstorage.
+#      ap-chuncheon-1.oraclecloud.com, _S3_REGION=ap-chuncheon-1, _S3_URI_STYLE=path, _S3_KEY/_S3_KEY_SECRET (Customer Secret Key),
+#      PGBACKREST_REPO1_CIPHER_PASS — all in ~/letsalarm/.env (600) and kept off the VM as well.
+#   4. checklist before switching: bucket private + delete permission separated, `pgbackrest check` ok, one full backup, a restore
+#      rehearsal into a new volume (deploy/backup/pitr-rehearsal.sh flow), archive-lag alert (2 min warn / 5 min RPO breach).
+#
+# HTTPS (I4, docs/deploy-plan.md 5.3 (a), 3.8): Cloudflare Tunnel → caddy:8081, opt-in with COMPOSE_PROFILES=tunnel in .env.
+# The `tunnel` network carries cloudflared ↔ caddy only; letsalarm_default (postgres, server, backup) is not touched, so adding the
+# tunnel never recreates postgres. :8081 is never published on the host: only cloudflared and our own containers reach it.
+name: letsalarm
+services:
+  caddy:
+    image: caddy:2.10.0-alpine@sha256:ae4458638da8e1a91aafffb231c5f8778e964bca650c8a8cb23a7e8ac557aa3c
+    mem_limit: 150m
+    cpus: 0.1
+    restart: unless-stopped
+    environment:
+      SERVER_PORT: ${SERVER_PORT:-8080}
+      # The CSP's frame-src for Google sign-in (Caddyfile web_headers). Required: without it the web's Google sign-in is
+      # blocked, so the stack does not start (README).
+      LARMU_FIREBASE_AUTH_DOMAIN: ${LARMU_FIREBASE_AUTH_DOMAIN:?LARMU_FIREBASE_AUTH_DOMAIN required (the web build's Firebase auth domain)}
+      # Where /__/auth/* and /__/firebase/* are proxied (the project's Firebase Hosting, Caddyfile): with the auth domain on our own
+      # domain, Google sign-in needs it. Required like the auth domain: an empty one would make Caddy refuse to start, said here first.
+      LARMU_FIREBASE_AUTH_UPSTREAM: ${LARMU_FIREBASE_AUTH_UPSTREAM:?LARMU_FIREBASE_AUTH_UPSTREAM required (the project's Firebase Hosting host, e.g. letsalarm-dev.firebaseapp.com)}
+    ports:
+    - 100.89.229.73:${CADDY_PORT:-80}:80
+    # :8081 (the tunnel's listener) is deliberately not published.
+    networks:
+    - default
+    - tunnel
+    volumes:
+    - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    - ../web/dist:/srv:ro
+    # The Linux repositories (Caddyfile /apt, /rpm, /updates; docs/m10-linux-plan.md 6.1): LARMU_LINUX_REPO_DIR is the folder
+    # outside the releases, kept across them and replaced only by deploy/linux-repo/publish.sh's output (deploy/README “Linux
+    # 저장소”). Optional: without it the release's empty deploy/linux-repo/empty, so those paths answer 404 and nothing else
+    # changes. Never created by Docker (it would be root's): `mkdir ~/letsalarm/linux-repo` before setting it.
+    - type: bind
+      source: ${LARMU_LINUX_REPO_DIR:-./linux-repo/empty}
+      target: /linux-repo
+      read_only: true
+      bind:
+        create_host_path: false
+    - caddy_data:/data
+    depends_on:
+      server:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+  server:
+    image: ${SERVER_IMAGE:?SERVER_IMAGE required}
+    mem_limit: 2g
+    cpus: 0.55
+    restart: unless-stopped
+    environment:
+      SERVER_HOST: ${SERVER_HOST:-0.0.0.0}
+      SERVER_PORT: ${SERVER_PORT:-8080}
+      JDBC_URL: ${JDBC_URL:-jdbc:postgresql://postgres:5432/alarm}
+      DB_USER: ${DB_USER:-alarm}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD required}
+      DEPLOY_ENV: production
+      # M3: VM-generated secrets live only in ~/letsalarm/.env (600); the ephemeral dev key is refused in production.
+      APP_MASTER_KEY: ${APP_MASTER_KEY:?APP_MASTER_KEY required}
+      AUTH_VERIFIER: ${AUTH_VERIFIER:-disabled}
+      PUSH_SENDER: ${PUSH_SENDER:-disabled}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+      FIREBASE_CREDENTIALS_B64: ${FIREBASE_CREDENTIALS_B64:-}
+      WEB_ORIGINS: ${WEB_ORIGINS:-http://oracle-test3}
+      WEB_COOKIE_SECURE: ${WEB_COOKIE_SECURE:-false}
+      REVOCATION_JOURNAL_DIR: /var/lib/letsalarm/revocations
+      JAVA_OPTS: -Xmx1280m -XX:MaxDirectMemorySize=192m
+    volumes:
+    - revocations:/var/lib/letsalarm/revocations
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - curl --fail --silent "http://localhost:$${SERVER_PORT}/api/health/ready"
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+  postgres:
+    image: postgres:17.5-bookworm@sha256:fbcea1bd13b6a882cd6caa6b58db3ae5c102efe50ec625b3e2a5cbc50db5bfe4
+    mem_limit: 3g
+    cpus: 0.6
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-alarm}
+      POSTGRES_USER: ${DB_USER:-alarm}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD required}
+    command:
+    - postgres
+    - -c
+    - shared_buffers=512MB
+    - -c
+    - work_mem=4MB
+    - -c
+    - max_connections=32
+    volumes:
+    - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+  backup:
+    image: postgres:17.5-bookworm@sha256:fbcea1bd13b6a882cd6caa6b58db3ae5c102efe50ec625b3e2a5cbc50db5bfe4
+    user: ${BACKUP_UID:?BACKUP_UID required}:${BACKUP_GID:?BACKUP_GID required}
+    # I4: 100m / 0.05 CPU moved to cloudflared, inside our app's budget (deploy/README 자원 예산). A daily pg_dump of a small DB.
+    mem_limit: 400m
+    cpus: 0.05
+    restart: unless-stopped
+    entrypoint:
+    - /bin/sh
+    - /scripts/backup-loop.sh
+    environment:
+      PGHOST: postgres
+      PGPORT: '5432'
+      PGDATABASE: ${DB_NAME:-alarm}
+      PGUSER: ${DB_USER:-alarm}
+      PGPASSWORD: ${DB_PASSWORD:?DB_PASSWORD required}
+    volumes:
+    - ${BACKUP_DIR:?BACKUP_DIR required}:/backups
+    - ./backup:/scripts:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      server:
+        condition: service_healthy
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - find /backups -maxdepth 1 -name 'alarm-*.dump' -mmin -1560 -print -quit |
+        grep -q .
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+  # I4: the Cloudflare Tunnel connector — outbound connections only, no port. Started only with COMPOSE_PROFILES=tunnel. Its token
+  # lives only in ~/letsalarm/cloudflared.token (600, the bare token; CLOUDFLARED_TOKEN_FILE), mounted read-only and read through
+  # TUNNEL_TOKEN_FILE — never in .env, an environment variable (docker inspect), the repo or a release.
+  # The tunnel's route (dashboard): larmu.app → http://caddy:8081. Taking the tunnel down: deploy-plan 4.6.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.3@sha256:faa8e0a1475f137c910be6025f43c8e4092fdd35461b31e19fd1390657a1ff39
+    profiles:
+    - tunnel
+    command:
+    - tunnel
+    - --no-autoupdate
+    - run
+    # The VM user that owns the 600 token file (the image's own nonroot user could not read it). BACKUP_UID/GID are reused on
+    # purpose: they already name that user (ubuntu, the owner of ~/letsalarm and its 600 files), so no second pair of IDs can
+    # drift from it; deploy-plan 3.8 ① checks the file's owner against BACKUP_UID.
+    user: ${BACKUP_UID:?BACKUP_UID required}:${BACKUP_GID:?BACKUP_GID required}
+    volumes:
+    - type: bind
+      source: ${CLOUDFLARED_TOKEN_FILE:-/home/ubuntu/letsalarm/cloudflared.token}
+      target: /run/cloudflared/token
+      read_only: true
+      # A missing file stops the container instead of Docker creating a directory there.
+      bind:
+        create_host_path: false
+    environment:
+      TUNNEL_TOKEN_FILE: /run/cloudflared/token
+      # Readiness for the healthcheck, inside the container only (not published).
+      TUNNEL_METRICS: 127.0.0.1:20241
+      # Keeps the Go heap under the container limit.
+      GOMEMLIMIT: 80MiB
+    mem_limit: 100m
+    cpus: 0.05
+    restart: unless-stopped
+    networks:
+    - tunnel
+    depends_on:
+      caddy:
+        condition: service_started
+    healthcheck:
+      test:
+      - CMD
+      - cloudflared
+      - tunnel
+      - --metrics
+      - 127.0.0.1:20241
+      - ready
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+networks:
+  # cloudflared ↔ caddy only. Not internal: the tunnel dials out to Cloudflare.
+  tunnel: {}
+volumes:
+  postgres_data: null
+  caddy_data: null
+  revocations: null

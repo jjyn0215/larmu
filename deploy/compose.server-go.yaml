@@ -1,5 +1,5 @@
-# DRAFT (server-go G1, docs/server-go-plan.md 2·4.3): the Go server with the Flyway CLI `migrate` service, layered over the local
-# compose.yaml. No deploy uses it yet; the switch (G8) brings the same two services into compose.oracle.yaml after the rehearsal.
+# server-go G1 (docs/server-go-plan.md 2·4.3): the Go server with the Flyway CLI `migrate` service, layered over the local
+# compose.yaml, for local runs and CI. compose.oracle.yaml carries the same two services for production (the G8 switch).
 #   docker compose --env-file deploy/.env.example -f deploy/compose.yaml -f deploy/compose.server-go.yaml config --quiet
 # CI runs it (.github/ci/server-go-smoke.sh): postgres → migrate (V1–V13) → the Go server healthy, then migrate again (up to date).
 services:

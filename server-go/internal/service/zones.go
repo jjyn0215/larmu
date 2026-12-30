@@ -25,3 +25,22 @@ func writableZone(name string) error {
 	}
 	return nil
 }
+
+// Zone name verdicts of ZoneNameVerdict.
+const (
+	ZoneOK           = "ok"            // read and written
+	ZoneWriteRefused = "write-refused" // read (a stored alarm loads), refused on every write until S10
+	ZoneUnknown      = "unknown"       // refused by LoadZone: an alarm or account holding it cannot be planned or rendered
+)
+
+// ZoneNameVerdict is what this server does with a stored zone name: the operations command check-zone-names, run by the G8
+// data rehearsal on the distinct alarm_versions.zone_id and users.display_zone_id values (docs/server-go-plan.md 4.2 4).
+func ZoneNameVerdict(name string) string {
+	if _, err := domain.LoadZone(name); err != nil {
+		return ZoneUnknown
+	}
+	if writableZone(name) != nil {
+		return ZoneWriteRefused
+	}
+	return ZoneOK
+}

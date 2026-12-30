@@ -35,6 +35,8 @@ jobs:
       # notation rules of shared/fixtures/SPEC.md and every runner's fixture-manifest.json against the fixture set.
       - run: python3 -I shared/fixtures/tools/reference.py && git diff --exit-code -- shared/fixtures
       - run: python3 -I shared/fixtures/tools/lint.py
+      # The G8 data rehearsal's read comparator (deploy/rehearsal/compare_reads.py), against fake servers.
+      - run: python3 -I deploy/rehearsal/compare_reads_test.py
       - uses: ./.github/actions/web
       # UI contract: strings.json rules + design snapshot inclusion, tokens.json = tokens.css/motion.js; test:gen has the web CSS
       # generator, the B2 tokens (= design/web-v4/b2/tokens.css) and the B2 CSS lint.
@@ -50,6 +52,9 @@ jobs:
       - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
       # The Go server's draft (migrate service + Go image) layered over the local stack.
       - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml -f deploy/compose.server-go.yaml config --quiet
+      # The VM's production compose (the Go server since G8) and the frozen Kotlin one it keeps for the rollback.
+      - run: docker compose --env-file deploy/.env.example -f deploy/compose.oracle.yaml config --quiet
+      - run: docker compose --env-file deploy/.env.example -f deploy/compose.oracle.kotlin.yaml config --quiet
       # The push and CI tools (tools/push-branch.sh, push_check.py, ci-status.sh) on temporary repositories and a fake gh.
       - run: python3 -m venv /tmp/gfr-venv && /tmp/gfr-venv/bin/pip install -q git-filter-repo==2.47.0
       - run: tools/push-tools-test.sh
@@ -402,3 +407,33 @@ jobs:
       - run: docker build -f deploy/server-go.Dockerfile -t lets-alarm-server-go:local .
       - run: docker image ls lets-alarm-server-go:local
       - run: .github/ci/server-go-smoke.sh
+      # The arm64 Go image of this commit, as the smoke above ran it, for the A1 VM (G8: the data rehearsal and the switch load
+      # it with deploy/rehearsal/send-go-image.sh instead of building there). Only the binary and the tzdb zip: no secret.
+      - name: save the Go image
+        if: matrix.arch == 'arm64'
+        run: |
+          tag="letsalarm-server-go:${GITHUB_SHA::12}"
+          dir="$RUNNER_TEMP/server-go-image"
+          docker tag lets-alarm-server-go:local "$tag"
+          mkdir -p "$dir"
+          docker save "$tag" | gzip -1 > "$dir/image.tar.gz"
+          docker image inspect --format '{{.Id}}' "$tag" > "$dir/image-id"
+          echo "$tag" > "$dir/image-tag"
+          (cd "$dir" && sha256sum image.tar.gz > image.tar.gz.sha256)
+          ls -l "$dir"; cat "$dir/image-tag" "$dir/image-id"
+      - if: matrix.arch == 'arm64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: server-go-image-arm64
+          path: ${{ runner.temp }}/server-go-image
+          retention-days: 7
+      # G8: deploy/rehearsal/data-rehearsal.sh end to end on a stand-in for the VM's layout, with this commit's two images, on
+      # the VM's architecture.
+      - name: data rehearsal trial
+        if: matrix.arch == 'arm64'
+        run: .github/ci/rehearsal-trial.sh lets-alarm-server-go:local lets-alarm-server:local
+      # G8: the switch scripts (deploy/release/*-go.sh) end to end on a stand-in for the VM: the switch, the rollback, and two
+      # failed switches rolled back by the script. On amd64, which has no rehearsal trial (the scripts are shell and compose).
+      - name: switch trial
+        if: matrix.arch == 'amd64'
+        run: .github/ci/cutover-trial.sh lets-alarm-server-go:local lets-alarm-server:local
