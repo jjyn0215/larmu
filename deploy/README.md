@@ -1015,13 +1015,17 @@ OCI Object Storage 자격증명 확보 후 암호화 pgBackRest/S3·지속 WAL·
 
 ```bash
 # LXC: CI가 초록인 server-go-g8 커밋의 CI run ID로. image arm64 잡이 남긴 아티팩트 server-go-image-arm64를 받아 VM에 로드한다(VM에서 빌드하지 않음).
-deploy/rehearsal/send-go-image.sh <run id>     # 마지막 줄에 VM에서 돌릴 명령이 나온다
+deploy/rehearsal/send-go-image.sh <run id>     # 마지막 줄에 VM에서 돌릴 명령이 나온다(이미지 ID는 VM이 보는 값)
 # VM(ubuntu@oracle-test3): 트래픽이 적은 시간대에, tmux(또는 screen) 안에서. 약 10분. 출력은 ~/letsalarm/rehearsal/<UTC>-g8-rehearsal.log에도 남는다.
 tmux new -s g8-rehearsal
 ~/letsalarm/rehearsal/<sha12>/data-rehearsal.sh letsalarm-server-go:<sha12> sha256:<image id>
 # ssh가 끊겼거나 정리 확인에 LEFT가 나오면, 다시 접속해서(다음 실행도 남은 것이 있으면 멈춘다):
 ~/letsalarm/rehearsal/<sha12>/data-rehearsal.sh --cleanup
 ```
+
+이미지 ID: CI 러너의 docker(기존 저장소)는 이미지 ID로 설정(config) digest를, VM의 docker 29(containerd 이미지 저장소)는 매니페스트 digest를 낸다. 그래서
+`send-go-image.sh`는 tar 안에서 태그의 매니페스트가 그 digest로 해시되고 설정이 아티팩트의 `image-id`인지 확인한 뒤, VM에 로드된 ID가 둘 중 하나면 받고 VM의
+ID를 넣은 명령을 출력한다.
 
 실행 조건:
 - 트래픽이 적은 시간대에 돌린다. 복원과 두 리허설 서버의 읽기가 운영 postgres(CPU 0.6, 운영 DB와 같은 컨테이너)를 같이 쓴다.
