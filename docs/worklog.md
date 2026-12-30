@@ -1881,3 +1881,13 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 워크플로는 GitHub에 한 번 돌아야 dispatch가 되어(그 전에는 404) 이 브랜치·이 파일에만 거는 임시 push 트리거로 등록하고, 다음 커밋에서 뺐다. 그 push 실행이 기본 부하로 한 번 돌았다.
 - 결과(1배 run 52568790321, 5배 run 52568802761, 실패 0): 서버 메모리 최대 Go 36.6·43.6 MiB, Kotlin 223.4·252.0 MiB. 1배 steady 읽기 p95 Go 1.3~2.1ms, Kotlin 31.5~34.6ms. 5배에서 Kotlin 서버는 CPU 한도(주기의 85% 제한), Go는 PostgreSQL이 한도(burst 주기의 99%)에 걸린다. GC 멈춤 합(1배) Kotlin 3.1초, Go 22ms.
 - 권장: G8 리허설까지 512m 그대로, 운영 데이터로 잰 뒤 줄일지 정함. README 'G7 4단계', 계획서 4.2 3·4.4 결과 줄, AGENTS.md 검증 목록 한 줄.
+
+## Go G8 1부 A: tzdb 고정, PITR 미도입 복구 경로, 운영 데이터 리허설 스크립트(2026-12-30, 브랜치 `server-go-g8`)
+
+- 사용자 결정(2026-12-30): 운영 데이터 리허설 승인(계획서 4.2 2·4·5·6과 메모리), tzdb는 Go 내장본, PITR은 전환 뒤. 실제 전환(4.3)은 하지 않는다. 스크립트 리뷰가 승인된 뒤 VM에서 돌린다.
+- tzdb(ADR 0042): 이미지가 빌드에 쓴 Go의 `lib/time/zoneinfo.zip`을 `/app/zoneinfo.zip`·`ZONEINFO`로 쓴다. 빌드는 Go의 tzdb 판과 `zonenames.go`가 다르면 멈춘다. `serve`는 DB 연결 전에 그 zip이 이름 595개를 모두 주는지 확인하고(운영은 `ZONEINFO`가 없어도 거부) 판·sha256을 로그에 남긴다. 새 명령 `server check-zone-names`(ok·write-refused·unknown). 이미지 스모크가 zip·환경·판정·로그·없는 zip 거부를 본다.
+- deploy/README 복구 런북: 운영에 PITR이 없다는 것과 3·4번을 운영에서 못 쓴다는 것을 적고, 그동안의 경로(일일 dump, 위험 작업 직전 수동 dump, 원래 DB를 이름만 바꿔 두고 복원한 뒤 5·6번)를 적었다.
+- 리허설: `deploy/rehearsal/send-go-image.sh`(LXC → VM `docker load`, CI 아티팩트 `server-go-image-arm64`), `data-rehearsal.sh`(VM, 복원 → 시간대 → SNOOZED → 읽기 비교 → 메모리 → 정기 작업 → 자격 증명 `type` → 정리와 운영 불변 확인), `compare_reads.py`(+단위 시험 11개, CI checks 잡). CI image arm64 잡이 `.github/ci/rehearsal-trial.sh`로 VM 모양의 가짜(Kotlin을 운영으로, `SystemV/EST5` 사람 하나)에 끝까지 돌린다.
+- `docker compose run --rm` 대신 라벨 붙인 `docker run`: compose가 의존 서비스를 다시 만들지 않게, 운영 env의 Firebase·FCM·마스터 키가 리허설 서버에 들어가지 않게.
+- 로컬 시험(LXC, Go 이미지를 운영 서버 자리에도 둔 가짜): 끝까지 통과(exit 0), Ctrl-C에 해당하는 SIGTERM으로 끊어도 정리 뒤 남은 것 없음(exit 130), `--cleanup`이 남은 DB·컨테이너·작업 폴더를 지움, DB가 남아 있으면 지우지 않고 멈춤.
+- 발견: 저장소에 V10 마이그레이션 파일이 없다(커밋 `d8bef4f5`에서 비움, 계획서 출처에 이미 적힘). 리허설의 V13 확인은 버전 13 한 줄과 실패 0으로 본다.

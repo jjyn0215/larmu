@@ -1,7 +1,7 @@
 # server-go
 
 Larmu API 서버의 Go 재작성(ADR [0031](../docs/adr/0031-native-apps-with-per-platform-logic.md), [server-go-plan](../docs/server-go-plan.md)).
-병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태), **G4 2단계**(그룹·초대·멤버·역할·승계·공유), **G4 3단계**(계획·today·ring-plan과 그 라벨(아래 '라벨'), 회차 행동·기록·그룹 회차 조회), **G4 4단계**(웹 계약 골든, 아래 '웹 계약 골든'), **G5 1단계**(REST 동기화: `GET /sync`, `GET /sync/snapshot`, `POST /sync/acks`의 이벤트 ACK·울림 보고·적용 보고와 그룹 도달 응답), **G5 2·3단계**(SSE `/events`·LISTEN 깨우기, 전달 워커·FCM), **G6 1단계**(QR 로그인, 아래 'G6 1단계'), **G6 2단계**(권리: 데이터 열람·내보내기·계정 삭제와 Firebase 계정 삭제, 아래 'G6 2단계'), **G6 3단계 앞부분**(정기 작업: 권리 작업, 보존, 옛 영수증 봉인, 철회 원장 내보내기와 파일 정리, QR 페어링 만료, 아래 'G6 3단계 앞부분'), **G6 3단계 뒷부분**(운영 명령 `unseal-receipts`·`reapply-revocations`·`start-sync-generation`, 아래 'G6 3단계 뒷부분')이다. 계획서 5절의 G1~G6 범위가 모두 들어왔고, 다음은 G7(동등성 마무리)이다.
+병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태), **G4 2단계**(그룹·초대·멤버·역할·승계·공유), **G4 3단계**(계획·today·ring-plan과 그 라벨(아래 '라벨'), 회차 행동·기록·그룹 회차 조회), **G4 4단계**(웹 계약 골든, 아래 '웹 계약 골든'), **G5 1단계**(REST 동기화: `GET /sync`, `GET /sync/snapshot`, `POST /sync/acks`의 이벤트 ACK·울림 보고·적용 보고와 그룹 도달 응답), **G5 2·3단계**(SSE `/events`·LISTEN 깨우기, 전달 워커·FCM), **G6 1단계**(QR 로그인, 아래 'G6 1단계'), **G6 2단계**(권리: 데이터 열람·내보내기·계정 삭제와 Firebase 계정 삭제, 아래 'G6 2단계'), **G6 3단계 앞부분**(정기 작업: 권리 작업, 보존, 옛 영수증 봉인, 철회 원장 내보내기와 파일 정리, QR 페어링 만료, 아래 'G6 3단계 앞부분'), **G6 3단계 뒷부분**(운영 명령 `unseal-receipts`·`reapply-revocations`·`start-sync-generation`, 아래 'G6 3단계 뒷부분')이다. 계획서 5절의 G1~G6 범위가 모두 들어왔고, G7(동등성 마무리)을 거쳐 지금은 G8 1부(tzdb 고정, 운영 데이터 리허설 준비, 아래 'G8 1부')다.
 
 ## 명령
 
@@ -22,6 +22,7 @@ docker build -f ../deploy/server-go.Dockerfile -t lets-alarm-server-go:local .. 
 
 `server healthcheck`는 `http://localhost:$SERVER_PORT/api/health/ready`가 200이면 0으로 끝난다(이미지에 curl이 없어 Compose healthcheck가 쓴다).
 모르는 하위 명령은 사용법을 찍고 2로 끝난다(Kotlin은 모르는 인자면 서비스를 띄운다. 오타 난 운영 명령이 같은 DB에 서버를 하나 더 띄우지 않게 바꿨다). 운영 명령 `unseal-receipts`·`reapply-revocations <journal-dir>`·`start-sync-generation <journal-dir> --after-restore`는 아래 'G6 3단계 뒷부분'.
+`server check-zone-names`(G8)는 표준 입력의 시간대 이름마다 `<판정>\t<이름>`을 쓴다. 판정은 `ok`(읽고 씀), `write-refused`(읽지만 S10까지 쓰기 거부: `EST`·`HST`·`MST`·`ROC`), `unknown`(이 서버가 읽지 못함, 예: `SystemV/*`)이다. `ZONEINFO`가 있으면 먼저 그 zip을 기동 때와 같이 검사한다(실패 1, 인자가 있으면 2). 아래 'G8 1부'.
 
 ## 구성
 
@@ -537,6 +538,15 @@ PRD 5.3·7.2의 보존 기간과 권리 작업을 도는 배경 작업. `interna
 
 **보지 않는 것**: Caddy(TLS, 압축, 프록시), 회차 행동(울림·끄기·스누즈)·QR 로그인·권리 작업의 부하(전파 경로는 그룹 알람 편집이 지남), 실제 FCM(로그만), 오래 쌓인 데이터(새 DB, 200명, 정기 작업은 돌지만 지울 행이 거의 없음), 운영 VM의 Ampere A1(arm64) 코어. 러너는 x86_64이고 부하 생성기가 같은 러너의 CPU를 함께 쓴다.
 
+## G8 1부: tzdb 고정과 운영 데이터 리허설 준비 (계획서 4.2, 7절 아래)
+
+- **tzdb(ADR 0042)**: 이미지는 빌드에 쓴 Go의 `lib/time/zoneinfo.zip`을 `/app/zoneinfo.zip`에 두고 `ZONEINFO`로 가리킨다. 빌드는 Go의 tzdb 판(`update.bash`의 `DATA=`)이 `zonenames.go`의 `zoneNamesTzdb`와 다르면 멈춘다.
+  `serve`는 설정을 읽은 바로 뒤(DB 연결 전) `domain.CheckZoneinfo`로 그 zip이 이름 목록 595개를 모두 비압축 항목으로 갖고 Go가 읽는지 확인한다. 실패하면 기동하지 않고, `DEPLOY_ENV=production`에서는 `ZONEINFO`가 없어도 기동하지 않는다(그 밖에서는 경고만, 개발·시험은 시스템 tzdb와 내장본).
+  성공하면 로그 `{"msg":"tzdb","source":…,"tzdb":"2026c","zones":595,"sha256":…,"go":"go1.27.5"}` 한 줄. 시험: `domain` `TestCheckZoneinfo`(없는 파일, zip 아님, 이름 빠짐, 압축 항목, 깨진 데이터), `cmd/server` `TestServeChecksTzdb`·`TestCheckZoneNames`, 이미지 스모크(`.github/ci/server-go-smoke.sh` 4번: zip 경로·권한, `ZONEINFO`, `check-zone-names` 판정, 로그의 판, 없는 zip이면 운영 설정이 기동하지 않음).
+- **리허설 스크립트**(deploy/README "G8 운영 데이터 리허설"): `deploy/rehearsal/send-go-image.sh`(LXC: CI 아티팩트 `server-go-image-arm64`를 VM에 `docker load`), `data-rehearsal.sh`(VM: 복원 → 4.2 4 시간대 → 4.2 5 SNOOZED → 4.2 2 읽기 비교 → 4.2 3 메모리 → 4.2 6 정기 작업 → 자격 증명 `type` → 정리와 운영 불변 확인), `compare_reads.py`(읽기 비교, 단위 시험 `compare_reads_test.py`는 CI checks 잡).
+  CI image arm64 잡이 `.github/ci/rehearsal-trial.sh`로 같은 스크립트를 VM 모양의 가짜(`rtrial` 프로젝트: postgres 17.5, Kotlin 서버를 운영으로, backup 컨테이너의 일일 dump)에 끝까지 돌린다. 가짜 데이터의 한 사람은 표시 시간대가 `SystemV/EST5`(Kotlin만 받음)라서, 스크립트가 그 이름을 `unknown`으로 내고 그 사람의 계획·today·ring-plan·그룹 회차가 `kotlin 200 / go 400 INVALID_REQUEST`로 다르며(알려진 차이 17) 나머지 읽기는 같다는 것을 단언한다. 로그에 사람의 subject·DB 암호·자격 증명이 없는지, 정리 뒤 남은 것이 없는지도 본다.
+- **읽기 비교의 한계**: 세션은 사본에서 활성 사용자마다 새 ANDROID 기기(알람 받지 않음)로 만든다. 그래서 기존 기기의 관점(기기별 적용 상태, 브라우저 울림 기기)은 보지 않는다. ring-plan은 네이티브 세션이라 `requireRinger`를 건너뛰고 실제 데이터로 비교된다. 쓰기 경로는 비교하지 않는다(G3~G7 비교 시험의 몫). 계획 창은 실행 때부터 2일이다.
+
 ## 웹 계약 골든 (계획서 3.3, G4 4단계)
 
 Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응답을 `<Schema>[.<case>].json`으로 쓰고, `pnpm -C web test:contract`가 웹의 zod 스키마로 읽는다(빠진 필드, 틀린 타입, 웹 스키마가 모르는 필드는 실패). Go 쪽은 같은 단계를 비교 시험 시나리오 `web-contract`(`parity/g4p4_test.go`)로 옮겼다.
@@ -688,7 +698,7 @@ Kotlin `WebContractTest`는 브라우저 세션이 받는 실제 라우트 응�
   **판정할 수 없는 것**: 디렉터리의 TZif 파일이 그 `tzdata.zi`의 버전으로 컴파일됐는지는 확인하지 못한다(zic를 다시 구현해야 함). 다른 버전의 진짜 `tzdata.zi`를 옆에 둔 디렉터리는 그 버전으로 판정된다. 데이터가 바이트까지 같은 두 출처는 Go의 순서로만 가른다.
   디렉터리의 파일은 Go `readFile`처럼 10 MiB(`maxFileSize = 10 << 20`)까지만 읽는다. 이보다 크면 Go는 오류로 보고 다음 출처로 넘어가므로 러너는 실패로 판정한다(Go 1.27.5로 확인: 정확히 10 MiB는 그 파일을 쓰고, 1바이트 더 크면 다음 출처를 쓴다). zip 항목에는 Go도 이 상한을 두지 않는다.
   `tzdbcheck_test.go`가 일부러 깨뜨린 출처로 이 판정을 시험한다. 깨뜨린 경우는 리뷰 재현(유효한 TZif 없음 + `tzdata.zi` `2026c`만), 잘린 TZif, 10 MiB를 넘는 파일, 빈 시스템 디렉터리, 파일 자리의 디렉터리, 압축 zip, 버전 줄만 있는 `tzdata.zi`, 섞인 출처, 2024a, `America/Coyhaique` 없음, 릴리스 꼴이 아닌 버전, Go 것이 아닌 zip, 도메인 데이터와 출처 데이터 불일치, 다른 Go의 GOROOT이다. 내장본, Go zip, 정확히 10 MiB인 파일, 완전한 디렉터리, 이름이 없어 시스템 디렉터리로 넘어가는 경우는 통과해야 한다. 이 시험은 Go의 zip이 없으면 건너뛰지만, `CI`가 설정된 환경에서는 실패한다. CI는 `-v`로 따로 한 번 더 돌려 경우마다 로그에 남긴다.
-  CI는 러너를 시스템 tzdb와 Go의 zip(`ZONEINFO=$(go env GOROOT)/lib/time/zoneinfo.zip`)으로 두 번 돌린다. 운영 이미지가 쓸 tzdb는 G8 결정 대기다(server-go-plan 7절 아래).
+  CI는 러너를 시스템 tzdb와 Go의 zip(`ZONEINFO=$(go env GOROOT)/lib/time/zoneinfo.zip`)으로 두 번 돌린다. 운영 이미지는 그 Go의 zip을 쓴다(ADR 0042, 2026-12-30 사용자 결정, 아래 'G8 1부').
 - **시간대 이름**(SPEC.md 5.7 유효한 규칙: 시간대 DB가 아는 정규 IANA 이름): `LoadZone`은 `zonenames.go`의 목록에 있는 이름만 받는다. 목록은 `go generate`(`zonenames_gen.go`)가 Go 1.27.5의 `lib/time/zoneinfo.zip`(tzdb 2026c, Zone과 `backward` 링크)에서 만들고 `Factory`·`GMT+0`·`GMT-0`을 뺀 595개다. 2025b 시스템 tzdb의 이름 집합과 같다. `zonenames_test.go`가 목록과 GOROOT의 zip을 대조한다(Go를 올리면 다시 생성).
   그래서 `""`·`Local`·`localtime`·`posixrules`·`right/…`·`posix/…`·`UTC+09:00` 같은 오프셋 꼴·대소문자가 다른 이름·경로 꼴(`/Asia/Seoul`, `Asia/../Asia/Seoul`)·`zone.tab` 같은 파일 이름은 거부된다.
   옛 Kotlin(`Schedule.kt:30-34`: 첫 글자 영문자, `^(UTC|GMT|UT)[+-]` 아님, `TimeZone.of(id).id == id`)과는 Java tzdb의 이름 집합 차이만큼 다르다(Java 17, tzdb 2026a로 비교):

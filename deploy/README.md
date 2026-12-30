@@ -1009,6 +1009,50 @@ dc exec -T postgres dropdb -U alarm "$restore_db"
 OCI Object Storage 자격증명 확보 후 암호화 pgBackRest/S3·지속 WAL·21일 PITR/최대30일 보존,
 외부 철회 원장·키의 VM 외부 보관·외부 백업 실패 경보를 연결한다. pgbackrest.conf.example은 후속 참고일 뿐 활성 설정이 아니다.
 
+## G8 운영 데이터 리허설 — 준비 (2026-12-30, 브랜치 `server-go-g8`, 스크립트 리뷰가 승인된 뒤 VM에서 실행)
+
+근거: docs/server-go-plan.md 4.2 2·3·4·5·6, 사용자 승인 2026-12-30. 실제 전환(4.3)은 하지 않는다. 운영 데이터는 VM 밖으로 나가지 않는다(S6).
+
+```bash
+# LXC: CI가 초록인 server-go-g8 커밋의 CI run ID로. image arm64 잡이 남긴 아티팩트 server-go-image-arm64를 받아 VM에 로드한다(VM에서 빌드하지 않음).
+deploy/rehearsal/send-go-image.sh <run id>     # 마지막 줄에 VM에서 돌릴 명령이 나온다
+# VM(ubuntu@oracle-test3): 약 10분. 출력은 ~/letsalarm/rehearsal/<UTC>-g8-rehearsal.log에도 남는다.
+~/letsalarm/rehearsal/<sha12>/data-rehearsal.sh letsalarm-server-go:<sha12> sha256:<image id>
+# 중간에 끊겨 남은 것이 있으면(다음 실행이 그 이유로 멈춘다):
+~/letsalarm/rehearsal/<sha12>/data-rehearsal.sh --cleanup
+```
+
+`data-rehearsal.sh`가 하는 일(순서대로, 출력은 수·판정·고정 문구뿐):
+
+1. 사전 확인: 우리 프로젝트의 postgres·server·backup 컨테이너가 하나씩, 두 이미지(Kotlin은 지금 운영 서버 컨테이너의 이미지 ID, Go는 받은 태그와 ID·arm64),
+   MemAvailable 3 GiB·디스크 5 GiB 이상, 지난 실행이 남긴 것 없음. 운영 컨테이너(ID·시작 시각·재시작 수·상태)와 운영 DB `alarm`의 Flyway 기록을 적어 둔다(읽기만).
+2. 복원: backup 컨테이너의 최신 일일 dump(그 안에서 `sha256sum -c`)를 postgres 컨테이너 안의 새 DB `alarm_rehearsal`로 `pg_restore`(backup 컨테이너의
+   `cat`을 파이프로, 호스트에 dump 사본 없음). V13 확인, 표별 행 수.
+3. 4.2 4: `users.display_zone_id`, 살아 있는 알람의 현재 판, 모든 판의 `alarm_versions.zone_id`의 서로 다른 값을 Go 이미지의 `check-zone-names`(그 이미지의
+   zoneinfo.zip, ADR 0042)로 판정한다. `ok`가 아닌 이름은 이름과 행 수를 출력한다(시간대 이름은 개인정보가 아님).
+4. 4.2 5: `own_kind='SNOOZED' AND own_snooze_until IS NULL` 행 수.
+5. 4.2 2: Kotlin(운영 이미지)과 Go를 `alarm_rehearsal`에 붙인 일회성 컨테이너로 띄운다(`docker run`, 라벨 `larmu.rehearsal=g8`, 프로젝트 네트워크, 게시 포트 없음,
+   `DEPLOY_ENV=rehearsal`, `AUTH_VERIFIER=dev-insecure`, `PUSH_SENDER=disabled`, `WORKER_ENABLED=false`, 실행마다 새로 만든 `APP_MASTER_KEY`, 메모리 한도는 운영 값
+   (Kotlin 2g와 `JAVA_OPTS`, Go 512m·`GOMEMLIMIT 400MiB`), CPU는 둘이 합쳐 0.5). `compare_reads.py`가 활성 사용자마다 사본 안에서만 세션을 하나 만들고
+   (Kotlin `POST /devices`, 알람을 받지 않는 ANDROID 기기라 기기 한도 없음, 사용자마다 다른 `X-Forwarded-For`), 두 서버의 읽기를 두 번씩 비교한다:
+   프로필, 알람 목록(모든 페이지), 동기화 스냅숏과 첫 페이지, 계획·ring-plan(지금부터 2일), 그룹 목록과 그룹마다 상세·그룹 회차(모든 페이지), 기기, today, 기록(모든 페이지).
+   읽기마다 Kotlin → Go → Kotlin 순이고, 두 Kotlin 답이 다른 자리(시각, requestId)만 가린다. 나머지는 상태·오류 코드·본문이 같아야 한다. 차이는 사용자 값이
+   아니라 JSON 경로(배열 첨자·모르는 키는 접음)와 종류, 사용자 수로만 출력한다. 토큰은 메모리에만 있다.
+6. 4.2 3: 5번 뒤 두 리허설 서버와 운영 서버(읽기만)의 `docker stats`와 cgroup `memory.peak`.
+7. 4.2 6: Go 이미지를 `DEPLOY_ENV=production`, `AUTH_VERIFIER=disabled`(Firebase 호출 없음, 계정 삭제는 Noop), `PUSH_SENDER=disabled`, `WORKER_ENABLED=true`,
+   원장은 tmpfs로 `alarm_rehearsal`에 띄워 `housekeeping` 줄이 두 번(1분 간격) 찍히는지와 WARN·ERROR(정기 작업·전달·LISTEN 실패)가 없는지 본다.
+   NOTIFY는 DB마다 따로라 운영 `alarm`의 리스너와 섞이지 않는다.
+8. `firebase.env`의 `FIREBASE_CREDENTIALS_B64`를 풀어 JSON `type` 값과 필드 이름(있는지)만 출력한다(G3 알려진 차이 16).
+9. 정리(실패·Ctrl-C에도): 라벨 붙은 컨테이너, `alarm_rehearsal`(`dropdb --force`), 작업 폴더(`~/letsalarm/rehearsal-work.*`, 600 env 파일)를 지우고, 남은 것이 없는지와
+   운영 컨테이너·`alarm`의 Flyway 기록이 1번과 같은지 확인해 출력한다.
+
+건드리지 않는 것: 운영 서버·postgres·caddy·backup·cloudflared 컨테이너(재시작·재생성 없음), 운영 DB `alarm`(SELECT만), compose 파일, `.env`·`firebase.env`(읽기만),
+다른 프로젝트의 컨테이너·포트·방화벽·호스트 패키지. sudo를 쓰지 않는다. `docker compose run --rm` 대신 `docker run`을 쓰는 것은 compose가 의존 서비스를
+다시 만들지 않게 하고(알려진 제약), 운영 env(Firebase·FCM·마스터 키)가 리허설 서버에 들어가지 않게 하려는 것이다.
+
+남는 것: Go 이미지 `letsalarm-server-go:<sha12>`(전환 때 다시 쓸 수 있음, 지우려면 `docker rmi letsalarm-server-go:<sha12>`), `~/letsalarm/rehearsal/`의 스크립트와
+로그(개인정보·비밀 없음). CI는 같은 스크립트를 VM 모양의 가짜(`rtrial` 프로젝트, Kotlin을 운영으로)에 arm64에서 끝까지 돌린다(`.github/ci/rehearsal-trial.sh`, image 잡).
+
 ## postgres `init: true` — 준비만 (2026-12-21, 브랜치 `pg-init`, 배포하지 않음, 시점은 따로 정함)
 
 - **바뀐 것**: `deploy/compose.yaml`의 postgres에 `init: true`를 넣었다. PID 1은 docker-init이 되고 postmaster는 그 자식이 된다.
@@ -1478,11 +1522,37 @@ dcf up -d --no-build --no-deps --wait --wait-timeout 180 server
 
 ## M3 복구 런북 (PRD 6.7)
 
+> **운영(oracle-test3)에는 PITR(pgBackRest)을 아직 도입하지 않았다.** 2026-12-30 사용자 결정: Go 전환(G8) 뒤 관찰 기간(S8, 4주)이 끝나면
+> 도입한다. `compose.oracle.yaml`의 postgres는 pgBackRest가 없는 `postgres:17.5`이고 WAL 보관도 없다. 그래서 아래 3·4번(시각 T로 PITR 복원)은 운영에서
+> 지금 쓸 수 없고 로컬 `compose.yaml` 구성에만 해당한다. 그동안 운영의 복구 경로는 아래 **"PITR 도입 전 복구 경로"**의 둘이다(되돌릴 수 있는 시점은
+> dump를 뜬 때뿐이다).
+
+### PITR 도입 전 복구 경로 (운영, 2026-12-30부터 PITR 도입까지)
+
+- **일일 dump**: backup 서비스가 매일 03:15 KST(18:15 UTC)에 뜨고 7일 보존한다(위 "일일 백업·복원"). 잃는 쓰기는 최대 마지막 dump 이후(26시간 안팎)다.
+- **전환·위험 작업 직전 수동 dump**: Go 전환(server-go-plan 4.3)과 같은 위험 작업 바로 전에 뜬다. 그 작업을 되돌릴 때 잃는 쓰기가 없거나 거의 없다.
+  `dc exec -T backup /bin/sh /scripts/backup-once.sh` → `docker logs --tail 5 letsalarm-backup-1`의 `Backup complete: <파일>` → `cd "$base/backups" && sha256sum -c <파일>.sha256`.
+  파일 이름과 sha256 결과를 `records/`에 적는다.
+
+어느 dump든 운영 DB로 되돌리는 순서(쓰기를 멈춘 채, 원래 DB는 지우지 않고 이름만 바꿔 둔다):
+
+1. `dc stop caddy server backup`(쓰기와 백업 중지) → 영향 공지. 고를 dump의 `sha256sum -c`를 먼저 확인한다.
+2. 원래 DB 보존: `dc exec -T postgres psql -U alarm -d postgres -c 'ALTER DATABASE alarm RENAME TO alarm_before_<UTC>'`(연결이 남아 있으면 거부되므로 1번 뒤에).
+3. 빈 DB에 복원: `dc exec -T postgres createdb -U alarm alarm` → `dc exec -T postgres pg_restore -U alarm -d alarm --no-owner --no-acl --exit-on-error < "$base/backups/<파일>"`.
+4. 아래 5번(스키마 맞추기와 철회 원장 재적용)과 6번(`start-sync-generation --after-restore`)을 **이 운영 DB에** 그 순서로 돌린다. 대상이 compose의
+   `postgres` 자신이므로 5번의 `<restored>` 지정(`-e JDBC_URL`, `-e FLYWAY_URL`)은 하지 않는다. 이미지는 지금 운영 이미지를 쓴다(Go 전환 뒤면 Go
+   이미지와 `migrate`, 롤백으로 Kotlin에 돌아가는 중이면 Kotlin 이미지).
+5. `dc up -d --no-build --no-deps --wait server`(healthcheck가 healthy가 될 때까지 기다림) → `dc up -d --no-build --no-deps --wait caddy backup`.
+6. 확인이 끝나기 전에는 `alarm_before_<UTC>`를 지우지 않는다. 지우는 것은 사용자 승인 뒤 `dc exec -T postgres dropdb -U alarm alarm_before_<UTC>`.
+
+아래 1~8번은 PITR을 도입한 뒤의 순서다(5·6번은 위 경로도 쓴다).
+
 1. 외부 경보/장애 확인 → `dc stop caddy server`(쓰기 중지) → 영향 공지.
 2. 대상 시각 T 결정(장애 직전 또는 오류 쓰기 직전). 기존 볼륨은 지우지 않는다.
 3. 새 볼륨에 복원: `docker run --rm --user postgres --env-file <pgbr env> -v <new-vol>:/var/lib/postgresql/data -v <repo or S3 env> <pitr image>
    pgbackrest --stanza=alarm --type=time --target="T" --target-action=promote restore`.
-4. 복원 볼륨으로 postgres 기동(원본과 같은 `max_connections` 이상), 승격 확인(`SELECT NOT pg_is_in_recovery()`).
+4. 복원 볼륨으로 postgres 기동(원본과 같은 `max_connections` 이상), 승격 확인(`SELECT NOT pg_is_in_recovery()`). **운영에는 아직 도입하지 않음(관찰 기간 뒤 도입,
+   2026-12-30 사용자 결정)**: 3·4번은 운영에 pgBackRest와 WAL 보관이 생긴 뒤에만 쓴다. 그 전에는 위 "PITR 도입 전 복구 경로"를 쓴다.
    compose의 `postgres`가 아니라 따로 띄운 컨테이너다(아래에서 `<restored>`, 볼륨 교체는 7번). 5·6번이 붙을 수 있게 프로젝트 네트워크에 둔다:
    `docker run -d --name <restored> --network letsalarm_default --user postgres -v <new-vol>:/var/lib/postgresql/data <pitr image> postgres -c archive_mode=off`
    (리허설 `pitr-rehearsal.sh`와 같음).

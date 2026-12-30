@@ -138,7 +138,7 @@
 | 속도 제한 | 프로세스 메모리(지금과 같음), `golang.org/x/time/rate` 또는 고정 창 직접 구현 | 지금 키·한도·창을 그대로 |
 | 이미지 | distroless static nonroot(또는 같은 수준의 최소 이미지), healthcheck는 바이너리의 `healthcheck` 하위 명령 | 지금 healthcheck가 `curl`을 쓰므로 최소 이미지에는 대체가 필요 |
 | 운영 명령 | `server unseal-receipts`·`reapply-revocations`·`start-sync-generation`을 같은 하위 명령 이름으로 | 런북 변경 최소 |
-| 도메인 | `internal/domain`: 회차 계획(IANA·DST), UUIDv5 회차 ID, 서버 reducer, 동의 정책, 게이트, 승계, fan-out, revision·epoch, 프로토콜 코덱 | 시간대는 표준 `time`. `time/tzdata` 임포트로 바이너리에 tzdb를 넣지만 버전은 고정되지 않는다: `time.LoadLocation`은 이름마다 `$ZONEINFO` → 시스템 zoneinfo → 내장본 순으로 찾으므로, 시스템 tzdb가 있으면 그것을 쓴다(운영 이미지 distroless에는 Debian tzdata가 있다). 운영에서 쓸 tzdb는 **G8 결정 대기**(7절 아래) |
+| 도메인 | `internal/domain`: 회차 계획(IANA·DST), UUIDv5 회차 ID, 서버 reducer, 동의 정책, 게이트, 승계, fan-out, revision·epoch, 프로토콜 코덱 | 시간대는 표준 `time`. `time/tzdata` 임포트로 바이너리에 tzdb를 넣지만 버전은 고정되지 않는다: `time.LoadLocation`은 이름마다 `$ZONEINFO` → 시스템 zoneinfo → 내장본 순으로 찾으므로, 시스템 tzdb가 있으면 그것을 쓴다(운영 이미지 distroless에는 Debian tzdata가 있다). 운영에서 쓸 tzdb는 **빌드에 쓴 Go의 `lib/time/zoneinfo.zip`**(`ZONEINFO`, 7절 아래 2026-12-30 결정, ADR 0042). 기동할 때 그 zip이 이름 목록 전체를 주는지 확인하고, 운영 설정은 없으면 기동하지 않는다 |
 | 테스트 | `testing` + **testcontainers-go**(PostgreSQL 17.5, 지금 시험과 같은 이미지) | |
 
 ---
@@ -217,6 +217,7 @@
 
 1. CI: Go 단위·fixture·비교 시험·계약 골든·실서버 스모크 초록, amd64·arm64 이미지.
 2. 운영 데이터 리허설: VM에서 최신 백업 덤프를 **우리 postgres 컨테이너 안의 별도 데이터베이스**(예: `alarm_rehearsal`)로 복원하고, Go 이미지를 일회성 컨테이너(`docker compose run --rm`, 푸시 끔, 워커 끔)로 그 DB에 붙여 읽기 경로(프로필, 알람 목록, 동기화 스냅샷, 계획)를 Kotlin 응답과 비교한다. 끝나면 DB를 지운다. 운영 데이터를 VM 밖으로 옮기지 않는다(7절 S6).
+   준비(G8 1부, 2026-12-30, 스크립트 리뷰 뒤 VM에서 실행): `deploy/rehearsal/data-rehearsal.sh`가 이 항목과 3·4·5·6을 한 번에 한다(deploy/README "G8 운영 데이터 리허설"). 일회성 컨테이너는 `docker compose run --rm` 대신 라벨을 붙인 `docker run`이다(compose가 의존 서비스를 다시 만들지 않게, 운영 env의 Firebase·FCM·마스터 키가 들어가지 않게). 인증은 두 서버 모두 `AUTH_VERIFIER=dev-insecure`(`DEPLOY_ENV=rehearsal`)이고, 활성 사용자마다 사본 안에서만 알람을 받지 않는 ANDROID 기기 세션을 Kotlin으로 만든다(운영 세션·토큰은 만들거나 바꾸지 않음). 비교하는 읽기는 프로필, 알람 목록, 동기화 스냅숏과 첫 페이지, 계획, ring-plan, 그룹과 그룹 회차, 기기, today, 기록이다. Go 이미지는 VM에서 빌드하지 않고 CI 아티팩트(image arm64 잡)를 `docker load`한다. CI가 같은 스크립트를 VM 모양의 가짜에 arm64로 끝까지 돌린다(`.github/ci/rehearsal-trial.sh`).
 3. 메모리 실측: 리허설과 CI 부하 시험에서 RSS·GC를 재고 `mem_limit`을 정한다.
    결과(G7 4단계, 2026-12-29): CI 부하 시험(`load.yaml`, 손으로)으로 같은 부하를 두 서버에 따로 걸었다. PRD NFR-006 부하(스트림 200, 20 req/s, 전파 100/s 버스트)에서 서버 메모리 최대가 Go 36.6 MiB·Kotlin 223.4 MiB, 그 5배에서 Go 43.6 MiB·Kotlin 252.0 MiB였고 두 서버 모두 실패 0이다. 5배에서는 Kotlin 서버가 CPU 한도에 걸리고, Go에서는 PostgreSQL이 걸린다. `mem_limit`은 리허설(2)에서 운영 데이터로 RSS를 잰 뒤 정하고, 그때까지 512m을 둔다. 수치와 해석은 `server-go/README.md` 'G7 4단계'.
 4. **저장된 시간대 이름 대조**: 리허설 DB에서 보존된 모든 `alarm_versions.zone_id`와 `users.display_zone_id`(둘 다 Kotlin `Zones.requireIana`를 거쳐 저장됨, `Accounts.kt:187,222`)의 서로 다른 값을 뽑아 Go 허용 목록(`server-go/internal/domain/zonenames.go`)과 대조한다. Go가 쓰기에서 받는 목록은 S10까지 여기서 `EST`·`HST`·`MST`·`ROC`를 뺀 것이다(3.2 6 결정). 이 네 이름은 Kotlin도 거부하므로 저장된 값에 없어야 하고, 있으면 그 값도 보고한다.
