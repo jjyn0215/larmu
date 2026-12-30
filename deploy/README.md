@@ -1074,6 +1074,11 @@ ID를 넣은 명령을 출력한다.
 로그(개인정보·비밀 없음). CI는 같은 스크립트를 VM 모양의 가짜(`rtrial` 프로젝트, Kotlin을 운영으로)에 arm64에서 끝까지 한 번, 중간에 끊어(INT, HUP) 두 번
 돌린다(`.github/ci/rehearsal-trial.sh`, image 잡).
 
+결과(2026-12-30 17:43~17:46 KST, CI #165 아티팩트 `letsalarm-server-go:2681f2356318`, VM ID `8346fced3850`, 로그
+`~/letsalarm/rehearsal/20261230T084355Z-g8-rehearsal.log`, 종료 0): 시간대 이름 1개 모두 ok, SNOOZED·끝 없음 0행, 활성 사용자 1명의 읽기 10종 다름 0,
+메모리 Go 사본 10 MiB(최대 15)·운영 Kotlin 169 MiB(최대 207), 정기 작업 2번·실패 0, 자격 증명 `type=service_account`, 정리 확인·운영 불변 확인 통과.
+수치는 docs/server-go-plan.md 4.2의 결과 줄. 첫 시도는 `send-go-image.sh`의 이미지 ID 대조에서 멈췄다(VM의 docker 29는 containerd 저장소, 위 "이미지 ID").
+
 ## postgres `init: true` — 준비만 (2026-12-21, 브랜치 `pg-init`, 배포하지 않음, 시점은 따로 정함)
 
 - **바뀐 것**: `deploy/compose.yaml`의 postgres에 `init: true`를 넣었다. PID 1은 docker-init이 되고 postmaster는 그 자식이 된다.
