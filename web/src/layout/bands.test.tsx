@@ -154,6 +154,9 @@ describe('the real bands at once in the app: the required ones stay open', () =>
     installNotification('granted', () => 'granted'); // the runtime runs; the banner is told notifications are blocked (shell below)
     localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
     const env = testEnv({ output: true }); // the page's sound starts locked: its band
+    // and stays locked: a click unlocks it (RingRuntime), and the clicks below would take the band away; here the browser
+    // does not let it start (the unlock timeout, recheck L-α), as the band is still there to show behind “더 보기”.
+    env.audio.unlock = async () => env.audio.state();
     const t0 = Date.now() - 20 * 60_000; // past the late window, before it expires: missed
     const missed = {
       occurrenceId: 'occ-1', alarmId: 'a1111111-1111-4111-8111-111111111111', scheduleVersion: '1', plannedAt: iso(t0), lateRingUntil: iso(t0 + 10 * 60_000),
