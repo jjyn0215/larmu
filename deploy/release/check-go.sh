@@ -7,7 +7,7 @@
 #     verifier and FCM sender when the compose turns them on, no ERROR line (WARN messages are listed), and, last, one
 #     housekeeping pass (a minute after the start; waits up to 100 s, not once another check failed) and still no ERROR
 #   - the worker: delivery_outbox by status, nothing due for over two minutes and no lease expired over two minutes ago (waits
-#     up to 60 s); outbox, export_jobs and deletion_jobs by status (printed)
+#     up to 60 s); export_jobs and deletion_jobs by status (printed)
 #   - memory (docker stats, the cgroup's peak)
 #   - public API and web at each CUTOVER_PUBLIC_URLS (default https://larmu.app and Caddy's Tailscale http://100.89.229.73):
 #     /api/health and /api/health/ready, 401 without a session, 403 ORIGIN_DENIED for another origin, and for Caddy the web's
@@ -156,7 +156,7 @@ for _ in $(seq 12); do
 done
 echo "info delivery_outbox: $(pg "SELECT coalesce(string_agg(status || ' ' || n, ', ' ORDER BY status), 'empty') FROM (SELECT status, count(*) n FROM delivery_outbox GROUP BY status) s")"
 [ "$stuck" = "0 0" ] && ok "delivery_outbox: nothing overdue, no stale lease" || bad "delivery_outbox overdue / stale leases: $stuck"
-for t in "outbox state" "export_jobs status" "deletion_jobs status"; do
+for t in "export_jobs status" "deletion_jobs status"; do  # (V1's outbox table is gone since V2; delivery_outbox is above)
   set -- $t
   echo "info $1: $(pg "SELECT coalesce(string_agg($2 || ' ' || n, ', ' ORDER BY $2), 'empty') FROM (SELECT $2, count(*) n FROM $1 GROUP BY $2) s")"
 done
@@ -174,7 +174,7 @@ echo "## housekeeping"
 if [ "$failed" = 0 ]; then
   for _ in $(seq 50); do [ -n "$(line housekeeping)" ] && break; sleep 2; done
   hk=$(line housekeeping)
-  [ -n "$hk" ] && ok "housekeeping: $(python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); print("changed", d.get("changed"), "sse", d.get("sse"))' "$hk")" \
+  [ -n "$hk" ] && ok "housekeeping: $(python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); print("changed", ",".join(d.get("changed") or []) or "nothing", "sse", d.get("sse"))' "$hk")" \
     || bad "no housekeeping pass within 100 s"
   read -r nerr errs < <(levels ERROR)
   [ "$nerr" = 0 ] && ok "ERROR lines still 0" || bad "ERROR lines $nerr: $errs"
