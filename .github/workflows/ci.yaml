@@ -369,6 +369,14 @@ jobs:
         run: docker build -f deploy/server-go.Dockerfile -t lets-alarm-server-go:local .
       - run: docker build -f deploy/postgres-pitr.Dockerfile -t lets-alarm-postgres:local .
       - run: .github/ci/server-e2e.sh ${{ matrix.server }}
+      # The web-only deploy beside the Go server (deploy/release/*-web.sh, deploy/README "웹 배포 (Go 서버 뒤)") on a stand-in for
+      # the VM as G8 left it, with this commit's Go image and web build: a deploy, a rollback, a failed deploy rolled back, two
+      # refusals. Caddy publishes on the VM's Tailscale address (compose.oracle.yaml), added to this runner's loopback only.
+      - name: web release trial
+        if: matrix.server == 'go'
+        run: |
+          sudo ip addr add 100.89.229.73/32 dev lo
+          .github/ci/web-release-trial.sh lets-alarm-server-go:local web/dist
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
