@@ -13,9 +13,13 @@
 #      server's equals compose.oracle.kotlin.yaml's (both rollback paths give the running Kotlin config back); the new compose
 #      differs only in the server (and the new migrate service), with the expected keys; a service-scoped dry-run touches
 #      only the server
-#   6. the Flyway image pulled by digest, then Flyway's own read-only `info` and `validate` on the database: every migration
+#   6. check-go.sh --before against the running Kotlin server: the public checks the switch's check-go.sh makes (they hold for
+#      either server: health, 401s, ORIGIN_DENIED, /login, a made-up ID token's 401) and its image-ID rule, so that one failing
+#      for another reason (Caddy, Cloudflare, the image store) stops here instead of rolling a good switch back
+#   7. the Flyway image pulled by digest, then Flyway's own read-only `info` and `validate` on the database: every migration
 #      applied and its checksum the file's, nothing pending (so cutover-go.sh's migrate has nothing to apply)
-#   7. state for cutover-go.sh: records/<ID>-go.state (the previous release, the tag and ID, hashes; no secret)
+#   8. state for cutover-go.sh: records/<ID>-go.state (the previous release, the tag and ID, hashes; no secret), written last:
+#      a failed prepare leaves none, and cutover-go.sh refuses to start without it
 # Prints no secret: compose's resolved config is compared in memory, never printed. A failure leaves the release folder and
 # .env.bak-<ID>; run again with a new ID (a new tgz). LARMU_BASE (default ~/letsalarm) is for the CI trial only.
 set -euo pipefail
@@ -175,6 +179,12 @@ others=$(grep -oE 'Container [A-Za-z0-9_.-]+' <<< "$dry" | awk '{print $2}' | se
   | grep -vx 'letsalarm-server-1' || true)
 [ -z "$others" ] || die "the dry-run touches other containers: $others"
 echo "dry-run: only letsalarm-server-1"
+
+echo "## checks before the switch (check-go.sh --before, against the running Kotlin server)"
+auth=${state#auth=}
+auth=${auth%% *}
+bash "$rel/deploy/release/check-go.sh" --before "$auth" \
+  || die "a check that holds for either server fails on the Kotlin one: fix that first (after the switch it would roll back)"
 
 echo "## flyway (read-only)"
 dcf "$rel/deploy/compose.oracle.yaml" pull --quiet migrate

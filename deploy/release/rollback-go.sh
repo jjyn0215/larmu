@@ -55,4 +55,8 @@ echo "Kotlin mode: ${mode:-not logged}"
 echo "Kotlin log ERROR lines: $(docker logs --since "$since" letsalarm-server-1 2>&1 | grep -c ' ERROR ' || true)"
 ln -sfn "$rr" "$base/current.new" && mv -T "$base/current.new" "$base/current"
 echo "current -> $(readlink "$base/current")"
+if [ "$compose" != "$rr/deploy/compose.oracle.yaml" ]; then
+  # The frozen-compose path (deploy/README 롤백): that release's own compose runs Go, so nothing may `up` from current now.
+  echo "NOTE: current is $target, whose compose.oracle.yaml runs Go; the Kotlin server runs from $compose"
+fi
 echo "rollback-go.sh finished: the Kotlin server runs ($kimage)"

@@ -1097,12 +1097,13 @@ ID를 넣은 명령을 출력한다.
 |---|---|---|
 | `deploy/rehearsal/send-go-image.sh --image-only <run id>` | LXC | CI image arm64 잡의 아티팩트를 받아 sha256·태그·매니페스트를 확인하고 VM에 `docker load`, VM이 보는 이미지 ID를 출력 |
 | `make-go-release.sh <ID>` | LXC | 그 커밋의 `git archive`(배포 파일과 마이그레이션만, 웹 빌드·Kotlin jar·비밀 없음)를 `releases/letsalarm-<ID>.tgz`(+`.sha256`)로, `prepare-go.sh`를 `records/<ID>-prepare-go.sh`로 보내고 VM에서 sha256 확인 |
-| `prepare-go.sh <ID> <tag> <image id>` | VM | release 풀기(`web/dist`는 현재 release 것), Caddyfile·`backup/`·`linux-repo/empty`가 현재와 같음, 마이그레이션이 운영 Kotlin jar의 것과 바이트까지 같음, 이미지 ID·아키텍처·`ZONEINFO`·사용자, `.env.bak-<ID>`와 `SERVER_GO_IMAGE` 한 줄(다른 키 그대로), 실행 중인 컨테이너 설정 해시 = 현재 release compose(새 `.env`로) = `compose.oracle.kotlin.yaml`(server), 새 compose는 server(와 migrate)만 다르고 바뀐 키가 예상대로, 서비스 지정 dry-run이 server만, Flyway 이미지 pull, Flyway `info`·`validate`(읽기만: 모두 Success, 체크섬 일치), 상태 파일 `records/<ID>-go.state` |
+| `prepare-go.sh <ID> <tag> <image id>` | VM | release 풀기(`web/dist`는 현재 release 것), Caddyfile·`backup/`·`linux-repo/empty`가 현재와 같음, 마이그레이션이 운영 Kotlin jar의 것과 바이트까지 같음, 이미지 ID·아키텍처·`ZONEINFO`·사용자, `.env.bak-<ID>`와 `SERVER_GO_IMAGE` 한 줄(다른 키 그대로), 실행 중인 컨테이너 설정 해시 = 현재 release compose(새 `.env`로) = `compose.oracle.kotlin.yaml`(server), 새 compose는 server(와 migrate)만 다르고 바뀐 키가 예상대로, 서비스 지정 dry-run이 server만, `check-go.sh --before`(아래 "전환" 2), Flyway 이미지 pull, Flyway `info`·`validate`(읽기만: 모두 Success, 체크섬 일치), 마지막에 상태 파일 `records/<ID>-go.state`(실패하면 없음) |
 | `cutover-go.sh <ID>` | VM, screen 안 | 아래 "전환" 3~6. 출력은 `records/<ID>-cutover.txt`에도 |
 | `check-go.sh <ID> <since>` | VM | 전환 뒤 확인(읽기만, 다시 돌려도 됨). 아래 "확인 항목" |
+| `check-go.sh --before <auth>` | VM | `prepare-go.sh`가 부른다. 실행 중인 Kotlin 서버를 상대로, 어느 서버에도 성립하는 확인(공개 API·웹 전부)과 이미지 ID 규칙 |
 | `rollback-go.sh <Kotlin release ID> [compose]` | VM | Kotlin compose로 `--no-deps server`, 헬스·ready·모드 확인, `current`를 그 release로. 출력은 `records/<UTC>-rollback-go.txt`에도 |
 
-CI image amd64 잡의 `.github/ci/cutover-trial.sh`가 VM 모양의 가짜(프로젝트 `letsalarm`, Kotlin 서버를 운영으로, 이전 release는 `compose.oracle.kotlin.yaml`과 Kotlin 이미지의 jar)에서 이 스크립트들을 끝까지 돌린다: 전환 → 손 롤백 → 건강해지지 않는 이미지의 전환(스크립트가 롤백) → 확인이 실패하는 전환(스크립트가 롤백). 매번 `current`·서버 이미지·`flyway_schema_history`를 확인한다. caddy는 VM의 Tailscale 주소에 묶여 있어 띄우지 않고, 공개 확인은 서버 컨테이너에 직접 한다(`CUTOVER_PUBLIC_URLS=@server`).
+CI image amd64 잡의 `.github/ci/cutover-trial.sh`가 VM 모양의 가짜(프로젝트 `letsalarm`, Kotlin 서버를 운영으로, 이전 release는 `compose.oracle.kotlin.yaml`과 Kotlin 이미지의 jar)에서 이 스크립트들을 끝까지 돌린다: 전환 → 손 롤백 → 건강해지지 않는 이미지의 전환(스크립트가 롤백) → 확인이 실패하는 전환(스크립트가 롤백). 매번 `current`·서버 이미지·`flyway_schema_history`를 확인한다. 끝으로 Kotlin 상대 사전 확인이 실패하는 `prepare-go.sh`가 상태 파일 없이 멈추고, 그 ID의 `cutover-go.sh`가 시작하지 않는 것을 본다. caddy는 VM의 Tailscale 주소에 묶여 있어 띄우지 않고, 공개 확인은 서버 컨테이너에 직접 한다(`CUTOVER_PUBLIC_URLS=@server`).
 
 **전환**(리뷰 승인 뒤. 05:00~10:00 KST는 피한다: `cutover-go.sh`도 그 시간이면 멈춘다):
 
@@ -1117,7 +1118,9 @@ screen -S g8-cutover
 ```
 
 1. 사전 조건: CI 초록(전환 시험 포함), 리뷰 승인, VM MemAvailable 2GB 이상·디스크 80% 미만(위 "빌드와 배포"), 진행 중인 배포 없음.
-2. `prepare-go.sh`가 끝까지 통과해야 한다. 실패하면 Kotlin 서버는 그대로이고 `.env`에는 `SERVER_GO_IMAGE` 한 줄만 더해져 있다(Kotlin compose는 읽지 않음). 원인을 고친 뒤 새 ID로 다시 한다.
+2. `prepare-go.sh`가 끝까지 통과해야 한다. 실패하면 Kotlin 서버는 그대로이고 `.env`에는 `SERVER_GO_IMAGE` 한 줄만 더해져 있다(Kotlin compose는 읽지 않음). 상태 파일은 마지막에 쓰므로 실패한 ID로는 `cutover-go.sh`가 시작하지 않는다. 원인을 고친 뒤 새 ID로 다시 한다.
+   - **Kotlin 상대 사전 확인**(`check-go.sh --before`): 전환 뒤 확인 가운데 어느 서버에도 성립하는 것, 곧 공개 확인 전부(두 주소의 `/api/health`·`ready`, 세션 없는 401, `ORIGIN_DENIED`, `/login`, 가짜 ID 토큰 401 `INVALID_ID_TOKEN`. Kotlin도 같은 상태·코드를 낸다: `Routes.kt:221-224`, `Routes.kt:155-158`, `auth/Identity.kt:100-128`)와 이미지 ID 규칙을 실행 중인 Kotlin 서버에 먼저 돌린다. Caddy·Cloudflare·VM 망·이미지 저장소 탓으로 실패할 확인이 Go 전환을 거짓으로 롤백시키지 않게, 여기서 멈춘다. 가짜 ID 토큰 확인은 그 주소의 로그인 속도 제한을 한 번 더 쓴다.
+   - **이미지 ID 규칙**: 컨테이너의 `.Image`가 이미지 ID와 같거나, 다르면 Docker가 그 digest를 같은 이미지 ID로 풀어야 한다. classic 저장소는 같은 값을 주지만 containerd 저장소(VM의 Docker 29)는 같은 이미지의 다른 digest(설정·매니페스트)를 줄 수 있다(`send-go-image.sh`와 같은 사정). 같은 규칙을 Kotlin 컨테이너로 먼저 시험하고, 어느 쪽으로 맞았는지 출력한다.
 3. `cutover-go.sh` 가드: screen·tmux 안, 05:00~10:00 KST 밖, `current`와 실행 중인 서버가 `prepare-go.sh` 때 그대로, `.env`의 `SERVER_GO_IMAGE`와 이미지 ID가 같음. 어긋나면 아무것도 하지 않고 멈춘다.
 4. **직전 수동 dump**: backup 컨테이너의 `backup-once.sh`(일일 백업과 같은 `pg_dump -Fc`, `pg_restore --list` 검사, 원자 rename)로 만들고, 스크립트가 `sha256sum -c`로 다시 확인한다. 이름은 출력과 로그에 남는다. 지우지 않는다(일일 백업의 7일 정리에만 맡김).
 5. **migrate**: `run --rm --no-deps migrate`가 `Schema "public" is up to date. No migration necessary.`로 끝나야 하고 `flyway_schema_history`(행 수와 해시)가 전후로 같아야 한다. 아니면 여기서 멈춘다(서버는 Kotlin 그대로).
@@ -1125,7 +1128,7 @@ screen -S g8-cutover
    이어서 `check-go.sh`. 모두 통과하면 `current`를 새 release로 바꾼다. **`up`부터 하나라도 실패하면(Ctrl-C·끊김 포함) 스크립트가 곧바로 `rollback-go.sh <이전 release>`를 돌린다**(`current`는 바꾸지 않은 채). 롤백 중에는 Ctrl-C를 누르지 않는다(docker CLI가 신호를 받아 멈출 수 있음).
 
 **확인 항목**(`check-go.sh`, 하나라도 실패면 롤백):
-- 컨테이너: `prepare-go.sh`가 확인한 이미지·ID, running·healthy·재시작 0, 512m·0.55 CPU, uid 10001, `DEPLOY_ENV=production`·`GOMEMLIMIT=400MiB`·`ZONEINFO=/app/zoneinfo.zip`, 안에서 `/api/health/ready`.
+- 컨테이너: `prepare-go.sh`가 확인한 이미지·ID(위 이미지 ID 규칙), running·healthy·재시작 0, 512m·0.55 CPU, uid 10001, `DEPLOY_ENV=production`·`GOMEMLIMIT=400MiB`·`ZONEINFO=/app/zoneinfo.zip`, 안에서 `/api/health/ready`.
 - 로그(`up` 이후): `tzdb` 한 줄이 `/app/zoneinfo.zip`(판·이름 수·sha256 출력), `database schema` 13, `listening`, Firebase 검증기와 FCM 송신기 준비 줄(compose가 켤 때), ERROR 0(WARN은 메시지 종류만 출력), 마지막에 정기 작업(`housekeeping`) 한 번(기동 1분 뒤, 100초까지 기다림)과 그때도 ERROR 0.
 - 워커: `delivery_outbox`의 상태별 수, 2분 넘게 밀린 pending·retry와 2분 넘게 만료된 lease가 없음(60초까지 기다림). `outbox`·`export_jobs`·`deletion_jobs` 상태별 수(출력만).
 - 메모리: `docker stats`, cgroup `memory.peak`(못 읽으면 n/a).
@@ -1147,7 +1150,17 @@ screen -S g8-cutover
 ```
 - `rollback-go.sh`는 compose가 Kotlin 서버(`JAVA_OPTS`, Go가 아닌 이미지)인지, 이미지가 VM에 있는지, dry-run이 server만인지 본 뒤 `up -d --no-build --no-deps --wait --wait-timeout 300 server`, healthy·`/api/health/ready`·모드 줄(`auth=FIREBASE, push=FCM`)·ERROR 수를 보고 `current`를 옮긴다. Kotlin은 기동 때 자기 Flyway로 기록을 검증한다(적용할 것 없음).
 - `.env`의 `SERVER_GO_IMAGE`는 남겨도 된다(Kotlin compose는 읽지 않음). 원래대로 하려면 `.env.bak-<ID>`를 `cp -p`로 되돌린다.
+- **얼린 compose로 롤백하면 `current`는 Go release(`<ID>`)를 가리킨 채 남는다**(그 release의 `compose.oracle.yaml`은 Go 서버다. 스크립트도 `NOTE`로 알린다). 그 뒤에는 `current`의 compose로 server를 `up`하지 않는다(위 "검증·자원 예산"의 `dc`도 `current`를 쓰므로 server에는 쓰지 않는다). 다음 작업 전에 Kotlin compose를 실은 release를 새로 만들어 `current`를 옮기거나, 다시 전환한다.
+- **관찰 기간(S8, 4주)에는 이전 Kotlin release 폴더(지금 `20261221T042002Z`)를 지우지 않는다.** 전환은 server만 다시 만들므로 caddy(`Caddyfile`, `web/dist`)와 backup(`backup/` 스크립트)은 그 폴더를 bind mount 원본으로 계속 쓴다. 지우면 다음에 그 컨테이너가 다시 만들어질 때 깨지고, 첫 번째 롤백 명령도 쓸 수 없다. 그 폴더를 정리하는 것은 caddy·backup을 새 release로 다시 만든 뒤다.
 - 롤백 뒤에 다시 전환할 때는 원인을 고친 커밋으로 새 ID부터 다시 한다.
+
+**롤백 실패**(`cutover-go.sh`가 `ROLLBACK FAILED`로 끝남(종료 3), 또는 손으로 돌린 `rollback-go.sh`가 실패). 롤백 중에도 Ctrl-C를 누르지 않는다(docker CLI가 신호를 받아 중간에 멈출 수 있음):
+1. 어디서 실패했는지 본다: 출력과 `records/<UTC>-rollback-go.txt`의 `rollback-go: …` 줄(dry-run, 이미지 없음, healthy 안 됨, ready 실패 등), `docker ps -a --filter name=letsalarm-server`, `docker logs --tail 100 letsalarm-server-1`(화면에서만 보고 저장소·보고에 붙이지 않는다).
+2. 원인이 일시적이면(시간 초과 등) screen 안에서 `rollback-go.sh <이전 release>`를 한 번 더 돌린다.
+3. 그래도 Kotlin이 뜨지 않고 **방금 Go가 healthy였다면**(실패가 `up` 뒤의 확인이었던 경우) Go로 임시 복구한다:
+   `docker compose -p letsalarm --env-file ~/letsalarm/.env --env-file ~/letsalarm/firebase.env -f ~/letsalarm/releases/<ID>/deploy/compose.oracle.yaml up -d --no-build --no-deps --wait --wait-timeout 180 server`
+   뒤에 `check-go.sh <ID> <그 up의 UTC 시각>`으로 상태를 보고, `current`는 옮기지 않는다. Go가 healthy가 된 적이 없었다면(`up` 실패) 이 길은 없다. DB는 전환에서 바뀌지 않았으므로 Kotlin 로그의 원인을 먼저 고친다.
+4. 어느 경우든 바로 보고한다(실패한 줄, 지금 도는 서버 이미지, `current`).
 
 끝나면: 위 "현재 상태"와 운영 기록 (21)을 쓴다(release, 이미지, 시각, 중단 시간, dump 이름, 확인 결과, 메모리).
 

@@ -51,7 +51,7 @@ finish() {
     if bash "$here/rollback-go.sh" "$prev"; then
       echo "ROLLED BACK: the Kotlin server of $prev runs again; current is $(basename "$(readlink -f "$base/current")")"
     else
-      echo "ROLLBACK FAILED: act now (deploy/README \"Go 서버 전환 런북\", 롤백)"
+      echo "ROLLBACK FAILED: act now (deploy/README \"Go 서버 전환 런북\", 롤백 실패)"
       close_log
       exit 3
     fi

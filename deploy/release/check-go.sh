@@ -13,11 +13,83 @@
 #     /api/health and /api/health/ready, 401 without a session, 403 ORIGIN_DENIED for another origin, and for Caddy the web's
 #     /login page; with Firebase on, one made-up ID token to POST /sessions/web must get 401 INVALID_ID_TOKEN (at the first URL
 #     only: it counts against that address's sign-in limit). `@server` (CI trial) is the server container itself, API only.
+# check-go.sh --before <auth>: prepare-go.sh runs it against the running Kotlin server, before the switch: the public checks
+# above (they hold for either server; <auth> is the compose's, lower case) and the image rule below on the Kotlin container,
+# so a check that would fail for reasons other than the Go server stops the prepare instead of rolling a good switch back.
 # Prints counts, fixed messages and the values named above, never a body with personal data or a secret. Exit 1 if any fails.
 set -uo pipefail
 
-ID=${1:?usage: check-go.sh <ID> <since>}
-since=${2:?usage: check-go.sh <ID> <since>}
+c=letsalarm-server-1
+failed=0
+ok() { echo "ok   $*"; }
+bad() { echo "FAIL $*"; failed=1; }
+pg() { docker exec letsalarm-postgres-1 sh -c 'psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' sh "$1"; }
+logs() { docker logs --since "$since" "$c" 2>&1; }
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+
+# A container's image against an image ID. The classic image store gives a container its image's ID; the containerd one (the
+# VM's, Docker 29) may give it another digest of the same image (send-go-image.sh: the config or the manifest digest), so a
+# digest that differs counts when Docker resolves it to that image ID. --before runs the same rule on the Kotlin container.
+same_image() {  # same_image <container's .Image> <image ID>: prints how they match
+  [ -n "$2" ] || return 1
+  if [ "$1" = "$2" ]; then
+    echo "the container names that ID"
+  elif [ "$(docker image inspect -f '{{.Id}}' "$1" 2>/dev/null)" = "$2" ]; then
+    echo "the container's digest ${1:7:12} resolves to it"
+  else
+    return 1
+  fi
+}
+
+public() {
+  echo "## public"
+  local url web r first=1
+  code() { curl -sS -o "$1" -w '%{http_code}' --max-time 15 "${@:2}" 2>/dev/null || echo 000; }
+  json_code() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("code", ""))' "$1" 2>/dev/null || true; }
+  for url in ${CUTOVER_PUBLIC_URLS:-https://larmu.app http://100.89.229.73}; do
+    web=1
+    if [ "$url" = @server ]; then
+      url="http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$c" | awk '{print $1}'):8080"
+      web=0
+    fi
+    [ "$(code "$tmp" "$url/api/health")" = 200 ] && ok "$url/api/health 200" || bad "$url/api/health"
+    [ "$(code "$tmp" "$url/api/health/ready")" = 200 ] && [ "$(cat "$tmp")" = ready ] && ok "$url/api/health/ready ready" \
+      || bad "$url/api/health/ready"
+    for p in ring-plan groups account/profile; do
+      [ "$(code "$tmp" "$url/api/v1/$p")" = 401 ] && ok "$url/api/v1/$p 401 without a session" || bad "$url/api/v1/$p not 401"
+    done
+    r=$(code "$tmp" -X POST -H 'Origin: https://example.invalid' -H 'Content-Type: application/json' --data '{}' "$url/api/v1/pairings/web")
+    [ "$r $(json_code "$tmp")" = "403 ORIGIN_DENIED" ] && ok "$url pairings/web from another origin 403 ORIGIN_DENIED" \
+      || bad "$url pairings/web from another origin: $r $(json_code "$tmp")"
+    if [ "$web" = 1 ]; then
+      r=$(code "$tmp" "$url/login")
+      [ "$r" = 200 ] && grep -q '<div id="root"' "$tmp" && ok "$url/login 200 (the web app)" || bad "$url/login: $r"
+    fi
+    if [ "$first" = 1 ] && [ "$auth" = firebase ]; then
+      r=$(code "$tmp" -X POST -H 'Origin: https://larmu.app' -H 'Content-Type: application/json' \
+        --data '{"idToken":"not-a-firebase-id-token"}' "$url/api/v1/sessions/web")
+      [ "$r $(json_code "$tmp")" = "401 INVALID_ID_TOKEN" ] && ok "$url sessions/web with a made-up ID token 401 INVALID_ID_TOKEN" \
+        || bad "$url sessions/web with a made-up ID token: $r $(json_code "$tmp")"
+    fi
+    first=0
+  done
+}
+
+if [ "${1:-}" = --before ]; then
+  auth=${2:?usage: check-go.sh --before <auth>}
+  echo "## before the switch: the running server $(docker inspect -f '{{.Config.Image}}' "$c")"
+  read -r image image_id < <(docker inspect -f '{{.Config.Image}} {{.Image}}' "$c")
+  want=$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null || true)
+  how=$(same_image "$image_id" "$want") && ok "image rule: $image ${want:7:12} ($how)" \
+    || bad "image rule: the container's image ${image_id:7:12} is not $image's ID ${want:7:12} (the check after the switch would fail)"
+  public
+  [ "$failed" = 0 ] && echo "check-go.sh --before: all passed" || echo "check-go.sh --before: FAILED"
+  exit "$failed"
+fi
+
+ID=${1:?usage: check-go.sh <ID> <since> | --before <auth>}
+since=${2:?usage: check-go.sh <ID> <since> | --before <auth>}
 base=$(cd "${LARMU_BASE:-$HOME/letsalarm}" && pwd -P)
 statef="$base/records/$ID-go.state"
 [ -f "$statef" ] || { echo "no $statef" >&2; exit 2; }
@@ -26,17 +98,12 @@ tag=$(st tag)
 id=$(st id)
 auth=$(st auth)
 push=$(st push)
-c=letsalarm-server-1
-failed=0
-ok() { echo "ok   $*"; }
-bad() { echo "FAIL $*"; failed=1; }
-pg() { docker exec letsalarm-postgres-1 sh -c 'psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' sh "$1"; }
-logs() { docker logs --since "$since" "$c" 2>&1; }
 
 echo "## container"
 read -r image image_id status health restarts mem cpus user < <(docker inspect -f \
   '{{.Config.Image}} {{.Image}} {{.State.Status}} {{with index .State "Health"}}{{index . "Status"}}{{else}}none{{end}} {{.RestartCount}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.Config.User}}' "$c")
-[ "$image" = "$tag" ] && [ "$image_id" = "$id" ] && ok "image $tag ${id:7:12}" || bad "image is $image ${image_id:7:12}, want $tag ${id:7:12}"
+how=$(same_image "$image_id" "$id") && [ "$image" = "$tag" ] && ok "image $tag ${id:7:12} ($how)" \
+  || bad "image is $image ${image_id:7:12}, want $tag ${id:7:12}"
 [ "$status $health $restarts" = "running healthy 0" ] && ok "running healthy, restarts 0" || bad "status $status, health $health, restarts $restarts"
 [ "$mem $cpus" = "536870912 550000000" ] && ok "mem_limit 512m, cpus 0.55" || bad "mem $mem cpus $cpus"
 [ "$user" = 10001:10001 ] && ok "user $user" || bad "user $user"
@@ -100,39 +167,7 @@ cid=$(docker inspect -f '{{.Id}}' "$c")
 peak=$(cat "/sys/fs/cgroup/system.slice/docker-$cid.scope/memory.peak" 2>/dev/null || true)
 echo "info cgroup memory.peak ${peak:-n/a}"
 
-echo "## public"
-code() { curl -sS -o "$1" -w '%{http_code}' --max-time 15 "${@:2}" 2>/dev/null || echo 000; }
-json_code() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("code", ""))' "$1" 2>/dev/null || true; }
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
-first=1
-for url in ${CUTOVER_PUBLIC_URLS:-https://larmu.app http://100.89.229.73}; do
-  web=1
-  if [ "$url" = @server ]; then
-    url="http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$c" | awk '{print $1}'):8080"
-    web=0
-  fi
-  [ "$(code "$tmp" "$url/api/health")" = 200 ] && ok "$url/api/health 200" || bad "$url/api/health"
-  [ "$(code "$tmp" "$url/api/health/ready")" = 200 ] && [ "$(cat "$tmp")" = ready ] && ok "$url/api/health/ready ready" \
-    || bad "$url/api/health/ready"
-  for p in ring-plan groups account/profile; do
-    [ "$(code "$tmp" "$url/api/v1/$p")" = 401 ] && ok "$url/api/v1/$p 401 without a session" || bad "$url/api/v1/$p not 401"
-  done
-  r=$(code "$tmp" -X POST -H 'Origin: https://example.invalid' -H 'Content-Type: application/json' --data '{}' "$url/api/v1/pairings/web")
-  [ "$r $(json_code "$tmp")" = "403 ORIGIN_DENIED" ] && ok "$url pairings/web from another origin 403 ORIGIN_DENIED" \
-    || bad "$url pairings/web from another origin: $r $(json_code "$tmp")"
-  if [ "$web" = 1 ]; then
-    r=$(code "$tmp" "$url/login")
-    [ "$r" = 200 ] && grep -q '<div id="root"' "$tmp" && ok "$url/login 200 (the web app)" || bad "$url/login: $r"
-  fi
-  if [ "$first" = 1 ] && [ "$auth" = firebase ]; then
-    r=$(code "$tmp" -X POST -H 'Origin: https://larmu.app' -H 'Content-Type: application/json' \
-      --data '{"idToken":"not-a-firebase-id-token"}' "$url/api/v1/sessions/web")
-    [ "$r $(json_code "$tmp")" = "401 INVALID_ID_TOKEN" ] && ok "$url sessions/web with a made-up ID token 401 INVALID_ID_TOKEN" \
-      || bad "$url sessions/web with a made-up ID token: $r $(json_code "$tmp")"
-  fi
-  first=0
-done
+public
 
 # Last, as the first pass comes a minute after the start; not waited for once something failed (the rollback comes first).
 echo "## housekeeping"

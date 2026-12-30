@@ -5,12 +5,15 @@
 #     records) and a "previous release" whose compose is compose.oracle.kotlin.yaml and whose server/lib is the Kotlin image's
 #     jars; postgres, the Kotlin server (it migrates to V13, as in production) and backup started from it as on the VM
 #     (project letsalarm, service-scoped --no-deps; no caddy, whose port is the VM's Tailscale address)
-#   - the switch: make-go-release.sh --local, prepare-go.sh (release checks, .env, hashes, dry-run, Flyway info/validate),
+#   - the switch: make-go-release.sh --local, prepare-go.sh (release checks, .env, hashes, dry-run, check-go.sh --before against
+#     the Kotlin server, Flyway info/validate),
 #     cutover-go.sh (dump, migrate "No migration necessary", up, check-go.sh against the server container): current moves,
 #     the Go image runs, flyway_schema_history is unchanged
 #   - rollback-go.sh to the previous release: the Kotlin server runs again from its compose, current moves back
 #   - two failed switches, each rolled back by cutover-go.sh itself to the Kotlin server with current unchanged: an image that
 #     never becomes healthy (the up fails) and a healthy one whose checks fail (an unreachable public URL)
+#   - a prepare whose checks before the switch fail on the Kotlin server (that URL): it stops without a state file, and
+#     cutover-go.sh then refuses to start
 # Nothing is published on the host; everything it made is removed at the end.
 set -Eeuo pipefail
 
@@ -85,9 +88,15 @@ server_image() { docker inspect -f '{{.Config.Image}} {{with index .State "Healt
 current() { basename "$(readlink -f "$base/current")"; }
 expect() { grep -qF -- "$2" "$1" || { cat "$1"; fail "$(basename "$1"): no \"$2\""; }; }
 
-release() {  # release <ID> <tag> <id>: make-go-release --local, then prepare-go.sh; its output in $work/<ID>-prepare.txt
-  "$here/deploy/release/make-go-release.sh" "$1" --local "$base" > "$work/$1-make.txt" 2>&1 || { cat "$work/$1-make.txt"; fail "make-go-release $1"; }
-  "$base/records/$1-prepare-go.sh" "$1" "$2" "$3" > "$work/$1-prepare.txt" 2>&1 || { cat "$work/$1-prepare.txt"; fail "prepare-go $1"; }
+mkrel() { "$here/deploy/release/make-go-release.sh" "$1" --local "$base" > "$work/$1-make.txt" 2>&1 || { cat "$work/$1-make.txt"; fail "make-go-release $1"; }; }
+prepare() {  # prepare <ID> <tag> <id> [public urls]: prepare-go.sh; rc in $rc, output in $work/<ID>-prepare.txt
+  rc=0
+  CUTOVER_PUBLIC_URLS=${4:-@server} "$base/records/$1-prepare-go.sh" "$1" "$2" "$3" > "$work/$1-prepare.txt" 2>&1 || rc=$?
+}
+release() {  # release <ID> <tag> <id>: make-go-release --local, then prepare-go.sh, which must pass
+  mkrel "$1"
+  prepare "$@"
+  [ "$rc" = 0 ] || { cat "$work/$1-prepare.txt"; fail "prepare-go $1 ($rc)"; }
 }
 cutover() {  # cutover <ID> [public urls]: rc in $rc, output in $work/<ID>-cutover.txt
   rc=0
@@ -103,7 +112,8 @@ echo "cutover trial: prepare-go at ${SECONDS}s"
 for want in "migrations: 12 files, byte for byte the running Kotlin jar's" "added SERVER_GO_IMAGE=$tag" \
   "server: running = compose.oracle.kotlin.yaml's" "caddy: same apart from the release path" \
   "server: changed depends_on, environment, healthcheck, image, mem_limit, pull_policy; environment +GOMEMLIMIT,ZONEINFO -JAVA_OPTS" \
-  "dry-run: only letsalarm-server-1" "flyway info: 12 Success=12 (files 12)" "Successfully validated 12 migrations" \
+  "dry-run: only letsalarm-server-1" "ok   image rule: $kotlin_image " "pairings/web from another origin 403 ORIGIN_DENIED" \
+  "check-go.sh --before: all passed" "flyway info: 12 Success=12 (files 12)" "Successfully validated 12 migrations" \
   "auth=disabled push=disabled" "prepare-go.sh finished"; do
   expect "$work/$A-prepare.txt" "$want"
 done
@@ -150,6 +160,21 @@ expect "$work/$C-cutover.txt" "FAILED (switch): check-go.sh failed"
 expect "$work/$C-cutover.txt" "ROLLED BACK"
 [ "$(current)" = "$P" ] && [ "$(server_image)" = "$kotlin_image healthy" ] || fail "after the failed checks: $(current), $(server_image)"
 [ "$(history)" = "$h0" ] || fail "flyway_schema_history changed"
+echo "cutover trial: failed checks rolled back at ${SECONDS}s"
+
+# 5. a prepare whose checks before the switch fail on the Kotlin server: no state, so no switch
+D=20261230T130000Z
+mkrel "$D"
+prepare "$D" "$tag" "$id" "@server http://127.0.0.1:9"
+[ "$rc" = 1 ] || { cat "$work/$D-prepare.txt"; fail "a prepare with a failing check before the switch ended $rc, want 1"; }
+expect "$work/$D-prepare.txt" "FAIL http://127.0.0.1:9/api/health"
+expect "$work/$D-prepare.txt" "check-go.sh --before: FAILED"
+[ ! -e "$base/records/$D-go.state" ] || fail "the failed prepare left a state file"
+cutover "$D"
+[ "$rc" = 2 ] || { cat "$work/$D-cutover.txt"; fail "cutover-go.sh after a failed prepare ended $rc, want 2"; }
+expect "$work/$D-cutover.txt" "run prepare-go.sh first"
+[ "$(current)" = "$P" ] && [ "$(server_image)" = "$kotlin_image healthy" ] || fail "after the failed prepare: $(current), $(server_image)"
+echo "cutover trial: a failed prepare stopped at ${SECONDS}s"
 ls "$base/backups"/alarm-*.dump | wc -l | xargs echo "cutover trial: dumps"
 for k in DB_PASSWORD APP_MASTER_KEY; do
   ! grep -rqF -- "$(sed -n "s/^$k=//p" "$base/.env")" "$work"/*.txt "$base/records" || fail "$k is in an output"
