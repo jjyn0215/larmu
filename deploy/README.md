@@ -1079,6 +1079,78 @@ ID를 넣은 명령을 출력한다.
 메모리 Go 사본 10 MiB(최대 15)·운영 Kotlin 169 MiB(최대 207), 정기 작업 2번·실패 0, 자격 증명 `type=service_account`, 정리 확인·운영 불변 확인 통과.
 수치는 docs/server-go-plan.md 4.2의 결과 줄. 첫 시도는 `send-go-image.sh`의 이미지 ID 대조에서 멈췄다(VM의 docker 29는 containerd 저장소, 위 "이미지 ID").
 
+## Go 서버 전환 런북 (G8 2부, 2026-12-30, 브랜치 `server-go-g8`, 스크립트 리뷰가 승인된 뒤 VM에서 실행)
+
+근거: docs/server-go-plan.md 4.3, 사용자 승인 2026-12-30("전환 준비 뒤 진행", `mem_limit 512m`·`GOMEMLIMIT 400MiB`, 그룹 비교 한계 수용). 리허설 결과는 위 "G8 운영 데이터 리허설"과 계획서 4.2.
+
+**바뀌는 것**: `server` 컨테이너 하나(Kotlin → Go). postgres·caddy·backup·cloudflared 컨테이너, Caddyfile, `web/dist`, DB 스키마(V1~V9, V11~V13), `firebase.env`는 그대로다.
+- `compose.oracle.yaml`의 `server`: `SERVER_GO_IMAGE`(VM에서 빌드하거나 pull하지 않고 CI 아티팩트를 `docker load`, `pull_policy: never`), `mem_limit 512m`·`cpus 0.55`, `GOMEMLIMIT 400MiB`, `ZONEINFO=/app/zoneinfo.zip`(ADR 0042), 헬스체크는 바이너리 자신(`/app/server healthcheck`, 이미지에 셸·curl 없음), `revocations` 볼륨 그대로(두 이미지 모두 uid 10001).
+- 새 일회성 서비스 `migrate`(Flyway CLI 11.8.1, digest 고정): Kotlin 서버가 기동 때 하던 Flyway를 대신한다. `run --rm --no-deps migrate`로만 쓰고 `up`하지 않는다. release가 마이그레이션 파일을 저장소와 같은 경로(`server/src/main/resources/db/migration`)로 싣는다.
+- `compose.oracle.kotlin.yaml`: 지금 배포된 Kotlin compose(master `31808638`, 머리 주석만 다름)를 얼린 것. 관찰 기간(S8, 4주) 동안 모든 Go release가 싣는 롤백 경로다. G9에서 Kotlin과 함께 지운다.
+
+**운영 `.env`에 새로 넣는 값**(값은 여기 적지 않는다): `SERVER_GO_IMAGE` 하나(Go 이미지 태그 `letsalarm-server-go:<commit12>`, `prepare-go.sh`가 `.env.bak-<ID>`를 만든 뒤 한 줄 더함).
+그 밖의 새 값은 없다. `SERVER_IMAGE`는 Kotlin 이미지로 남겨 롤백이 `.env`를 고치지 않고 된다. Go 서버는 Kotlin과 같은 이름의 변수(`DEPLOY_ENV`·`APP_MASTER_KEY`·`JDBC_URL`·`DB_*`·`AUTH_VERIFIER`·`PUSH_SENDER`·`FIREBASE_*`·`WEB_ORIGINS`·`WEB_COOKIE_SECURE`)를 읽고, `GOMEMLIMIT`·`ZONEINFO`는 compose에 고정했다. 운영 자격 증명은 `type=service_account`(G8 1부 B)라 Go가 받는다.
+
+스크립트(`deploy/release/`, 비밀값을 출력하지 않음. compose의 해석된 설정은 메모리에서만 비교):
+
+| 스크립트 | 어디서 | 하는 일 |
+|---|---|---|
+| `deploy/rehearsal/send-go-image.sh --image-only <run id>` | LXC | CI image arm64 잡의 아티팩트를 받아 sha256·태그·매니페스트를 확인하고 VM에 `docker load`, VM이 보는 이미지 ID를 출력 |
+| `make-go-release.sh <ID>` | LXC | 그 커밋의 `git archive`(배포 파일과 마이그레이션만, 웹 빌드·Kotlin jar·비밀 없음)를 `releases/letsalarm-<ID>.tgz`(+`.sha256`)로, `prepare-go.sh`를 `records/<ID>-prepare-go.sh`로 보내고 VM에서 sha256 확인 |
+| `prepare-go.sh <ID> <tag> <image id>` | VM | release 풀기(`web/dist`는 현재 release 것), Caddyfile·`backup/`·`linux-repo/empty`가 현재와 같음, 마이그레이션이 운영 Kotlin jar의 것과 바이트까지 같음, 이미지 ID·아키텍처·`ZONEINFO`·사용자, `.env.bak-<ID>`와 `SERVER_GO_IMAGE` 한 줄(다른 키 그대로), 실행 중인 컨테이너 설정 해시 = 현재 release compose(새 `.env`로) = `compose.oracle.kotlin.yaml`(server), 새 compose는 server(와 migrate)만 다르고 바뀐 키가 예상대로, 서비스 지정 dry-run이 server만, Flyway 이미지 pull, Flyway `info`·`validate`(읽기만: 모두 Success, 체크섬 일치), 상태 파일 `records/<ID>-go.state` |
+| `cutover-go.sh <ID>` | VM, screen 안 | 아래 "전환" 3~6. 출력은 `records/<ID>-cutover.txt`에도 |
+| `check-go.sh <ID> <since>` | VM | 전환 뒤 확인(읽기만, 다시 돌려도 됨). 아래 "확인 항목" |
+| `rollback-go.sh <Kotlin release ID> [compose]` | VM | Kotlin compose로 `--no-deps server`, 헬스·ready·모드 확인, `current`를 그 release로. 출력은 `records/<UTC>-rollback-go.txt`에도 |
+
+CI image amd64 잡의 `.github/ci/cutover-trial.sh`가 VM 모양의 가짜(프로젝트 `letsalarm`, Kotlin 서버를 운영으로, 이전 release는 `compose.oracle.kotlin.yaml`과 Kotlin 이미지의 jar)에서 이 스크립트들을 끝까지 돌린다: 전환 → 손 롤백 → 건강해지지 않는 이미지의 전환(스크립트가 롤백) → 확인이 실패하는 전환(스크립트가 롤백). 매번 `current`·서버 이미지·`flyway_schema_history`를 확인한다. caddy는 VM의 Tailscale 주소에 묶여 있어 띄우지 않고, 공개 확인은 서버 컨테이너에 직접 한다(`CUTOVER_PUBLIC_URLS=@server`).
+
+**전환**(리뷰 승인 뒤. 05:00~10:00 KST는 피한다: `cutover-go.sh`도 그 시간이면 멈춘다):
+
+```bash
+# LXC: 리뷰한 server-go-g8 커밋의 worktree에서, 그 커밋의 CI run(초록)으로.
+deploy/rehearsal/send-go-image.sh --image-only <run id>   # 마지막 줄: for prepare-go.sh: <tag> <VM의 image id>
+ID=$(date -u +%Y%m%dT%H%M%SZ); deploy/release/make-go-release.sh "$ID"
+# VM(ubuntu@oracle-test3), screen 안에서(VM에 tmux가 없다):
+screen -S g8-cutover
+~/letsalarm/records/<ID>-prepare-go.sh <ID> <tag> <image id> 2>&1 | tee ~/letsalarm/records/<ID>-prepare.txt
+~/letsalarm/releases/<ID>/deploy/release/cutover-go.sh <ID>
+```
+
+1. 사전 조건: CI 초록(전환 시험 포함), 리뷰 승인, VM MemAvailable 2GB 이상·디스크 80% 미만(위 "빌드와 배포"), 진행 중인 배포 없음.
+2. `prepare-go.sh`가 끝까지 통과해야 한다. 실패하면 Kotlin 서버는 그대로이고 `.env`에는 `SERVER_GO_IMAGE` 한 줄만 더해져 있다(Kotlin compose는 읽지 않음). 원인을 고친 뒤 새 ID로 다시 한다.
+3. `cutover-go.sh` 가드: screen·tmux 안, 05:00~10:00 KST 밖, `current`와 실행 중인 서버가 `prepare-go.sh` 때 그대로, `.env`의 `SERVER_GO_IMAGE`와 이미지 ID가 같음. 어긋나면 아무것도 하지 않고 멈춘다.
+4. **직전 수동 dump**: backup 컨테이너의 `backup-once.sh`(일일 백업과 같은 `pg_dump -Fc`, `pg_restore --list` 검사, 원자 rename)로 만들고, 스크립트가 `sha256sum -c`로 다시 확인한다. 이름은 출력과 로그에 남는다. 지우지 않는다(일일 백업의 7일 정리에만 맡김).
+5. **migrate**: `run --rm --no-deps migrate`가 `Schema "public" is up to date. No migration necessary.`로 끝나야 하고 `flyway_schema_history`(행 수와 해시)가 전후로 같아야 한다. 아니면 여기서 멈춘다(서버는 Kotlin 그대로).
+6. **서버 교체**: `up -d --no-build --no-deps --wait --wait-timeout 180 server`. 앞뒤로 `snap.sh`(다른 컨테이너·포트·자원)를 `records/<ID>-snap-{before,after}.txt`에 남긴다. 중단은 Kotlin이 멈추는 시간(`stop_grace_period` 20초 안)과 Go가 healthy가 되는 몇 초다. SSE는 `retry: 15000`으로 다시 붙고, 앱은 이미 예약된 알람을 그대로 울린다.
+   이어서 `check-go.sh`. 모두 통과하면 `current`를 새 release로 바꾼다. **`up`부터 하나라도 실패하면(Ctrl-C·끊김 포함) 스크립트가 곧바로 `rollback-go.sh <이전 release>`를 돌린다**(`current`는 바꾸지 않은 채). 롤백 중에는 Ctrl-C를 누르지 않는다(docker CLI가 신호를 받아 멈출 수 있음).
+
+**확인 항목**(`check-go.sh`, 하나라도 실패면 롤백):
+- 컨테이너: `prepare-go.sh`가 확인한 이미지·ID, running·healthy·재시작 0, 512m·0.55 CPU, uid 10001, `DEPLOY_ENV=production`·`GOMEMLIMIT=400MiB`·`ZONEINFO=/app/zoneinfo.zip`, 안에서 `/api/health/ready`.
+- 로그(`up` 이후): `tzdb` 한 줄이 `/app/zoneinfo.zip`(판·이름 수·sha256 출력), `database schema` 13, `listening`, Firebase 검증기와 FCM 송신기 준비 줄(compose가 켤 때), ERROR 0(WARN은 메시지 종류만 출력), 마지막에 정기 작업(`housekeeping`) 한 번(기동 1분 뒤, 100초까지 기다림)과 그때도 ERROR 0.
+- 워커: `delivery_outbox`의 상태별 수, 2분 넘게 밀린 pending·retry와 2분 넘게 만료된 lease가 없음(60초까지 기다림). `outbox`·`export_jobs`·`deletion_jobs` 상태별 수(출력만).
+- 메모리: `docker stats`, cgroup `memory.peak`(못 읽으면 n/a).
+- 공개 API·웹(`https://larmu.app`과 Tailscale `http://100.89.229.73`): `/api/health`·`/api/health/ready`(`ready`), 세션 없이 `ring-plan`·`groups`·`account/profile` 401, 다른 출처의 `POST /api/v1/pairings/web` 403 `ORIGIN_DENIED`, `/login`이 웹 앱(`<div id="root"`)으로 200, 첫 주소에서만 가짜 ID 토큰의 `POST /api/v1/sessions/web` 401 `INVALID_ID_TOKEN`(Google 공개 키 조회까지 확인, 그 주소의 로그인 속도 제한을 한 번 씀).
+
+**사용자 실기기 확인**(전환 뒤, 사용자가 한다. 하나라도 이상하면 알려 주면 바로 롤백):
+1. Android(옛 0.2.4): 로그인 상태 유지, 알람 목록·동기화(다른 기기에서 바꾼 것이 들어옴), 웹에서 회차를 끄면 폰이 원격 해제(FCM)되는지.
+2. 웹 `https://larmu.app`: Google 로그인, 알람 하나 만들기·저장·지우기, 설정의 기기 목록.
+3. QR 로그인: 웹 로그인 화면의 QR을 폰으로 승인(웹 QR), 데스크톱 0.1.x가 있으면 PC QR.
+4. 다음 알람 하나가 실제로 울리는지(서버 전환은 이미 예약된 알람에 영향이 없어야 한다).
+
+**롤백**(데이터베이스 작업 없음: 스키마·`.env`의 Kotlin 값·`flyway_schema_history`는 Go 서버와 Flyway CLI가 바꾸지 않는다. Go가 쓴 행을 Kotlin이 읽는 것은 롤백 게이트(계획서 4.3)로 확인했다):
+
+```bash
+# VM, screen 안에서. 이전 release(지금 20261221T042002Z)의 compose로 Kotlin 이미지를 다시 올리고 current를 그리로.
+~/letsalarm/releases/<ID>/deploy/release/rollback-go.sh 20261221T042002Z
+# 이전 release 폴더가 없어졌으면(관찰 기간에 Go release가 여럿 쌓인 뒤 등): 지금 release가 싣는 얼린 Kotlin compose로.
+~/letsalarm/releases/<ID>/deploy/release/rollback-go.sh <ID> ~/letsalarm/releases/<ID>/deploy/compose.oracle.kotlin.yaml
+```
+- `rollback-go.sh`는 compose가 Kotlin 서버(`JAVA_OPTS`, Go가 아닌 이미지)인지, 이미지가 VM에 있는지, dry-run이 server만인지 본 뒤 `up -d --no-build --no-deps --wait --wait-timeout 300 server`, healthy·`/api/health/ready`·모드 줄(`auth=FIREBASE, push=FCM`)·ERROR 수를 보고 `current`를 옮긴다. Kotlin은 기동 때 자기 Flyway로 기록을 검증한다(적용할 것 없음).
+- `.env`의 `SERVER_GO_IMAGE`는 남겨도 된다(Kotlin compose는 읽지 않음). 원래대로 하려면 `.env.bak-<ID>`를 `cp -p`로 되돌린다.
+- 롤백 뒤에 다시 전환할 때는 원인을 고친 커밋으로 새 ID부터 다시 한다.
+
+끝나면: 위 "현재 상태"와 운영 기록 (21)을 쓴다(release, 이미지, 시각, 중단 시간, dump 이름, 확인 결과, 메모리).
+
 ## postgres `init: true` — 준비만 (2026-12-21, 브랜치 `pg-init`, 배포하지 않음, 시점은 따로 정함)
 
 - **바뀐 것**: `deploy/compose.yaml`의 postgres에 `init: true`를 넣었다. PID 1은 docker-init이 되고 postmaster는 그 자식이 된다.
@@ -1104,6 +1176,8 @@ ID를 넣은 명령을 출력한다.
 server-go 브랜치의 CI 스모크 덧붙임(`.github/ci/compose.smoke.yaml`)은 이 변경이 master에 들어가 필요 없어져 지웠다(2026-12-22, `server-go-g3`). 충돌 재시작 검사는 스모크에 남아 있다.
 
 ## 업데이트·롤백
+
+Go 서버로 바꾸는 전환과 그 롤백은 위 "Go 서버 전환 런북"이다. 아래는 Kotlin 서버 release의 방법이다.
 
 - 업데이트: 로컬 빌드/테스트→새 release 전송→VM 런타임 이미지 빌드→수동 백업→새 이미지 태그와 새 실제 release 경로로 `up -d --no-build --no-deps --wait server`, 이어서 `… caddy backup`(알려진 제약)→검증→current 교체.
   - 스키마 변경 확인: VM에 unzip이 없으므로 python3 zipfile로 이전/새 `lib/server.jar`의 `db/migration/*.sql` 목록·해시를 비교한다.

@@ -1,7 +1,7 @@
 # server-go
 
 Larmu API 서버의 Go 재작성(ADR [0031](../docs/adr/0031-native-apps-with-per-platform-logic.md), [server-go-plan](../docs/server-go-plan.md)).
-병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태), **G4 2단계**(그룹·초대·멤버·역할·승계·공유), **G4 3단계**(계획·today·ring-plan과 그 라벨(아래 '라벨'), 회차 행동·기록·그룹 회차 조회), **G4 4단계**(웹 계약 골든, 아래 '웹 계약 골든'), **G5 1단계**(REST 동기화: `GET /sync`, `GET /sync/snapshot`, `POST /sync/acks`의 이벤트 ACK·울림 보고·적용 보고와 그룹 도달 응답), **G5 2·3단계**(SSE `/events`·LISTEN 깨우기, 전달 워커·FCM), **G6 1단계**(QR 로그인, 아래 'G6 1단계'), **G6 2단계**(권리: 데이터 열람·내보내기·계정 삭제와 Firebase 계정 삭제, 아래 'G6 2단계'), **G6 3단계 앞부분**(정기 작업: 권리 작업, 보존, 옛 영수증 봉인, 철회 원장 내보내기와 파일 정리, QR 페어링 만료, 아래 'G6 3단계 앞부분'), **G6 3단계 뒷부분**(운영 명령 `unseal-receipts`·`reapply-revocations`·`start-sync-generation`, 아래 'G6 3단계 뒷부분')이다. 계획서 5절의 G1~G6 범위가 모두 들어왔고, G7(동등성 마무리)을 거쳐 지금은 G8 1부(tzdb 고정, 운영 데이터 리허설 준비, 아래 'G8 1부')다.
+병행 기간에는 이 폴더에 두고, Kotlin `server/`를 지운 뒤 `server/`로 옮긴다(S10). 지금은 **G1 뼈대**(설정, DB 풀, Flyway 기록 확인, health, 공통 HTTP 동작), **G2 도메인**(아래 '도메인과 fixture 러너'), **G3**(가입·기기 로그인·웹 세션·CSRF·Origin·재인증·refresh·로그아웃·속도 제한·기기 관리·Firebase 검증과 Kotlin 비교 시험 틀, 아래 '비교 시험'), **G4 1단계**(알람 정의·목록·가져오기·참여·동의 철회·기기 연결·기기별 적용 상태), **G4 2단계**(그룹·초대·멤버·역할·승계·공유), **G4 3단계**(계획·today·ring-plan과 그 라벨(아래 '라벨'), 회차 행동·기록·그룹 회차 조회), **G4 4단계**(웹 계약 골든, 아래 '웹 계약 골든'), **G5 1단계**(REST 동기화: `GET /sync`, `GET /sync/snapshot`, `POST /sync/acks`의 이벤트 ACK·울림 보고·적용 보고와 그룹 도달 응답), **G5 2·3단계**(SSE `/events`·LISTEN 깨우기, 전달 워커·FCM), **G6 1단계**(QR 로그인, 아래 'G6 1단계'), **G6 2단계**(권리: 데이터 열람·내보내기·계정 삭제와 Firebase 계정 삭제, 아래 'G6 2단계'), **G6 3단계 앞부분**(정기 작업: 권리 작업, 보존, 옛 영수증 봉인, 철회 원장 내보내기와 파일 정리, QR 페어링 만료, 아래 'G6 3단계 앞부분'), **G6 3단계 뒷부분**(운영 명령 `unseal-receipts`·`reapply-revocations`·`start-sync-generation`, 아래 'G6 3단계 뒷부분')이다. 계획서 5절의 G1~G6 범위가 모두 들어왔고, G7(동등성 마무리)과 G8 1부(tzdb 고정, 운영 데이터 리허설, 아래 'G8 1부')를 거쳐 지금은 G8 2부(운영 전환 준비, 아래 'G8 2부')다.
 
 ## 명령
 
@@ -546,6 +546,12 @@ PRD 5.3·7.2의 보존 기간과 권리 작업을 도는 배경 작업. `interna
 - **리허설 스크립트**(deploy/README "G8 운영 데이터 리허설"): `deploy/rehearsal/send-go-image.sh`(LXC: CI 아티팩트 `server-go-image-arm64`를 VM에 `docker load`), `data-rehearsal.sh`(VM: 복원 → 4.2 4 시간대 → 4.2 5 SNOOZED → 4.2 2 읽기 비교 → 4.2 3 메모리 → 4.2 6 정기 작업 → 자격 증명 `type` → 정리와 운영 불변 확인), `compare_reads.py`(읽기 비교, 단위 시험 `compare_reads_test.py`는 CI checks 잡).
   CI image arm64 잡이 `.github/ci/rehearsal-trial.sh`로 같은 스크립트를 VM 모양의 가짜(`rtrial` 프로젝트: postgres 17.5, Kotlin 서버를 운영으로, backup 컨테이너의 일일 dump)에 끝까지 돌린다. 가짜 데이터의 한 사람은 표시 시간대가 `SystemV/EST5`(Kotlin만 받음)라서, 스크립트가 그 이름을 `unknown`으로 내고 그 사람의 계획·today·ring-plan·그룹 회차가 `kotlin 200 / go 400 INVALID_REQUEST`로 다르며(알려진 차이 17) 나머지 읽기는 같다는 것을 단언한다. 로그에 사람의 subject·DB 암호·자격 증명이 없는지, 정리 뒤 남은 것이 없는지도 본다. 이어서 스크립트를 두 번 더 돌려 중간에 끊는다: 두 서버가 뜬 뒤 프로세스 그룹 전체에 INT(터미널의 Ctrl-C), 정기 작업 단계에서 HUP(ssh 끊김). 각각 130·129로 끝나고 정리가 출력과 그 로그 끝까지 가며 남는 것이 없어야 한다(고치기 전 스크립트로는 둘 다 141(SIGPIPE)로 끝나 실패한다).
 - **읽기 비교의 한계**: 세션은 사본에서 활성 사용자마다 새 ANDROID 기기(알람 받지 않음)로 만든다. 그래서 기존 기기의 관점(기기별 적용 상태, 브라우저 울림 기기)은 보지 않는다. ring-plan은 네이티브 세션이라 `requireRinger`를 건너뛰고 실제 데이터로 비교된다. 쓰기 경로는 비교하지 않는다(G3~G7 비교 시험의 몫). 계획 창은 실행 때부터 2일이다.
+
+## G8 2부: 운영 전환 준비 (계획서 4.3)
+
+- **운영 compose**: `deploy/compose.oracle.yaml`의 `server`가 이 서버다(`SERVER_GO_IMAGE`, `pull_policy: never`, 512m·0.55 CPU, `GOMEMLIMIT 400MiB`, `ZONEINFO=/app/zoneinfo.zip`, 헬스체크 `/app/server healthcheck`). Flyway는 일회성 `migrate`(Flyway CLI 11.8.1)가 하고, 이 서버는 기동 때 V13인지 확인만 한다(G1). 지금의 Kotlin compose는 `compose.oracle.kotlin.yaml`로 얼려 롤백 경로로 둔다.
+- **스크립트**: `deploy/release/*-go.sh`와 `make-go-release.sh`, 순서·확인 항목·롤백은 deploy/README "Go 서버 전환 런북". 전환 뒤 확인(`check-go.sh`)은 이 서버의 로그 줄 `tzdb`·`database schema`·`listening`·`firebase id token verifier ready`·`fcm sender ready`·`housekeeping`과 `"level":"ERROR"` 수를 본다. 이 메시지를 바꾸면 그 스크립트와 `.github/ci/cutover-trial.sh`도 고친다.
+- **CI**: image amd64 잡의 `.github/ci/cutover-trial.sh`(전환, 손 롤백, 건강해지지 않는 이미지와 확인이 실패하는 전환을 스크립트가 롤백).
 
 ## 웹 계약 골든 (계획서 3.3, G4 4단계)
 

@@ -242,6 +242,8 @@
 4. 확인: `/api/health/ready`, 서버 로그, 웹 로그인·알람 저장, Android 로그인·동기화·원격 해제(FCM), QR 대기, 워커 처리량(outbox 잔량), 메모리.
 5. 롤백: 직전 release의 compose로 `--no-deps server`를 Kotlin 이미지로 다시 올린다. 스키마·`.env`·Flyway 기록이 같으므로 DB 작업은 없다.
 
+준비(G8 2부, 2026-12-30, 사용자 승인 "전환 준비 뒤 진행", 스크립트 리뷰 뒤 실행): 실행용 런북은 deploy/README "Go 서버 전환 런북", 스크립트는 `deploy/release/`의 `make-go-release.sh`(LXC)·`prepare-go.sh`·`cutover-go.sh`·`check-go.sh`·`rollback-go.sh`(VM)다. `compose.oracle.yaml`이 Go 서버(`SERVER_GO_IMAGE`, 512m, `GOMEMLIMIT 400MiB`, `ZONEINFO`)와 `migrate`를 갖고, 지금의 Kotlin compose를 얼린 `compose.oracle.kotlin.yaml`이 롤백 경로로 모든 Go release에 실린다(`.env`의 `SERVER_IMAGE`는 Kotlin 이미지로 남음). `.env`에 새로 넣는 값은 `SERVER_GO_IMAGE` 하나다. 1의 release·`.env.bak`·dump(sha256), 2의 "No migration necessary"(기록 전후 같음), 3, 4의 서버 쪽 확인(실기기 확인은 사용자), 5를 스크립트가 하고, `up` 뒤 확인이 하나라도 실패하면 스크립트가 바로 5를 돌린다. CI image amd64 잡의 `.github/ci/cutover-trial.sh`가 VM 모양의 가짜에서 전환·롤백·실패한 전환 두 가지를 끝까지 돌린다.
+
 **롤백 게이트(전환 전 필수)**: Go 서버가 쓴 행을 Kotlin 서버가 읽을 수 있어야 한다. 비교 시험에 "Go로 시나리오 실행 → 같은 DB로 Kotlin 기동 → Kotlin API로 읽기·쓰기" 묶음을 둔다. 대상은 `sync_events`·`delivery_outbox`의 JSON(Kotlin이 strict로 읽음), 봉인 영수증(AES-GCM + AAD 형식), 세션 갱신 재생 암호문, 푸시 토큰 암호문·색인, 초대·QR·설치 키 HMAC, 철회 원장 파일 형식.
 
 결과(G7 1단계, 2026-12-29): 대상 여섯 가지를 한 DB에서 먼저 쓰고 전환 뒤 다른 서버가 읽고 쓰는 엄격 교차 시나리오 `rollback-gate`를 비교 시험에 두었다(GK가 롤백 방향, CI `parity` 잡에서 매 push). 대상마다 같은 방향을 보는 G3~G6 교차 시나리오와의 대응표는 `server-go/README.md` 'G7 롤백 게이트'.
@@ -253,6 +255,8 @@
 | `server` | `mem_limit 2g`, `cpus 0.55`, `-Xmx1280m -XX:MaxDirectMemorySize=192m` | 시작 `mem_limit 512m`, `GOMEMLIMIT` 약 400MiB, `cpus` 그대로. 실측 뒤 줄이거나 늘림 |
 | `migrate` | 없음(서버 JVM 안에서 Flyway) | 일회성, JVM 기반 Flyway CLI라 `mem_limit 512m` 정도, 끝나면 내려감 |
 | 공용 VM | — | 상주 메모리가 약 1.5GB 줄어 PRD 6.6 여유분이 늘어난다(실측으로 확인) |
+
+결정(2026-12-30 사용자, S9): 전환 때 `mem_limit 512m`·`GOMEMLIMIT 400MiB`, `cpus 0.55` 그대로. 관찰 기간 뒤 다시 본다.
 
 실측(G7 4단계, CI 부하 시험, 4.2 3): 같은 부하에서 Go 서버는 37~44 MiB, Kotlin 서버는 220~250 MiB를 썼다(Kotlin JVM은 2코어 미만이라 SerialGC, 힙 50~67 MiB). 위 "약 1.5GB"는 한도끼리의 차이이고, 이 부하에서 실제로 줄어드는 상주 메모리는 약 180~210 MiB다. 운영 데이터와 오래 돈 Kotlin의 메모리는 G8 리허설에서 잰다. 자세한 것은 `server-go/README.md` 'G7 4단계'.
 

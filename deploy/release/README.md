@@ -11,3 +11,16 @@
 | `logs.sh <since>` | 배포 뒤 ERROR·WARN 개수, caddy WARN 종류, backup 마지막 줄 |
 
 순서와 롤백은 `deploy/README.md`의 운영 기록 (17)을 본다.
+
+## Go 서버 전환 (G8, server만)
+
+Kotlin 서버를 Go 서버로 바꾸고 되돌리는 스크립트다. 순서·확인 항목·롤백·사용자 확인 목록은 `deploy/README.md` "Go 서버 전환 런북"이다.
+`prepare-go.sh`만 `records/<ID>-prepare-go.sh`로 보내고(release를 푸는 스크립트라서), 나머지는 release 안 `deploy/release/`에서 돌린다. CI 시험은 `.github/ci/cutover-trial.sh`.
+
+| 스크립트 | 하는 일 |
+|---|---|
+| `make-go-release.sh <ID>` (LXC) | 그 커밋의 배포 파일과 마이그레이션만 `git archive`로 tgz(+sha256), VM의 `releases/`와 `records/<ID>-prepare-go.sh`로 |
+| `prepare-go.sh <ID> <tag> <image id>` | release 검사·풀기, 마이그레이션 = Kotlin jar, 이미지, `.env.bak-<ID>`와 `SERVER_GO_IMAGE`, 설정 해시, `--dry-run server`, Flyway `info`·`validate` |
+| `cutover-go.sh <ID>` | 가드, 수동 dump, `run --rm --no-deps migrate`(적용할 것 없음), `up --no-deps --wait server`, `check-go.sh`, 실패하면 롤백, 성공하면 `current` |
+| `check-go.sh <ID> <since>` | 컨테이너, 로그(tzdb, 스키마, Firebase, ERROR, 정기 작업), 워커 큐, 메모리, 공개 API·웹 |
+| `rollback-go.sh <release ID> [compose]` | Kotlin compose로 `--no-deps server`, 확인, `current` |
