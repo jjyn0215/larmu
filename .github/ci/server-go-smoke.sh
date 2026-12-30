@@ -4,7 +4,9 @@
 #   1. the image runs as uid/gid 10001 and ships /var/lib/letsalarm/revocations as 10001:10001 0750 (the Kotlin image's volume);
 #   2. postgres → migrate applies V1–V13 → the Go server passes its own healthcheck (/api/health/ready);
 #   3. migrate again: "up to date", nothing applied (server-go-plan 4.3 step 2);
-#   4. PostgreSQL never crash-restarted meanwhile (without init: true in deploy/compose.yaml it could: the orphaned async
+#   4. the tzdb is the image's /app/zoneinfo.zip (ADR 0042): ZONEINFO in the image, the server's "tzdb" line names it and the
+#      zone list's release, check-zone-names answers from it, and a ZONEINFO that is not there stops the start;
+#   5. PostgreSQL never crash-restarted meanwhile (without init: true in deploy/compose.yaml it could: the orphaned async
 #      archive-push processes, exit 103 without a stanza, were reaped by the postmaster as PID 1, CI 2026-12-21).
 # Placeholders come from deploy/.env.example; the master key is a fresh random one (the example's is not base64).
 set -euo pipefail
@@ -16,11 +18,21 @@ image=lets-alarm-server-go:local
 user=$(docker image inspect --format '{{.Config.User}}' "$image")
 [ "$user" = "10001:10001" ] || { echo "::error::image user is '$user', want 10001:10001"; exit 1; }
 cid=$(docker create "$image")
-listing=$(docker export "$cid" | tar -tvf - var/lib/letsalarm/revocations app/server)
+listing=$(docker export "$cid" | tar -tvf - var/lib/letsalarm/revocations app/server app/zoneinfo.zip)
 docker rm "$cid" > /dev/null
 echo "$listing"
 echo "$listing" | grep -E '^drwxr-x--- 10001/10001 .* var/lib/letsalarm/revocations/?$' > /dev/null \
   || { echo "::error::revocations directory is not 10001:10001 0750"; exit 1; }
+echo "$listing" | grep -E '^-rw-r--r-- (0/0|root/root) .* app/zoneinfo.zip$' > /dev/null \
+  || { echo "::error::app/zoneinfo.zip is not a root-owned 0644 file"; exit 1; }
+docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image" | grep -x 'ZONEINFO=/app/zoneinfo.zip' > /dev/null \
+  || { echo "::error::the image does not set ZONEINFO=/app/zoneinfo.zip"; exit 1; }
+# The release the zone list was generated from, which the image build checked the zip against.
+tzdb=$(sed -n 's/^const zoneNamesTzdb = "\(.*\)"$/\1/p' server-go/internal/domain/zonenames.go)
+[ -n "$tzdb" ] || { echo "::error::no zoneNamesTzdb in zonenames.go"; exit 1; }
+zones=$(printf 'Asia/Seoul\nEST\nSystemV/EST5\n' | docker run --rm -i "$image" check-zone-names)
+[ "$zones" = "$(printf 'ok\tAsia/Seoul\nwrite-refused\tEST\nunknown\tSystemV/EST5')" ] \
+  || { echo "::error::check-zone-names in the image answered: $zones"; exit 1; }
 
 export APP_MASTER_KEY
 APP_MASTER_KEY=$(openssl rand -base64 32)
@@ -58,6 +70,15 @@ done
   || { echo "::error::migrate did not bring the schema to V13"; exit 1; }
 "${compose[@]}" logs --no-color server | grep '"msg":"database schema","version":13' > /dev/null \
   || { echo "::error::the server did not report schema V13"; exit 1; }
+"${compose[@]}" logs --no-color server | grep "\"msg\":\"tzdb\",\"source\":\"/app/zoneinfo.zip\",\"tzdb\":\"$tzdb\"" > /dev/null \
+  || { echo "::error::the server did not report the tzdb /app/zoneinfo.zip ($tzdb)"; exit 1; }
+# A ZONEINFO that is not there stops the start before the database (nothing listens on the JDBC address).
+if bad=$(docker run --rm -e ZONEINFO=/app/none.zip -e JDBC_URL=jdbc:postgresql://127.0.0.1:1/alarm -e DB_USER=alarm \
+  -e DB_PASSWORD=unused -e APP_MASTER_KEY="$APP_MASTER_KEY" -e DEPLOY_ENV=production "$image" 2>&1); then
+  echo "::error::the server started with ZONEINFO=/app/none.zip"; exit 1
+fi
+echo "$bad" | grep 'tzdb: ZONEINFO /app/none.zip' > /dev/null \
+  || { echo "::error::a missing ZONEINFO did not stop the start with a tzdb error: $bad"; exit 1; }
 
 again=$("${compose[@]}" run --rm --no-deps migrate 2>&1)
 echo "$again" | tail -n 5
