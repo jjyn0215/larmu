@@ -1027,6 +1027,7 @@ tmux new -s g8-rehearsal
 - 트래픽이 적은 시간대에 돌린다. 복원과 두 리허설 서버의 읽기가 운영 postgres(CPU 0.6, 운영 DB와 같은 컨테이너)를 같이 쓴다.
 - tmux나 screen 안에서 돌린다. ssh가 끊기면 HUP을 받아 정리가 돌지만(아래 9번, CI 시험), 정리 결과를 화면으로 볼 수 없다. 끊긴 뒤에는 다시 접속해
   로그 끝의 정리 확인을 보고, 끝을 못 봤거나 LEFT가 있으면 `--cleanup`을 돌린다.
+- 멈추려면 Ctrl-C를 한 번만 누른다. `cleanup` 줄이 나온 뒤(정리 중)에는 누르지 않는다(9번).
 - 실행하는 동안(약 10분) 두 리허설 서버는 dev 로그인(`AUTH_VERIFIER=dev-insecure`, 아무 subject로나 세션을 만들 수 있음)이 열려 있다. 게시 포트가 없고 caddy가
   가리키지 않아(`server` 별칭 없음) 프로젝트 네트워크 `letsalarm_default` 안(그 네트워크의 컨테이너와 VM 호스트)에서만 닿고, 붙은 DB는 사본 `alarm_rehearsal`뿐이다.
 - `.env`의 `DB_PASSWORD`가 작은따옴표 없이 `$`를 품으면 compose는 변수로 풀고(`$$`는 `$` 하나) 스크립트의 `env_get`은 적힌 그대로 읽어 둘이 달라진다.
@@ -1054,10 +1055,12 @@ tmux new -s g8-rehearsal
    NOTIFY는 DB마다 따로라 운영 `alarm`의 리스너와 섞이지 않는다.
 8. `firebase.env`의 `FIREBASE_CREDENTIALS_B64`를 풀어 JSON `type` 값과 필드 이름(있는지)만 출력한다(G3 알려진 차이 16).
 9. 정리(2번부터, 정상 종료·실패·Ctrl-C·`kill`·ssh 끊김 곧 EXIT·INT·TERM·HUP 모두): 라벨 붙은 컨테이너, `alarm_rehearsal`(`dropdb --force`), 작업 폴더
-   (`~/letsalarm/rehearsal-work.*`, 600 env 파일)를 지우고, 남은 것이 없는지와 운영 컨테이너·`alarm`의 Flyway 기록이 1번과 같은지 확인해 출력한다. 정리는
-   INT·TERM·HUP·PIPE를 무시해서 Ctrl-C를 다시 눌러도, 로그 파이프가 끊겨도 끝까지 간다. 로그를 쓰는 `tee`도 INT·TERM·HUP을 무시해서 터미널의 Ctrl-C(프로세스
-   그룹 전체에 감)에 먼저 죽지 않는다. 종료 코드는 신호면 130·143·129, 정리 확인에 LEFT나 CHANGED가 있으면 1이다. CI 시험이 프로세스 그룹 전체에 INT(정리 중
-   두 번째 INT 포함)와 HUP을 보내 정리가 출력과 로그 끝까지 가고 남는 것이 없는지 확인한다.
+   (`~/letsalarm/rehearsal-work.*`, 600 env 파일)를 지우고, 남은 것이 없는지와 운영 컨테이너·`alarm`의 Flyway 기록이 1번과 같은지 확인해 출력한다. 정리
+   자체는 INT·TERM·HUP·PIPE를 무시해서 로그 파이프가 끊겨도 끝까지 간다. 로그를 쓰는 `tee`도 INT·TERM·HUP을 무시해서 터미널의 Ctrl-C(프로세스 그룹 전체에
+   감)에 먼저 죽지 않는다. 다만 docker CLI는 물려받은 INT 무시를 되돌리므로(Go `signal.Notify`) **정리 중(`cleanup` 줄 뒤)에는 Ctrl-C를 누르지 않는다.**
+   누르면 컨테이너 삭제·`dropdb`·확인 명령이 끊길 수 있다. 확인 명령이 실패하면 빈 답으로 읽지 않고 LEFT로 친다(`(or the check failed)`). 운영 확인은 명령이
+   끊기면 기록이 달라져 CHANGED로 나온다. 종료 코드는 신호면 130·143·129, 정리 확인에 LEFT나 CHANGED가 있으면 1이다. LEFT가 나오면 `--cleanup`을 돌린다.
+   CI 시험이 프로세스 그룹 전체에 INT와 HUP을 보내 정리가 출력과 로그 끝까지 가고 남는 것이 없는지 확인한다.
 
 건드리지 않는 것: 운영 서버·postgres·caddy·backup·cloudflared 컨테이너(재시작·재생성 없음), 운영 DB `alarm`(SELECT만), compose 파일, `.env`·`firebase.env`(읽기만),
 다른 프로젝트의 컨테이너·포트·방화벽·호스트 패키지. sudo를 쓰지 않는다. `docker compose run --rm` 대신 `docker run`을 쓰는 것은 compose가 의존 서비스를

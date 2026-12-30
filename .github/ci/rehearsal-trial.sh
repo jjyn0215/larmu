@@ -13,9 +13,10 @@
 #     housekeeping run, the credential type, the cleanup and the "production" checks; and of what it left: no database,
 #     container or work dir, and a log without the people's subjects or the database password.
 #   - then the script twice more, interrupted as an operator would be: a Ctrl-C (SIGINT to its whole process group, as a
-#     terminal sends it, and a second one during the cleanup) once both servers are up, and a dropped ssh (SIGHUP to the
-#     group) during the housekeeping step; each must end 130 / 129 with its cleanup run to the end, in the output and in
-#     its log, and leave nothing.
+#     terminal sends it) once both servers are up, and a dropped ssh (SIGHUP to the group) during the housekeeping step;
+#     each must end 130 / 129 with its cleanup run to the end, in the output and in its log, and leave nothing. (No second
+#     Ctrl-C during the cleanup: the docker CLI takes SIGINT back and may be cut short, which the script then reports as
+#     left; deploy/README says not to press it then.)
 set -Eeuo pipefail
 
 go_image=${1:?usage: rehearsal-trial.sh <go image> <kotlin image>}
@@ -198,10 +199,6 @@ interrupted() {  # <signal> <its exit status> <when: a function true once it is 
   for _ in $(seq 600); do "$when" "$run" && break; kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   "$when" "$run" || { cat "$run"; fail "$sig: the script ended before it was time to send it"; }
   kill -"$sig" -- "-$pid"
-  if [ "$sig" = INT ]; then  # and a second Ctrl-C while it cleans up (it may be done already)
-    for _ in $(seq 100); do grep -qE '^[0-9:]+ cleanup$' "$run" && break; sleep 0.1; done
-    kill -INT -- "-$pid" 2>/dev/null || true
-  fi
   set +e; wait "$pid"; rc=$?; set -e
   cat "$run"
   [ "$rc" = "$want" ] || fail "$sig: the script ended $rc; want $want (its cleanup cut short?)"

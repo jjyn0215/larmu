@@ -16,9 +16,9 @@
 #   6. 4.2 3: memory of the two rehearsal servers after the reads, and of the production server (read only)
 #   7. 4.2 6: the Go image with DEPLOY_ENV=production and the worker on, on alarm_rehearsal, until housekeeping has run twice
 #   8. the Firebase credential's JSON `type` (only that value) from firebase.env
-#   9. cleanup (also on failure, Ctrl-C, kill or a dropped ssh: INT, TERM, HUP; a second Ctrl-C does not stop it): the
-#      containers, alarm_rehearsal, the work dir; then checks they are gone and that the production containers and the
-#      production database's Flyway history did not change
+#   9. cleanup (also on failure, Ctrl-C, kill or a dropped ssh: INT, TERM, HUP; do not press Ctrl-C while it runs): the
+#      containers, alarm_rehearsal, the work dir; then checks they are gone (a failed check counts as left) and that the
+#      production containers and the production database's Flyway history did not change
 #
 # Production is never written: the production server, its database `alarm` and the compose project are only read (docker
 # inspect/stats, SELECT). Containers are started with `docker run` and a label, not `docker compose run`, so compose never
@@ -96,8 +96,10 @@ created_db=0
 
 cleanup() {
   local rc=$? left=0
-  # Runs to the end: a second Ctrl-C (or the HUP of a dropped ssh) does not stop it, nor does a log pipe that is gone
-  # (SIGPIPE would end bash at its first line). The commands below inherit the ignored signals.
+  # This function runs to its end: a second Ctrl-C (or the HUP of a dropped ssh) does not stop it, nor does a log pipe that
+  # is gone (SIGPIPE would end bash at its first line). Its child processes inherit the ignored signals, but the docker CLI
+  # takes SIGINT back (Go's signal.Notify), so a Ctrl-C now can still cut a `docker rm`, the `dropdb` or a check short:
+  # deploy/README says not to press it during the cleanup, and a check that fails counts as left below.
   trap '' INT TERM HUP PIPE
   trap - EXIT
   set +e
@@ -110,12 +112,19 @@ cleanup() {
   fi
   [ -n "$work" ] && rm -rf -- "$work"
   [ "$mode" = cleanup ] && find "$base" -maxdepth 1 -type d -name 'rehearsal-work.*' -user "$(id -u)" -exec rm -rf -- {} +
-  # checks: nothing of ours left
-  if [ -n "$(docker ps -aq --filter "label=$label")" ]; then say "LEFT: rehearsal containers"; left=1; fi
-  if [ -n "$(psql_q postgres "SELECT 1 FROM pg_database WHERE datname = '$db'")" ]; then say "LEFT: database $db"; left=1; fi
-  if [ -n "$(find "$base" -maxdepth 1 -type d -name 'rehearsal-work.*' 2>/dev/null)" ]; then say "LEFT: work dir"; left=1; fi
+  # checks: nothing of ours left (a check that fails, e.g. cut short, is not an empty answer: it counts as left)
+  local found
+  if ! found=$(docker ps -aq --filter "label=$label") || [ -n "$found" ]; then
+    say "LEFT: rehearsal containers (or the check failed)"; left=1
+  fi
+  if ! found=$(psql_q postgres "SELECT 1 FROM pg_database WHERE datname = '$db'") || [ -n "$found" ]; then
+    say "LEFT: database $db (or the check failed)"; left=1
+  fi
+  if ! found=$(find "$base" -maxdepth 1 -type d -name 'rehearsal-work.*') || [ -n "$found" ]; then
+    say "LEFT: work dir (or the check failed)"; left=1
+  fi
   [ "$left" = 0 ] && say "cleanup check: no rehearsal container, no database $db, no work dir"
-  # checks: production untouched
+  # checks: production untouched (a cut command changes the record, so it shows as CHANGED)
   if [ -n "${prod_before-}" ]; then
     local after
     after=$(production_state)
