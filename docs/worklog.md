@@ -1938,3 +1938,10 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 계약 시험은 오류 몸체도 엄격히 읽는다(`apiCall(errors)`, `AccountRepository(errors)`), 이전 토큰 401의 코드까지 단언한다.
 - dev 토큰(`DevIdTokens`, `DevAuthModule`)을 `:core:data` debug 소스셋으로 옮겼다(Hilt `@Multibinds`). 계약 시험은 `src/testDebug`로.
 - 로컬(LXC): `:core:data` 45(+계약 8 건너뜀), `:app` 31, `:feature:account` 8, `:app:hiltJavaCompileRelease` 통과, 변이 9개 모두 잡힘. 결과는 `docs/android-next-verification.md`.
+
+### R3-1 두 번째 리뷰 반영(2026-12-31)
+
+- 401 갱신을 하나뿐인 자리 대신 지금 저장된 토큰마다 하나로 묶었다. tB 갱신 중에 늦게 온 tA의 401이 그 자리를 tA로 바꿔, 뒤의 tB 401이 첫 갱신에 합류하지 못하고 첫 갱신이 실패하면 tB를 다시 갱신하던 문제(리뷰의 반례). 이제 옛 토큰의 401은 돌고 있는 갱신에 합류하고, 이미 갱신됐으면 지금 토큰으로 다시 묻는다. 요청을 보낸 뒤에 끝난 실패는 함께 쓰고 다시 갱신하지 않는다.
+- 몸체를 읽지 못한 401(`UNREADABLE_RESPONSE`)은 갱신하지 않는다(로그인 직후 프로필도). 계약 시험에서 계약과 다른 401 몸체가 갱신 뒤 성공에 가려지지 않게, 모르는 토큰의 401 그 자체도 엄격하게 단언한다.
+- 휴대폰 이전 전부 빼기는 사용자 결정(2026-12-31)으로 확정, 대가와 함께 ADR 0043·android/README에 적었다. 설치 ID 위치를 바꾸기 전 시험 빌드의 재로그인과 설치 키 없는 기기의 새 기기 줄은 고치지 않고 적어 두었다(출시 전 빌드뿐, 옛 앱 설치 ID는 R5).
+- 로컬(LXC): `:core:data` 49(+계약 8 건너뜀) 통과, 변이 5개 모두 잡힘. 결과는 `docs/android-next-verification.md`.
