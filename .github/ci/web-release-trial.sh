@@ -14,6 +14,8 @@
 #   4. rollback-web.sh to the Kotlin release: refused (its server is not the running one), nothing changed
 #   5. a prepare while .env names another Go image (the server would change): it stops without a state file, and up-web.sh
 #      then refuses to start
+#   6. no server container (renamed for the case, then back): prepare-web.sh and rollback-web.sh both stop, nothing changed
+#   7. an untracked file under web/ in this checkout: make-web-release.sh refuses (removed again whatever happens)
 # Nothing is published but on that address; everything it made is removed at the end.
 set -Eeuo pipefail
 
@@ -36,6 +38,8 @@ cleanup() {
   docker network rm letsalarm_default letsalarm_tunnel >/dev/null 2>&1
   [ "$tag" = "$go_image" ] || docker rmi "$tag" >/dev/null 2>&1
   rm -rf "$work"
+  rm -f "$here/web/src/zz-web-release-trial.txt"
+  docker rename letsalarm-server-trial letsalarm-server-1 >/dev/null 2>&1
 }
 trap cleanup EXIT
 ip -o addr show | grep -q ' 100\.89\.229\.73/' || fail "add 100.89.229.73 to this host's loopback first (ci.yaml)"
@@ -194,6 +198,33 @@ expect "$work/$W3-prepare.txt" "server: the running container is not the new com
 up "$W3"
 [ "$rc" = 2 ] || { cat "$work/$W3-up.txt"; fail "up-web without a state: rc $rc, want 2"; }
 untouched "the failed prepare"
+
+# 6. no server container: prepare and rollback stop (only cloudflared may be missing, its profile)
+W4=20261231T040000Z
+mkrel "$W4"
+caddy0=$(cid caddy)
+docker rename letsalarm-server-1 letsalarm-server-trial
+prepare "$W4"
+rc_prepare=$rc
+rc=0
+"$base/releases/$G/deploy/release/rollback-web.sh" "$G" > "$work/rollback-noserver.txt" 2>&1 || rc=$?
+docker rename letsalarm-server-trial letsalarm-server-1
+[ "$rc_prepare" != 0 ] || { cat "$work/$W4-prepare.txt"; fail "prepare-web passed with no server container"; }
+expect "$work/$W4-prepare.txt" "server: no container: a web deploy needs the server side running"
+[ ! -e "$base/records/$W4-web.state" ] || fail "a prepare with no server left a state file"
+[ "$rc" != 0 ] || { cat "$work/rollback-noserver.txt"; fail "rollback-web passed with no server container"; }
+expect "$work/rollback-noserver.txt" "server: no container: refused"
+[ "$(cid caddy)" = "$caddy0" ] && [ "$(current)" = "$G" ] || fail "the stopped prepare or rollback changed something"
+untouched "no server container"
+
+# 7. an untracked file under web/: make-web-release refuses (the web is built from the working tree)
+echo trial > "$here/web/src/zz-web-release-trial.txt"
+rc=0
+"$here/deploy/release/make-web-release.sh" 20261231T050000Z --dist "$dist" --local "$base" > "$work/make-untracked.txt" 2>&1 || rc=$?
+rm -f "$here/web/src/zz-web-release-trial.txt"
+[ "$rc" != 0 ] || { cat "$work/make-untracked.txt"; fail "make-web-release passed with an untracked file under web/"; }
+expect "$work/make-untracked.txt" "uncommitted changes or untracked files under web"
+[ ! -e "$base/releases/letsalarm-20261231T050000Z.tgz" ] || fail "a refused make-web-release left a release"
 
 # No secret in what the scripts printed or recorded.
 if grep -rlF -e "$db_password" -e "$master_key" "$work"/*.txt "$base/records" 2>/dev/null; then

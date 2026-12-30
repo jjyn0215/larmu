@@ -9,7 +9,8 @@
 #      equal the current release's (apart from the release path). The Caddyfile, backup/ and linux-repo/empty are reported
 #      (same, or changed: the web release may change them)
 #   3. .env backed up as .env.bak-<ID> (cp -p) and compared; its content is not changed
-#   4. compose: config; the running postgres, server and cloudflared are the new compose's (their config hashes), so up-web.sh's
+#   4. compose: config; the running postgres, server and cloudflared are the new compose's (their config hashes; postgres and
+#      server must run, cloudflared may be absent, its profile), so up-web.sh's
 #      `up --no-deps caddy backup` is all that changes; caddy and backup run what the current release's compose gives (apart
 #      from the folder they were started from, e.g. the Kotlin release G8 left them in), so rollback-web.sh to the current
 #      release restores them; a service-scoped dry-run touches only caddy and backup
@@ -77,8 +78,10 @@ echo "config ok: the current release's compose and the new one"
 declare -A hash
 for s in postgres server cloudflared; do
   if ! hash[$s]=$(running_hash "$s"); then
+    # Only cloudflared may be missing (its compose profile, tunnel): a web deploy goes beside a running postgres and server.
+    [ "$s" = cloudflared ] || die "$s: no container: a web deploy needs the server side running (look at it first)"
     hash[$s]=none
-    echo "$s: no container"
+    echo "$s: no container (its compose profile)"
     continue
   fi
   [ "${hash[$s]}" = "$(dcf "$rel/deploy/compose.oracle.yaml" config --hash "$s" | awk '{print $2}')" ] \

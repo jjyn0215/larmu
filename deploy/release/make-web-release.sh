@@ -34,9 +34,10 @@ commit=$(git -C "$root" rev-parse HEAD)
 paths=(deploy/compose.oracle.yaml deploy/compose.oracle.kotlin.yaml deploy/Caddyfile deploy/backup deploy/linux-repo/empty
   deploy/release server/src/main/resources/db/migration)
 ssh_vm() { ssh -o BatchMode=yes -o ConnectTimeout=15 "$vm" "$@"; }
-# The web is built from the working tree: an edit not in the commit would ship without a record of it.
-dirty=$(git -C "$root" status --porcelain --untracked-files=no -- web ui-contract docs/legal deploy)
-[ -z "$dirty" ] || die "uncommitted changes under web, ui-contract, docs/legal or deploy: commit them, then build again"
+# The web is built from the working tree: an edit not in the commit, or a new file not in git, would ship without a record of
+# it. Untracked files count (not the ignored ones: node_modules, dist, the generated files).
+dirty=$(git -C "$root" status --porcelain --untracked-files=all -- web ui-contract docs/legal deploy)
+[ -z "$dirty" ] || die "uncommitted changes or untracked files under web, ui-contract, docs/legal or deploy: commit them (or remove them), then build again"
 for f in index.html app.html; do [ -f "$dist/$f" ] || die "$dist/$f missing: build the web first"; done
 [ -d "$dist/assets" ] || die "$dist/assets missing: build the web first"
 

@@ -3,7 +3,7 @@
 # (deploy/README "웹 배포 (Go 서버 뒤)"). up-web.sh runs it on any failure after the up; by hand it is
 #   ~/letsalarm/releases/<any Go release>/deploy/release/rollback-web.sh <previous release, e.g. 20261230T103051Z>
 # The release must keep the server side as it runs: the running postgres, server and cloudflared are its compose's (their
-# config hashes), so only caddy and backup are replaced (--no-deps; a dry-run checks it) and current -> <release ID> stays true
+# config hashes; postgres and server must run, cloudflared may be absent, its profile), so only caddy and backup are replaced (--no-deps; a dry-run checks it) and current -> <release ID> stays true
 # to what runs. A Kotlin-era release, or one whose server differs, is refused (the server's rollback is rollback-go.sh).
 # Output also in ~/letsalarm/records/<UTC>-rollback-web.txt. Prints no secret. Do not press Ctrl-C during it (the docker CLI
 # takes the signal and may stop it half done). LARMU_BASE is for the CI trial only.
@@ -26,8 +26,12 @@ trap 'exec >&- 2>&-; wait "$tee_pid" 2>/dev/null || true' EXIT  # the log's last
 echo "## $(date -u +%FT%TZ) web rollback to $target"
 dcf config --quiet || die "config failed"
 for s in postgres server cloudflared; do
-  running=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "letsalarm-$s-1" 2>/dev/null) \
-    || { echo "$s: no container"; continue; }
+  if ! running=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "letsalarm-$s-1" 2>/dev/null); then
+    # Only cloudflared may be missing (its compose profile); without postgres or server what runs is no release's state.
+    [ "$s" = cloudflared ] || die "$s: no container: refused (look at the server side first: rollback-go.sh, the runbook)"
+    echo "$s: no container (its compose profile)"
+    continue
+  fi
   [ "$running" = "$(dcf config --hash "$s" | awk '{print $2}')" ] \
     || die "$s: the running container is not $target's compose (a Kotlin-era release, or another server): refused"
 done

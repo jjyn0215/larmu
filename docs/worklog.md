@@ -1937,3 +1937,4 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 스모크(`web/smoke/server.spec.ts`) 선택자를 v4로 바꿨다. 실서버 스택이 필요해 CI smoke 잡에서만 돈다.
 - 로컬: v4 프로젝트 전체 390개 통과(15.3분), 넘침 검사 36개, 날값 검사 4개, `lint-b2` 0, vitest는 sparse checkout에 `server/`가 없어 `legal.test.ts` 하나만 실패(파일 없음). 이 LXC의 headless Chrome은 한 페이지로 dev 서버를 수십 번 열면 `net::ERR_INSUFFICIENT_RESOURCES`로 빈 화면이 된다(master도 같음, CI에서는 없음). 실기기 확인(6.1)은 사용자 몫으로 남았다.
 - 첫 CI(#177)에서 스모크 두 잡이 같은 곳에서 실패했다: 새로 고친 뒤 "멤버와 권한" 탭 클릭이 먹지 않음. 추적을 보니 울리는 브라우저의 소리 잠김 띠가 첫 `pointerdown`에 사라지며 화면이 올라가 클릭이 다른 곳에 떨어졌다(실사용자도 겪는 앱 버그). 소리 풀기를 클릭으로 옮기고 단위 시험을 더했다(되돌리면 실패).
+- 리뷰 남은 이슈 셋(배포 전): prepare-web·rollback-web은 postgres나 server 컨테이너가 없으면 멈춘다(없어도 되는 것은 프로필인 cloudflared뿐). make-web-release는 추적하지 않는 파일도 깨끗함 검사에 넣는다(gitignore된 것은 빼고). deploy README에 관찰 기간(~2027-01-27) 동안 Go release `20261230T103051Z`와 Kotlin release `20261221T042002Z`를 지우지 않는다고 적었다. CI 시험에 server 컨테이너가 없는 경우(prepare와 rollback 거부)와 추적하지 않는 파일(make-web-release 거부)을 더했다.
