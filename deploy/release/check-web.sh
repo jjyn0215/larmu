@@ -19,7 +19,7 @@ ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; failed=1; }
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-code() { curl -sS -o "$1" -w '%{http_code}' --max-time 15 "${@:2}" 2>/dev/null || echo 000; }
+code() { local c; c=$(curl -sS -o "$1" -w '%{http_code}' --max-time 15 "${@:2}" 2>/dev/null) || true; echo "${c:-000}"; }
 sha() { sha256sum < "$1" | cut -c1-16; }
 
 public() {  # public [<web/dist>]: with a dist, the plain-http URLs must serve its files
@@ -78,7 +78,7 @@ for m in "caddy /etc/caddy/Caddyfile $rel/deploy/Caddyfile" "caddy /srv $rel/web
   [ "$r" = "$3" ] && ok "$1 $2 from releases/$ID" || bad "$1 $2 from ${r:-nothing}, want $3"
 done
 for s in postgres server cloudflared; do
-  r=$(docker inspect -f '{{.Id}}@{{.State.StartedAt}}' "letsalarm-$s-1" 2>/dev/null || echo none)
+  r=$(docker inspect -f '{{.Id}}@{{.State.StartedAt}}' "letsalarm-$s-1" 2>/dev/null) || r=none
   if [ "$r" != "$(st "run_$s")" ]; then
     bad "$s changed since prepare-web.sh"
   elif [ "$r" = none ]; then

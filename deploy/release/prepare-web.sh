@@ -149,7 +149,9 @@ bash "$rel/deploy/release/check-web.sh" --before \
   echo "prev=$prev"
   for s in postgres server cloudflared caddy backup; do echo "hash_$s=${hash[$s]}"; done
   for s in postgres server cloudflared; do
-    echo "run_$s=$(docker inspect -f '{{.Id}}@{{.State.StartedAt}}' "letsalarm-$s-1" 2>/dev/null || echo none)"
+    # (docker inspect of a missing container prints an empty line before failing: "none" replaces its output)
+    run=$(docker inspect -f '{{.Id}}@{{.State.StartedAt}}' "letsalarm-$s-1" 2>/dev/null) || run=none
+    echo "run_$s=$run"
   done
   echo "tree=$tree"
 } > "$base/records/$ID-web.state"

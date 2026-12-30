@@ -67,7 +67,8 @@ if [ "${WEB_ANY_TIME:-}" != 1 ] && [ "$hour" -ge 5 ] && [ "$hour" -lt 10 ]; then
 fi
 [ "$(readlink -f "$base/current")" = "$base/releases/$prev" ] || finish 2 "current is no longer $prev"
 for s in postgres server cloudflared caddy backup; do
-  running=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "letsalarm-$s-1" 2>/dev/null || echo none)
+  # (docker inspect of a missing container prints an empty line before failing: "none" replaces its output, as prepare-web.sh)
+  running=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "letsalarm-$s-1" 2>/dev/null) || running=none
   [ "$running" = "$(st "hash_$s")" ] || finish 2 "$s changed since prepare-web.sh"
 done
 bash "$here/snap.sh" before > "$base/records/$ID-snap-before.txt" 2>&1 || true
