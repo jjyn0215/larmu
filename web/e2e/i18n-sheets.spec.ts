@@ -29,13 +29,17 @@ const VIEWS = [
   { name: '390-100', width: 390, height: 844, text: 1 },
 ];
 
-/** Every contract text in [lang] as the web shows it (its dictionary, en where missing), `{name}` as any text. */
-function contract(lang: Lang): RegExp[] {
+/**
+ * Every contract text in [lang] as the web shows it (its dictionary, en where missing), `{name}` as any text. On the app's
+ * screens ([app]) without the landing's texts, which never show there: one of its scenes (가족 아침 식사) is also an alarm's
+ * name in the mock data, which may be cut by design (the week's columns).
+ */
+function contract(lang: Lang, app = false): RegExp[] {
   const all = strings as Record<string, { ko: string; en: string }>;
   const dict: Record<string, string> = lang === 'ko' || lang === 'en'
     ? Object.fromEntries(Object.entries(all).map(([k, v]) => [k, v[lang]]))
     : dictionaries({ drafts: true })[lang];
-  return Object.values(dict)
+  return Object.entries(dict).filter(([key]) => !app || !key.startsWith('web.landing.')).map(([, t]) => t)
     .filter((t) => /\p{L}/u.test(t.replace(/\{\w+\}/g, '')))
     .map((t) => new RegExp(`^${t.split(/\{\w+\}/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+?')}$`, 's'));
 }
@@ -51,6 +55,27 @@ const PAGES: { name: string; url(lang: Lang): string | null; ready(page: Page): 
   { name: 'account', url: () => '/account?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
 ];
 
+/*
+ * Web v4's screens (V8, docs/web-v4-plan.md 6.1): the same cut check in ko, en, ja and en-XA, the pseudo-locale (en
+ * stretched and accented, the dev server's), on the sign-in card, the schedules with the editor open, the week, a group's
+ * members and invite links, the devices, the account and the invite card. `ui=v4` in the address, so the v3 pin of
+ * playwright.config.ts does not apply.
+ */
+const G1 = '00000000-0000-4000-8000-000000000001';
+const V4_LANGS: Lang[] = process.env.LARMU_SHEET_LANGS ? LANGS : ['ko', 'en', 'ja', 'en-XA'];
+const heading = (p: Page) => p.getByRole('heading', { level: 1 }).first().waitFor();
+const V4_PAGES: typeof PAGES = [
+  { name: 'v4 sign-in', url: () => '/login?mock=out&ui=v4', ready: (p) => p.locator('main#main.lcard').waitFor() },
+  { name: 'v4 schedules', url: () => '/schedules?mock=1&ui=v4', ready: (p) => p.getByRole('list', { name: /./ }).first().waitFor() },
+  { name: 'v4 editor', url: () => '/schedules?mock=1&ui=v4&peek=new', ready: (p) => p.locator('.insp.edit').waitFor() },
+  { name: 'v4 week', url: () => '/schedules?mock=1&ui=v4&view=calendar', ready: (p) => p.locator('.wk-grid, .wk-day').first().waitFor() },
+  { name: 'v4 group', url: () => `/groups?g=${G1}&tab=members&mock=1&ui=v4`, ready: heading },
+  { name: 'v4 invite links', url: () => `/groups?g=${G1}&tab=invites&mock=1&ui=v4`, ready: heading },
+  { name: 'v4 devices', url: () => '/devices?mock=1&ui=v4', ready: heading },
+  { name: 'v4 account', url: () => '/account?mock=1&ui=v4', ready: heading },
+  { name: 'v4 invite', url: () => '/invite?mock=1&ui=v4#e2e-token-0123456789', ready: (p) => p.locator('.inv-card h2').waitFor() },
+];
+
 /** Languages written without spaces, where a wrapped line can end with one character alone (i18n S2 review, orphans). */
 const NO_SPACES = (lang: Lang) => lang === 'ja' || lang.startsWith('zh');
 
@@ -61,6 +86,8 @@ const NO_SPACES = (lang: Lang) => lang === 'ja' || lang.startsWith('zh');
  */
 const cut = (page: Page, orphans: boolean) => page.evaluate((orphans) => {
   const out: [string, string][] = [];
+  // Data the design cuts: web v4's week ends an alarm's name with an ellipsis and shows it whole in a tooltip (plan U10).
+  const byDesign = (el: Element) => el.closest('.wk-body .flag') !== null;
   if (orphans) {
     const letter = /[\p{L}\p{N}]/u;
     const rect = (node: Text, i: number) => { const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + 1); return r.getBoundingClientRect(); };
@@ -68,6 +95,7 @@ const cut = (page: Page, orphans: boolean) => page.evaluate((orphans) => {
     for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) {
       const el = n.parentElement;
       if (!el || (!el.offsetParent && getComputedStyle(el).position !== 'fixed')) continue;
+      if (el.clientWidth <= 2 || byDesign(el)) continue; // screen-reader-only text (a 1 px box) is not shown
       const s = n.data;
       let last = s.length - 1;
       while (last >= 0 && !letter.test(s[last])) last--;
@@ -95,7 +123,7 @@ const cut = (page: Page, orphans: boolean) => page.evaluate((orphans) => {
     return null;
   };
   for (const el of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
-    if (!el.offsetParent && getComputedStyle(el).position !== 'fixed') continue;
+    if ((!el.offsetParent && getComputedStyle(el).position !== 'fixed') || byDesign(el)) continue;
     const text = (el.innerText ?? '').trim();
     // Screen-reader-only text (a 1 px box by design) is not shown, so it cannot look cut.
     if (!text || el.children.length > 3 || el.clientWidth <= 2 || el.clientHeight <= 2) continue;
@@ -107,13 +135,19 @@ const cut = (page: Page, orphans: boolean) => page.evaluate((orphans) => {
   return out;
 }, orphans);
 
-for (const lang of LANGS) {
-  test(`${lang}: no contract text is cut on the main pages (100 % and 200 % text)`, async ({ page }) => {
+// The old screens' pages in one test per language; web v4's one test per language and screen (a v4 page holds more, and
+// the shards share them out).
+const runs: { lang: Lang; pages: typeof PAGES; title: string; app?: boolean }[] = [
+  ...LANGS.map((lang) => ({ lang, pages: PAGES, title: `${lang}: no contract text is cut on the main pages (100 % and 200 % text)` })),
+  ...V4_LANGS.flatMap((lang) => V4_PAGES.map((p) => ({ lang, pages: [p], app: true, title: `${lang}: no contract text is cut on ${p.name} (100 % and 200 % text)` }))),
+];
+for (const { lang, pages, title, app } of runs) {
+  test(title, async ({ page }) => {
     test.setTimeout(480_000);
-    const texts = contract(lang);
+    const texts = contract(lang, app);
     await page.addInitScript((l) => { localStorage.setItem('larmu.lang', l); }, lang);
     const problems: string[] = [];
-    for (const p of PAGES) {
+    for (const p of pages) {
       const url = p.url(lang);
       if (!url) continue;
       for (const v of VIEWS) {

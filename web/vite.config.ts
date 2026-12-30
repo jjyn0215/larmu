@@ -43,7 +43,10 @@ export default defineConfig(({ mode }) => ({
   // The dev server's dependency scan reads the HTML entries' scripts, but the site's entry files hold only a marker (the plugin
   // writes their scripts in): name the site's scripts too, or the landing's own packages (lenis, three) are found on its first
   // load and the dev server reloads the page under a test (a new checkout's first e2e run).
-  optimizeDeps: { entries: ['app.html', 'src/site/site.ts', 'src/site/landing/landing.ts'] },
+  // react/jsx-dev-runtime too: the scan compiles JSX as a build does (react/jsx-runtime), but the dev server's JSX imports the dev
+  // runtime, found only on the first page load; the dev server then optimized again and reloaded under the first e2e test of a
+  // fresh server, which sometimes got two copies of React ("Invalid hook call", the responsive.spec.ts timeouts in CI, 2026-12).
+  optimizeDeps: { entries: ['app.html', 'src/site/site.ts', 'src/site/landing/landing.ts'], include: ['react/jsx-dev-runtime'] },
   server: { fs: { allow: [here('.'), here('../ui-contract'), here('../docs/legal/effective.json')] }, proxy: firebaseAuthProxy(loadEnv(mode, here('.'), 'VITE_').VITE_FIREBASE_AUTH_UPSTREAM) },
   preview: { proxy: firebaseAuthProxy(loadEnv(mode, here('.'), 'VITE_').VITE_FIREBASE_AUTH_UPSTREAM) },
   build: {

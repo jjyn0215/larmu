@@ -1927,3 +1927,12 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - VM의 지금 모양을 그대로 받는다: caddy와 backup은 Kotlin release `20261221T042002Z` 폴더에서 돈다(G8은 server만). prepare는 두 컨테이너가 만들어진 compose(라벨)를 찾아, current(Go release)의 compose와 폴더만 다르고 설정·파일이 같은지 확인한다. 그래서 첫 웹 배포의 롤백 대상은 current다. `rollback-web.sh`는 서버 쪽이 실행 중인 것과 같은 release만 받아, Kotlin release로 `current`를 옮기는 일을 막는다.
 - G8 리뷰에서 나온 원칙을 웹에도: 공개 확인을 배포 전에 지금 웹 상대로 먼저(`check-web.sh --before`, 거짓 실패로 좋은 배포를 되돌리지 않게), 상태 파일은 prepare 끝에만, 롤백 실패 손 절차, 롤백 중 Ctrl-C 금지, 05~10시 KST 피함(Caddy가 휴대폰 API도 나름).
 - CI 시험 `.github/ci/web-release-trial.sh`를 smoke go 잡에 넣었다(이미 Go 이미지와 웹 빌드가 있고, 가장 긴 잡보다 짧음). VM처럼 Kotlin release에서 caddy·backup, Go release에서 postgres·migrate·server를 띄우고, 실제 웹 빌드로 배포 → 손 롤백 → 닿지 않는 주소로 확인 실패 시 자동 롤백 → Kotlin release로의 롤백 거부 → `.env`의 서버 이미지가 바뀐 prepare 거부를 본다. Caddy의 포트가 VM Tailscale 주소에 고정이라 잡에서 그 주소를 러너 loopback에 더한다. 로컬 LXC는 디스크(3.7G)로 Go 이미지를 만들 수 없어 이 시험은 CI에서만 돌렸다.
+
+## 웹 V8 2: v4 기본값과 6절 자동 검사(2026-12-30, 브랜치 `web-v8`)
+
+- 빌드 기본값을 v4로(`app/uiFlag.ts` `buildDefaultV4`, `VITE_WEB_V4=0`이면 끔, vitest만 끔). `?ui=v3` 되돌림과 그 기억은 V8 뒤 2주(V9에서 지움). env 파일 대신 코드 기본값인 것은 `web/.env.*`가 `.gitignore` 비밀 구역이라서다. e2e는 Playwright 프로젝트 `v4`(새 spec과 `responsive.spec.ts`)와 `v3`(옛 spec, 저장소에 `{"v4":false}`)로 나눴다. 자세한 기록은 `docs/web-v4-plan.md` 3.11.
+- 6.1 자동분: `e2e/v4/tokens.spec.ts`(계산값 날값, 화면 12개와 열린 상태 9개, 울림 화면, 1440과 390, 라이트와 다크, 심은 날값 10개를 먼저 잡아야 통과)와 `i18n-sheets.spec.ts`의 v4 넘침 검사(ko, en, ja, en-XA × v4 화면 9개, 1280 100%와 200%, 390). 날값은 목록 둘째 줄 들여쓰기(토큰의 합) 하나로 허용 목록에 넣었다. 넘침 검사가 찾은 것: 편집기 선택 칸의 말줄임(55% 고정), v4에서 빠져 있던 언어별 줄바꿈(V2의 `all: revert`), 좁은 띠에서 일본어가 글자 단위로 줄바꿈. 셋 다 CSS로 고쳤다.
+- 간헐 실패: `responsive.spec.ts:137`은 Vite가 `react/jsx-dev-runtime`을 늦게 묶으며 React가 두 벌 실린 것(`optimizeDeps.include`), `landing.spec.ts:536`은 3D 무대가 주 스레드를 막아 Google 단추 준비가 5초를 넘긴 것(무대를 단추 준비 또는 3초 뒤로).
+- 번들(gzip, vite 보고): 앱 첫 진입 JS 180.4KB(`app` 93.7, `react` 58.5, `zod` 26.5, `schemeCore` 1.1, `preload-helper` 0.7), V0 176.6KB에서 +3.8KB(기준 +20KB 이하). `app.css` 27.7KB(V0 27.5). v4 화면 CSS(`v4.css` 24.4KB)와 화면 청크는 지금처럼 지연 로드다.
+- 스모크(`web/smoke/server.spec.ts`) 선택자를 v4로 바꿨다. 실서버 스택이 필요해 CI smoke 잡에서만 돈다.
+- 로컬: v4 프로젝트 전체 390개 통과(15.3분), 넘침 검사 36개, 날값 검사 4개, `lint-b2` 0, vitest는 sparse checkout에 `server/`가 없어 `legal.test.ts` 하나만 실패(파일 없음). 이 LXC의 headless Chrome은 한 페이지로 dev 서버를 수십 번 열면 `net::ERR_INSUFFICIENT_RESOURCES`로 빈 화면이 된다(master도 같음, CI에서는 없음). 실기기 확인(6.1)은 사용자 몫으로 남았다.

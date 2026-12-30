@@ -223,7 +223,11 @@ kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; 
 /* ---------- banners ---------- */
 .banner { display: flex; align-items: center; gap: var(--b2-sp-1h); min-height: var(--b2-control-h-lg); padding: var(--b2-sp-1) var(--b2-sp-1) var(--b2-sp-1) var(--b2-sp-2); border-radius: var(--b2-r); font-size: var(--b2-fs-md); }
 .banner > svg { flex: none; }
-.banner p { flex: 1; min-width: 0; }
+/* Its actions go under the text when beside it the text would be narrower than 12rem (a phone, 200 % text, a long language:
+   V8's cut checks), at the end of their line. */
+.banner { flex-wrap: wrap; }
+.banner p { flex: 1 1 12rem; min-width: 0; }
+.banner > p ~ * { margin-inline-start: auto; }
 .banner strong { font-weight: var(--b2-fw-bold); }
 .banner.req { background: var(--b2-surface-danger); color: var(--b2-text); box-shadow: inset 0 0 0 var(--b2-hair) var(--b2-danger); }
 .banner.req > svg { color: var(--b2-danger); }
