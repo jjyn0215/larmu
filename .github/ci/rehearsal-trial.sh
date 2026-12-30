@@ -12,6 +12,10 @@
 #     occurrences: kotlin 200 / go 400 INVALID_REQUEST, as Go's prefs refuses the zone), a
 #     housekeeping run, the credential type, the cleanup and the "production" checks; and of what it left: no database,
 #     container or work dir, and a log without the people's subjects or the database password.
+#   - then the script twice more, interrupted as an operator would be: a Ctrl-C (SIGINT to its whole process group, as a
+#     terminal sends it, and a second one during the cleanup) once both servers are up, and a dropped ssh (SIGHUP to the
+#     group) during the housekeeping step; each must end 130 / 129 with its cleanup run to the end, in the output and in
+#     its log, and leave nothing.
 set -Eeuo pipefail
 
 go_image=${1:?usage: rehearsal-trial.sh <go image> <kotlin image>}
@@ -22,6 +26,8 @@ here=$(cd "$(dirname "$0")/../.." && pwd)
 base=$(mktemp -d)
 pw=$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')
 tag="letsalarm-server-go:$(printf '%s' "${GITHUB_SHA:-000000000000}" | cut -c1-12)"
+# (REHEARSAL_TRIAL_SCRIPT: another copy of the script, with compare_reads.py next to it, e.g. an older one a check should fail)
+script=${REHEARSAL_TRIAL_SCRIPT:-$here/deploy/rehearsal/data-rehearsal.sh}
 
 fail() { echo "rehearsal trial: $*" >&2; exit 1; }
 cleanup() {
@@ -130,7 +136,7 @@ docker tag "$go_image" "$tag"
 id=$(docker image inspect -f '{{.Id}}' "$tag")
 set +e
 REHEARSAL_BASE="$base/letsalarm" REHEARSAL_PROJECT=$project REHEARSAL_HOUSEKEEPING_RUNS=1 \
-  "$here/deploy/rehearsal/data-rehearsal.sh" "$tag" "$id" > "$base/out.txt" 2>&1
+  "$script" "$tag" "$id" > "$base/out.txt" 2>&1
 rc=$?
 set -e
 cat "$base/out.txt"
@@ -166,18 +172,59 @@ expect 'cleanup check: no rehearsal container, no database alarm_rehearsal, no w
 expect 'production check: containers \(ID, start, restarts\) and the alarm Flyway history unchanged'
 
 # What it left.
-[ -z "$(docker ps -aq --filter label=larmu.rehearsal=g8)" ] || fail "a rehearsal container is left"
-[ -z "$(docker exec "$project-postgres-1" psql -XAt -U alarm -d postgres -c "SELECT 1 FROM pg_database WHERE datname = 'alarm_rehearsal'")" ] \
-  || fail "alarm_rehearsal is left"
-[ -z "$(find "$base/letsalarm" -maxdepth 1 -name 'rehearsal-work.*')" ] || fail "a work dir is left"
-log=$(find "$base/letsalarm/rehearsal" -name '*-g8-rehearsal.log' | head -n 1)
+left_behind() {  # <run>
+  [ -z "$(docker ps -aq --filter label=larmu.rehearsal=g8)" ] || fail "$1: a rehearsal container is left"
+  [ -z "$(docker exec "$project-postgres-1" psql -XAt -U alarm -d postgres -c "SELECT 1 FROM pg_database WHERE datname = 'alarm_rehearsal'")" ] \
+    || fail "$1: alarm_rehearsal is left"
+  [ -z "$(find "$base/letsalarm" -maxdepth 1 -name 'rehearsal-work.*')" ] || fail "$1: a work dir is left"
+}
+log_of() { sed -n 's/^[0-9:]* G8 data rehearsal; log //p;T;q' "$1"; }  # the run's log, from its first line
+left_behind "the run"
+log=$(log_of "$out")
 [ -s "$log" ] || fail "no log"
 grep -q 'trial-user-' "$log" && fail "the log has a subject"
 grep -qF "$pw" "$log" && fail "the log has the database password"
 grep -q 'not a key\|trial@example' "$log" && fail "the log has the credential"
+
+# Interrupted: the script in its own process group (set -m), as a terminal's foreground job is (without job control bash
+# would start it with SIGINT ignored), then the signal to the whole group, the tee of its log included.
+interrupted() {  # <signal> <its exit status> <when: a function true once it is time> [env for the script...]
+  local sig=$1 want=$2 when=$3 run=$base/$1.txt pid rc log line
+  shift 3
+  set -m
+  env REHEARSAL_BASE="$base/letsalarm" REHEARSAL_PROJECT=$project "$@" "$script" "$tag" "$id" > "$run" 2>&1 < /dev/null &
+  pid=$!
+  set +m
+  for _ in $(seq 600); do "$when" "$run" && break; kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  "$when" "$run" || { cat "$run"; fail "$sig: the script ended before it was time to send it"; }
+  kill -"$sig" -- "-$pid"
+  if [ "$sig" = INT ]; then  # and a second Ctrl-C while it cleans up (it may be done already)
+    for _ in $(seq 100); do grep -qE '^[0-9:]+ cleanup$' "$run" && break; sleep 0.1; done
+    kill -INT -- "-$pid" 2>/dev/null || true
+  fi
+  set +e; wait "$pid"; rc=$?; set -e
+  cat "$run"
+  [ "$rc" = "$want" ] || fail "$sig: the script ended $rc; want $want (its cleanup cut short?)"
+  log=$(log_of "$run")
+  [ -s "$log" ] || fail "$sig: no log"
+  for line in 'cleanup check: no rehearsal container, no database alarm_rehearsal, no work dir' \
+    'production check: containers \(ID, start, restarts\) and the alarm Flyway history unchanged'; do
+    grep -qE -- "$line" "$run" || fail "$sig: missing in the output: $line"
+    grep -qE -- "$line" "$log" || fail "$sig: missing in its log: $line"
+  done
+  grep -qE 'done; cleanup follows' "$run" && fail "$sig: the script ran to its end; the signal came too late"
+  left_behind "$sig"
+}
+servers_up() { grep -qE '^[0-9:]+ both servers ready ' "$1"; }  # the copy, both servers and the work dir all there
+housekeeping_up() {
+  [ "$(docker inspect -f '{{.State.Running}}' letsalarm-rehearsal-housekeeping 2>/dev/null)" = true ]
+}
+interrupted INT 130 servers_up
+interrupted HUP 129 housekeeping_up REHEARSAL_HOUSEKEEPING_RUNS=99
+
 # --cleanup with nothing left is a no-op that still checks.
 # (Output kept whole before grep: no `| grep -q` under pipefail, which could cut the script off with SIGPIPE.)
-again=$(REHEARSAL_BASE="$base/letsalarm" REHEARSAL_PROJECT=$project "$here/deploy/rehearsal/data-rehearsal.sh" --cleanup 2>&1) \
+again=$(REHEARSAL_BASE="$base/letsalarm" REHEARSAL_PROJECT=$project "$script" --cleanup 2>&1) \
   || fail "--cleanup ended non-zero: $again"
 grep -q 'cleanup check: no rehearsal container' <<< "$again" || fail "--cleanup did not check: $again"
 echo "rehearsal trial: ok"

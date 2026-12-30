@@ -1016,11 +1016,21 @@ OCI Object Storage 자격증명 확보 후 암호화 pgBackRest/S3·지속 WAL·
 ```bash
 # LXC: CI가 초록인 server-go-g8 커밋의 CI run ID로. image arm64 잡이 남긴 아티팩트 server-go-image-arm64를 받아 VM에 로드한다(VM에서 빌드하지 않음).
 deploy/rehearsal/send-go-image.sh <run id>     # 마지막 줄에 VM에서 돌릴 명령이 나온다
-# VM(ubuntu@oracle-test3): 약 10분. 출력은 ~/letsalarm/rehearsal/<UTC>-g8-rehearsal.log에도 남는다.
+# VM(ubuntu@oracle-test3): 트래픽이 적은 시간대에, tmux(또는 screen) 안에서. 약 10분. 출력은 ~/letsalarm/rehearsal/<UTC>-g8-rehearsal.log에도 남는다.
+tmux new -s g8-rehearsal
 ~/letsalarm/rehearsal/<sha12>/data-rehearsal.sh letsalarm-server-go:<sha12> sha256:<image id>
-# 중간에 끊겨 남은 것이 있으면(다음 실행이 그 이유로 멈춘다):
+# ssh가 끊겼거나 정리 확인에 LEFT가 나오면, 다시 접속해서(다음 실행도 남은 것이 있으면 멈춘다):
 ~/letsalarm/rehearsal/<sha12>/data-rehearsal.sh --cleanup
 ```
+
+실행 조건:
+- 트래픽이 적은 시간대에 돌린다. 복원과 두 리허설 서버의 읽기가 운영 postgres(CPU 0.6, 운영 DB와 같은 컨테이너)를 같이 쓴다.
+- tmux나 screen 안에서 돌린다. ssh가 끊기면 HUP을 받아 정리가 돌지만(아래 9번, CI 시험), 정리 결과를 화면으로 볼 수 없다. 끊긴 뒤에는 다시 접속해
+  로그 끝의 정리 확인을 보고, 끝을 못 봤거나 LEFT가 있으면 `--cleanup`을 돌린다.
+- 실행하는 동안(약 10분) 두 리허설 서버는 dev 로그인(`AUTH_VERIFIER=dev-insecure`, 아무 subject로나 세션을 만들 수 있음)이 열려 있다. 게시 포트가 없고 caddy가
+  가리키지 않아(`server` 별칭 없음) 프로젝트 네트워크 `letsalarm_default` 안(그 네트워크의 컨테이너와 VM 호스트)에서만 닿고, 붙은 DB는 사본 `alarm_rehearsal`뿐이다.
+- `.env`의 `DB_PASSWORD`가 작은따옴표 없이 `$`를 품으면 compose는 변수로 풀고(`$$`는 `$` 하나) 스크립트의 `env_get`은 적힌 그대로 읽어 둘이 달라진다.
+  그래서 그런 값이면 아무것도 만들기 전에 멈춘다(값은 출력하지 않음). 지금 운영 값이 그렇다면 리허설 전에 정한다.
 
 `data-rehearsal.sh`가 하는 일(순서대로, 출력은 수·판정·고정 문구뿐):
 
@@ -1043,15 +1053,19 @@ deploy/rehearsal/send-go-image.sh <run id>     # 마지막 줄에 VM에서 돌�
    원장은 tmpfs로 `alarm_rehearsal`에 띄워 `housekeeping` 줄이 두 번(1분 간격) 찍히는지와 WARN·ERROR(정기 작업·전달·LISTEN 실패)가 없는지 본다.
    NOTIFY는 DB마다 따로라 운영 `alarm`의 리스너와 섞이지 않는다.
 8. `firebase.env`의 `FIREBASE_CREDENTIALS_B64`를 풀어 JSON `type` 값과 필드 이름(있는지)만 출력한다(G3 알려진 차이 16).
-9. 정리(실패·Ctrl-C에도): 라벨 붙은 컨테이너, `alarm_rehearsal`(`dropdb --force`), 작업 폴더(`~/letsalarm/rehearsal-work.*`, 600 env 파일)를 지우고, 남은 것이 없는지와
-   운영 컨테이너·`alarm`의 Flyway 기록이 1번과 같은지 확인해 출력한다.
+9. 정리(2번부터, 정상 종료·실패·Ctrl-C·`kill`·ssh 끊김 곧 EXIT·INT·TERM·HUP 모두): 라벨 붙은 컨테이너, `alarm_rehearsal`(`dropdb --force`), 작업 폴더
+   (`~/letsalarm/rehearsal-work.*`, 600 env 파일)를 지우고, 남은 것이 없는지와 운영 컨테이너·`alarm`의 Flyway 기록이 1번과 같은지 확인해 출력한다. 정리는
+   INT·TERM·HUP·PIPE를 무시해서 Ctrl-C를 다시 눌러도, 로그 파이프가 끊겨도 끝까지 간다. 로그를 쓰는 `tee`도 INT·TERM·HUP을 무시해서 터미널의 Ctrl-C(프로세스
+   그룹 전체에 감)에 먼저 죽지 않는다. 종료 코드는 신호면 130·143·129, 정리 확인에 LEFT나 CHANGED가 있으면 1이다. CI 시험이 프로세스 그룹 전체에 INT(정리 중
+   두 번째 INT 포함)와 HUP을 보내 정리가 출력과 로그 끝까지 가고 남는 것이 없는지 확인한다.
 
 건드리지 않는 것: 운영 서버·postgres·caddy·backup·cloudflared 컨테이너(재시작·재생성 없음), 운영 DB `alarm`(SELECT만), compose 파일, `.env`·`firebase.env`(읽기만),
 다른 프로젝트의 컨테이너·포트·방화벽·호스트 패키지. sudo를 쓰지 않는다. `docker compose run --rm` 대신 `docker run`을 쓰는 것은 compose가 의존 서비스를
 다시 만들지 않게 하고(알려진 제약), 운영 env(Firebase·FCM·마스터 키)가 리허설 서버에 들어가지 않게 하려는 것이다.
 
 남는 것: Go 이미지 `letsalarm-server-go:<sha12>`(전환 때 다시 쓸 수 있음, 지우려면 `docker rmi letsalarm-server-go:<sha12>`), `~/letsalarm/rehearsal/`의 스크립트와
-로그(개인정보·비밀 없음). CI는 같은 스크립트를 VM 모양의 가짜(`rtrial` 프로젝트, Kotlin을 운영으로)에 arm64에서 끝까지 돌린다(`.github/ci/rehearsal-trial.sh`, image 잡).
+로그(개인정보·비밀 없음). CI는 같은 스크립트를 VM 모양의 가짜(`rtrial` 프로젝트, Kotlin을 운영으로)에 arm64에서 끝까지 한 번, 중간에 끊어(INT, HUP) 두 번
+돌린다(`.github/ci/rehearsal-trial.sh`, image 잡).
 
 ## postgres `init: true` — 준비만 (2026-12-21, 브랜치 `pg-init`, 배포하지 않음, 시점은 따로 정함)
 

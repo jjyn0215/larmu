@@ -1889,5 +1889,13 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - deploy/README 복구 런북: 운영에 PITR이 없다는 것과 3·4번을 운영에서 못 쓴다는 것을 적고, 그동안의 경로(일일 dump, 위험 작업 직전 수동 dump, 원래 DB를 이름만 바꿔 두고 복원한 뒤 5·6번)를 적었다.
 - 리허설: `deploy/rehearsal/send-go-image.sh`(LXC → VM `docker load`, CI 아티팩트 `server-go-image-arm64`), `data-rehearsal.sh`(VM, 복원 → 시간대 → SNOOZED → 읽기 비교 → 메모리 → 정기 작업 → 자격 증명 `type` → 정리와 운영 불변 확인), `compare_reads.py`(+단위 시험 11개, CI checks 잡). CI image arm64 잡이 `.github/ci/rehearsal-trial.sh`로 VM 모양의 가짜(Kotlin을 운영으로, `SystemV/EST5` 사람 하나)에 끝까지 돌린다.
 - `docker compose run --rm` 대신 라벨 붙인 `docker run`: compose가 의존 서비스를 다시 만들지 않게, 운영 env의 Firebase·FCM·마스터 키가 리허설 서버에 들어가지 않게.
-- 로컬 시험(LXC, Go 이미지를 운영 서버 자리에도 둔 가짜): 끝까지 통과(exit 0), Ctrl-C에 해당하는 SIGTERM으로 끊어도 정리 뒤 남은 것 없음(exit 130), `--cleanup`이 남은 DB·컨테이너·작업 폴더를 지움, DB가 남아 있으면 지우지 않고 멈춤.
+- 로컬 시험(LXC, Go 이미지를 운영 서버 자리에도 둔 가짜): 끝까지 통과(exit 0), 스크립트 프로세스에만 SIGTERM을 보내 끊어도 정리 뒤 남은 것 없음(exit 130, Ctrl-C와 같지 않았음: 아래 수정), `--cleanup`이 남은 DB·컨테이너·작업 폴더를 지움, DB가 남아 있으면 지우지 않고 멈춤.
 - 발견: 저장소에 V10 마이그레이션 파일이 없다(커밋 `d8bef4f5`에서 비움, 계획서 출처에 이미 적힘). 리허설의 V13 확인은 버전 13 한 줄과 실패 0으로 본다.
+
+## Go G8 1부 A 리뷰 반려 수정: Ctrl-C·ssh 끊김에도 정리(2026-12-30, 브랜치 `server-go-g8`)
+
+- 반려: 터미널의 Ctrl-C는 프로세스 그룹 전체에 INT를 보낸다. 로그를 쓰는 `exec > >(tee …)`의 tee가 같은 그룹이라 먼저 죽고, 정리의 첫 출력이 끊긴 파이프에 써서 bash가 SIGPIPE로 끝났다. 그래서 컨테이너·`alarm_rehearsal`·작업 폴더가 남을 수 있었다(운영 PG 안에 개인정보 사본). 앞 로컬 시험은 스크립트 PID에만 신호를 보내 이 경로를 보지 못했다.
+- 수정(`data-rehearsal.sh`): tee는 INT·TERM·HUP을 무시하고, 정리는 첫머리에서 INT·TERM·HUP·PIPE를 무시한다(두 번째 Ctrl-C도 정리를 멈추지 못함, 정리가 부르는 명령도 물려받음). HUP(ssh 끊김)에도 정리가 돌게 `trap 'exit 129' HUP`. 머리말 9번을 동작에 맞췄다.
+- 함께: `.env`의 `DB_PASSWORD`가 작은따옴표 없이 `$`를 품으면 compose와 `env_get`이 다르게 읽으므로 아무것도 만들기 전에 멈춘다(값은 출력하지 않음, `--cleanup`에는 적용하지 않음). deploy/README에 실행 조건(트래픽이 적은 시간대, tmux·screen, 끊긴 뒤 `--cleanup`, 약 10분 동안 dev 로그인이 프로젝트 네트워크 안에서만 열림, `$` 암호)과 9번 정리 설명을 적었다.
+- CI 시험(`rehearsal-trial.sh`): 끝까지 도는 실행 뒤 두 번 더 돌려 끊는다. 스크립트를 자기 프로세스 그룹(`set -m`, 터미널의 전경 작업처럼)으로 띄우고 그룹 전체에 신호를 보낸다: 두 서버가 뜬 뒤 INT(정리 중 두 번째 INT 포함) → 130, 정기 작업 컨테이너가 뜬 뒤 HUP → 129. 정리 확인·운영 불변 줄이 출력과 그 실행의 로그 둘 다에 있고, 끝까지 가지 않았으며, 컨테이너·DB·작업 폴더가 남지 않았는지 본다. `REHEARSAL_TRIAL_SCRIPT`로 다른 사본을 시험할 수 있다.
+- 로컬 확인(LXC, Go 이미지를 운영 자리에도 둔 가짜, 시험 함수는 커밋한 파일에서 그대로 뽑아 씀): 고친 스크립트는 INT·HUP 둘 다 통과(정리 1초 안팎, 남은 것 없음). 고치기 전 스크립트(`88c81c11`)는 둘 다 141(SIGPIPE)로 끝나 시험이 실패했고, 출력에 `cleanup` 줄조차 없었다(정리가 첫 출력에서 죽음). `$` 암호 검사는 실행에서 멈추고 `--cleanup`·작은따옴표 값은 통과하는 것을 확인했다.

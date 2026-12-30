@@ -16,8 +16,9 @@
 #   6. 4.2 3: memory of the two rehearsal servers after the reads, and of the production server (read only)
 #   7. 4.2 6: the Go image with DEPLOY_ENV=production and the worker on, on alarm_rehearsal, until housekeeping has run twice
 #   8. the Firebase credential's JSON `type` (only that value) from firebase.env
-#   9. cleanup (also on failure or Ctrl-C): the containers, alarm_rehearsal, the work dir; then checks they are gone and that
-#      the production containers and the production database's Flyway history did not change
+#   9. cleanup (also on failure, Ctrl-C, kill or a dropped ssh: INT, TERM, HUP; a second Ctrl-C does not stop it): the
+#      containers, alarm_rehearsal, the work dir; then checks they are gone and that the production containers and the
+#      production database's Flyway history did not change
 #
 # Production is never written: the production server, its database `alarm` and the compose project are only read (docker
 # inspect/stats, SELECT). Containers are started with `docker run` and a label, not `docker compose run`, so compose never
@@ -79,6 +80,15 @@ db_user=$(env_get DB_USER "$env_file"); db_user=${db_user:-alarm}
 db_name=$(env_get DB_NAME "$env_file"); db_name=${db_name:-alarm}
 [[ $db_user =~ ^[a-z_][a-z0-9_]{0,40}$ ]] || die "DB_USER in .env is not a plain role name"
 [ "$db_name" != "$db" ] || die "the production database is named $db: refusing"
+# Compose interpolates `$` in an unquoted or double-quoted .env value (`$$` is one `$`); env_get reads it as written, so
+# such a password would differ here. Stop before anything is made rather than fail to connect later (the value is not printed;
+# --cleanup does not use it).
+if [ "$mode" = run ]; then
+  case $(sed -n 's/^DB_PASSWORD=//p' "$env_file" | tail -n 1) in
+    \'*\') ;;
+    *\$*) die "DB_PASSWORD in .env has a \$ that compose would interpolate and this script would not: not supported" ;;
+  esac
+fi
 pg=$(service_container postgres)
 
 work=
@@ -86,7 +96,10 @@ created_db=0
 
 cleanup() {
   local rc=$? left=0
-  trap - EXIT INT TERM
+  # Runs to the end: a second Ctrl-C (or the HUP of a dropped ssh) does not stop it, nor does a log pipe that is gone
+  # (SIGPIPE would end bash at its first line). The commands below inherit the ignored signals.
+  trap '' INT TERM HUP PIPE
+  trap - EXIT
   set +e
   say "cleanup"
   local ids
@@ -134,7 +147,9 @@ fi
 log_dir=$base/rehearsal
 mkdir -p "$log_dir"
 log=$log_dir/$(date -u +%Y%m%dT%H%M%SZ)-g8-rehearsal.log
-exec > >(tee -a "$log") 2>&1
+# The tee is in this process group: without ignoring them it would die of the Ctrl-C (or HUP) first, and cleanup would
+# write into a closed pipe. It ends when this script closes its output (cleanup).
+exec > >(trap '' INT TERM HUP; exec tee -a "$log") 2>&1
 tee_pid=$!
 say "G8 data rehearsal; log $log"
 
@@ -163,7 +178,9 @@ say "free: memory $((mem_kib / 1024)) MiB, disk $((disk_kib / 1024)) MiB"
 prod_before=$(production_state)
 say "production: $(printf '%s\n' "$prod_before" | grep -vc '^flyway') containers recorded, Flyway history recorded"
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 # ---------------------------------------------------------------- 2. restore
 say "2. restore"
