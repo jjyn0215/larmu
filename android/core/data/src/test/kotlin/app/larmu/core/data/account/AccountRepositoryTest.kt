@@ -4,6 +4,10 @@ import app.larmu.core.data.net.ApiClient
 import app.larmu.core.data.net.ApiResult
 import app.larmu.core.data.net.LarmuApi
 import app.larmu.core.data.net.apiCall
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -173,7 +177,7 @@ class AccountRepositoryTest {
     }
 
     @Test
-    fun aRenewalThatNeedsThePersonLeavesTheSession() = runTest {
+    fun aRenewalThatNeedsThePersonEndsTheSessionAndAsksNothingMore() = runTest {
         signedIn("t1")
         tokens.silentAnswer = IdToken.NeedsUser
         server.enqueue(error(401, "UNAUTHENTICATED"))
@@ -181,8 +185,11 @@ class AccountRepositoryTest {
         val answer = accounts.authorized { bearer -> apiCall { api.profile(bearer) } }
 
         assertTrue((answer as ApiResult.Failure).unauthenticated)
-        assertEquals("t1", store.session.value!!.token)
+        assertNull(store.session.value)
+        assertEquals(SessionStore.ENDED_UNKNOWN, store.ended.value) // "sign in again"
+        assertEquals(ApiResult.Failure(401, AccountRepository.NOT_SIGNED_IN), accounts.authorized { bearer -> apiCall { api.profile(bearer) } })
         assertEquals(1, server.requestCount)
+        assertEquals(1, tokens.silentAsked.size)
     }
 
     @Test
@@ -193,8 +200,181 @@ class AccountRepositoryTest {
 
         accounts.authorized { bearer -> apiCall { api.profile(bearer) } }
 
-        assertEquals("t1", store.session.value!!.token)
         assertEquals("no sign-in as bob", 1, server.requestCount)
+        assertNull(store.session.value)
+        assertEquals(SessionStore.ENDED_UNKNOWN, store.ended.value)
+    }
+
+    @Test
+    fun aRenewalWithoutAnAnswerKeepsTheSession() = runTest {
+        signedIn("t1")
+        tokens.silentAnswer = IdToken.NoConnection
+        server.enqueue(error(401, "UNAUTHENTICATED"))
+
+        val answer = accounts.authorized { bearer -> apiCall { api.profile(bearer) } }
+
+        assertTrue((answer as ApiResult.Failure).unauthenticated)
+        assertEquals("t1", store.session.value!!.token)
+        assertNull(store.ended.value)
+    }
+
+    @Test
+    fun aRenewalTheAccountRefusesEndsTheSessionWithWhy() = runTest {
+        signedIn("t1")
+        server.enqueue(error(401, "UNAUTHENTICATED"))
+        server.enqueue(error(403, "ACCOUNT_DELETION_PENDING"))
+
+        accounts.authorized { bearer -> apiCall { api.profile(bearer) } }
+
+        assertNull(store.session.value)
+        assertEquals("ACCOUNT_DELETED", store.ended.value)
+    }
+
+    @Test
+    fun aRenewalUsesAndKeepsTheProvidersRefreshToken() = runTest {
+        signedIn("t1", refresh = "r1")
+        tokens.silentAnswer = IdToken.Fresh("fb-id-2", "alice", null, null, refresh = "r2")
+        server.enqueue(error(401, "UNAUTHENTICATED"))
+        server.enqueue(json(200, login("t2", alarm = true, epoch = "2")))
+        server.enqueue(json(200, PROFILE))
+
+        assertTrue(accounts.authorized { bearer -> apiCall { api.profile(bearer) } } is ApiResult.Ok)
+
+        assertEquals(listOf<String?>("r1"), tokens.refreshAsked)
+        server.takeRequest()
+        assertEquals("fb-id-2", server.takeRequest().bodyJson().text("idToken"))
+        val session = store.session.value!!
+        assertEquals("t2", session.token)
+        assertEquals("r2", session.providerRefresh) // rotated
+        assertEquals("g1", session.generation) // a renewal keeps the generation
+    }
+
+    @Test
+    fun concurrentCallsShareOneRenewalAndItsFailure() = runTest {
+        signedIn("t1")
+        val gate = CompletableDeferred<Unit>()
+        tokens.silentGate = gate
+        tokens.silentAnswer = IdToken.NoConnection
+        val bearers = mutableListOf<String>()
+
+        val calls = List(5) {
+            async { accounts.authorized { bearer -> bearers += bearer; ApiResult.Failure(401, "UNAUTHENTICATED") } }
+        }
+        runCurrent()
+        assertEquals("one renewal for all five", 1, tokens.silentAsked.size)
+        gate.complete(Unit)
+        val answers = calls.awaitAll()
+
+        assertTrue(answers.all { it is ApiResult.Failure && it.code == "UNAUTHENTICATED" })
+        assertEquals("the failed renewal is not tried again by those waiting on it", 1, tokens.silentAsked.size)
+        assertEquals("nobody asks again", List(5) { "Bearer t1" }, bearers)
+        assertEquals("t1", store.session.value!!.token)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun concurrentCallsShareOneRenewalAndItsNewToken() = runTest {
+        signedIn("t1")
+        val gate = CompletableDeferred<Unit>()
+        tokens.silentGate = gate
+        server.enqueue(json(200, login("t2", alarm = true, epoch = "2")))
+        val bearers = mutableListOf<String>()
+
+        val calls = List(5) {
+            async {
+                accounts.authorized { bearer ->
+                    bearers += bearer
+                    if (bearer == "Bearer t2") ApiResult.Ok(Unit) else ApiResult.Failure(401, "UNAUTHENTICATED")
+                }
+            }
+        }
+        runCurrent()
+        gate.complete(Unit)
+        val answers = calls.awaitAll()
+
+        assertTrue(answers.all { it is ApiResult.Ok })
+        assertEquals(1, tokens.silentAsked.size)
+        assertEquals("one POST /devices", 1, server.requestCount)
+        assertEquals(List(5) { "Bearer t1" } + List(5) { "Bearer t2" }, bearers.sorted())
+    }
+
+    @Test
+    fun aRequestIsNotSentAgainWithAnotherSignInsToken() = runTest {
+        signedIn("t1")
+        val gate = CompletableDeferred<Unit>()
+        tokens.silentGate = gate
+        server.enqueue(json(200, login("t2", alarm = true, epoch = "2"))) // the renewal's, not kept
+        server.enqueue(MockResponse.Builder().code(204).build()) // its revocation
+        val bearers = mutableListOf<String>()
+
+        val calls = List(3) { async { accounts.authorized { bearer -> bearers += bearer; ApiResult.Failure(401, "UNAUTHENTICATED") } } }
+        runCurrent()
+        // Meanwhile the person signed out and in again: another generation.
+        store.save(Session("t9", "u1", "d1", "3", "2027-03-30T00:00:00Z", IdTokenSource.DEV, "alice", "Alice", null, true, "g2"))
+        gate.complete(Unit)
+        val answers = calls.awaitAll()
+
+        assertTrue(answers.all { it == ApiResult.Failure(401, AccountRepository.SESSION_CHANGED) })
+        assertEquals("never sent with the new generation's token", List(3) { "Bearer t1" }, bearers)
+        assertEquals("t9", store.session.value!!.token)
+        server.takeRequest()
+        val revoke = server.takeRequest()
+        assertEquals("/api/v1/sessions/revoke", revoke.url.encodedPath)
+        assertEquals("Bearer t2", revoke.headers["Authorization"])
+    }
+
+    @Test
+    fun aSignInWhoseNewSessionIsRevokedKeepsNothingAndSaysWhy() = runTest {
+        server.enqueue(json(200, login("t1", alarm = true)))
+        server.enqueue(error(401, "SESSION_REVOKED", reason = "REMOTE_SIGN_OUT"))
+
+        assertEquals(SignInResult.Failed("SESSION_REVOKED"), accounts.signIn(SignInRequest.Dev("alice")))
+
+        assertNull(store.session.value)
+        assertEquals("REMOTE_SIGN_OUT", store.ended.value)
+        assertTrue(tokens.silentAsked.isEmpty())
+    }
+
+    @Test
+    fun aSignInWhoseNewSessionIsUnknownKeepsNothing() = runTest {
+        server.enqueue(json(200, login("t1", alarm = true)))
+        server.enqueue(error(401, "UNAUTHENTICATED"))
+
+        assertEquals(SignInResult.Failed("UNAUTHENTICATED"), accounts.signIn(SignInRequest.Dev("alice")))
+
+        assertNull(store.session.value)
+        assertNull(store.ended.value)
+        assertEquals(2, server.requestCount)
+        assertTrue(tokens.silentAsked.isEmpty())
+    }
+
+    @Test
+    fun aSignInWithoutTheProfilesAnswerKeepsTheSessionWithTheTokensName() = runTest {
+        tokens.interactiveAnswer = IdToken.Fresh("fb-id", "alice", "Alice G", "alice@example.com", refresh = "r0")
+        server.enqueue(json(200, login("t1", alarm = true)))
+        server.enqueue(MockResponse.Builder().code(503).build())
+
+        assertEquals(SignInResult.Done(receiving = true, enrolled = false), accounts.signIn(SignInRequest.Dev("alice")))
+
+        val session = store.session.value!!
+        assertEquals("t1", session.token)
+        assertEquals("Alice G", session.displayName)
+        assertEquals("r0", session.providerRefresh)
+        assertTrue(session.generation.isNotEmpty())
+    }
+
+    @Test
+    fun everySignInIsANewGeneration() = runTest {
+        server.enqueue(json(200, login("t1", alarm = true)))
+        server.enqueue(json(200, PROFILE))
+        server.enqueue(json(200, login("t2", alarm = true, epoch = "2")))
+        server.enqueue(json(200, PROFILE))
+
+        accounts.signIn(SignInRequest.Dev("alice"))
+        val first = store.session.value!!.generation
+        accounts.signIn(SignInRequest.Dev("alice"))
+
+        assertTrue(first != store.session.value!!.generation)
     }
 
     @Test
@@ -226,8 +406,8 @@ class AccountRepositoryTest {
         assertEquals(0, server.requestCount)
     }
 
-    private fun signedIn(token: String, receiving: Boolean = true) =
-        store.save(Session(token, "u1", "d1", "1", "2027-03-30T00:00:00Z", IdTokenSource.DEV, "alice", "Alice", null, receiving))
+    private fun signedIn(token: String, receiving: Boolean = true, refresh: String? = null) =
+        store.save(Session(token, "u1", "d1", "1", "2027-03-30T00:00:00Z", IdTokenSource.DEV, "alice", "Alice", null, receiving, "g1", refresh))
 
     private fun json(code: Int, body: String) = MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body).build()
 

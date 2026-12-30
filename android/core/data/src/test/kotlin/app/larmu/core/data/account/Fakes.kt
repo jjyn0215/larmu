@@ -1,5 +1,6 @@
 package app.larmu.core.data.account
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -25,18 +26,22 @@ class MemorySessionStore(override val installationId: String = "android-test-" +
     }
 }
 
-/** An ID token source whose answers a test sets. */
+/** An ID token source whose answers a test sets; [silentGate], when set, holds a renewal until the test completes it. */
 class FakeTokens(override val provider: String = IdTokenSource.DEV) : IdTokenSource {
     var interactiveAnswer: IdToken = IdToken.Fresh("dev:alice", "alice", "Alice", "alice@example.com")
     var silentAnswer: IdToken = IdToken.Fresh("dev:alice", "alice", "Alice", "alice@example.com")
+    var silentGate: CompletableDeferred<Unit>? = null
     val silentAsked = mutableListOf<String>()
+    val refreshAsked = mutableListOf<String?>()
 
     override fun available() = true
 
     override suspend fun interactive(request: SignInRequest) = interactiveAnswer
 
-    override suspend fun silent(subject: String): IdToken {
+    override suspend fun silent(subject: String, refresh: String?): IdToken {
         silentAsked += subject
+        refreshAsked += refresh
+        silentGate?.await()
         return silentAnswer
     }
 }

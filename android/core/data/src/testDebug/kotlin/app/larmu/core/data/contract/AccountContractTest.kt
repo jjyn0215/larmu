@@ -33,11 +33,16 @@ import org.junit.Test
 /**
  * R3-1's account contract against the real Go server (ADR 0043 decision 6): CI `android contract (go)` starts it from the deploy
  * compose stack (AUTH_VERIFIER=dev-insecure, PUSH_SENDER=log) and passes its `/api/v1` as -PlarmuContractBaseUrl; without it
- * these are skipped (and that job fails when any is). The app's own Retrofit client and repository, decoding strictly: a member
- * the server writes that this app does not model fails here. Each test signs in subjects of its own; the server allows 30
+ * these are skipped (and that job fails when any is). The app's own Retrofit client and repository, decoding strictly, error
+ * bodies too ([STRICT]): a member the server writes that this app does not model fails here (as UNREADABLE_RESPONSE). In the
+ * debug unit tests only: the dev tokens are a debug build's. Each test signs in subjects of its own; the server allows 30
  * sign-ins per address in 10 minutes, these use 23.
  */
 class AccountContractTest {
+    private companion object {
+        val STRICT = ApiJson.strict
+    }
+
     private val baseUrl: String? = System.getProperty("larmu.contract.baseUrl")?.takeIf { it.isNotBlank() }
     private lateinit var api: LarmuApi
 
@@ -57,7 +62,7 @@ class AccountContractTest {
      * never share one.
      */
     private fun device(store: MemorySessionStore = MemorySessionStore(), key: String = installKey()) =
-        AccountRepository(api, store, listOf(DevIdTokens()), { FACTS.copy(installKey = key) }, POLICY) to store
+        AccountRepository(api, store, listOf(DevIdTokens()), { FACTS.copy(installKey = key) }, POLICY, errors = STRICT) to store
 
     @Test
     fun aNewAccountEnrollsSignsInAndReadsItsProfile() = runTest {
@@ -71,7 +76,7 @@ class AccountContractTest {
         assertEquals("${who.first()}***@dev.invalid", session.maskedEmail)
         assertEquals("1", session.epoch)
         assertTrue(session.receiving)
-        val profile = (accounts.authorized { apiCall { api.profile(it) } } as ApiResult.Ok).value
+        val profile = (accounts.authorized { apiCall(STRICT) { api.profile(it) } } as ApiResult.Ok).value
         assertEquals(session.userId, profile.userId)
         assertEquals("ko", profile.uiLanguage)
         assertEquals("Asia/Seoul", profile.displayZoneId)
@@ -93,8 +98,9 @@ class AccountContractTest {
         assertEquals(first.deviceId, second.deviceId)
         assertEquals("2", second.epoch)
         assertNotEquals(first.token, second.token)
-        val old = apiCall { api.profile(LarmuApi.bearer(first.token)) } as ApiResult.Failure
-        assertEquals(401, old.status) // the device's earlier session ended with the new sign-in
+        val old = apiCall(STRICT) { api.profile(LarmuApi.bearer(first.token)) } as ApiResult.Failure
+        assertEquals(401, old.status) // the device's earlier session ended with the new sign-in, without a reason
+        assertEquals("UNAUTHENTICATED", old.code)
     }
 
     @Test
@@ -112,8 +118,9 @@ class AccountContractTest {
         assertNotEquals(beforeStore.installationId, afterStore.installationId)
         assertEquals(first.deviceId, second.deviceId)
         assertEquals("2", second.epoch)
-        val old = apiCall { api.profile(LarmuApi.bearer(first.token)) } as ApiResult.Failure
+        val old = apiCall(STRICT) { api.profile(LarmuApi.bearer(first.token)) } as ApiResult.Failure
         assertEquals(401, old.status)
+        assertEquals("UNAUTHENTICATED", old.code)
     }
 
     @Test
@@ -138,7 +145,7 @@ class AccountContractTest {
         val signedIn = store.session.value!!
         store.save(signedIn.copy(token = "not-a-session-token"))
 
-        val answer = accounts.authorized { apiCall { api.profile(it) } }
+        val answer = accounts.authorized { apiCall(STRICT) { api.profile(it) } }
 
         assertTrue(answer is ApiResult.Ok)
         val renewed = store.session.value!!
@@ -156,10 +163,10 @@ class AccountContractTest {
         val (other, otherStore) = device()
         other.signIn(SignInRequest.Dev(who))
 
-        val revoke = apiCallNoBody { api.revokeSession(LarmuApi.bearer(otherStore.session.value!!.token), UUID.randomUUID().toString(), SessionRevokeRequest("ALL")) }
+        val revoke = apiCallNoBody(STRICT) { api.revokeSession(LarmuApi.bearer(otherStore.session.value!!.token), UUID.randomUUID().toString(), SessionRevokeRequest("ALL")) }
         assertTrue(revoke is ApiResult.Ok)
 
-        val answer = phone.authorized { apiCall { api.profile(it) } } as ApiResult.Failure
+        val answer = phone.authorized { apiCall(STRICT) { api.profile(it) } } as ApiResult.Failure
         assertTrue(answer.revoked)
         assertEquals("REMOTE_SIGN_OUT", answer.reason)
         assertNull(phoneStore.session.value)
@@ -171,7 +178,7 @@ class AccountContractTest {
         val (accounts, store) = device()
         accounts.signIn(SignInRequest.Dev(subject()))
 
-        val refresh = apiCall { api.refreshSession(LarmuApi.bearer(store.session.value!!.token), UUID.randomUUID().toString()) } as ApiResult.Failure
+        val refresh = apiCall(STRICT) { api.refreshSession(LarmuApi.bearer(store.session.value!!.token), UUID.randomUUID().toString()) } as ApiResult.Failure
 
         assertEquals(403, refresh.status)
         assertEquals("SESSION_REFRESH_UNSUPPORTED", refresh.code)

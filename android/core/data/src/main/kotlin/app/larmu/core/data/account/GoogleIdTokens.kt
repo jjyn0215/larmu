@@ -12,22 +12,8 @@ import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import java.io.IOException
-import java.net.URLEncoder
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
  * The Firebase project's Google sign-in values, read from the build's (gitignored) google-services.json: [webClientId] the web
@@ -40,11 +26,21 @@ data class GoogleConfig(val webClientId: String, val apiKey: String) {
 }
 
 /**
- * Google through Credential Manager, then that Google ID token traded for the Firebase ID token the server verifies with the
- * Identity Toolkit REST call (`accounts:signInWithIdp`), so the app carries no Firebase Auth SDK (ADR 0043 decision 1).
- * Nothing of either token is logged.
+ * Google through Credential Manager, then that Google ID token traded for the Firebase ID token the server verifies
+ * ([FirebaseTokens.signIn]), so the app carries no Firebase Auth SDK (ADR 0043 decision 1).
+ *
+ * Credential Manager runs only when the person asked, on their activity, and always shows the account picker. A renewal
+ * ([silent]) never uses it: Credential Manager cannot be told which account to pick (`GetGoogleIdOption` has no account hint),
+ * auto-select stops working with two authorized accounts, and without an activity it may put a screen in front of whatever
+ * is open. A renewal trades the Firebase refresh token the sign-in brought ([FirebaseTokens.refresh]): this account's, no
+ * screen; without one, or when Firebase refuses it, [IdToken.NeedsUser] (ADR 0043 decision 10).
  */
-class GoogleIdTokens(context: Context, private val config: GoogleConfig, private val http: OkHttpClient) : IdTokenSource {
+class GoogleIdTokens(
+    context: Context,
+    private val config: GoogleConfig,
+    private val http: OkHttpClient,
+    private val refreshEndpoint: String = FirebaseTokens.REFRESH,
+) : IdTokenSource {
     private val app = context.applicationContext
 
     override val provider = IdTokenSource.GOOGLE
@@ -53,82 +49,43 @@ class GoogleIdTokens(context: Context, private val config: GoogleConfig, private
 
     override suspend fun interactive(request: SignInRequest): IdToken {
         val activity = (request as? SignInRequest.Google)?.activity ?: return IdToken.Failed("NOT_GOOGLE")
-        return when (val picked = google(activity, interactive = true)) {
-            is Picked.Got -> exchange(picked.credential)
-            is Picked.Not -> picked.outcome
-        }
-    }
-
-    override suspend fun silent(subject: String): IdToken = when (val picked = google(app, interactive = false)) {
-        is Picked.Got -> exchange(picked.credential).let { if (it is IdToken.Fresh && it.subject != subject) IdToken.NeedsUser else it }
-        is Picked.Not -> picked.outcome
-    }
-
-    private sealed interface Picked {
-        class Got(val credential: GoogleIdTokenCredential) : Picked
-
-        class Not(val outcome: IdToken) : Picked
-    }
-
-    private suspend fun google(context: Context, interactive: Boolean): Picked {
-        if (!available()) return Picked.Not(IdToken.Unavailable)
+        if (!available()) return IdToken.Unavailable
         val option = GetGoogleIdOption.Builder()
             .setServerClientId(config.webClientId)
-            .setFilterByAuthorizedAccounts(!interactive)
-            .setAutoSelectEnabled(!interactive)
+            .setFilterByAuthorizedAccounts(false)
+            .setAutoSelectEnabled(false)
             .build()
-        return try {
+        val google = try {
             val credential = CredentialManager.create(app)
-                .getCredential(context, GetCredentialRequest.Builder().addCredentialOption(option).build())
+                .getCredential(activity, GetCredentialRequest.Builder().addCredentialOption(option).build())
                 .credential
-            if (credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                Picked.Got(GoogleIdTokenCredential.createFrom(credential.data))
-            } else {
-                Picked.Not(IdToken.Failed("UNEXPECTED_CREDENTIAL"))
+            if (credential !is CustomCredential || credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                return IdToken.Failed("UNEXPECTED_CREDENTIAL")
             }
+            GoogleIdTokenCredential.createFrom(credential.data)
         } catch (e: CancellationException) {
             throw e
         } catch (e: GetCredentialCancellationException) {
-            Picked.Not(if (interactive) IdToken.Cancelled else IdToken.NeedsUser)
+            return IdToken.Cancelled
         } catch (e: NoCredentialException) {
-            Picked.Not(if (interactive) IdToken.Failed("NO_GOOGLE_ACCOUNT") else IdToken.NeedsUser)
+            return IdToken.Failed("NO_GOOGLE_ACCOUNT")
         } catch (e: GetCredentialProviderConfigurationException) {
-            Picked.Not(IdToken.Unavailable)
+            return IdToken.Unavailable
         } catch (e: GetCredentialUnsupportedException) {
-            Picked.Not(IdToken.Unavailable)
+            return IdToken.Unavailable
         } catch (e: GetCredentialException) {
-            Picked.Not(IdToken.Failed(e.type.substringAfterLast('.').take(64)))
+            return IdToken.Failed(e.type.substringAfterLast('.').take(64))
         }
+        return FirebaseTokens.signIn(http, config.apiKey, google.idToken, google.displayName, google.email)
     }
 
-    private suspend fun exchange(google: GoogleIdTokenCredential): IdToken = withContext(Dispatchers.IO) {
-        val body = buildJsonObject {
-            put("postBody", "id_token=${URLEncoder.encode(google.idToken, "UTF-8")}&providerId=google.com")
-            put("requestUri", "http://localhost")
-            put("returnSecureToken", true)
-            put("returnIdpCredential", false)
-        }.toString().toRequestBody(JSON)
-        val request = Request.Builder().url("$IDENTITY_TOOLKIT?key=${URLEncoder.encode(config.apiKey, "UTF-8")}").post(body).build()
-        try {
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext IdToken.Failed("FIREBASE_${response.code}")
-                val json = runCatching { Json.parseToJsonElement(response.body.string()).jsonObject }.getOrNull()
-                    ?: return@withContext IdToken.Failed("FIREBASE_UNREADABLE")
-                val token = json.text("idToken")
-                val subject = json.text("localId")
-                if (token.isNullOrEmpty() || subject.isNullOrEmpty()) IdToken.Failed("FIREBASE_NO_TOKEN")
-                else IdToken.Fresh(token, subject, json.text("displayName") ?: google.displayName, json.text("email") ?: google.id)
-            }
-        } catch (e: IOException) {
-            IdToken.NoConnection
-        }
+    override suspend fun silent(subject: String, refresh: String?): IdToken {
+        if (refresh.isNullOrEmpty() || config.apiKey.isEmpty()) return IdToken.NeedsUser
+        val renewed = FirebaseTokens.refresh(http, config.apiKey, refresh, refreshEndpoint)
+        return if (renewed is IdToken.Fresh && renewed.subject != subject) IdToken.NeedsUser else renewed
     }
-
-    private fun JsonObject.text(name: String) = this[name]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
 
     companion object {
-        private const val IDENTITY_TOOLKIT = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp"
-        private val JSON = "application/json".toMediaType()
         private const val GMS = "com.google.android.gms"
 
         /** Google Play services installed and enabled (the manifest's <queries> lets this app see it). */

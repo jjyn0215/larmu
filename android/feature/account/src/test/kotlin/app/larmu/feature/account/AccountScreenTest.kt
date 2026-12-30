@@ -34,7 +34,7 @@ class AccountScreenTest {
     val compose = createComposeRule()
 
     private val signedOut = AccountUi(session = null, ended = null, busy = false, google = true, dev = false, notice = null)
-    private val session = Session("t", "u1", "d1", "1", "2027-03-30T00:00:00Z", IdTokenSource.GOOGLE, "uid", "Alice", "a***@gmail.com", receiving = true)
+    private val session = Session("t", "u1", "d1", "1", "2027-03-30T00:00:00Z", IdTokenSource.GOOGLE, "uid", "Alice", "a***@gmail.com", receiving = true, generation = "g1")
 
     private fun show(
         ui: AccountUi,

@@ -3,6 +3,7 @@ package app.larmu.core.data.net
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import retrofit2.Response
 
 /**
@@ -30,13 +31,18 @@ sealed interface ApiResult<out T> {
     }
 }
 
-/** Runs one Retrofit call and judges its answer; a coroutine's cancellation passes through. */
-suspend fun <T : Any> apiCall(block: suspend () -> Response<T>): ApiResult<T> = try {
+/**
+ * Runs one Retrofit call and judges its answer; a coroutine's cancellation passes through. [errors] reads an error body: the
+ * app's lenient [ApiJson.app] (a member the server adds later is ignored; a body that is not the server's shape, a proxy's
+ * page say, is `HTTP_<status>`), or [ApiJson.strict] in the contract tests (anything but exactly the shape this app models is
+ * [ApiResult.UNREADABLE]).
+ */
+suspend fun <T : Any> apiCall(errors: Json = ApiJson.app, block: suspend () -> Response<T>): ApiResult<T> = try {
     val response = block()
     if (response.isSuccessful) {
         response.body()?.let { ApiResult.Ok(it) } ?: ApiResult.Failure(response.code(), ApiResult.UNREADABLE)
     } else {
-        failureOf(response)
+        failureOf(response, errors)
     }
 } catch (e: CancellationException) {
     throw e
@@ -49,17 +55,18 @@ suspend fun <T : Any> apiCall(block: suspend () -> Response<T>): ApiResult<T> = 
 }
 
 /** [apiCall] for an answer without a body (204): Ok(Unit). */
-suspend fun apiCallNoBody(block: suspend () -> Response<Unit>): ApiResult<Unit> = try {
+suspend fun apiCallNoBody(errors: Json = ApiJson.app, block: suspend () -> Response<Unit>): ApiResult<Unit> = try {
     val response = block()
-    if (response.isSuccessful) ApiResult.Ok(Unit) else failureOf(response)
+    if (response.isSuccessful) ApiResult.Ok(Unit) else failureOf(response, errors)
 } catch (e: CancellationException) {
     throw e
 } catch (e: IOException) {
     ApiResult.Failure(null, ApiResult.NO_CONNECTION)
 }
 
-private fun failureOf(response: Response<*>): ApiResult.Failure {
+private fun failureOf(response: Response<*>, errors: Json): ApiResult.Failure {
     val text = runCatching { response.errorBody()?.string() }.getOrNull()
-    val body = text?.let { runCatching { ApiJson.app.decodeFromString(ApiErrorBody.serializer(), it) }.getOrNull() }
-    return ApiResult.Failure(response.code(), body?.code ?: "HTTP_${response.code()}", body?.reason)
+    val body = text?.let { runCatching { errors.decodeFromString(ApiErrorBody.serializer(), it) }.getOrNull() }
+    val unread = if (errors.configuration.ignoreUnknownKeys) "HTTP_${response.code()}" else ApiResult.UNREADABLE
+    return ApiResult.Failure(response.code(), body?.code ?: unread, body?.reason)
 }
