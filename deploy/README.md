@@ -1,7 +1,8 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-12-21 04:21 UTC = 13:21 KST~):** `current`는 release **`20261221T042002Z`**다(운영 기록 (20)). 0.2.4다.
-> - 서버: 이미지 `letsalarm-server:20261221T005608Z`(master `21061c86`, 운영 기록 (18)), **Firebase 모드(`auth=FIREBASE, push=FCM`)**. Flyway는 **V1~V9, V11~V13**이다(V10 없음, 아래 운영 기록 (10)의 번호 주의. V13은 `device_pairings` 플랫폼 제약에 `WEB`을 더함). 웹 QR 로그인과 그룹 삭제가 들어갔다.
+> **현재 상태(2026-12-30 10:32 UTC = 19:32 KST~):** `current`는 release **`20261230T103051Z`**다(운영 기록 (21)). **서버가 Go다**(G8 전환). 웹·Caddyfile·DB는 0.2.4 그대로다.
+> - 서버: **Go** 이미지 `letsalarm-server-go:e451e61ee37b`(VM ID `1fbb83dc4f04`, 브랜치 `server-go-g8` CI #172 아티팩트, `.env`의 `SERVER_GO_IMAGE`), `mem_limit 512m`·`GOMEMLIMIT 400MiB`, tzdb 2026c(`/app/zoneinfo.zip`), Firebase 검증기·FCM 송신기 켬. 관찰 기간(S8, 4주) 중이다. **이전 release `20261221T042002Z` 폴더는 지우지 않는다**(caddy·backup이 bind mount로 쓰고, Kotlin 롤백 경로다).
+>   Go 전 Kotlin 서버: 이미지 `letsalarm-server:20261221T005608Z`(master `21061c86`, 운영 기록 (18), `.env`의 `SERVER_IMAGE`로 남음), **Firebase 모드(`auth=FIREBASE, push=FCM`)**. Flyway는 **V1~V9, V11~V13**이다(V10 없음, 아래 운영 기록 (10)의 번호 주의. V13은 `device_pairings` 플랫폼 제약에 `WEB`을 더함). 웹 QR 로그인과 그룹 삭제가 들어갔다.
 > - 웹: master `31808638`의 `build:release`(랜딩 Google 버튼 켬 `VITE_LANDING_GIS=1`, 클라이언트 ID는 `gis-*`·`googleSignIn-*` 청크에만). 랜딩은 로그아웃한 방문자에게 Google 버튼을 그린다(첫 페이지에서 Google 스크립트·스타일·버튼 프레임 요청, 처리방침 7절).
 >   대기 중인 버튼 자리는 첫 화면부터 잡혀 있고 투명·`aria-hidden`·`inert`라 버튼이 와도 히어로가 움직이지 않는다((19). (18)의 `visibility: hidden`에서는 Google이 버튼 크기를 정하지 않아 버튼이 끝내 보이지 않았다). 버튼 칸은 `color-scheme: light`라 다크 화면에서도 Google 프레임 둘레가 희게 칠해지지 않는다((20)). 웹 v4는 `?ui=v4` 플래그 뒤(기본 꺼짐).
 > - 개인정보처리방침 2026-12-21 시행(개정 B·D, 새 계정 정책 버전 `2026-12-21`), 약관 2026-12-04 그대로. `/support/#delete`에 계정 삭제 안내(ko·en·ja).
@@ -11,7 +12,8 @@
 > 웹은 그 밖에 v3 앱과 랜딩(B2, 아침 하늘·밤 하늘, 3D 폰 무대), 서드파티 고지(`/third-party-notices.txt`), Larmu 알람음 7개(`/assets/*.ogg`, Safari는 `.wav`)다. 인앱 브라우저에는 실제 브라우저로 가라는 안내가 나온다.
 > 응답 헤더는 `Referrer-Policy: no-referrer`다(모든 경로). 랜딩 HTML 3개(`/`·`/en/`·`/ja/`)의 referrer meta만 `strict-origin`(Google 버튼이 출처만 받음), 그 밖의 HTML은 `no-referrer`. 공개 페이지 CSP에만 Cloudflare Web Analytics 비컨 경로가 있다(운영 기록 (14)).
 > auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
-> 되돌릴 때(아래 운영 기록 (20)·(19)·(18)·(17)·(16)·(15)·(14)·(13)·(12)·(11)·(10)):
+> 되돌릴 때(아래 운영 기록 (21)·(20)·(19)·(18)·(17)·(16)·(15)·(14)·(13)·(12)·(11)·(10)):
+> - **Go 서버를 Kotlin으로(DB 작업 없음, 아래 "Go 서버 전환 런북"의 롤백)**: screen 안에서 `~/letsalarm/releases/20261230T103051Z/deploy/release/rollback-go.sh 20261221T042002Z`. Kotlin compose로 `--no-deps server`를 올리고 `current`를 `20261221T042002Z`로 돌린다. 실패하면 같은 런북의 "롤백 실패". 전환 직전 dump는 `alarm-20261230T103208-105716.dump`(지우지 않는다).
 > - 다크 흰 상자 수정만 되돌리기(서버·DB·`.env`·Caddyfile 무관): release `20261221T013345Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261221T013345Z`로(다크 화면에서 버튼 둘레가 다시 흰 상자로 보일 뿐이라 쓸 일은 없다).
 > - Google 버튼 표시 수정만 되돌리기(서버·DB·`.env`·Caddyfile 무관): release `20261221T005608Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261221T005608Z`로(랜딩 버튼이 다시 안 보이게 될 뿐이라 쓸 일은 없다).
 > - 0.2.4 웹을 (17)의 웹으로(DB·서버 무관): release `20261209T055326Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261209T055326Z`로. 2026-12-21 판 방침과 랜딩 버튼이 함께 빠진다(그 번들은 버튼이 꺼진 빌드와 12-04 판).
@@ -45,7 +47,19 @@
 > - 2026-12-03 17:36 UTC(2026-12-04 02:36 KST) **`20261203T173424Z`**(0.2.3: 서버·웹·Caddyfile, 약관·방침 시행 2026-12-04, DB 변경 없음, 아래 운영 기록 (14)).
 > - 2026-12-09 04:20 UTC(13:20 KST) **`20261209T041822Z`**(caddy만: Linux 저장소 apt·rpm, 데스크톱 0.1.1, 아래 운영 기록 (15)) → 04:38 UTC(13:38 KST) **`20261209T043745Z`**(caddy·backup: 웹 web-fedcm·Caddyfile CSP, 아래 운영 기록 (16)) → 05:54 UTC(14:54 KST) **`20261209T055326Z`**(caddy·backup: 웹 fedcm-dismiss, 방침 `larmu:fedcmSkip`, 아래 운영 기록 (17)).
 > - 2026-12-21 00:57 UTC(09:57 KST) **`20261221T005608Z`**(0.2.4: 서버 Flyway V13·웹 랜딩 Google 버튼 켬·방침 시행 2026-12-21, 리눅스 0.1.2 01:10 UTC, 아래 운영 기록 (18)) → 01:34 UTC(10:34 KST) **`20261221T013345Z`**(caddy·backup: 랜딩 Google 버튼이 보이게, 아래 운영 기록 (19)) → 04:21 UTC(13:21 KST) **`20261221T042002Z`**(caddy·backup: 다크 화면 Google 버튼 흰 상자 없앰, 아래 운영 기록 (20)).
+> - 2026-12-30 10:32 UTC(19:32 KST) **`20261230T103051Z`**(server만 Kotlin → Go, G8, 아래 운영 기록 (21)).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-30 (21) — release `20261230T103051Z` (server만 Kotlin → Go, G8 전환, DB·웹·Caddyfile 변경 없음, 사용자 승인 2026-12-30)
+
+- 전환: 10:32:18 UTC(19:32 KST) `up --no-deps --wait server`, 6초 뒤 healthy. 밖에서 1.4초 간격으로 읽은 `/api/health`는 10:32:18.4 마지막 200 → 10:32:19.9·21.3에 502(Tailscale 두 번, `larmu.app` 한 번) → 10:32:22.7부터 두 주소 모두 200. 중단은 약 4초였다.
+- 순서: LXC에서 `send-go-image.sh --image-only 52729507820`(CI #172, `server-go-g8` `e451e61e`, 로컬 `d39a7e2d`) → `make-go-release.sh 20261230T103051Z`(32파일, 마이그레이션 12) → VM screen에서 `prepare-go.sh`(모두 통과, Kotlin 상대 사전 확인 16개 통과, 이미지 ID 규칙은 "같은 ID") → `cutover-go.sh`(종료 0).
+- dump `alarm-20261230T103208-105716.dump`(173,751 B, 600, sha256·`pg_restore --list` 통과). migrate는 `No migration necessary`, `flyway_schema_history` 전후 `12:8bc314e96aa5e3a6`로 같음.
+- `check-go.sh` 전부 통과: 이미지·ID, healthy·재시작 0, 512m·0.55 CPU, uid 10001, `DEPLOY_ENV=production`·`GOMEMLIMIT=400MiB`·`ZONEINFO`, tzdb `2026c` 이름 595개(sha256 `b2d18a7c8fa81420`, go1.27.5), 스키마 13, Firebase 검증기·FCM 송신기 준비, ERROR·WARN 0, `delivery_outbox` 비어 있음, 정기 작업 한 번(바뀐 것 없음), 두 주소의 공개 API·`/login`·가짜 ID 토큰 401 `INVALID_ID_TOKEN`.
+- 메모리: 10.1 MiB(cgroup peak 25.9 MB, 한도 512 MiB). Kotlin은 같은 자리에서 169 MiB 안팎이었다(G8 1부 B). VM 사용 메모리 1.7Gi → 1.5Gi.
+- `snap.sh` 전후: 다른 컨테이너·포트·네트워크 그대로. 다른 서비스의 `sikr-backup-1`만 StartedAt·재시작 수가 바뀌었는데, 원래 재시작을 되풀이하는 컨테이너다(17878 → 17879회, 우리와 무관, 건드리지 않음).
+- `.env`: `.env.bak-20261230T103051Z`(600)를 만든 뒤 `SERVER_GO_IMAGE` 한 줄만 더함. 실기기 확인(Android 로그인·동기화·FCM 원격 해제, 웹 로그인·알람 저장, QR)은 사용자가 한다(런북 "사용자 실기기 확인").
+- 롤백 지점: 위 "현재 상태"의 첫 되돌리기(`rollback-go.sh 20261221T042002Z`). 관찰 기간에는 `20261221T042002Z` 폴더와 Kotlin 이미지 `letsalarm-server:20261221T005608Z`를 지우지 않는다.
 
 ## 운영 기록 2026-12-21 (20) — release `20261221T042002Z` (caddy·backup: 다크 화면 Google 버튼 흰 상자 없앰, 서버·DB·`.env`·Caddyfile 변경 없음, 사용자 승인 2026-12-21)
 

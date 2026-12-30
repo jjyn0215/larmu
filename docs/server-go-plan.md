@@ -244,6 +244,8 @@
 
 준비(G8 2부, 2026-12-30, 사용자 승인 "전환 준비 뒤 진행", 스크립트 리뷰 뒤 실행): 실행용 런북은 deploy/README "Go 서버 전환 런북", 스크립트는 `deploy/release/`의 `make-go-release.sh`(LXC)·`prepare-go.sh`·`cutover-go.sh`·`check-go.sh`·`rollback-go.sh`(VM)다. `compose.oracle.yaml`이 Go 서버(`SERVER_GO_IMAGE`, 512m, `GOMEMLIMIT 400MiB`, `ZONEINFO`)와 `migrate`를 갖고, 지금의 Kotlin compose를 얼린 `compose.oracle.kotlin.yaml`이 롤백 경로로 모든 Go release에 실린다(`.env`의 `SERVER_IMAGE`는 Kotlin 이미지로 남음). `.env`에 새로 넣는 값은 `SERVER_GO_IMAGE` 하나다. 1의 release·`.env.bak`·dump(sha256), 2의 "No migration necessary"(기록 전후 같음), 3, 4의 서버 쪽 확인(실기기 확인은 사용자), 5를 스크립트가 하고, `up` 뒤 확인이 하나라도 실패하면 스크립트가 바로 5를 돌린다. CI image amd64 잡의 `.github/ci/cutover-trial.sh`가 VM 모양의 가짜에서 전환·롤백·실패한 전환 두 가지를 끝까지 돌린다.
 
+결과(G8 2부 B, 2026-12-30 10:32 UTC = 19:32 KST): release `20261230T103051Z`로 전환했다(deploy/README 운영 기록 (21)). `prepare-go.sh`(Kotlin 상대 사전 확인 포함)와 `cutover-go.sh`의 확인이 모두 통과해 롤백하지 않았다. 중단 약 4초, 메모리 10 MiB, tzdb 2026c, Firebase·FCM 준비. 남은 것은 사용자 실기기 확인과 관찰 기간(S8, 4주) 뒤의 G9다.
+
 **롤백 게이트(전환 전 필수)**: Go 서버가 쓴 행을 Kotlin 서버가 읽을 수 있어야 한다. 비교 시험에 "Go로 시나리오 실행 → 같은 DB로 Kotlin 기동 → Kotlin API로 읽기·쓰기" 묶음을 둔다. 대상은 `sync_events`·`delivery_outbox`의 JSON(Kotlin이 strict로 읽음), 봉인 영수증(AES-GCM + AAD 형식), 세션 갱신 재생 암호문, 푸시 토큰 암호문·색인, 초대·QR·설치 키 HMAC, 철회 원장 파일 형식.
 
 결과(G7 1단계, 2026-12-29): 대상 여섯 가지를 한 DB에서 먼저 쓰고 전환 뒤 다른 서버가 읽고 쓰는 엄격 교차 시나리오 `rollback-gate`를 비교 시험에 두었다(GK가 롤백 방향, CI `parity` 잡에서 매 push). 대상마다 같은 방향을 보는 G3~G6 교차 시나리오와의 대응표는 `server-go/README.md` 'G7 롤백 게이트'.
