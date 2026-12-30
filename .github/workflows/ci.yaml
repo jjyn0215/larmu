@@ -52,6 +52,9 @@ jobs:
       - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
       # The Go server's draft (migrate service + Go image) layered over the local stack.
       - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml -f deploy/compose.server-go.yaml config --quiet
+      # The VM's production compose (the Go server since G8) and the frozen Kotlin one it keeps for the rollback.
+      - run: docker compose --env-file deploy/.env.example -f deploy/compose.oracle.yaml config --quiet
+      - run: docker compose --env-file deploy/.env.example -f deploy/compose.oracle.kotlin.yaml config --quiet
       # The push and CI tools (tools/push-branch.sh, push_check.py, ci-status.sh) on temporary repositories and a fake gh.
       - run: python3 -m venv /tmp/gfr-venv && /tmp/gfr-venv/bin/pip install -q git-filter-repo==2.47.0
       - run: tools/push-tools-test.sh
@@ -429,3 +432,8 @@ jobs:
       - name: data rehearsal trial
         if: matrix.arch == 'arm64'
         run: .github/ci/rehearsal-trial.sh lets-alarm-server-go:local lets-alarm-server:local
+      # G8: the switch scripts (deploy/release/*-go.sh) end to end on a stand-in for the VM: the switch, the rollback, and two
+      # failed switches rolled back by the script. On amd64, which has no rehearsal trial (the scripts are shell and compose).
+      - name: switch trial
+        if: matrix.arch == 'amd64'
+        run: .github/ci/cutover-trial.sh lets-alarm-server-go:local lets-alarm-server:local

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # G8: puts a CI run's arm64 Go image and the data rehearsal scripts on the A1 VM, from the LXC (deploy/README "G8 운영 데이터
-# 리허설"): deploy/rehearsal/send-go-image.sh <CI run id>
+# 리허설"): deploy/rehearsal/send-go-image.sh [--image-only] <CI run id>
+# --image-only (the switch, deploy/README "Go 서버 전환 런북"): steps 1 and 2 only, then it prints the tag and the VM's image ID
+# for deploy/release/prepare-go.sh.
 #   1. downloads the run's artifact server-go-image-arm64 (the image job saves it after the Go smoke) into a new temp dir and
 #      checks its sha256, tag and image ID
 #   2. `docker load`s it on the VM over ssh (nothing is built there) and checks the loaded ID and architecture. The ID
@@ -12,7 +14,9 @@
 set -Eeuo pipefail
 umask 077
 
-run_id=${1:?usage: send-go-image.sh <CI run id>}
+image_only=0
+if [ "${1:-}" = --image-only ]; then image_only=1; shift; fi
+run_id=${1:?usage: send-go-image.sh [--image-only] <CI run id>}
 [[ $run_id =~ ^[0-9]{1,20}$ ]] || { echo "the run id is a number" >&2; exit 2; }
 repo=${REHEARSAL_REPO:-jjyn0215/larmu}
 vm=${REHEARSAL_VM:-ubuntu@100.89.229.73}
@@ -56,6 +60,10 @@ case $loaded in
   *) echo "the VM loaded '$loaded', want '$id arm64' or '$manifest arm64'" >&2; exit 1 ;;
 esac
 echo "loaded on the VM: $tag ${vm_id:7:12} arm64 (the VM's image ID)"
+if [ "$image_only" = 1 ]; then
+  echo "for prepare-go.sh: $tag $vm_id"
+  exit 0
+fi
 
 dest="letsalarm/rehearsal/$sha"
 tar -C "$here" -cf - data-rehearsal.sh compare_reads.py | ssh_vm "mkdir -p ~/$dest && tar -C ~/$dest -xf - && chmod 0700 ~/$dest/data-rehearsal.sh"
