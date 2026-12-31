@@ -332,11 +332,14 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
 
   useEffect(() => {
     if (!active) return;
+    // On the click, not the press: unlocking takes the sound band away (RingBands) and the page under it moves up, so on a
+    // press it moved between the press and the release and the click landed on what came up (web V8, the server smoke). The
+    // press already gave the page its user activation, which the click is within.
     const unlock = () => { if (env.audio.state() === 'locked') void env.audio.unlock(); };
-    document.addEventListener('pointerdown', unlock, true);
+    document.addEventListener('click', unlock, true);
     document.addEventListener('keydown', unlock, true);
     return () => {
-      document.removeEventListener('pointerdown', unlock, true);
+      document.removeEventListener('click', unlock, true);
       document.removeEventListener('keydown', unlock, true);
     };
   }, [active, env]);

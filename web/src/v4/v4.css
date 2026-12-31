@@ -16,6 +16,15 @@
 
 :is([data-v3], [data-v3] *):not(#\#), :is([data-v3], [data-v3] *):not(#\#)::before, :is([data-v3], [data-v3] *):not(#\#)::after { all: revert-layer; }
 
+/* Line breaking by language (theme/lang.css, docs/i18n-plan.md 2.6 and the S2 review), which the isolation above takes back to
+   the browser's on the page's root (`.v4` is <html>) and so on everything under it (V8): Korean keeps words whole, Japanese
+   breaks between phrases, a word or phrase longer than its line still breaks anywhere (no box gets wider); Japanese and
+   Chinese headings balance their lines, so none ends with one character alone (the longhand: `text-wrap` would also undo a
+   screen-reader-only heading's nowrap). Other browsers ignore auto-phrase. */
+:root.v4:lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
+:root.v4:lang(ja) { word-break: auto-phrase; overflow-wrap: anywhere; }
+:root.v4:lang(ja) :is(h1, h2, h3), :root.v4:lang(zh) :is(h1, h2, h3) { word-break: auto-phrase; text-wrap-style: balance; }
+
 /* a picker's own root inside a modal dialog (ds/Overlay.tsx popRoot) */
 .pop-root { position: fixed; inset: var(--b2-sp-0); z-index: 1; pointer-events: none; }
 .pop-root:empty { display: none; }

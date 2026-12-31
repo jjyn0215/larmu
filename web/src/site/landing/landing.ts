@@ -99,6 +99,14 @@ function schemeChanged(): void {
    another tab's choice comes through the public pages' own listener (site/common.ts). */
 const moon = document.querySelector<HTMLButtonElement>('.lp-moon');
 const syncMoon = () => moon?.setAttribute('aria-pressed', String(shownScheme() === 'dark'));
+/*
+ * The sign-in button before the 3D stage: starting the stage (three.js, its shaders) holds the main thread for seconds on a
+ * slow device or where WebGL is drawn by the CPU (headless Chrome's SwiftShader: the e2e test of the button waited 4 s behind
+ * it, 2026-12), and Google's button would wait behind it. The stage waits until the button is drawn, refused or given up, or
+ * 3 s after the page's load at most (a landing whose sign-in state is still unknown, or a slow Google).
+ */
+let buttonSettled: () => void = () => {};
+const buttonDone = new Promise<void>((resolve) => { buttonSettled = resolve; });
 // Before startSite: it may call googleButton at once (a browser it already knows is signed out), which reads this flag.
 const LANDING_GIS = import.meta.env.VITE_LANDING_GIS === '1';
 startSite({ onSchemeChange: schemeChanged, onLandingStays: googleButton });
@@ -114,9 +122,9 @@ startSite({ onSchemeChange: schemeChanged, onLandingStays: googleButton });
  */
 function googleButton(): void {
   const mock = import.meta.env.DEV ? new URLSearchParams(location.search).get('mock') : null;
-  if (mock === null && !(LANDING_GIS && import.meta.env.VITE_GOOGLE_CLIENT_ID && window.isSecureContext)) return;
+  if (mock === null && !(LANDING_GIS && import.meta.env.VITE_GOOGLE_CLIENT_ID && window.isSecureContext)) { buttonSettled(); return; }
   const root = document.querySelector<HTMLElement>('.lp-gsi');
-  if (!root) return;
+  if (!root) { buttonSettled(); return; }
   const lang = document.documentElement.lang as Lang;
   void (async () => {
     const [{ startGoogleButton }, { inAppBrowser }] = await Promise.all([import('./signIn'), import('../../platform/inAppBrowser')]);
@@ -137,7 +145,7 @@ function googleButton(): void {
     root.setAttribute('data-wait', '');
     root.setAttribute('aria-hidden', 'true');
     root.setAttribute('inert', '');
-  });
+  }).finally(buttonSettled);
 }
 if (moon) {
   moon.hidden = false;
@@ -224,7 +232,8 @@ if (threeD) {
       })
       .catch(stills);
   };
-  const idle = () => (typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(start, { timeout: 2500 }) : setTimeout(start, 600));
+  const whenIdle = () => (typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(start, { timeout: 2500 }) : setTimeout(start, 600));
+  const idle = () => { void Promise.race([buttonDone, new Promise((r) => { setTimeout(r, 3000); })]).then(whenIdle); };
   if (document.readyState === 'complete') idle();
   else window.addEventListener('load', idle, { once: true });
   window.addEventListener('scroll', start, { once: true, passive: true });

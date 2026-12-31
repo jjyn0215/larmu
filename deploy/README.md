@@ -14,6 +14,7 @@
 > auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
 > 되돌릴 때(아래 운영 기록 (21)·(20)·(19)·(18)·(17)·(16)·(15)·(14)·(13)·(12)·(11)·(10)):
 > - **Go 서버를 Kotlin으로(DB 작업 없음, 아래 "Go 서버 전환 런북"의 롤백)**: screen 안에서 `~/letsalarm/releases/20261230T103051Z/deploy/release/rollback-go.sh 20261221T042002Z`. Kotlin compose로 `--no-deps server`를 올리고 `current`를 `20261221T042002Z`로 돌린다. 실패하면 같은 런북의 "롤백 실패". 전환 직전 dump는 `alarm-20261230T103208-105716.dump`(지우지 않는다).
+> - **G8 뒤 웹만 되돌리기**: 아래의 Kotlin 시기 release로 `--no-deps caddy backup`을 올리는 줄들은 `current`를 서버 compose가 Kotlin인 release로 옮기므로 G8 뒤에는 쓰지 않는다. 웹은 `rollback-web.sh <Go release ID>`로 Go release끼리만 오간다(아래 “웹 배포 (Go 서버 뒤)”). 옛 웹 번들이 필요하면 그 번들을 `make-web-release.sh <새 ID> --dist <번들>`로 새 웹 release로 만든다.
 > - 다크 흰 상자 수정만 되돌리기(서버·DB·`.env`·Caddyfile 무관): release `20261221T013345Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261221T013345Z`로(다크 화면에서 버튼 둘레가 다시 흰 상자로 보일 뿐이라 쓸 일은 없다).
 > - Google 버튼 표시 수정만 되돌리기(서버·DB·`.env`·Caddyfile 무관): release `20261221T005608Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261221T005608Z`로(랜딩 버튼이 다시 안 보이게 될 뿐이라 쓸 일은 없다).
 > - 0.2.4 웹을 (17)의 웹으로(DB·서버 무관): release `20261209T055326Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261209T055326Z`로. 2026-12-21 판 방침과 랜딩 버튼이 함께 빠진다(그 번들은 버튼이 꺼진 빌드와 12-04 판).
@@ -892,6 +893,8 @@ Docker 접근은 2026-10-15 승인된 `sudo -n usermod -aG docker ubuntu`로 설
 
 ## 빌드와 배포
 
+G8(2026-12-30) 뒤 서버는 Go다. 아래의 서버 이미지 빌드(installDist, VM의 `server-runtime.Dockerfile`)는 Kotlin 시기의 절차로 남긴다. Go 서버 이미지는 CI 아티팩트로 옮기고(“Go 서버 전환 런북”), 웹만 바꾸는 배포는 아래 “웹 배포 (Go 서버 뒤)”다.
+
 로컬 LXC에서 실행한다. `server:installDist`의 JVM jar는 CPU 독립적이며, 대상 ARM64 JRE 위에서 실행한다.
 LXC는 다른 작업과 공용(4코어)이다. Gradle은 `nice -n 10 ./gradlew --max-workers=2 …`로 하나씩 실행하고 끝나면 `./gradlew --stop`을 실행한다.
 `deploy/server.Dockerfile`은 `--build-arg GRADLE_MAX_WORKERS=<n>`(기본 2)을 받고, 내부 Gradle을 in-process Kotlin과 `nice`로 실행한다.
@@ -910,7 +913,7 @@ VITE_LANDING_GIS=1 PATH="$HOME/.local/bin:$PATH" pnpm -C web build:release
 # web/dist/ = web/dist/
 # deploy/ = compose.oracle.yaml, Caddyfile, server-runtime.Dockerfile, backup/, linux-repo/empty/ (LARMU_LINUX_REPO_DIR가 없을 때 Caddy가 붙이는 빈 폴더, 없으면 caddy가 뜨지 않음)
 # tar/scp로 ~/letsalarm/releases/<UTC-ID>/ 에 전송한다.
-# 서버 변경 없는 웹(·Caddyfile) 배포는 deploy/release/의 스크립트(snap·prepare-web·up-web·logs)를 records/<ID>-*.sh로 복사해 쓴다(운영 기록 (17)).
+# 서버 변경 없는 웹(·Caddyfile) 배포는 G8(2026-12-30) 뒤 아래 “웹 배포 (Go 서버 뒤)”의 make-web-release.sh로 묶는다(옛 Kotlin 시기 방법은 운영 기록 (17)).
 ```
 
 배포/업데이트 전에 VM에서 `free -h`, `df -h /`, `ss -lnt`, `docker stats --no-stream`을 기록한다.
@@ -950,13 +953,39 @@ docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.e
 2. **로컬 검증**(larmu-heavy, 그 커밋): `./gradlew :shared:jvmTest -PenableAndroid=false -PenableIos=false`, `pnpm -C web test`, `test:gen`, `node ui-contract/scripts/strings.mjs --check --release`. 웹 빌드는 위 “빌드와 배포”의 `VITE_LANDING_GIS=1 … build:release`.
 3. **번들 확인**: 랜딩 HTML(`dist/index.html`, `en/`, `ja/`)에 `class="lp-gsi"`와 `<meta name="referrer" content="strict-origin">`, 그 밖의 HTML은 `no-referrer`. `gis-*` 청크에 `accounts.google.com/gsi/client`. `/privacy/`와 `/en/privacy/`의 시행일이 배포일이고 이전 버전 줄이 “2026년 12월 4일 시행, 2026년 12월 2일 시행”. `/terms/`의 시행일은 2026년 12월 4일 그대로. 클라이언트 ID 값은 출력하지 않는다(있는지만 센다, (17)의 실수).
 4. **e2e(위젯을 켠 그 빌드)**: `LARMU_CADDY=<caddy 2.10> pnpm -C web test:e2e caddy`에서 켠 빌드 전용 “Google’s button on the landing runs under its CSP”가 통과하고 끈 빌드 전용은 건너뛴다. `VITE_LANDING_GIS=1 pnpm -C web test:e2e landing`(개발 서버도 켬)에서 켬 전용 “the Google button on”이 통과하고 끔 전용은 건너뛴다. 실제 Google 스크립트로 CSP를 보려면 `LARMU_REAL_GIS=1`(네트워크, 선택).
-5. **배포**: (17)과 같이 `deploy/release/`의 `snap`, `prepare-web`, `up-web`, `logs`로 caddy와 backup만. `.env`와 서버 이미지는 그대로다.
+5. **배포**: caddy와 backup만. `.env`와 서버 이미지는 그대로다. G8 뒤에는 아래 “웹 배포 (Go 서버 뒤)”의 스크립트로 한다(그 전에는 (17)과 같이 `snap`, 옛 `prepare-web`, `up-web`, `logs`).
 6. **배포 뒤 확인**: 로그아웃한 브라우저로 `https://larmu.app/`를 열어 히어로에 Google 버튼(로그인한 Google 계정이 있으면 “OO(으)로 계속”)이 보이고 콘솔에 CSP 위반이 없는지, `/privacy/`에 새 시행일과 7절 “첫 페이지의 Google 로그인 버튼” 소절이 있는지 본다. 승인된 JavaScript 원본 `https://larmu.app`은 2026-12-02부터 있다(아래 “사용자 콘솔 작업” (d)).
    진짜 Google로 버튼이 실제로 보이는지(대기 자리 `data-wait`가 풀리는지)를 꼭 본다. e2e의 Google 대역은 진짜와 다를 수 있다((18)에서 대역은 통과했는데 운영 버튼은 0×0에 머물렀다, (19)에서 대역을 진짜처럼 고침).
-7. **롤백**: 직전 release의 산출물을 그대로 다시 올린다(그 release의 compose로 `--no-deps caddy backup`, `current`를 그 ID로, (17)의 롤백 지점과 같은 방법). 그 번들에는 위젯이 꺼진 빌드와 2026-12-04 판 방침이 함께 들어 있다. **저장소 소스의 날짜는 고치지 않고 다시 빌드하지 않는다.** `effective.json`만 되돌리면 배포 빌드가 거부하고(이전 버전 줄의 2026-12-04보다 늦지 않음), 15절 이전 버전 줄까지 지우면 개정 B 본문이 옛 시행일로 나간다. 개정 B를 다시 내보낼 때는 1번부터 그 배포일로 한다. 그사이 만든 계정의 정책 버전은 배포일 값으로 남는다(서버는 비교하지 않는다).
+7. **롤백**: 직전 release의 산출물을 그대로 다시 올린다(그 release의 compose로 `--no-deps caddy backup`, `current`를 그 ID로, (17)의 롤백 지점과 같은 방법. G8 뒤에는 `rollback-web.sh <직전 release ID>`). 그 번들에는 위젯이 꺼진 빌드와 2026-12-04 판 방침이 함께 들어 있다. **저장소 소스의 날짜는 고치지 않고 다시 빌드하지 않는다.** `effective.json`만 되돌리면 배포 빌드가 거부하고(이전 버전 줄의 2026-12-04보다 늦지 않음), 15절 이전 버전 줄까지 지우면 개정 B 본문이 옛 시행일로 나간다. 개정 B를 다시 내보낼 때는 1번부터 그 배포일로 한다. 그사이 만든 계정의 정책 버전은 배포일 값으로 남는다(서버는 비교하지 않는다).
 
 **알려진 제약 — 서비스를 지정하지 않은 `up` 금지(2026-10-28)**: VM의 Docker Compose가 **v5.6.1**로 바뀐 뒤(컨테이너는 v5.3.1로 만들어졌다. 10-27 VM 재시작 무렵 호스트 갱신으로 보이며 우리 작업이 아니다)부터, 서비스를 지정하지 않은 `up`은 설정 해시가 같아도 **postgres를 재생성**한다. 배포 전 상태의 옛 compose로 dry-run해도 같았다. 그래서 이 런북과 deploy-plan의 `up`은 모두 `--no-deps`와 서비스 이름을 쓴다: 서버는 `… --no-deps … server`, 웹·백업은 `… --no-deps … caddy backup`, 터널은 `… --no-deps … cloudflared`. dry-run도 같은 서비스 지정으로 하고, 출력에 postgres가 없어야 한다. postgres를 다시 만들 일이 생기면(이미지 변경 등) 따로 승인받아 `--no-deps postgres`로만 한다.
 기존 DB 볼륨이 있으면 POSTGRES_PASSWORD만 바꿔도 실제 DB 암호는 바뀌지 않는다. 이번 배포는 신규 볼륨/신규 비밀번호다.
+
+### 웹 배포 (Go 서버 뒤) — G8 뒤 웹만 바꾸는 배포 (2026-12-30, 브랜치 `web-v8`)
+
+G8 뒤 `current`는 Go release다(`20261230T103051Z`). 여기에는 Kotlin 시기의 `server/`(installDist)와 `server-runtime.Dockerfile`이 없어서, 현재 release의 `server/`를 복사하던 옛 `prepare-web.sh`는 쓸 수 없다. 웹(`web/dist`)과 Caddyfile·backup 스크립트만 바꾸는 배포는 아래 스크립트로 한다(`deploy/release/README.md` 표). 바꾸는 컨테이너는 caddy와 backup뿐이다(`--no-deps caddy backup`). server·postgres·cloudflared, `.env`의 내용, DB는 건드리지 않는다. CI 시험은 `.github/ci/web-release-trial.sh`(smoke go 잡): VM 모양의 가짜에 이 커밋의 Go 이미지와 웹 빌드로 배포, 손 롤백, 확인 실패의 자동 롤백, Kotlin release로의 롤백 거부, 서버가 바뀌는 prepare의 거부, server 컨테이너가 없을 때 prepare와 롤백의 거부, 추적하지 않는 파일이 있을 때 make-web-release의 거부.
+
+**지금 VM의 모양(2026-12-30)**: caddy와 backup은 아직 Kotlin release `20261221T042002Z` 폴더에서 돈다(G8은 server만 다시 만들었다). 첫 웹 배포의 prepare는 두 컨테이너가 current(Go release)의 compose와 폴더만 다르고 설정과 파일(Caddyfile, `web/dist`, `linux-repo/empty`, `backup/`)이 같은지 확인한다. 그래서 첫 웹 배포의 롤백 대상은 current `20261230T103051Z`이고, 롤백하면 caddy와 backup이 그 폴더의 같은 파일로 돈다.
+
+1. **LXC**: 배포할 커밋의 깨끗한 worktree에서(`web/.env.local`이 있어야 한다, 위 “빌드와 배포”)
+   ```bash
+   VITE_LANDING_GIS=1 PATH="$HOME/.local/bin:$PATH" pnpm -C web build:release
+   deploy/release/make-web-release.sh <UTC-ID>     # web/dist, 그 커밋의 deploy 파일과 마이그레이션 → VM releases/, records/<ID>-prepare-web.sh
+   ```
+   web·ui-contract·docs/legal·deploy에 커밋하지 않은 변경이나 추적하지 않는 파일(gitignore된 것은 빼고)이 있으면 거부한다(빌드가 커밋과 다를 수 있음). `web/dist`는 파일마다 sha256 목록(`web/dist-manifest.sha256`)과 함께 가고, VM에서 그 목록으로 먼저 검사한다.
+2. **VM**(screen 안, 05:00~10:00 KST는 피한다. Caddy가 휴대폰의 API도 나른다):
+   ```bash
+   ~/letsalarm/records/<ID>-prepare-web.sh <ID> 2>&1 | tee ~/letsalarm/records/<ID>-prepare.txt
+   ~/letsalarm/releases/<ID>/deploy/release/up-web.sh <ID>
+   ```
+   - prepare는 아무 컨테이너도 바꾸지 않는다. 검사: tgz sha256, dist = 목록(파일 수까지), current가 Go release(`compose.oracle.kotlin.yaml`이 있음), 마이그레이션·`compose.oracle.kotlin.yaml`·caddy와 backup 밖의 서비스가 current와 같음(release 경로만 다름), Caddyfile·`backup/`·`linux-repo/empty`는 같음/바뀜을 알림, `.env.bak-<ID>`(cp -p, 내용 그대로), 실행 중인 postgres·server·cloudflared의 설정 해시 = 새 compose(postgres와 server는 떠 있어야 하고, 없어도 되는 것은 프로필인 cloudflared뿐), 실행 중인 caddy·backup = current가 주는 것, `--dry-run caddy backup`이 그 둘만 건드림, `check-web.sh --before`(지금 웹에 공개 확인: 거짓 실패로 좋은 배포를 되돌리지 않게), 마지막에 `records/<ID>-web.state`. 실패하면 상태 파일이 없고 up-web.sh는 시작하지 않는다(새 ID로 다시).
+   - up-web은 가드(screen, 시간, current와 설정 해시가 prepare 때 그대로) 뒤 `up -d --no-build --no-deps --wait caddy backup`, `check-web.sh`, 모두 통과하면 `current`를 이 release로. 출력은 `records/<ID>-up-web.txt`에도 남는다. backup은 다시 뜰 때 첫 dump를 바로 만들고(`backup-loop.sh`), 건강 확인이 60초 간격이라 `--wait`가 1분 남짓 걸린다.
+   - `up` 뒤 어느 확인이든 실패하거나 Ctrl-C·HUP·TERM이 오면 바로 `rollback-web.sh <직전 release>`로 되돌리고 exit 1, `current`는 그대로다. 롤백도 실패하면 exit 3이다(아래 “롤백 실패”).
+3. **확인**(`check-web.sh <ID> <since>`, 배포 뒤 아무 때나 다시 돌려도 된다, 읽기만): caddy running·재시작 0, backup healthy·재시작 0, 마운트가 이 release(`/etc/caddy/Caddyfile`, `/srv` = `web/dist`, `/scripts` = `deploy/backup`), postgres·server·cloudflared가 prepare 때와 같은 컨테이너·시작 시각, `WEB_PUBLIC_URLS`(기본 `https://larmu.app http://100.89.229.73`)마다 `/`·`/login` 200(앱 루트), `/api/health/ready` = ready, Caddy 직접 주소(http)에서는 `/`·`/login`·app.html의 첫 스크립트가 release 파일과 바이트까지 같음(Cloudflare 캐시를 거치지 않는 쪽만 비교), caddy error 줄 수(정보), backup의 첫 dump와 실패 없음. 그다음 그 판의 사람 확인(예: 위 “웹 배포 절차” 6번, V8 판은 TASKS의 사용자 확인 목록).
+4. **롤백(손으로)**: `~/letsalarm/releases/<ID>/deploy/release/rollback-web.sh <직전 release ID>`(어느 Go release의 사본이든 된다). 그 release의 compose가 실행 중인 postgres·server·cloudflared와 같을 때만 caddy와 backup을 그 release로 다시 만들고 `current`를 옮긴다(postgres나 server 컨테이너가 없으면 거부, 서버 쪽을 먼저 본다). Kotlin release(`20261221T042002Z`)나 서버가 다른 release는 거부한다(서버 롤백은 `rollback-go.sh`). 저장소 소스를 고쳐 다시 빌드하지 않는다(위 7번과 같은 이유).
+   - **롤백 실패**: 출력의 `rollback-web:` 문구와 `docker logs letsalarm-caddy-1`(또는 `backup-1`)을 본다 → `rollback-web.sh <직전 release ID>`를 다시 → 그래도 caddy가 뜨지 않으면 방금 배포한 release로 `docker compose -p letsalarm --env-file ~/letsalarm/.env --env-file ~/letsalarm/firebase.env -f ~/letsalarm/releases/<ID>/deploy/compose.oracle.yaml up -d --no-build --no-deps --wait caddy backup`(임시 복구, 그 compose의 서버 쪽은 prepare가 같다고 확인했다) → 바로 보고. 롤백 중에는 Ctrl-C를 누르지 않는다(docker CLI가 신호를 받아 중간에 멈출 수 있다).
+5. **남는 것과 지우지 않을 것**: `records/<ID>-{prepare.txt,web.state,up-web.txt,snap-before.txt,snap-after.txt}`, `<UTC>-rollback-web.txt`, `.env.bak-<ID>`. 직전 release 폴더는 caddy와 backup의 롤백 원본이라 다음 웹 배포가 확인될 때까지 지우지 않는다. G8 관찰 기간(~2027-01-27)에는 Go release `20261230T103051Z`(첫 웹 배포의 롤백 대상)와 Kotlin release `20261221T042002Z`(지금 caddy·backup의 bind mount 원본이자 서버 롤백의 release), Kotlin 이미지를 지우지 않는다(“Go 서버 전환 런북”).
+6. **서버 롤백과 겹칠 때**: 웹 배포 뒤 서버를 Kotlin으로 되돌리면(`rollback-go.sh 20261221T042002Z`) `current`는 Kotlin release로 가고 caddy와 backup은 웹 release에서 계속 돈다. 그 상태에서 prepare-web.sh는 current가 Go release가 아니라서 거부한다. 다시 Go로 전환한 뒤 웹을 배포한다.
 
 ## 검증·자원 예산
 

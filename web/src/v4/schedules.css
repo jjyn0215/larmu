@@ -172,7 +172,9 @@
 .fr-v { display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--b2-sp-1); text-align: end; color: var(--b2-text-2); }
 .fr-stack { display: grid; justify-items: end; gap: var(--b2-sp-0); }
 .fr-stack small { font-size: var(--b2-fs-xs); color: var(--b2-text-3); }
-.fr .pick { width: 55%; min-width: 0; }
+/* A picker takes 55 % of the row, more when its value needs it (a long word, 200 % text): on a line of its own under the label
+   when they do not fit side by side (the row wraps), up to the row's width; only a value wider than that (a group's long name) ends in an ellipsis. */
+.fr .pick { flex: 0 1 auto; min-width: 55%; max-width: 100%; margin-inline-start: auto; }
 .fr.col { display: grid; justify-content: stretch; gap: var(--b2-sp-1); }
 .ed-sec { display: grid; gap: var(--b2-sp-1); }
 .ed-list { display: grid; }

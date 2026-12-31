@@ -1951,3 +1951,21 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 갱신을 맡은 호출이 취소되면 실패로 적지 않는다(전에는 같은 토큰으로 이미 보낸 요청이 나중에 401을 받아도 갱신하지 않고 끝났다). 그 갱신을 기다리던 호출은 다시 판단해 스스로 갱신할 수 있다.
 - 실패 기록을 하나뿐인 자리에서 토큰마다로 바꿨다. tA 갱신이 tB를 저장한 뒤 결과 적기가 늦는 사이 tB 갱신이 실패하면, tA의 성공이 그 기록을 지워 늦게 온 tB의 401이 같은 갱신을 다시 열던 문제. 이 순서를 시험에서 만들려고 결과를 적기 직전의 `settling` 고리(시험용)를 뒀다.
 - 로컬(LXC): `:core:data` 52(+계약 8 건너뜀), 고치기 전 코드에서 새 시험 3개 실패, 변이 3개 모두 잡힘. CI #182 결과도 `docs/android-next-verification.md`에 적었다.
+
+## 웹 V8 1: G8 뒤 웹만 바꾸는 배포 경로(2026-12-30, 브랜치 `web-v8`)
+
+- G8 뒤 `current`는 Go release라 Kotlin 시기 `server/`·`server-runtime.Dockerfile`이 없어, 그것을 복사하던 옛 `prepare-web.sh`로는 웹 배포가 막혀 있었다(G8 남은 이슈). 새 경로: `make-web-release.sh`(LXC, 그 커밋의 deploy 파일·마이그레이션을 Go release와 같은 구성으로, `web/dist`는 파일마다 sha256 목록과 함께) → `prepare-web.sh`(다시 씀) → `up-web.sh`(다시 씀, cutover-go식 가드·자동 롤백·로그) → `check-web.sh`(새) → `rollback-web.sh`(새). 바꾸는 컨테이너는 caddy와 backup뿐이고(`--no-deps caddy backup`), server·postgres·cloudflared는 prepare가 설정 해시로, check가 컨테이너 ID·시작 시각으로 그대로인지 본다.
+- VM의 지금 모양을 그대로 받는다: caddy와 backup은 Kotlin release `20261221T042002Z` 폴더에서 돈다(G8은 server만). prepare는 두 컨테이너가 만들어진 compose(라벨)를 찾아, current(Go release)의 compose와 폴더만 다르고 설정·파일이 같은지 확인한다. 그래서 첫 웹 배포의 롤백 대상은 current다. `rollback-web.sh`는 서버 쪽이 실행 중인 것과 같은 release만 받아, Kotlin release로 `current`를 옮기는 일을 막는다.
+- G8 리뷰에서 나온 원칙을 웹에도: 공개 확인을 배포 전에 지금 웹 상대로 먼저(`check-web.sh --before`, 거짓 실패로 좋은 배포를 되돌리지 않게), 상태 파일은 prepare 끝에만, 롤백 실패 손 절차, 롤백 중 Ctrl-C 금지, 05~10시 KST 피함(Caddy가 휴대폰 API도 나름).
+- CI 시험 `.github/ci/web-release-trial.sh`를 smoke go 잡에 넣었다(이미 Go 이미지와 웹 빌드가 있고, 가장 긴 잡보다 짧음). VM처럼 Kotlin release에서 caddy·backup, Go release에서 postgres·migrate·server를 띄우고, 실제 웹 빌드로 배포 → 손 롤백 → 닿지 않는 주소로 확인 실패 시 자동 롤백 → Kotlin release로의 롤백 거부 → `.env`의 서버 이미지가 바뀐 prepare 거부를 본다. Caddy의 포트가 VM Tailscale 주소에 고정이라 잡에서 그 주소를 러너 loopback에 더한다. 로컬 LXC는 디스크(3.7G)로 Go 이미지를 만들 수 없어 이 시험은 CI에서만 돌렸다.
+
+## 웹 V8 2: v4 기본값과 6절 자동 검사(2026-12-30, 브랜치 `web-v8`)
+
+- 빌드 기본값을 v4로(`app/uiFlag.ts` `buildDefaultV4`, `VITE_WEB_V4=0`이면 끔, vitest만 끔). `?ui=v3` 되돌림과 그 기억은 V8 뒤 2주(V9에서 지움). env 파일 대신 코드 기본값인 것은 `web/.env.*`가 `.gitignore` 비밀 구역이라서다. e2e는 Playwright 프로젝트 `v4`(새 spec과 `responsive.spec.ts`)와 `v3`(옛 spec, 저장소에 `{"v4":false}`)로 나눴다. 자세한 기록은 `docs/web-v4-plan.md` 3.11.
+- 6.1 자동분: `e2e/v4/tokens.spec.ts`(계산값 날값, 화면 12개와 열린 상태 9개, 울림 화면, 1440과 390, 라이트와 다크, 심은 날값 10개를 먼저 잡아야 통과)와 `i18n-sheets.spec.ts`의 v4 넘침 검사(ko, en, ja, en-XA × v4 화면 9개, 1280 100%와 200%, 390). 날값은 목록 둘째 줄 들여쓰기(토큰의 합) 하나로 허용 목록에 넣었다. 넘침 검사가 찾은 것: 편집기 선택 칸의 말줄임(55% 고정), v4에서 빠져 있던 언어별 줄바꿈(V2의 `all: revert`), 좁은 띠에서 일본어가 글자 단위로 줄바꿈. 셋 다 CSS로 고쳤다.
+- 간헐 실패: `responsive.spec.ts:137`은 Vite가 `react/jsx-dev-runtime`을 늦게 묶으며 React가 두 벌 실린 것(`optimizeDeps.include`), `landing.spec.ts:536`은 3D 무대가 주 스레드를 막아 Google 단추 준비가 5초를 넘긴 것(무대를 단추 준비 또는 3초 뒤로).
+- 번들(gzip, vite 보고): 앱 첫 진입 JS 180.4KB(`app` 93.7, `react` 58.5, `zod` 26.5, `schemeCore` 1.1, `preload-helper` 0.7), V0 176.6KB에서 +3.8KB(기준 +20KB 이하). `app.css` 27.7KB(V0 27.5). v4 화면 CSS(`v4.css` 24.4KB)와 화면 청크는 지금처럼 지연 로드다.
+- 스모크(`web/smoke/server.spec.ts`) 선택자를 v4로 바꿨다. 실서버 스택이 필요해 CI smoke 잡에서만 돈다.
+- 로컬: v4 프로젝트 전체 390개 통과(15.3분), 넘침 검사 36개, 날값 검사 4개, `lint-b2` 0, vitest는 sparse checkout에 `server/`가 없어 `legal.test.ts` 하나만 실패(파일 없음). 이 LXC의 headless Chrome은 한 페이지로 dev 서버를 수십 번 열면 `net::ERR_INSUFFICIENT_RESOURCES`로 빈 화면이 된다(master도 같음, CI에서는 없음). 실기기 확인(6.1)은 사용자 몫으로 남았다.
+- 첫 CI(#177)에서 스모크 두 잡이 같은 곳에서 실패했다: 새로 고친 뒤 "멤버와 권한" 탭 클릭이 먹지 않음. 추적을 보니 울리는 브라우저의 소리 잠김 띠가 첫 `pointerdown`에 사라지며 화면이 올라가 클릭이 다른 곳에 떨어졌다(실사용자도 겪는 앱 버그). 소리 풀기를 클릭으로 옮기고 단위 시험을 더했다(되돌리면 실패).
+- 리뷰 남은 이슈 셋(배포 전): prepare-web·rollback-web은 postgres나 server 컨테이너가 없으면 멈춘다(없어도 되는 것은 프로필인 cloudflared뿐). make-web-release는 추적하지 않는 파일도 깨끗함 검사에 넣는다(gitignore된 것은 빼고). deploy README에 관찰 기간(~2027-01-27) 동안 Go release `20261230T103051Z`와 Kotlin release `20261221T042002Z`를 지우지 않는다고 적었다. CI 시험에 server 컨테이너가 없는 경우(prepare와 rollback 거부)와 추적하지 않는 파일(make-web-release 거부)을 더했다.
