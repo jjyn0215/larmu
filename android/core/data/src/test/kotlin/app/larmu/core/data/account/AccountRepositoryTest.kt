@@ -6,10 +6,14 @@ import app.larmu.core.data.net.ApiResult
 import app.larmu.core.data.net.LarmuApi
 import app.larmu.core.data.net.apiCall
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -355,6 +359,78 @@ class AccountRepositoryTest {
     }
 
     @Test
+    fun aCancelledRenewalIsNoFailureSoALaterAnswersRenewal() = runTest {
+        signedIn("t1")
+        val gate = CompletableDeferred<Unit>()
+        tokens.silentGate = gate
+        val lateAnswers = CompletableDeferred<Unit>()
+
+        val runner = async { accounts.authorized { ApiResult.Failure(401, "UNAUTHENTICATED") } }
+        runCurrent()
+        // Sent with t1 while t1's renewal runs; its 401 comes only after that renewal's call was cancelled.
+        val late = async { accounts.authorized { bearer -> lateAnswers.await(); unauthenticatedUnless(bearer, "Bearer t2") } }
+        runCurrent()
+        runner.cancel()
+        runCurrent()
+        assertEquals(1, tokens.silentAsked.size)
+
+        tokens.silentGate = null
+        server.enqueue(json(200, login("t2", alarm = false, epoch = "2")))
+        lateAnswers.complete(Unit)
+        assertEquals("a cancelled renewal failed nothing: renewed again", ApiResult.Ok(Unit), late.await())
+        assertEquals(2, tokens.silentAsked.size)
+        assertEquals("t2", store.session.value!!.token)
+    }
+
+    @Test
+    fun theCallsWaitingForACancelledRenewalRenewThemselves() = runTest {
+        signedIn("t1")
+        val gate = CompletableDeferred<Unit>()
+        tokens.silentGate = gate
+
+        val runner = async { accounts.authorized { ApiResult.Failure(401, "UNAUTHENTICATED") } }
+        runCurrent()
+        val waiting = async { accounts.authorized { bearer -> unauthenticatedUnless(bearer, "Bearer t2") } }
+        runCurrent()
+        assertEquals("it joined the running renewal", 1, tokens.silentAsked.size)
+        tokens.silentGate = null
+        server.enqueue(json(200, login("t2", alarm = false, epoch = "2")))
+        runner.cancel()
+
+        assertEquals(ApiResult.Ok(Unit), waiting.await())
+        assertEquals("it ran its own renewal", 2, tokens.silentAsked.size)
+    }
+
+    @Test
+    fun anOlderRenewalSettlingLateKeepsTheFailureOfTheTokenInUse() = runTest {
+        signedIn("tA")
+        val aSettles = CompletableDeferred<Unit>()
+        accounts.settling = { token -> if (token == "tA") aSettles.await() }
+        server.enqueue(json(200, login("tB", alarm = false, epoch = "2")))
+
+        // tA's renewal stores tB, then its settling is held.
+        val first = async { accounts.authorized { bearer -> unauthenticatedUnless(bearer, "Bearer tB") } }
+        withContext(Dispatchers.Default) { withTimeout(10_000) { store.session.first { it?.token == "tB" } } }
+        runCurrent()
+        // A request with tB, its 401 late; then tB's renewal fails (no connection) and settles first.
+        val lateAnswers = CompletableDeferred<Unit>()
+        val lateB = async { accounts.authorized { lateAnswers.await(); ApiResult.Failure(401, "UNAUTHENTICATED") } }
+        runCurrent()
+        tokens.silentAnswer = IdToken.NoConnection
+        val failedB = accounts.authorized { ApiResult.Failure(401, "UNAUTHENTICATED") }
+        assertTrue((failedB as ApiResult.Failure).unauthenticated)
+        assertEquals(2, tokens.silentAsked.size)
+        // tA's renewal settles now: it succeeded, and must not clear tB's failure.
+        aSettles.complete(Unit)
+        assertEquals(ApiResult.Ok(Unit), first.await())
+        lateAnswers.complete(Unit)
+
+        assertTrue((lateB.await() as ApiResult.Failure).unauthenticated)
+        assertEquals("tB's failure is shared with the request it outlived, not tried again", 2, tokens.silentAsked.size)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun a401WhoseBodyDoesNotReadStrictlyIsTheAnswerNotRenewed() = runTest {
         val strict = AccountRepository(api, store, listOf(tokens), { FACTS }, POLICY, errors = ApiJson.strict)
         signedIn("t1")
@@ -485,6 +561,9 @@ class AccountRepositoryTest {
         assertEquals(ApiResult.Failure(401, AccountRepository.NOT_SIGNED_IN), answer)
         assertEquals(0, server.requestCount)
     }
+
+    private fun unauthenticatedUnless(bearer: String, ok: String): ApiResult<Unit> =
+        if (bearer == ok) ApiResult.Ok(Unit) else ApiResult.Failure(401, "UNAUTHENTICATED")
 
     private fun signedIn(token: String, receiving: Boolean = true, refresh: String? = null) =
         store.save(Session(token, "u1", "d1", "1", "2027-03-30T00:00:00Z", IdTokenSource.DEV, "alice", "Alice", null, receiving, "g1", refresh))

@@ -13,6 +13,7 @@ import app.larmu.core.data.net.apiCallNoBody
 import app.larmu.core.logic.AlarmRules
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.StateFlow
@@ -82,10 +83,11 @@ class AccountRepository(
 
     /** The renewal of one session token, joined by every call whose 401 finds that token in use ([renewed]). */
     private class Flight(val session: Session) {
-        val done = CompletableDeferred<Boolean>()
+        /** True when renewed, false when it failed; null when the call running it was cancelled first (nothing learned). */
+        val done = CompletableDeferred<Boolean?>()
     }
 
-    /** Guards [running] and [lastFailure]. */
+    /** Guards [running] and [failures]. */
     private val flights = Mutex()
 
     /** The renewal running for each token, until it ends; never replaced while it runs. */
@@ -94,8 +96,14 @@ class AccountRepository(
     /** Renewals ended so far: a call notes it before asking, to know which ended after its request went out. */
     private val renewalsEnded = AtomicLong()
 
-    /** The token whose last renewal failed, and that renewal's number in [renewalsEnded]. */
-    private var lastFailure: Pair<String, Long>? = null
+    /**
+     * The token in use whose last renewal failed, with that renewal's number in [renewalsEnded]. Keyed by token: a renewal
+     * settling clears or writes only its own token's entry, and entries of tokens no longer in use are dropped (one at most).
+     */
+    private val failures = mutableMapOf<String, Long>()
+
+    /** Tests only: runs as a renewal settles, before its outcome is noted (to hold an older renewal's settling). */
+    internal var settling: suspend (token: String) -> Unit = {}
 
     /** Whether [provider]'s sign-in can run in this build and on this phone. */
     fun canSignIn(provider: String): Boolean = api != null && source(provider)?.available() == true
@@ -225,42 +233,59 @@ class AccountRepository(
      * - the renewal of the token in use now failed after this request went out: share that failure, try nothing;
      * - else this call runs one. A failure is shared with every call that waited for it or whose request it outlived; a 401 on
      *   a request sent after it starts a new one.
-     * The outcome is the stored session of [stale]'s generation, if any.
+     * A renewal whose call was cancelled learned nothing: it is not a failure (R3-1 third review), so its waiters decide again
+     * and a later 401 renews. The outcome is the stored session of [stale]'s generation, if any.
      */
     private suspend fun renewed(stale: Session, sent: Long): Renewal {
-        val (joined, runs) = flights.withLock {
-            val current = store.session.value ?: return Renewal.Failed
-            if (current.generation != stale.generation) return Renewal.Changed
-            val inFlight = running[current.token]
-            when {
-                inFlight != null -> inFlight to false
-                current.token != stale.token -> return Renewal.Done(current)
-                lastFailure?.let { (token, at) -> token == current.token && at > sent } == true -> return Renewal.Failed
-                else -> Flight(current).also { running[current.token] = it } to true
-            }
-        }
-        if (runs) {
-            var ok = false
-            try {
-                ok = serverLogin.withLock { renewNow(joined.session) }
-            } finally {
-                withContext(NonCancellable) {
-                    flights.withLock {
-                        if (running[joined.session.token] === joined) running.remove(joined.session.token)
-                        val at = renewalsEnded.incrementAndGet()
-                        lastFailure = if (ok) null else joined.session.token to at
-                    }
+        while (true) {
+            val (joined, runs) = flights.withLock {
+                val current = store.session.value ?: return Renewal.Failed
+                if (current.generation != stale.generation) return Renewal.Changed
+                val inFlight = running[current.token]
+                when {
+                    inFlight != null -> inFlight to false
+                    current.token != stale.token -> return Renewal.Done(current)
+                    failures[current.token]?.let { at -> at > sent } == true -> return Renewal.Failed
+                    else -> Flight(current).also { running[current.token] = it } to true
                 }
-                joined.done.complete(ok)
+            }
+            if (runs) runRenewal(joined)
+            val ok = joined.done.await() ?: continue
+            val current = store.session.value
+            return when {
+                current == null -> Renewal.Failed
+                current.generation != stale.generation -> Renewal.Changed
+                !ok || current.token == stale.token -> Renewal.Failed
+                else -> Renewal.Done(current)
             }
         }
-        val ok = joined.done.await()
-        val current = store.session.value
-        return when {
-            current == null -> Renewal.Failed
-            current.generation != stale.generation -> Renewal.Changed
-            !ok || current.token == stale.token -> Renewal.Failed
-            else -> Renewal.Done(current)
+    }
+
+    /** Runs [flight]'s renewal and notes its outcome for its token only: renewed, failed, or nothing (cancelled). */
+    private suspend fun runRenewal(flight: Flight) {
+        val token = flight.session.token
+        var outcome: Boolean? = false
+        try {
+            outcome = serverLogin.withLock { renewNow(flight.session) }
+        } catch (e: CancellationException) {
+            outcome = null
+            throw e
+        } finally {
+            withContext(NonCancellable) {
+                settling(token)
+                flights.withLock {
+                    if (running[token] === flight) running.remove(token)
+                    val at = renewalsEnded.incrementAndGet()
+                    when (outcome) {
+                        true -> failures.remove(token)
+                        false -> failures[token] = at
+                        null -> Unit
+                    }
+                    val inUse = store.session.value?.token
+                    failures.keys.retainAll { it == inUse }
+                }
+            }
+            flight.done.complete(outcome)
         }
     }
 
