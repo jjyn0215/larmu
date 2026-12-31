@@ -76,6 +76,10 @@ interface LedgerDao {
     @Query("UPDATE occurrence SET finalized = 1, updated_at = :at WHERE occurrence_id = :occurrenceId AND finalized = 0")
     suspend fun finalize(occurrenceId: String, at: Long): Int
 
+    /** The end marks go: the owner they were of is not the occurrence's any more (`LedgerStore.changeOwner`). */
+    @Query("UPDATE occurrence SET cancelled = 0, cancel_reason = NULL, finalized = 0, updated_at = :at WHERE occurrence_id = :occurrenceId")
+    suspend fun reopen(occurrenceId: String, at: Long): Int
+
     @Insert
     suspend fun insertEvent(event: OccurrenceEventEntity): Long
 
@@ -105,4 +109,7 @@ interface LedgerDao {
 
     @Upsert
     suspend fun putState(state: EngineStateEntity)
+
+    @Query("DELETE FROM engine_state WHERE name = :name")
+    suspend fun dropState(name: String): Int
 }

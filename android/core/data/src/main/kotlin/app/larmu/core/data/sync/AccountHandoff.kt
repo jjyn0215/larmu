@@ -6,11 +6,14 @@ import app.larmu.core.data.LedgerStore
 import app.larmu.core.data.MemberEvent
 import app.larmu.core.data.Owner
 import app.larmu.core.data.db.AccountDao
+import app.larmu.core.data.db.AccountEffectEntity
 import app.larmu.core.data.db.AccountInboxEntity
+import app.larmu.core.data.db.AccountOwnStateEntity
 import app.larmu.core.data.db.AccountParticipationEntity
 import app.larmu.core.data.db.LarmuDatabase
 import app.larmu.core.data.db.PendingAckEntity
 import app.larmu.core.logic.ActionType
+import app.larmu.core.logic.AlarmScope
 import app.larmu.core.logic.ApplyResult
 import app.larmu.core.logic.Outcome
 import app.larmu.core.logic.plan.AlarmPlan
@@ -19,6 +22,8 @@ import app.larmu.core.logic.protocol.AckStatus
 import app.larmu.core.logic.protocol.EffectDto
 import app.larmu.core.logic.protocol.OwnStateDto
 import app.larmu.core.logic.ring.GroupEffect
+import app.larmu.core.logic.ring.OccurrenceStatus
+import app.larmu.core.logic.ring.OwnKind
 import app.larmu.core.logic.ring.OwnState
 import app.larmu.core.logic.ring.ReceiverConsent
 import dagger.Lazy
@@ -59,8 +64,16 @@ class AccountHandoff @Inject constructor(
     private val db get() = database.get()
     private val dao: AccountDao get() = db.account()
 
-    /** Takes every delivery waiting into the occurrence ledger (see the class); how many. */
-    suspend fun drain(now: Instant): Int = db.withTransaction {
+    /**
+     * Takes every delivery waiting into the occurrence ledger (see the class); how many. The first after the update from
+     * version 2 hands the alarm core what the account ledger holds first ([handOver]).
+     */
+    suspend fun drain(now: Instant): Int {
+        handOver()
+        return take(now)
+    }
+
+    private suspend fun take(now: Instant): Int = db.withTransaction {
         val rows = dao.inbox()
         if (rows.isEmpty()) return@withTransaction 0
         val sync = dao.sync()
@@ -96,6 +109,78 @@ class AccountHandoff @Inject constructor(
         rows.size
     }
 
+    /**
+     * After the update from version 2 ([LarmuDatabase.HAND_OVER_ACCOUNT], R3-2b review, ADR 0045 decision 3): what version 2
+     * synced is in the account ledger only. Every own state and effect it holds goes into the inbox as a snapshot's would
+     * (`AccountLedger.replace`: the same deliveries, so the snapshot that follows adds nothing twice), an effect revoked since
+     * after its revocation (it is revoked now: refused when it comes, its counts counted), then the mark goes. In a
+     * transaction of its own, before the deliveries are taken: should taking them fail, they wait in the inbox ([dismisses]).
+     */
+    private suspend fun handOver() {
+        val states = db.ledger()
+        if (states.state(LarmuDatabase.HAND_OVER_ACCOUNT) == null) return
+        db.withTransaction {
+            val sync = dao.sync()
+            if (sync != null) {
+                val alarms = dao.alarms().associateBy { it.alarmId }
+                val groups = dao.groups().associate { it.groupId to it.membershipEpoch }
+                val parts = dao.participations().associateBy { it.alarmId }
+                fun epochOf(alarmId: String): Long? {
+                    val alarm = alarms[alarmId] ?: return parts[alarmId]?.membershipEpoch
+                    if (alarm.scope != AlarmScope.GROUP.name) return null
+                    return alarm.groupId?.let(groups::get) ?: parts[alarmId]?.membershipEpoch
+                }
+                val rows = mutableListOf<AccountInboxEntity>()
+                val effects = dao.effects().filter { it.alarmId != null }.groupBy { it.alarmId!! }
+                val owned = dao.ownStates().groupBy { it.alarmId }
+                for (alarmId in (owned.keys + effects.keys).sorted()) {
+                    val epoch = epochOf(alarmId)
+                    for (row in owned[alarmId].orEmpty()) {
+                        val s = stateOf(row) ?: continue
+                        if (AccountLedger.blank(s)) continue
+                        rows += AccountLedger.Delivery.state(alarmId, s).row("${AccountLedger.SNAPSHOT_EVENT}:state:${s.occurrenceId}:${s.revision}", epoch, HANDED_OVER_SEQ)
+                    }
+                    for (row in effects[alarmId].orEmpty()) {
+                        val e = effectOf(row) ?: continue
+                        if (row.revoked) {
+                            rows += AccountLedger.Delivery.revoked(alarmId, e.occurrenceId, e.effectId)
+                                .row("${AccountLedger.SNAPSHOT_EVENT}:revoked:${e.effectId}", epoch, HANDED_OVER_SEQ)
+                        }
+                        rows += AccountLedger.Delivery.effect(alarmId, e).row("${AccountLedger.SNAPSHOT_EVENT}:effect:${e.effectId}", epoch, HANDED_OVER_SEQ)
+                    }
+                }
+                if (rows.isNotEmpty()) dao.putInbox(rows)
+            }
+            states.dropState(LarmuDatabase.HAND_OVER_ACCOUNT)
+        }
+    }
+
+    /**
+     * Whether the deliveries waiting for [entry]'s occurrence dismiss it, applied to it in order as [drain] would take them
+     * but without writing anything (R3-2b review, ADR 0045 decision 4): for a trigger whose call could not take them. A
+     * dismissal is the one end a delivery brings, and it is final once taken (a confirmed DISMISSED is never replaced; an
+     * applied dismissal stays when revoked). False when none wait or they do not dismiss it; throws when they cannot be read.
+     */
+    suspend fun dismisses(entry: LedgerEntry, now: Instant): Boolean = db.withTransaction {
+        val rows = dao.inbox(entry.occurrenceId)
+        if (rows.isEmpty()) return@withTransaction false
+        val sync = dao.sync() ?: return@withTransaction false
+        // A local alarm's occurrence takes nothing of the account's (OTHER_OWNER).
+        if (db.alarms().get(entry.alarmId) != null) return@withTransaction false
+        val key = LedgerKey(sync.userId, sync.deviceId)
+        val part = dao.participation(entry.alarmId)
+        var read = entry
+        for (row in rows) {
+            val owner = Owner(key.userId, row.membershipEpoch)
+            if (owner.supersedes(read.owner)) {
+                read = read.copy(events = read.events + MemberEvent.OwnerChanged(owner.person, owner.membershipEpoch, now), cancelled = false, cancelReason = null, finalized = false)
+            }
+            val event = eventOf(row, key, part, now)
+            if (judge(read, event).second) read = read.copy(events = read.events + event)
+        }
+        read.memberOrNew().status(now) == OccurrenceStatus.DISMISSED
+    }
+
     /** The alarm core ran a pass with what the ledger holds: the held ACKs may go. How many. */
     suspend fun release(): Int = dao.releaseAcks()
 
@@ -109,18 +194,28 @@ class AccountHandoff @Inject constructor(
         return Found(window(plan, now).associateBy { it.id }, owner)
     }
 
-    /** [entry] as [owner]'s: an owner change first when [owner] supersedes the entry's ([Owner.supersedes]). */
+    /**
+     * [entry] as [owner]'s: an owner change first when [owner] supersedes the entry's ([Owner.supersedes]), the end marks the
+     * other owner's state made going with it ([LedgerStore.changeOwner]).
+     */
     private suspend fun owned(entry: LedgerEntry, owner: Owner, now: Instant): LedgerEntry {
         if (!owner.supersedes(entry.owner)) return entry
-        ledger.append(entry.occurrenceId, MemberEvent.OwnerChanged(owner.person, owner.membershipEpoch, now))
+        ledger.changeOwner(entry.occurrenceId, owner, now)
         return checkNotNull(ledger.entry(entry.occurrenceId))
     }
 
-    /**
-     * Applies [event] to [entry]'s member state and writes it when taken: applied, or an effect refused the first time it
-     * comes (its counts count; the same effect again — a snapshot gives a revoked one each time — adds nothing).
-     */
+    /** Applies [event] to [entry]'s member state and writes it when kept ([judge]). */
     private suspend fun take(entry: LedgerEntry, event: MemberEvent): Outcome {
+        val (outcome, kept) = judge(entry, event)
+        if (kept) ledger.append(entry.occurrenceId, event)
+        return outcome
+    }
+
+    /**
+     * [event] applied to [entry]'s member state, and whether it is kept: applied, or an effect refused the first time it comes
+     * (its counts count; the same effect again — a snapshot gives a revoked one each time — adds nothing).
+     */
+    private fun judge(entry: LedgerEntry, event: MemberEvent): Pair<Outcome, Boolean> {
         val outcome = event.applyTo(entry.memberOrNew())
         val kept = when (outcome.result) {
             ApplyResult.APPLIED -> true
@@ -128,8 +223,7 @@ class AccountHandoff @Inject constructor(
                 entry.events.none { it is MemberEvent.Effect && it.effect.effectId == event.effect.effectId }
             else -> false
         }
-        if (kept) ledger.append(entry.occurrenceId, event)
-        return outcome
+        return outcome to kept
     }
 
     private fun eventOf(row: AccountInboxEntity, key: LedgerKey, part: AccountParticipationEntity?, now: Instant): MemberEvent = when (row.kind) {
@@ -176,6 +270,28 @@ class AccountHandoff @Inject constructor(
 
         /** How far ahead: the server's ring plan reaches 48 hours. */
         val FIND_AFTER: Duration = Duration.ofHours(49)
+
+        /** The event sequence of what [handOver] writes: none (no event, no ACK; the cursor is gone with the update too). */
+        private const val HANDED_OVER_SEQ = 0L
+
+        /** An own state as the account ledger holds it, as the wire gave it; null when it cannot be read back. */
+        internal fun stateOf(row: AccountOwnStateEntity): OwnStateDto? {
+            val kind = OwnKind.entries.firstOrNull { it.name == row.kind } ?: return null
+            return OwnStateDto(
+                row.occurrenceId, kind, row.snoozeUntil?.let(Instant::ofEpochMilli), row.ownSnoozeCount, row.remoteSnoozeCount, row.revision,
+                row.actionAt?.let(Instant::ofEpochMilli), row.lastActionId,
+            )
+        }
+
+        /** An effect as the account ledger holds it, as the wire gave it; null when known only from its revocation. */
+        internal fun effectOf(row: AccountEffectEntity): EffectDto? {
+            val type = ActionType.entries.firstOrNull { it.name == row.type } ?: return null
+            return EffectDto(
+                row.effectId, row.originActionId ?: return null, row.occurrenceId, type, row.targetConsentEpoch ?: return null,
+                Instant.ofEpochMilli(row.expiresAt ?: return null), row.snoozeUntil?.let(Instant::ofEpochMilli), row.snoozeCount,
+                row.remoteSnoozeCount, row.ringingCycleId, row.actorUserId,
+            )
+        }
 
         internal fun window(plan: AlarmPlan, now: Instant): List<Occurrence> = plan.between(now.minus(FIND_BEFORE), now.plus(FIND_AFTER))
 

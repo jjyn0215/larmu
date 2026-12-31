@@ -174,16 +174,79 @@ class AccountRingTest {
         assertFalse("release" in book.calls)
     }
 
-    /** A trigger rings when the account's deliveries cannot be taken: they wait, and the ring does not. */
+    /**
+     * R3-2b second review (ADR 0045 decision 4): when the account's deliveries cannot be taken, a trigger reads what waits for
+     * its occurrence without writing. A dismissal the account ledger committed ends it: no ring and nothing recorded — a
+     * dismissal is final, so no ring is owed after it.
+     */
     @Test
-    fun aTriggerRingsWhenTheDeliveriesCannotBeTaken() = runTest {
+    fun aTriggerDoesNotRingWhatADismissalWaitingEnds() = runTest {
+        engine.reconcileAll("TEST")
+        book.onDrain = { error("the ledger is gone") }
+        book.onDismisses = { entry, _ -> entry.occurrenceId == tue }
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+
+        assertEquals(TriggerOutcome.NoRing(AlarmEngine.DISMISSAL_WAITING), trigger(tue, tue0700))
+
+        assertTrue("nothing recorded", ledger.entry(tue)!!.memberEvents.isEmpty())
+        assertNull(rings[tue])
+        assertEquals("TRIGGER", events.single { it.first == "ACCOUNT_NOT_TAKEN" }.second["cause"])
+        assertEquals(tue, events.single { it.first == "DISMISSAL_WAITING" }.second["occurrenceId"])
+    }
+
+    /** The same for a ring under way that a new process resumes (its trigger after the process ended). */
+    @Test
+    fun aRingUnderWayIsNotResumedOverADismissalWaiting() = runTest {
+        engine.reconcileAll("TEST")
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        assertTrue(trigger(tue, tue0700) is TriggerOutcome.Start)
+        val restarted = AlarmEngine(repository, ledger, os, clock, log, ReservationBudget.DEFAULT, ActiveRings(), accounts = book)
+        book.onDrain = { error("the ledger is gone") }
+        book.onDismisses = { _, _ -> true }
+        clock.now = tue0700.plusSeconds(30)
+
+        assertEquals(TriggerOutcome.NoRing(AlarmEngine.DISMISSAL_WAITING), restarted.onTrigger(DeliveredTrigger(tue, null)))
+    }
+
+    /**
+     * Anything else waiting (here: nothing that ends it) leaves the trigger as the ledger has it, and so does an inbox that
+     * cannot be read: it rings (fail-open, ADR 0016).
+     */
+    @Test
+    fun aTriggerRingsWhenWhatWaitsEndsNothing() = runTest {
         engine.reconcileAll("TEST")
         book.onDrain = { error("the ledger is gone") }
         clock.now = tue0700.plusSeconds(1)
         os.deliver(tue)
 
         assertTrue(trigger(tue, tue0700) is TriggerOutcome.Start)
-        assertEquals("TRIGGER", events.single { it.first == "ACCOUNT_NOT_TAKEN" }.second["cause"])
+        assertTrue("dismisses" in book.calls)
+    }
+
+    @Test
+    fun aTriggerRingsWhenWhatWaitsCannotBeRead() = runTest {
+        engine.reconcileAll("TEST")
+        book.onDrain = { error("the ledger is gone") }
+        book.onDismisses = { _, _ -> throw IllegalStateException("unreadable") }
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+
+        assertTrue(trigger(tue, tue0700) is TriggerOutcome.Start)
+        assertEquals("IllegalStateException", events.single { it.first == "ACCOUNT_NOT_READ" }.second["error"])
+    }
+
+    /** Taken, what waited is in the ledger: nothing is read beside it. */
+    @Test
+    fun whatWaitsIsNotReadOnceTaken() = runTest {
+        engine.reconcileAll("TEST")
+        book.onDismisses = { _, _ -> error("not to be read") }
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+
+        assertTrue(trigger(tue, tue0700) is TriggerOutcome.Start)
+        assertFalse("dismisses" in book.calls)
     }
 
     /**
@@ -209,6 +272,83 @@ class AccountRingTest {
         os.deliver(tue)
         assertTrue(trigger(tue, tue0700) is TriggerOutcome.Start)
         assertEquals(Owner(PERSON, 3), ledger.entry(tue)!!.owner)
+    }
+
+    /**
+     * R3-2b second review: an end another person's state made here — Carol dismissed Tuesday (finalized), and Wednesday's
+     * tombstone — was hers, and goes with the owner change: this person's occurrences are reserved and rung. In a trigger as
+     * well, when Carol's end came after the pass.
+     */
+    @Test
+    fun anEndAnotherPersonsStateMadeGoesWithTheOccurrence() = runTest {
+        val carol = "44444444-4444-4444-8444-444444444444"
+        ledger.ensure(tue, ACCOUNT_ALARM, 1, tue0700, clock.now, Owner(carol, 3))
+        ledger.append(tue, MemberEvent.LocalAction("a1", ActionType.DISMISS, null, clock.now))
+        ledger.finalize(tue, clock.now)
+        ledger.ensure(wed, ACCOUNT_ALARM, 1, wed0700, clock.now, Owner(carol, 3))
+        ledger.cancel(wed, "OUT_OF_PLAN", clock.now)
+
+        engine.reconcileAll("TEST")
+
+        for (id in listOf(tue, wed)) {
+            val entry = ledger.entry(id)!!
+            assertEquals(Owner(PERSON, 3), entry.owner)
+            assertEquals("not ended: $id", listOf(false, false, null), listOf(entry.finalized, entry.cancelled, entry.cancelReason))
+        }
+        assertEquals(TriggerKind.PLANNED to tue0700, os.alarmClocks[tue])
+        assertEquals(TriggerKind.PLANNED to wed0700, os.alarmClocks[wed])
+
+        // Carol's and ended again before the trigger: the trigger claims it as well.
+        ledger.append(tue, MemberEvent.OwnerChanged(carol, 3, clock.now))
+        ledger.append(tue, MemberEvent.LocalAction("a2", ActionType.DISMISS, null, clock.now))
+        ledger.finalize(tue, clock.now)
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        assertTrue(trigger(tue, tue0700) is TriggerOutcome.Start)
+        assertEquals(Owner(PERSON, 3), ledger.entry(tue)!!.owner)
+    }
+
+    /**
+     * R3-2b second review: an occurrence another person held that is due before this person's bound (they opted in after its
+     * moment) is not theirs to ring, ended or not: left as it is — still hers, not rung late — and its trigger rings nothing.
+     */
+    @Test
+    fun anotherPersonsOccurrenceBeforeTheBoundIsLeftAsItIs() = runTest {
+        val carol = "44444444-4444-4444-8444-444444444444"
+        clock.now = tue0700.plusSeconds(60)
+        book.list[0] = accountRing(ringableFrom = tue0700.plusSeconds(30))
+        ledger.ensure(tue, ACCOUNT_ALARM, 1, tue0700, tue0700.minusSeconds(3600), Owner(carol, 3))
+
+        engine.reconcileAll("TEST")
+
+        assertEquals("still Carol's", Owner(carol, 3), ledger.entry(tue)!!.owner)
+        assertNull("not rung late", os.armed[tue])
+        assertEquals(TriggerKind.PLANNED to wed0700, os.alarmClocks[wed])
+        assertEquals(TriggerOutcome.NoRing(AlarmEngine.OTHER_OWNER), trigger(tue, tue0700))
+        assertTrue(ledger.entry(tue)!!.memberEvents.isEmpty())
+
+        // Ended by her: the same, her end kept.
+        ledger.append(tue, MemberEvent.LocalAction("a1", ActionType.DISMISS, null, clock.now))
+        ledger.finalize(tue, clock.now)
+        engine.reconcileAll("TEST")
+        assertEquals(Owner(carol, 3), ledger.entry(tue)!!.owner)
+        assertTrue(ledger.entry(tue)!!.finalized)
+        assertNull(os.armed[tue])
+    }
+
+    /** R3-2b second review: back at a newer epoch, the end their own state made is made again from it: still not rung. */
+    @Test
+    fun aComebackEndsAgainWhatTheirStateEnded() = runTest {
+        ledger.ensure(tue, ACCOUNT_ALARM, 1, tue0700, clock.now, Owner(PERSON, 2))
+        ledger.append(tue, MemberEvent.ServerState("e1", 2, OwnState(OwnKind.DISMISSED, revision = 1), clock.now))
+        ledger.finalize(tue, clock.now)
+
+        engine.reconcileAll("TEST")
+
+        val entry = ledger.entry(tue)!!
+        assertEquals(Owner(PERSON, 3), entry.owner)
+        assertTrue("ended again by their state", entry.finalized)
+        assertNull(os.armed[tue])
     }
 
     /**

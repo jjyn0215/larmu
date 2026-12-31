@@ -33,18 +33,27 @@ abstract class LarmuDatabase : RoomDatabase() {
     abstract fun account(): AccountDao
 
     /**
-     * Version 2 to 3 (R3-2b review): what version 2 synced went into the account ledger only — its own states and effects never
-     * reached the alarm core, which version 3 hands them to as they come ([app.larmu.core.data.sync.AccountHandoff]). The
-     * cursor goes, so the next sync reads a snapshot, and a snapshot gives the alarm core every own state and effect the account
-     * has (`AccountLedger.replace`): a dismissal synced before the update closes its occurrence here too. The rest stays.
+     * Version 2 to 3 (R3-2b reviews): what version 2 synced went into the account ledger only — its own states and effects never
+     * reached the alarm core, which version 3 hands them to as they come ([app.larmu.core.data.sync.AccountHandoff]). So the
+     * first call of the alarm core after the update hands it every own state and effect the account ledger holds, as a snapshot
+     * would, before it judges anything ([HAND_OVER_ACCOUNT], marked here; ADR 0045 decision 3): a dismissal synced before the
+     * update holds from the first trigger, offline too. Only the mark is written here (a migration that fails leaves the
+     * database closed, the local alarms with it). The cursor goes as well, so the next sync reads a snapshot. The rest stays.
      */
     class ReadAccountAgain : AutoMigrationSpec {
         override fun onPostMigrate(db: SupportSQLiteDatabase) {
             db.execSQL("UPDATE account_sync SET cursor = NULL")
+            db.execSQL("INSERT OR REPLACE INTO engine_state (name, value) VALUES ('$HAND_OVER_ACCOUNT', 1)")
         }
     }
 
     companion object {
         const val NAME = "larmu.db"
+
+        /**
+         * The `engine_state` mark that the account ledger's own states and effects are still to be handed to the alarm core:
+         * written by the update from version 2 ([ReadAccountAgain]), cleared once they are in its inbox.
+         */
+        const val HAND_OVER_ACCOUNT = "hand_over_account"
     }
 }

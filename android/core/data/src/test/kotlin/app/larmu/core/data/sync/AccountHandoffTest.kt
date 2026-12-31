@@ -8,7 +8,9 @@ import app.larmu.core.data.RoomLedgerStore
 import app.larmu.core.data.account.IdTokenSource
 import app.larmu.core.data.account.MemorySessionStore
 import app.larmu.core.data.account.Session
+import app.larmu.core.data.db.AccountInboxEntity
 import app.larmu.core.data.db.AlarmEntity
+import app.larmu.core.data.db.EngineStateEntity
 import app.larmu.core.data.db.LarmuDatabase
 import app.larmu.core.data.sync.SyncFixtures.ALARM
 import app.larmu.core.data.sync.SyncFixtures.ALARM2
@@ -314,6 +316,166 @@ class AccountHandoffTest {
         assertEquals(OccurrenceStatus.SNOOZED, entry.member()!!.status(T0))
         assertEquals(listOf("APPLIED", "1"), acks().single().subList(1, 3))
     }
+
+    /**
+     * R3-2b second review: the end the other person's state made here (finalized, and a tombstone) was theirs. It goes with the
+     * owner change, so the alarm core judges the occurrence afresh by this person's state.
+     */
+    @Test
+    fun anotherPersonsEndGoesWithTheOccurrence() = runTest {
+        family()
+        val o = first(ALARM)
+        val other = "44444444-4444-4444-8444-444444444444"
+        occurrences.ensure(o.id, ALARM, o.scheduleVersion, o.plannedAt, T0, Owner(other, null))
+        occurrences.append(o.id, MemberEvent.LocalAction("a1", ActionType.DISMISS, null, T0.minusSeconds(60)))
+        occurrences.finalize(o.id, T0.minusSeconds(60))
+        occurrences.cancel(o.id, "DUPLICATE_INSTANT", T0.minusSeconds(60))
+        val snoozed = state(o, 1, OwnKind.SNOOZED).copy(snoozeUntil = T0.plusSeconds(300))
+        page(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, snoozed), seq = 11)
+
+        handoff.drain(T0)
+
+        val entry = occurrences.entry(o.id)!!
+        assertEquals(Owner(USER, null), entry.owner)
+        assertEquals("not this person's end", listOf(false, false, null), listOf(entry.finalized, entry.cancelled, entry.cancelReason))
+        assertEquals(OccurrenceStatus.SNOOZED, entry.member()!!.status(T0))
+    }
+
+    /**
+     * R3-2b second review (ADR 0045 decision 3): what version 2 synced is in the account ledger only — no inbox, nothing in the
+     * occurrence ledger. The first drain after the update hands the alarm core every own state and effect it holds, as a
+     * snapshot would, before any snapshot (offline too): a dismissal closes its occurrence; an effect revoked since comes after
+     * its revocation, refused. No ACKs, and once only; the snapshot that follows adds nothing twice.
+     */
+    @Test
+    fun theFirstDrainAfterTheUpdateHandsOverWhatTheAccountLedgerHolds() = runTest {
+        family()
+        val o = first(ALARM)
+        val o2 = first(ALARM2)
+        val effect = dismiss(o2, "effe0000-0000-4000-8000-000000000031")
+        page(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, state(o, 2)), seq = 11, revision = 2)
+        page(stop(o2, effect), seq = 12, groupId = GROUP, epoch = 3)
+        page(RemoteEffectRevokedBody(MessageType.REMOTE_EFFECT_REVOKED, o2.id, listOf(effect.effectId)), seq = 13, revision = 2, groupId = GROUP, epoch = 3)
+        // As version 2 left it: the account ledger only, and the update's mark.
+        db.account().clearInbox()
+        db.account().clearAcks()
+        db.ledger().putState(EngineStateEntity(LarmuDatabase.HAND_OVER_ACCOUNT, 1))
+
+        assertEquals(3, handoff.drain(T0))
+
+        val dismissed = occurrences.entry(o.id)!!
+        assertEquals(Owner(USER, null), dismissed.owner)
+        assertEquals(OccurrenceStatus.DISMISSED, dismissed.member()!!.status(T0))
+        val revoked = occurrences.entry(o2.id)!!
+        assertEquals(Owner(USER, 3), revoked.owner)
+        assertEquals(listOf(MemberEvent.EffectRevoked::class, MemberEvent.Effect::class), revoked.events.map { it::class })
+        assertEquals("refused: revoked", false, revoked.member()!!.effectApplied(effect.effectId))
+        assertEquals(OccurrenceStatus.SCHEDULED, revoked.member()!!.status(T0))
+        assertTrue(ledger.allAcks().isEmpty())
+        assertNull("once", db.ledger().state(LarmuDatabase.HAND_OVER_ACCOUNT))
+        assertEquals(0, handoff.drain(T0))
+
+        // The snapshot after it gives the same own state and effect: nothing new.
+        val groupAlarm = snapshotAlarm(
+            definition(id = ALARM2, groupId = GROUP), participation = participation(id = ALARM2).copy(membershipEpoch = 3, allowRemoteDismiss = true),
+            effects = listOf(effect), membershipEpoch = 3,
+        )
+        assertTrue(ledger.replace(KEY, snapshot(cursor = 20, alarms = listOf(snapshotAlarm(ownStates = listOf(state(o, 2))), groupAlarm), groups = listOf(group(epoch = 3)))))
+        handoff.drain(T0)
+        assertEquals(1, occurrences.entry(o.id)!!.events.size)
+        assertEquals(2, occurrences.entry(o2.id)!!.events.size)
+    }
+
+    /** Signed out when it was updated: nothing to hand over, and the mark goes. */
+    @Test
+    fun theMarkWithoutAnAccountHandsOverNothing() = runTest {
+        family()
+        page(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, state(first(ALARM), 2)), seq = 11, revision = 2)
+        db.account().clearInbox()
+        db.account().clearSync()
+        db.ledger().putState(EngineStateEntity(LarmuDatabase.HAND_OVER_ACCOUNT, 1))
+
+        assertEquals(0, handoff.drain(T0))
+
+        assertTrue(ledger.inbox().isEmpty())
+        assertNull(occurrences.entry(first(ALARM).id))
+        assertNull(db.ledger().state(LarmuDatabase.HAND_OVER_ACCOUNT))
+    }
+
+    /**
+     * R3-2b second review (ADR 0045 decision 4): when a drain fails, a trigger reads whether what waits for its occurrence
+     * dismisses it, applied in order without writing anything: a snooze does not, a confirmed dismissal after it does.
+     */
+    @Test
+    fun whatWaitsIsReadForADismissalWithoutWriting() = runTest {
+        family()
+        val o = first(ALARM)
+        occurrences.ensure(o.id, ALARM, o.scheduleVersion, o.plannedAt, T0, Owner(USER, null))
+        occurrences.append(o.id, MemberEvent.RingStarted("c1", T0))
+        val held = occurrences.entry(o.id)!!
+        assertFalse("nothing waits", handoff.dismisses(held, T0))
+
+        page(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, state(o, 1, OwnKind.SNOOZED).copy(snoozeUntil = T0.plusSeconds(300))), seq = 11)
+        assertFalse("a snooze", handoff.dismisses(held, T0))
+        page(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, state(o, 2)), seq = 12, revision = 2)
+        assertTrue("then a dismissal", handoff.dismisses(held, T0))
+
+        assertEquals("nothing written", held, occurrences.entry(o.id))
+        assertEquals(2, ledger.inbox().size)
+        assertTrue(ledger.allAcks().isEmpty())
+    }
+
+    /** A remote dismissal waiting dismisses as this device would take it: with its consent, not without. */
+    @Test
+    fun aRemoteDismissalWaitingDismissesOnlyAsThisDeviceWouldTakeIt() = runTest {
+        family(allowDismiss = true)
+        val o = first(ALARM2)
+        occurrences.ensure(o.id, ALARM2, o.scheduleVersion, o.plannedAt, T0, Owner(USER, 3))
+        page(stop(o, dismiss(o, "effe0000-0000-4000-8000-000000000041")), seq = 11, groupId = GROUP, epoch = 3)
+        assertTrue(handoff.dismisses(occurrences.entry(o.id)!!, T0))
+
+        family(allowDismiss = false)
+        assertFalse(handoff.dismisses(occurrences.entry(o.id)!!, T0))
+    }
+
+    /** Another person's dismissal held here is not this person's: what waits of theirs is read as theirs, afresh. */
+    @Test
+    fun anotherPersonsDismissalHeldDoesNotDismissWhatWaitsForThisOne() = runTest {
+        family()
+        val o = first(ALARM)
+        val other = "44444444-4444-4444-8444-444444444444"
+        occurrences.ensure(o.id, ALARM, o.scheduleVersion, o.plannedAt, T0, Owner(other, null))
+        occurrences.append(o.id, MemberEvent.LocalAction("a1", ActionType.DISMISS, null, T0.minusSeconds(60)))
+        page(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, state(o, 1, OwnKind.SNOOZED).copy(snoozeUntil = T0.plusSeconds(300))), seq = 11)
+
+        assertFalse(handoff.dismisses(occurrences.entry(o.id)!!, T0))
+    }
+
+    /**
+     * What stops the drain — here a delivery of another occurrence that cannot be read — leaves everything waiting; a dismissal
+     * of this occurrence is still read. One of its own that cannot be read is an error: the trigger rings.
+     */
+    @Test
+    fun aDismissalWaitingIsReadWhenAnotherDeliveryStopsTheDrain() = runTest {
+        family()
+        val o = first(ALARM)
+        val later = AccountHandoff.window(alarms.planned(ALARM, KEY)!!.first, T0).drop(1).first()
+        occurrences.ensure(o.id, ALARM, o.scheduleVersion, o.plannedAt, T0, Owner(USER, null))
+        page(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, state(o, 1)), seq = 11)
+        db.account().putInbox(listOf(unreadable(later.id)))
+
+        assertTrue(runCatching { handoff.drain(T0) }.isFailure)
+        assertEquals("all wait", 2, ledger.inbox().size)
+        assertTrue(handoff.dismisses(occurrences.entry(o.id)!!, T0))
+
+        db.account().putInbox(listOf(unreadable(o.id)))
+        assertTrue(runCatching { handoff.dismisses(occurrences.entry(o.id)!!, T0) }.isFailure)
+    }
+
+    private fun unreadable(occurrenceId: String) = AccountInboxEntity(
+        occurrenceId = occurrenceId, alarmId = ALARM, kind = AccountLedger.Delivery.STATE, eventId = "eeeeeeee-0000-4000-8000-0000000000ff",
+        membershipEpoch = null, payload = "{", ack = false, appliedRevision = null, eventSeq = 0,
+    )
 
     /**
      * R3-2b review: a revocation's ACK names the server's event (a UUID the server knows), not the member reducer's ID of it,

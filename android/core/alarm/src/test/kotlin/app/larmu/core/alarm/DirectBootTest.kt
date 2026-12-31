@@ -1001,6 +1001,42 @@ class DirectBootTest {
     }
 
     /**
+     * R3-2b second review: end marks are their owner's (ADR 0045 decision 3). A copy written before the ledger's occurrence
+     * became another person's (that pass's copy not taken, then a locked reboot) carries the old owner's end: the merge leaves
+     * it, and the new owner's occurrence stays reserved.
+     */
+    @Test
+    fun aCopyOfAnotherOwnersEndDoesNotEndTheNewOwnersOccurrence() = runTest {
+        accounts = guarded<AccountBook>(FakeAccountBook(accountRing()))
+        nextProcess()
+        val carol = "44444444-4444-4444-8444-444444444444"
+        val tue = id(ACCOUNT_ALARM, tue0700)
+        val dismissal = MemberEvent.LocalAction("a1", ActionType.DISMISS, null, clock.instant())
+        ledger.ensure(tue, ACCOUNT_ALARM, 1, tue0700, clock.instant(), Owner(carol, 3))
+        ledger.append(tue, dismissal)
+        ledger.append(tue, MemberEvent.OwnerChanged(PERSON, 3, clock.instant()))
+        engine.reconcileAll("TEST")
+        assertEquals(TriggerKind.PLANNED to tue0700, os.alarmClocks[tue])
+        // The copy as a pass left it while the occurrence was Carol's and ended, and something taken while locked since.
+        store.copy = copy().let { c ->
+            c.copy(
+                entries = c.entries.filter { it.occurrenceId != tue } + CopyEntry(
+                    tue, ACCOUNT_ALARM, 1, tue0700.toEpochMilli(), finalized = true, events = listOf(CopyEvent.of(dismissal)), person = carol, membershipEpoch = 3,
+                ),
+                unmerged = true,
+            )
+        }
+        nextProcess()
+
+        engine.reconcileAll("BOOT")
+
+        assertEquals(1, events.count { it.first == "DIRECT_BOOT_MERGED" })
+        assertFalse("Carol's end is not this person's", ledger.entry(tue)!!.finalized)
+        assertEquals(Owner(PERSON, 3), ledger.entry(tue)!!.owner)
+        assertEquals(TriggerKind.PLANNED to tue0700, os.alarmClocks[tue])
+    }
+
+    /**
      * An account occurrence goes through the copy with its person, membership epoch and deliveries (R3-2b): rung before the
      * first unlock with the person's settings, the account not taken then (its ledger is credential-encrypted), and merged once
      * unlocked, its account alarm fitting as a local one does.

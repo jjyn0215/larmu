@@ -63,8 +63,9 @@ class LarmuDatabaseMigrationTest {
 
     /**
      * Version 2 to 3 (R3-2b, ADR 0045): an occurrence and its events written by R2 or R3-2a read as a local alarm's (no person,
-     * no membership epoch, no payload), and an ACK waiting is sendable (not held). The account's cursor goes (R3-2b review): the
-     * next sync reads a snapshot, which hands the alarm core what version 2 synced; the ledger's rows and its account stay.
+     * no membership epoch, no payload), and an ACK waiting is sendable (not held). What version 2 synced is marked to be handed
+     * to the alarm core by its first call (R3-2b second review: `AccountHandoff`), and the account's cursor goes (the next sync
+     * reads a snapshot); the ledger's rows and its account stay.
      */
     @Test
     fun version2sLedgerAndAcksStayWhenTheAccountPartOfTheAlarmCoreComes() = runTest {
@@ -99,6 +100,7 @@ class LarmuDatabaseMigrationTest {
             val sync = room.account().sync()!!
             assertEquals("the same account and device row", listOf("u1", "d1", 100L), listOf(sync.userId, sync.deviceId, sync.snapshotAt))
             assertNull("a snapshot next", sync.cursor)
+            assertEquals("handed to the alarm core by its first call", 1L, room.ledger().state(LarmuDatabase.HAND_OVER_ACCOUNT))
             assertEquals("the ledger stays until the snapshot replaces it", listOf("o2"), room.account().ownStates().map { it.occurrenceId })
         } finally {
             room.close()

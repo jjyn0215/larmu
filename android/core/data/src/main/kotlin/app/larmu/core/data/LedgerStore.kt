@@ -219,6 +219,13 @@ interface LedgerStore {
     /** Appends an event the reducer applied (the caller checks that first). */
     suspend fun append(occurrenceId: String, event: MemberEvent)
 
+    /**
+     * From [at] the occurrence is [owner]'s (R3-2b reviews, ADR 0045 decision 3): an owner change ([MemberEvent.OwnerChanged])
+     * and, with it, the row's end marks go — its tombstone ([cancel]) and its end ([finalize]) were the owner's before, judged
+     * by their state, so the alarm core judges the occurrence afresh by the new owner's. Together or not at all.
+     */
+    suspend fun changeOwner(occurrenceId: String, owner: Owner, at: Instant)
+
     suspend fun reservations(): List<Reservation>
 
     /** The reservation of [occurrenceId]; null: none. */
@@ -280,6 +287,13 @@ class RoomLedgerStore @Inject constructor(private val database: Lazy<LarmuDataba
 
     override suspend fun append(occurrenceId: String, event: MemberEvent) {
         dao.insertEvent(event.toEntity(occurrenceId))
+    }
+
+    override suspend fun changeOwner(occurrenceId: String, owner: Owner, at: Instant) {
+        db.withTransaction {
+            dao.insertEvent(MemberEvent.OwnerChanged(owner.person, owner.membershipEpoch, at).toEntity(occurrenceId))
+            dao.reopen(occurrenceId, at.toEpochMilli())
+        }
     }
 
     override suspend fun reservations(): List<Reservation> = dao.reservations().map { it.toModel() }

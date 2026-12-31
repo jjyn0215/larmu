@@ -1,6 +1,7 @@
 package app.larmu.core.alarm
 
 import app.larmu.core.data.AlarmSettings
+import app.larmu.core.data.LedgerEntry
 import app.larmu.core.data.Owner
 import app.larmu.core.data.sync.AccountRing
 import app.larmu.core.logic.plan.AlarmPlan
@@ -20,6 +21,9 @@ class FakeAccountBook(vararg rings: AccountRing) : AccountBook {
     /** What a drain does (the handoff writing into the occurrence ledger); how many it took. */
     var onDrain: suspend (Instant) -> Int = { 0 }
 
+    /** Whether what waits dismisses the entry's occurrence (read without writing, after a drain failed). */
+    var onDismisses: suspend (LedgerEntry, Instant) -> Boolean = { _, _ -> false }
+
     override suspend fun rings(): List<AccountRing> = list.toList().also { calls += "rings" }
 
     override suspend fun ring(alarmId: String): AccountRing? = list.firstOrNull { it.id == alarmId }.also { calls += "ring" }
@@ -32,6 +36,11 @@ class FakeAccountBook(vararg rings: AccountRing) : AccountBook {
     override suspend fun release(): Int {
         calls += "release"
         return 1
+    }
+
+    override suspend fun dismisses(entry: LedgerEntry, now: Instant): Boolean {
+        calls += "dismisses"
+        return onDismisses(entry, now)
     }
 }
 

@@ -233,6 +233,12 @@ class AlarmEngine @Inject constructor(
     /** Whether a call found the device unlocked and merged what the copy took, since the last call that found it locked ([openBook]; [mutex]). */
     private var mergeLooked = false
 
+    /**
+     * Whether the call under way took what the account ledger left for the alarm core ([takeInbox]; [mutex]): false, what
+     * waits may end an occurrence it judges ([dismissedWaiting]). True before the first unlock: the inbox is not reached then.
+     */
+    private var inboxTaken = true
+
     /** How many merges of the copy in a row failed in this process ([merge]; [mutex]). */
     private var mergeFailures = 0
 
@@ -407,6 +413,9 @@ class AlarmEngine @Inject constructor(
         var delivered = false
         var due = false
         var copied: Boolean? = null
+        // Read before the transaction: it reads the account ledger in a transaction of its own, and a read that failed inside
+        // this one would roll back the ring it records.
+        val dismissed = dismissedWaiting(id, now)
         // One transaction: the delivery and the ring it starts are written together or not at all. A process that ends before
         // it commits leaves the reservation as it was, its trigger not recorded: the alarm clock came, and the next process's
         // reconcile asks the late ring (an inexact alarm may still be to come: it is kept within NEAR).
@@ -417,7 +426,8 @@ class AlarmEngine @Inject constructor(
             val first = ledger.entry(id) ?: return@judged TriggerOutcome.NoRing("UNKNOWN_OCCURRENCE")
             val alarm = book.alarm(first.alarmId)?.also { read = it } ?: return@judged TriggerOutcome.NoRing("UNKNOWN_ALARM")
             val entries = claimed(alarm, ledger.entries(alarm.id), now)
-            val entry = entries.firstOrNull { it.occurrenceId == id } ?: first
+            // Left out: another owner's the alarm may not ring ([claimed]).
+            val entry = entries.firstOrNull { it.occurrenceId == id } ?: return@judged TriggerOutcome.NoRing(OTHER_OWNER)
             val key = OccurrenceKey(entry.scheduleVersion, entry.plannedAt)
             val decision = Reconciler.reconcile(
                 alarm.id, alarm.plan, entries.map { it.toLedgerOccurrence() }, now, ringableFrom = alarm.ringableFrom, pinned = book.pinned,
@@ -427,6 +437,7 @@ class AlarmEngine @Inject constructor(
                 ReconcileAction.LATE_RING -> {
                     val until = checkNotNull(decision.until)
                     if (over(until)) return@judged TriggerOutcome.NoRing(RING_OVER)
+                    if (dismissed) return@judged TriggerOutcome.NoRing(DISMISSAL_WAITING)
                     val cycle = UUID.randomUUID().toString()
                     val member = entry.memberOrNew()
                     val started = MemberEvent.RingStarted(cycle, now)
@@ -442,6 +453,7 @@ class AlarmEngine @Inject constructor(
                         rings.isActive(id, cycle) -> TriggerOutcome.AlreadyRinging(id)
                         // Its deadline passed while the trigger waited: the cycle is over, and the pass after records it run out.
                         over(until) -> TriggerOutcome.NoRing(RING_OVER)
+                        dismissed -> TriggerOutcome.NoRing(DISMISSAL_WAITING)
                         else -> {
                             val member = entry.memberOrNew()
                             due = ledger.markDue(id, now)
@@ -526,21 +538,39 @@ class AlarmEngine @Inject constructor(
     private fun currentCycle(entry: LedgerEntry): String? = entry.memberEvents.filterIsInstance<MemberEvent.RingStarted>().lastOrNull()?.cycleId
 
     /**
-     * [alarm]'s open entries as its owner's (R3-2b review, ADR 0045 decision 3): the ledger keys an occurrence by its ID alone,
-     * so an entry another owner holds — another person's (another account's before this sign-in, or a local alarm's), or its
-     * person's at an older membership epoch (they left the group and came back) — becomes the alarm's ([MemberEvent.OwnerChanged])
-     * before it is judged: the state the alarm rings by is its person's, at their epoch. Not before the first unlock: the copy's
-     * alarms name no owner, and the copy's entries are the ledger's as a pass left them.
+     * [alarm]'s entries as its owner's, the ones it judges (R3-2b reviews, ADR 0045 decision 3). The ledger keys an occurrence
+     * by its ID alone, so an entry may be another owner's: another person's (another account's before this sign-in, or a local
+     * alarm's), or its person's at an older membership epoch (they left the group and came back). One the alarm may still ring
+     * ([mayRing]) becomes the alarm's before it is judged ([LedgerStore.changeOwner]): the state it rings by is its person's, at
+     * their epoch, and the end marks go with the change — a tombstone or an end the other owner's state made is not this
+     * owner's (the reconcile makes them again from this owner's state and plan). One it may not ring stays the other owner's as
+     * it is and is left out. Not before the first unlock: the copy's alarms name no owner, and the copy's entries are the
+     * ledger's as a pass left them.
      */
     private suspend fun claimed(alarm: BookAlarm, entries: List<LedgerEntry>, now: Instant): List<LedgerEntry> {
         if (book.pinned) return entries
-        val taken = entries.filter { !it.finalized && !it.cancelled && alarm.owner.supersedes(it.owner) }
-        if (taken.isEmpty()) return entries
-        ledger.transaction {
-            for (e in taken) ledger.append(e.occurrenceId, MemberEvent.OwnerChanged(alarm.owner.person, alarm.owner.membershipEpoch, now))
+        val others = entries.filter { alarm.owner.supersedes(it.owner) }
+        if (others.isEmpty()) return entries
+        val (taken, left) = others.partition { mayRing(alarm, it, now) }
+        if (taken.isNotEmpty()) {
+            ledger.transaction { for (e in taken) ledger.changeOwner(e.occurrenceId, alarm.owner, now) }
+            log.event("OCCURRENCES_CLAIMED", "alarmId" to alarm.id, "occurrences" to taken.size)
         }
-        log.event("OCCURRENCES_CLAIMED", "alarmId" to alarm.id, "occurrences" to taken.size)
-        return ledger.entries(alarm.id)
+        val leftOut = left.mapTo(HashSet()) { it.occurrenceId }
+        return (if (taken.isEmpty()) entries else ledger.entries(alarm.id)).filter { it.occurrenceId !in leftOut }
+    }
+
+    /**
+     * Whether [alarm] may still ring [entry], another owner's ([claimed]): it is open (a closed one rings nothing, whoever's),
+     * and — another person's — one a fresh device of the alarm's person would make (S1-d9: after [BookAlarm.ringableFrom], or
+     * ahead): the person who opted in after its moment has no ring of it, whoever rang it here. The same person's at an older
+     * epoch goes on at the new one, its state with it (as the server's: R3-2b review).
+     */
+    private fun mayRing(alarm: BookAlarm, entry: LedgerEntry, now: Instant): Boolean {
+        if (!now.isBefore(AlarmRules.expiresAt(entry.plannedAt))) return false
+        if (alarm.owner.person == entry.owner.person) return true
+        val bound = alarm.ringableFrom ?: return true
+        return entry.plannedAt.isAfter(bound) || entry.plannedAt.isAfter(now)
     }
 
     private fun ring(alarm: BookAlarm, entry: LedgerEntry, cycle: String, member: MemberReducer, startedAt: Instant, until: Instant, resumed: Boolean, now: Instant) =
@@ -587,12 +617,14 @@ class AlarmEngine @Inject constructor(
             book = copyBook
             // What it writes is merged by the first call that finds the device unlocked, whatever this process merged before.
             mergeLooked = false
+            inboxTaken = true
             return
         }
         directBoot.copy.journaling = false
         book = ledgerBook
         if (!mergeLooked) mergeLooked = merge()
-        takeInbox(cause, strictInbox)
+        inboxTaken = false // until taken: so it stays when account sync's call fails
+        inboxTaken = takeInbox(cause, strictInbox)
     }
 
     /**
@@ -600,17 +632,37 @@ class AlarmEngine @Inject constructor(
      * ledger first by every call that reads it — a trigger, an answer, a pass — so none judges an occurrence without what the
      * account ledger committed before it: a process that ended between a page and the pass sync asked for leaves its deliveries,
      * and the next process's first call may be a trigger. The ACKs they make stay held until a pass of account sync's
-     * ([takeAccount]: it runs one at its start while any are held). A failure leaves them waiting: a trigger, an answer or a pass
-     * of its own goes on without them (logged); account sync's fails ([strict]).
+     * ([takeAccount]: it runs one at its start while any are held). A failure leaves them waiting: account sync's call fails
+     * ([strict]); a trigger, an answer or a pass of its own goes on without them (logged), but a trigger does not start a ring
+     * they end ([dismissedWaiting], ADR 0045 decision 4). True when taken.
      */
-    private suspend fun takeInbox(cause: String, strict: Boolean) {
-        try {
-            val taken = accounts.drain(clock.instant())
-            if (taken > 0) log.event("ACCOUNT_TAKEN", "cause" to cause, "deliveries" to taken)
+    private suspend fun takeInbox(cause: String, strict: Boolean): Boolean = try {
+        val taken = accounts.drain(clock.instant())
+        if (taken > 0) log.event("ACCOUNT_TAKEN", "cause" to cause, "deliveries" to taken)
+        true
+    } catch (error: Exception) {
+        RingController.failedUnlessCancelled(error)
+        if (strict) throw error
+        log.event("ACCOUNT_NOT_TAKEN", "cause" to cause, "error" to error.javaClass.simpleName)
+        false
+    }
+
+    /**
+     * Whether a dismissal the account ledger committed for [occurrenceId] waits in its inbox, when this call could not take it
+     * ([inboxTaken]; R3-2b review, ADR 0045 decision 4): read without writing ([AccountBook.dismisses]). A trigger does not start
+     * a ring a dismissal already ended — a dismissal is final, so nothing rings after it to be missed for honouring it. Anything
+     * else waiting (a snooze, an effect refused) leaves the trigger as the ledger has it: what it would put off is armed by a
+     * pass that cannot take it either. When the inbox cannot be read, nothing is known to end it: it rings (fail-open, ADR 0016).
+     */
+    private suspend fun dismissedWaiting(occurrenceId: String, now: Instant): Boolean {
+        if (inboxTaken || book.pinned) return false
+        val entry = ledger.entry(occurrenceId) ?: return false
+        return try {
+            accounts.dismisses(entry, now).also { if (it) log.event("DISMISSAL_WAITING", "occurrenceId" to occurrenceId) }
         } catch (error: Exception) {
             RingController.failedUnlessCancelled(error)
-            if (strict) throw error
-            log.event("ACCOUNT_NOT_TAKEN", "cause" to cause, "error" to error.javaClass.simpleName)
+            log.event("ACCOUNT_NOT_READ", "occurrenceId" to occurrenceId, "error" to error.javaClass.simpleName)
+            false
         }
     }
 
@@ -664,14 +716,19 @@ class AlarmEngine @Inject constructor(
                     val member = entry.memberOrNew()
                     val known = entry.events.toSet()
                     val latest = entry.events.maxOfOrNull { it.at }
-                    for (event in copied.events.map { it.event() }) {
+                    val copiedEntry = copied.entry()
+                    for (event in copiedEntry.events) {
                         if (event in known || latest != null && event.at.isBefore(latest)) continue
                         if (event.applyTo(member).result != ApplyResult.APPLIED) continue
                         records.append(copied.occurrenceId, event)
                         events++
                     }
-                    if (copied.cancelled && !entry.cancelled) records.cancel(copied.occurrenceId, copied.cancelReason ?: "CANCELLED", now)
-                    if (copied.finalized && !entry.finalized) records.finalize(copied.occurrenceId, now)
+                    // End marks are their owner's (ADR 0045 decision 3): a copy written before the ledger's occurrence became
+                    // another owner's (its write not taken, then a locked reboot) carries the old owner's, which are not taken.
+                    if (copiedEntry.owner == entry.owner) {
+                        if (copied.cancelled && !entry.cancelled) records.cancel(copied.occurrenceId, copied.cancelReason ?: "CANCELLED", now)
+                        if (copied.finalized && !entry.finalized) records.finalize(copied.occurrenceId, now)
+                    }
                 }
                 for (copied in taken.reservations.map { it.reservation() }) {
                     if (kept[copied.occurrenceId] != copied.alarmId) {
@@ -842,6 +899,12 @@ class AlarmEngine @Inject constructor(
 
         /** Why a trigger due when it came rings nothing: the ring it would start was over by the time it was handled. */
         const val RING_OVER = "RING_OVER"
+
+        /** Why a trigger rings nothing: its occurrence is another owner's that its alarm may not ring ([claimed], ADR 0045). */
+        const val OTHER_OWNER = "OTHER_OWNER"
+
+        /** Why a trigger rings nothing: a dismissal of it waits in the account's inbox, not taken yet ([dismissedWaiting], ADR 0045). */
+        const val DISMISSAL_WAITING = "DISMISSAL_WAITING"
 
         /** How soon a pass writes again a Direct Boot copy the store did not take ([copyRetry], ADR 0041). */
         val COPY_RETRY: Duration = Duration.ofSeconds(5)

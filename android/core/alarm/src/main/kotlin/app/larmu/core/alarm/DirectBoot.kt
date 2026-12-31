@@ -570,6 +570,17 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
         }
     }
 
+    /** As the ledger's; the alarm core never calls it on the copy (its alarms name no owner: nothing is claimed before the unlock). */
+    override suspend fun changeOwner(occurrenceId: String, owner: Owner, at: Instant) {
+        change {
+            val e = checkNotNull(entries[occurrenceId]) { "an owner change of an occurrence the copy does not hold" }
+            entries[occurrenceId] = e.copy(
+                events = e.events + MemberEvent.OwnerChanged(owner.person, owner.membershipEpoch, at), cancelled = false, cancelReason = null, finalized = false,
+            )
+            true
+        }
+    }
+
     override suspend fun reservations(): List<Reservation> = state().reservations.values.sortedWith(RESERVATION_ORDER)
 
     override suspend fun reservation(occurrenceId: String): Reservation? = state().reservations[occurrenceId]

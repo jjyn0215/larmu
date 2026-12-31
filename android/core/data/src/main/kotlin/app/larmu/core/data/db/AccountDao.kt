@@ -161,6 +161,9 @@ interface AccountDao {
     @Query("SELECT * FROM account_inbox ORDER BY seq")
     suspend fun inbox(): List<AccountInboxEntity>
 
+    @Query("SELECT * FROM account_inbox WHERE occurrence_id = :occurrenceId ORDER BY seq")
+    suspend fun inbox(occurrenceId: String): List<AccountInboxEntity>
+
     @Query("DELETE FROM account_inbox WHERE seq <= :upTo")
     suspend fun dropInbox(upTo: Long)
 
