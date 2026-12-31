@@ -35,6 +35,7 @@ import app.larmu.core.logic.protocol.RemoteEffectRevokedBody
 import app.larmu.core.logic.ActionType
 import app.larmu.core.logic.protocol.EffectDto
 import app.larmu.core.logic.protocol.OwnStateDto
+import app.larmu.core.logic.protocol.SessionRevokedBody
 import app.larmu.core.logic.protocol.SharingChangedBody
 import app.larmu.core.logic.protocol.SnoozeOccurrenceBody
 import app.larmu.core.logic.protocol.StopOccurrenceBody
@@ -368,9 +369,17 @@ class AccountLedgerTest {
 
         assertTrue(ledger.take(KEY, items, 6, T0))
 
+        // The upsert's APPLIED waits for the alarm core's pass (held, R3-2b); the codec's FAILED goes at once.
+        assertEquals(listOf("eeeeeeee-0000-4000-8000-000000000006" to "FAILED"), ledger.pendingAcks(10).map { it.eventId to it.status })
+        val held = ledger.allAcks()
+        assertEquals(listOf(ok.eventId to "APPLIED", "eeeeeeee-0000-4000-8000-000000000006" to "FAILED"), held.map { it.eventId to it.status })
+        assertEquals("the envelope's revision", listOf(1L, null), held.map { it.appliedRevision })
+        assertEquals(listOf(true, false), held.map { it.held })
+        assertEquals(listOf(null, "MALFORMED"), held.map { it.reason })
+        assertTrue(ledger.awaitsCore())
+        db.account().releaseAcks()
         val acks = ledger.pendingAcks(10)
-        assertEquals(listOf(ok.eventId to "RECEIVED", "eeeeeeee-0000-4000-8000-000000000006" to "FAILED"), acks.map { it.eventId to it.status })
-        assertEquals(listOf(null, "MALFORMED"), acks.map { it.reason })
+        assertEquals(listOf(ok.eventId to "APPLIED", "eeeeeeee-0000-4000-8000-000000000006" to "FAILED"), acks.map { it.eventId to it.status })
         assertEquals(6L, ledger.state()!!.cursor)
         assertEquals(1, ledger.view().alarms.size)
 
@@ -382,5 +391,50 @@ class AccountLedgerTest {
         assertEquals(1, ledger.pendingAcks(10).size)
         assertTrue(ledger.take(KEY, emptyList(), null, T0))
         assertNull("a snapshot is next", ledger.open(KEY))
+    }
+
+    @Test
+    fun aPagesOccurrenceDeliveriesWaitForTheAlarmCoreWithTheVerdictOnTheirRow() = runTest {
+        ledger.open(KEY)
+        ledger.replace(KEY, snapshot(cursor = 1, alarms = listOf(snapshotAlarm())))
+        val eff = "effe0000-0000-4000-8000-000000000009"
+        fun item(body: Body, seq: Long, revision: Long = 1) = PageItem.Apply(envelope(body, seq, revision = revision), body)
+        val items = listOf(
+            item(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, ownState(2)), 2, revision = 5),
+            item(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, ownState(1)), 3),
+            item(StopOccurrenceBody(MessageType.STOP_OCCURRENCE, ALARM, OCCURRENCE, 3, ownState(3), effect(eff)), 4, revision = 6),
+            item(SessionRevokedBody(MessageType.SESSION_REVOKED, 1), 5),
+        )
+
+        assertTrue(ledger.take(KEY, items, 5, T0))
+
+        // Each delivery the alarm core takes in order; the one whose judgment is the event's ACK carries it (a command's effect).
+        assertEquals(
+            listOf(
+                listOf("eeeeeeee-0000-4000-8000-000000000002", "STATE", "true", "5"),
+                listOf("eeeeeeee-0000-4000-8000-000000000004", "STATE", "false", "6"),
+                listOf("eeeeeeee-0000-4000-8000-000000000004", "EFFECT", "true", "6"),
+            ),
+            ledger.inbox().map { listOf(it.eventId, it.kind, it.ack.toString(), it.appliedRevision.toString()) },
+        )
+        assertEquals(listOf(OCCURRENCE), ledger.inbox().map { it.occurrenceId }.distinct())
+        // The others are the ledger's: the older state STALE at once, the revoked session RECEIVED at once.
+        assertEquals(
+            listOf(listOf("eeeeeeee-0000-4000-8000-000000000003", "STALE", "STALE", "false"), listOf("eeeeeeee-0000-4000-8000-000000000005", "RECEIVED", null, "false")),
+            ledger.allAcks().map { listOf(it.eventId, it.status, it.reason, it.held.toString()) },
+        )
+        assertTrue(ledger.awaitsCore())
+    }
+
+    @Test
+    fun anotherAccountsDeliveriesNeverReachTheAlarmCore() = runTest {
+        ledger.open(KEY)
+        ledger.replace(KEY, snapshot(cursor = 1, alarms = listOf(snapshotAlarm(ownStates = listOf(ownState(2))))))
+        assertEquals(1, ledger.inbox().size)
+
+        assertNull(ledger.open(LedgerKey(USER, OTHER_DEVICE)))
+
+        assertTrue(ledger.inbox().isEmpty())
+        assertFalse(ledger.awaitsCore())
     }
 }

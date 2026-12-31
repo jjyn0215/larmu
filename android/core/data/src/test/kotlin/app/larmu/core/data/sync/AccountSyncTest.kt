@@ -9,6 +9,7 @@ import app.larmu.core.data.account.IdTokenSource
 import app.larmu.core.data.account.MemorySessionStore
 import app.larmu.core.data.account.POLICY
 import app.larmu.core.data.account.Session
+import app.larmu.core.data.RoomLedgerStore
 import app.larmu.core.data.db.LarmuDatabase
 import app.larmu.core.data.net.ApiClient
 import app.larmu.core.data.sync.SyncFixtures.ALARM
@@ -34,6 +35,7 @@ import app.larmu.core.logic.protocol.SyncFetchHintBody
 import dagger.Lazy
 import java.time.Clock
 import java.time.ZoneOffset
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -65,6 +67,15 @@ class AccountSyncTest {
     private val store = MemorySessionStore()
     private lateinit var accounts: AccountRepository
 
+    /** The alarm core as sync sees it: takes the inbox and lets the held ACKs go (R3-2b); [coreWorks] false: it cannot. */
+    private val handoff = AccountHandoff(Lazy { db }, RoomLedgerStore(Lazy { db }), AccountAlarms(Lazy { db }, store))
+    private val coreCalls = mutableListOf<String>()
+    private var coreWorks = true
+    private val core = AccountCore { cause ->
+        coreCalls += cause
+        coreWorks.also { if (it) { handoff.drain(T0); handoff.release() } }
+    }
+
     @Before
     fun setUp() {
         server.start()
@@ -78,7 +89,7 @@ class AccountSyncTest {
         db.close()
     }
 
-    private fun sync(strict: Boolean = false, limit: Int? = null) = AccountSync(accounts, ledger, Clock.fixed(T0, ZoneOffset.UTC), strict = strict, pageLimit = limit)
+    private fun sync(strict: Boolean = false, limit: Int? = null) = AccountSync(accounts, ledger, core, Clock.fixed(T0, ZoneOffset.UTC), strict = strict, pageLimit = limit)
 
     private fun json(body: String, code: Int = 200) = MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body).build()
 
@@ -93,7 +104,8 @@ class AccountSyncTest {
         AlarmUpsertBody(MessageType.ALARM_UPSERT, definition(revision, title = title, id = id, groupId = groupId), participation(id = id), null, emptyList(), emptyList())
             .let { element(envelope(it, seq, aggregate = id, revision = revision, groupId = groupId, membershipEpoch = epoch)) }
 
-    private fun take(): RecordedRequest = server.takeRequest()
+    /** The next request; a test fails (rather than hangs) when none comes. */
+    private fun take(): RecordedRequest = checkNotNull(server.takeRequest(10, TimeUnit.SECONDS)) { "no request came" }
 
     private fun RecordedRequest.acks(): List<JsonObject> =
         Json.parseToJsonElement(body!!.utf8()).jsonObject.getValue("acks").jsonArray.map { it.jsonObject }
@@ -122,7 +134,9 @@ class AccountSyncTest {
         assertEquals("Bearer t1", read.headers["Authorization"])
         val ack = take()
         assertEquals("/api/v1/sync/acks", ack.url.encodedPath)
-        assertEquals(listOf("RECEIVED", "RECEIVED"), ack.acks().map { it.text("status") })
+        // Taken by the ledger and by the alarm core's pass after it (R3-2b): APPLIED at each envelope's revision.
+        assertEquals(listOf("APPLIED" to "2", "APPLIED" to "1"), ack.acks().map { it.text("status") to it.text("appliedRevision") })
+        assertTrue("the alarm core ran before the ACKs went", coreCalls.isNotEmpty() && coreCalls.all { it == AccountSync.CAUSE })
         assertEquals(listOf("eeeeeeee-0000-4000-8000-000000000011", "eeeeeeee-0000-4000-8000-000000000012"), ack.acks().map { it.text("eventId") })
         val view = ledger.view()
         assertEquals("Two", view.alarms.single().title)

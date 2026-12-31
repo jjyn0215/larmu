@@ -10,9 +10,11 @@ import app.larmu.core.data.LedgerEntry
 import app.larmu.core.data.LocalAlarm
 import app.larmu.core.data.LedgerStore
 import app.larmu.core.data.MemberEvent
+import app.larmu.core.data.Owner
 import app.larmu.core.data.Reservation
 import app.larmu.core.data.ReservationApi
 import app.larmu.core.data.TriggerKind
+import app.larmu.core.data.sync.AccountRing
 import app.larmu.core.logic.ActionType
 import app.larmu.core.logic.AlarmRules
 import app.larmu.core.logic.ApplyResult
@@ -194,14 +196,27 @@ class AlarmEngine @Inject constructor(
     private val rechecks: Rechecks = Rechecks.NONE,
     private val arrivals: Arrivals = Arrivals(clock),
     private val directBoot: DirectBoot = DirectBoot.unlocked(log),
+    private val accounts: AccountBook = AccountBook.None,
 ) {
     private val mutex = Mutex()
 
     private val repository = alarms
     private val records = ledger
 
-    /** The ledger and its alarms: credential-encrypted storage, once the device is unlocked. */
-    private val ledgerBook = Book(ledger, pinned = false, alarms = { repository.allForReconcile().map { it.read() } }, alarm = { repository.alarm(it)?.read() })
+    /**
+     * The ledger and its alarms: credential-encrypted storage, once the device is unlocked. The local alarms and the account
+     * alarms that ring here ([AccountBook], R3-2b, ADR 0045); an account alarm with a local one's ID is the local one's until
+     * the import moves it (R3-4).
+     */
+    private val ledgerBook = Book(
+        ledger, pinned = false,
+        alarms = {
+            val local = repository.allForReconcile().map { it.read() }
+            val ids = local.mapTo(HashSet()) { it.id }
+            local + accounts.rings().filter { it.id !in ids }.map { it.read() }
+        },
+        alarm = { id -> repository.alarm(id)?.read() ?: accounts.ring(id)?.read() },
+    )
 
     /** The Direct Boot copy, before the first unlock (ADR 0041): judged pinned, its alarms without rule or title. */
     private val copyBook = Book(
@@ -258,10 +273,31 @@ class AlarmEngine @Inject constructor(
      * The reconcile: one pass over every alarm ([Pass]). It begins only once no trigger is in hand ([lockAfterTriggers]), and
      * leaves an occurrence whose trigger came meanwhile to that trigger ([Pass.leftToTrigger]).
      */
-    suspend fun reconcileAll(cause: String): ReconcileReport {
+    suspend fun reconcileAll(cause: String): ReconcileReport = checkNotNull(reconcile(cause, account = false))
+
+    /**
+     * Account sync's call (R3-2b, ADR 0045; [app.larmu.core.data.sync.AccountCore]): with the alarm core taken as for a pass, the
+     * deliveries the account ledger took go into the occurrence ledger ([AccountBook.drain]), then the pass, then the ACKs held
+     * for it go ([AccountBook.release]). False — what waits stays, the ACKs held — when the device is locked (the account
+     * ledger is in credential-encrypted storage: not reached then) or it failed.
+     */
+    suspend fun takeAccount(cause: String): Boolean = try {
+        reconcile(cause, account = true) != null
+    } catch (error: Exception) {
+        RingController.failedUnlessCancelled(error)
+        log.event("ACCOUNT_NOT_TAKEN", "cause" to cause, "error" to error.javaClass.simpleName)
+        false
+    }
+
+    private suspend fun reconcile(cause: String, account: Boolean): ReconcileReport? {
         lockAfterTriggers()
         try {
             openBook()
+            if (account) {
+                if (book.pinned) return null
+                val taken = accounts.drain(clock.instant())
+                if (taken > 0) log.event("ACCOUNT_TAKEN", "cause" to cause, "deliveries" to taken)
+            }
             val started = System.nanoTime()
             val boot = os.bootCount()
             val sentinel = if (sentinelRead) Sentinel.STANDING else readSentinel(boot)
@@ -279,6 +315,7 @@ class AlarmEngine @Inject constructor(
             // confirmed it); after it, written from the ledger.
             copyRetry(if (book.pinned) directBoot.copy.flush() else copy(pass))
             report.recheckAt?.let(rechecks::at)
+            if (account) accounts.release()
             return report
         } catch (error: Throwable) {
             // A pass that fails writes no copy. Before the first unlock nothing is judged without the copy (not read), and a copy
@@ -384,7 +421,9 @@ class AlarmEngine @Inject constructor(
             val entry = ledger.entry(id) ?: return@judged TriggerOutcome.NoRing("UNKNOWN_OCCURRENCE")
             val alarm = book.alarm(entry.alarmId)?.also { read = it } ?: return@judged TriggerOutcome.NoRing("UNKNOWN_ALARM")
             val key = OccurrenceKey(entry.scheduleVersion, entry.plannedAt)
-            val decision = Reconciler.reconcile(alarm.id, alarm.plan, ledger.entries(alarm.id).map { it.toLedgerOccurrence() }, now, pinned = book.pinned)[key]
+            val decision = Reconciler.reconcile(
+                alarm.id, alarm.plan, ledger.entries(alarm.id).map { it.toLedgerOccurrence() }, now, ringableFrom = alarm.ringableFrom, pinned = book.pinned,
+            )[key]
                 ?: return@judged TriggerOutcome.NoRing("NOT_PLANNED")
             when (decision.action) {
                 ReconcileAction.LATE_RING -> {
@@ -549,7 +588,8 @@ class AlarmEngine @Inject constructor(
      * copy is marked merged; a process that ends before that (or a copy whose mark is not confirmed) merges again, which takes
      * nothing twice. Rings started from the copy take their alarm's title.
      *
-     * Only what fits the ledger is merged (ADR 0041): an occurrence of an alarm the ledger holds, the one the ledger holds of that
+     * Only what fits the ledger is merged (ADR 0041): an occurrence of an alarm the ledger holds (a local alarm, or an account
+     * alarm that rings here: R3-2b), the one the ledger holds of that
      * ID if any, and the reservations of those, of their alarm; the rest is dropped, and the ledger goes by what it holds. An
      * event older than the latest the ledger holds of its occurrence is not taken either: the ledger went on without it (a copy
      * merged late). A broken copy is empty once read ([DirectBootLedger] sets it aside): nothing to merge.
@@ -577,14 +617,14 @@ class AlarmEngine @Inject constructor(
                 for (copied in taken.entries) {
                     val plannedAt = Instant.ofEpochMilli(copied.plannedAtMs)
                     val held = records.entry(copied.occurrenceId)
-                    val fits = repository.alarm(copied.alarmId) != null &&
+                    val fits = ledgerBook.alarm(copied.alarmId) != null &&
                         (held == null || held.alarmId == copied.alarmId && held.scheduleVersion == copied.scheduleVersion && held.plannedAt == plannedAt)
                     if (!fits) {
                         dropped++
                         continue
                     }
                     kept[copied.occurrenceId] = copied.alarmId
-                    records.ensure(copied.occurrenceId, copied.alarmId, copied.scheduleVersion, plannedAt, now)
+                    records.ensure(copied.occurrenceId, copied.alarmId, copied.scheduleVersion, plannedAt, now, Owner(copied.person, copied.membershipEpoch))
                     val entry = held ?: checkNotNull(records.entry(copied.occurrenceId))
                     val member = entry.memberOrNew()
                     val known = entry.events.toSet()
@@ -628,7 +668,7 @@ class AlarmEngine @Inject constructor(
         log.event("DIRECT_BOOT_MERGED", "entries" to taken.entries.size, "events" to events, "reservations" to reservations, "dropped" to dropped)
         for (ring in rings.rings.value) {
             if (ring.title != null || ring.failOpen) continue
-            repository.alarm(ring.alarmId)?.let { rings.retitle(ring.occurrenceId, ring.cycleId, it.title) }
+            ledgerBook.alarm(ring.alarmId)?.title?.let { rings.retitle(ring.occurrenceId, ring.cycleId, it) }
         }
         return true
     }
@@ -715,10 +755,23 @@ class AlarmEngine @Inject constructor(
         val alarm: suspend (String) -> BookAlarm?,
     )
 
-    /** An alarm as the alarm core reads it; from the Direct Boot copy without its rule ([plan]) or [title]. */
-    private class BookAlarm(val id: String, val plan: AlarmPlan?, val title: String?, val settings: AlarmSettings)
+    /**
+     * An alarm as the alarm core reads it; from the Direct Boot copy without its rule ([plan]) or [title]. [owner]: whose
+     * occurrences it makes (an account alarm's person, R3-2b); [ringableFrom]: the bound of the due occurrences it makes
+     * (`Reconciler`; an account alarm's, R3-2b).
+     */
+    private class BookAlarm(
+        val id: String,
+        val plan: AlarmPlan?,
+        val title: String?,
+        val settings: AlarmSettings,
+        val owner: Owner = Owner.LOCAL,
+        val ringableFrom: Instant? = null,
+    )
 
     private fun LocalAlarm.read() = BookAlarm(id, plan(), title, settings)
+
+    private fun AccountRing.read() = BookAlarm(id, plan, title, settings, owner, ringableFrom)
 
     private fun CopyAlarm.read() = BookAlarm(id, plan = null, title = null, settings = settings())
 
@@ -779,6 +832,7 @@ class AlarmEngine @Inject constructor(
         val kind: TriggerKind,
         val at: Instant,
         val until: Instant?,
+        val owner: Owner,
         val dueAt: ((Instant) -> Boolean)? = null,
     )
 
@@ -836,7 +890,9 @@ class AlarmEngine @Inject constructor(
             val arms = judged.associateBy { it.id }
             val ids = LinkedHashSet<String>().apply { addAll(arms.keys); addAll(ringingHere); addAll(leftToTriggers) }
             val entries = ids.mapNotNull { id ->
-                loaded[id] ?: arms[id]?.let { LedgerEntry(it.id, it.alarmId, it.key.version, it.key.plannedAt, false, null, false, emptyList()) }
+                loaded[id] ?: arms[id]?.let {
+                    LedgerEntry(it.id, it.alarmId, it.key.version, it.key.plannedAt, false, null, false, emptyList(), it.owner.person, it.owner.membershipEpoch)
+                }
             }
             val alarmIds = entries.mapTo(mutableSetOf()) { it.alarmId }
             return DirectBootCopy(
@@ -857,15 +913,17 @@ class AlarmEngine @Inject constructor(
                 val byKey = entries.associateBy { OccurrenceKey(it.scheduleVersion, it.plannedAt) }
                 val plan = alarm.plan
                 val occurrences = entries.map { it.toLedgerOccurrence() }
-                Reconciler.reconcile(alarm.id, plan, occurrences, now, pinned = pinned).forEach { (key, decision) ->
+                Reconciler.reconcile(alarm.id, plan, occurrences, now, ringableFrom = alarm.ringableFrom, pinned = pinned).forEach { (key, decision) ->
                     val id = OccurrenceIds.occurrenceId(alarm.id, key.version, key.plannedAt)
                     if (leftToTrigger(id)) return@forEach
                     val entry = byKey[key]
                     fun arm(kind: TriggerKind, dueAt: ((Instant) -> Boolean)? = null) {
-                        arms += Arm(id, alarm.id, key, kind, checkNotNull(decision.at) { "${decision.action} without a moment" }, decision.until, dueAt)
+                        arms += Arm(id, alarm.id, key, kind, checkNotNull(decision.at) { "${decision.action} without a moment" }, decision.until, alarm.owner, dueAt)
                     }
                     // Whether a trigger handled at a moment would still ring it: the plan's decision then, on this ledger.
-                    fun dueAt(action: ReconcileAction): (Instant) -> Boolean = { at -> Reconciler.reconcile(alarm.id, plan, occurrences, at, pinned = pinned)[key]?.action == action }
+                    fun dueAt(action: ReconcileAction): (Instant) -> Boolean = { at ->
+                        Reconciler.reconcile(alarm.id, plan, occurrences, at, ringableFrom = alarm.ringableFrom, pinned = pinned)[key]?.action == action
+                    }
                     when (decision.action) {
                         ReconcileAction.REGISTER -> arm(TriggerKind.PLANNED)
                         ReconcileAction.REGISTER_SNOOZE -> arm(TriggerKind.SNOOZE)
@@ -880,19 +938,19 @@ class AlarmEngine @Inject constructor(
                         ReconcileAction.CANCEL -> {
                             os.disarm(id)
                             ledger.transaction {
-                                ledger.ensure(id, alarm.id, key.version, key.plannedAt, now)
+                                ledger.ensure(id, alarm.id, key.version, key.plannedAt, now, alarm.owner)
                                 ledger.cancel(id, decision.reason ?: "CANCELLED", now)
                             }
                             log.event("OCCURRENCE_CANCELLED", "cause" to cause, "occurrenceId" to id, "reason" to decision.reason)
                         }
                         ReconcileAction.MARK_MISSED -> {
-                            record(id, alarm.id, key, entry, MemberEvent.RecoveryMissed(now))
+                            record(id, alarm, key, entry, MemberEvent.RecoveryMissed(now))
                             ledger.finalize(id, now)
                             log.event("OCCURRENCE_MISSED", "cause" to cause, "occurrenceId" to id)
                         }
                         ReconcileAction.TIME_OUT -> {
                             val cycle = entry?.events?.filterIsInstance<MemberEvent.RingStarted>()?.lastOrNull()?.cycleId
-                            if (cycle != null) record(id, alarm.id, key, entry, MemberEvent.RingTimedOut(cycle, now))
+                            if (cycle != null) record(id, alarm, key, entry, MemberEvent.RingTimedOut(cycle, now))
                             log.event("RING_TIMED_OUT", "cause" to cause, "occurrenceId" to id)
                         }
                         ReconcileAction.FINALIZE -> if (entry != null && !entry.finalized) ledger.finalize(id, now)
@@ -1282,7 +1340,7 @@ class AlarmEngine @Inject constructor(
              */
             suspend fun ask(alarm: OsAlarm): Boolean? {
                 // Before the OS is asked: a later change of the rule finds the occurrence and cancels it.
-                if (!inLedger) ledger.ensure(arm.id, arm.alarmId, arm.key.version, arm.key.plannedAt, now)
+                if (!inLedger) ledger.ensure(arm.id, arm.alarmId, arm.key.version, arm.key.plannedAt, now, arm.owner)
                 inLedger = true
                 if ((if (told == null && set.isEmpty()) OsAlarm.entries else listOf(alarm)).any(::overOneThere)) return null
                 val asked = os.arm(alarm, arm.id, arm.alarmId, arm.kind, at)
@@ -1416,9 +1474,9 @@ class AlarmEngine @Inject constructor(
         }
 
         /** Records [event] when the occurrence's member state takes it; a refused one is not written, so a replay stays the same. */
-        private suspend fun record(id: String, alarmId: String, key: OccurrenceKey, entry: LedgerEntry?, event: MemberEvent) {
+        private suspend fun record(id: String, alarm: BookAlarm, key: OccurrenceKey, entry: LedgerEntry?, event: MemberEvent) {
             ledger.transaction {
-                ledger.ensure(id, alarmId, key.version, key.plannedAt, now)
+                ledger.ensure(id, alarm.id, key.version, key.plannedAt, now, alarm.owner)
                 val member = (entry ?: ledger.entry(id))?.memberOrNew() ?: return@transaction
                 if (event.applyTo(member).result == ApplyResult.APPLIED) ledger.append(id, event)
             }

@@ -2,6 +2,7 @@ package app.larmu.core.data.contract
 
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import app.larmu.core.data.RoomLedgerStore
 import app.larmu.core.data.account.AccountRepository
 import app.larmu.core.data.account.DevIdTokens
 import app.larmu.core.data.account.FACTS
@@ -17,6 +18,9 @@ import app.larmu.core.data.net.ApiJson
 import app.larmu.core.data.net.ApiResult
 import app.larmu.core.data.net.LarmuApi
 import app.larmu.core.data.net.apiCall
+import app.larmu.core.data.sync.AccountAlarms
+import app.larmu.core.data.sync.AccountCore
+import app.larmu.core.data.sync.AccountHandoff
 import app.larmu.core.data.sync.AccountLedger
 import app.larmu.core.data.sync.AccountSync
 import app.larmu.core.data.sync.SyncResult
@@ -74,6 +78,7 @@ class SyncContractTest {
     private lateinit var api: LarmuApi
     private val http = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
     private val databases = mutableListOf<LarmuDatabase>()
+    private val databaseOf = mutableMapOf<AccountLedger, LarmuDatabase>()
 
     @Before
     fun setUp() {
@@ -87,7 +92,18 @@ class SyncContractTest {
     private fun ledger(): AccountLedger {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), LarmuDatabase::class.java).build()
         databases += db
-        return AccountLedger(Lazy { db })
+        return AccountLedger(Lazy { db }).also { databaseOf[it] = db }
+    }
+
+    /** The alarm core as sync sees it (R3-2b): takes the ledger's deliveries into its occurrence ledger, then lets the held ACKs go. */
+    private fun core(ledger: AccountLedger): AccountCore {
+        val db = databaseOf.getValue(ledger)
+        val handoff = AccountHandoff(Lazy { db }, RoomLedgerStore(Lazy { db }), AccountAlarms(Lazy { db }, MemorySessionStore()))
+        return AccountCore {
+            handoff.drain(Instant.now())
+            handoff.release()
+            true
+        }
     }
 
     private suspend fun signedIn(): Pair<AccountRepository, MemorySessionStore> {
@@ -100,7 +116,7 @@ class SyncContractTest {
     }
 
     private fun sync(accounts: AccountRepository, ledger: AccountLedger) =
-        AccountSync(accounts, ledger, Clock.systemUTC(), errors = STRICT, strict = true, pageLimit = 2)
+        AccountSync(accounts, ledger, core(ledger), Clock.systemUTC(), errors = STRICT, strict = true, pageLimit = 2)
 
     /** One of this test's own writes; the answer's JSON object (null for 204). */
     private fun write(token: String, method: String, path: String, body: String?): JsonObject? {

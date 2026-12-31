@@ -45,6 +45,10 @@ class LarmuDatabaseMigrationTest {
             }
         }
 
+        helper.runMigrationsAndValidate(name, 3, true).use { db ->
+            db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'account_inbox'").use { c -> assertTrue("the inbox", c.moveToNext()) }
+        }
+
         val room = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), LarmuDatabase::class.java, name).build()
         try {
             val alarm = room.alarms().get("a1")!!
@@ -52,6 +56,41 @@ class LarmuDatabaseMigrationTest {
             assertEquals(10, alarm.alarm.snoozeMinutes)
             assertEquals(listOf(420), alarm.versions.map { it.localMinute })
             assertNull("no account yet", room.account().sync())
+        } finally {
+            room.close()
+        }
+    }
+
+    /**
+     * Version 2 to 3 (R3-2b, ADR 0045): an occurrence and its events written by R2 or R3-2a read as a local alarm's (no person,
+     * no membership epoch, no payload), and an ACK waiting is sendable (not held).
+     */
+    @Test
+    fun version2sLedgerAndAcksStayWhenTheAccountPartOfTheAlarmCoreComes() = runTest {
+        helper.createDatabase(name, 2).use { db ->
+            db.execSQL(
+                "INSERT INTO occurrence (occurrence_id, alarm_id, schedule_version, planned_at, cancelled, cancel_reason, finalized, updated_at) " +
+                    "VALUES ('o1', 'a1', 1, 5000, 0, NULL, 0, 6000)",
+            )
+            db.execSQL(
+                "INSERT INTO occurrence_event (occurrence_id, type, at, cycle_id, action_id, action_type, snooze_minutes) " +
+                    "VALUES ('o1', 'RING_STARTED', 5000, 'c1', NULL, NULL, NULL)",
+            )
+            db.execSQL("INSERT INTO account_sync (id, user_id, device_id, cursor, snapshot_at) VALUES (0, 'u1', 'd1', 7, 100)")
+            db.execSQL("INSERT INTO account_pending_ack (event_id, status, applied_revision, reason, event_seq) VALUES ('e1', 'RECEIVED', NULL, NULL, 7)")
+        }
+
+        helper.runMigrationsAndValidate(name, 3, true).close()
+
+        val room = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), LarmuDatabase::class.java, name).build()
+        try {
+            val entry = room.ledger().occurrence("o1")!!
+            assertNull(entry.occurrence.person)
+            assertNull(entry.occurrence.membershipEpoch)
+            assertEquals(listOf("RING_STARTED" to null), entry.events.map { it.type to it.payload })
+            assertEquals(listOf("e1" to false), room.account().allAcks().map { it.eventId to it.held })
+            assertEquals(listOf("e1"), room.account().acks(10).map { it.eventId })
+            assertTrue(room.account().inbox().isEmpty())
         } finally {
             room.close()
         }

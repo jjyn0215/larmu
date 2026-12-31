@@ -10,6 +10,7 @@ import app.larmu.core.data.AlarmRepository
 import app.larmu.core.data.AlarmSettings
 import app.larmu.core.data.LedgerStore
 import app.larmu.core.data.MemberEvent
+import app.larmu.core.data.Owner
 import app.larmu.core.data.Reservation
 import app.larmu.core.data.ReservationApi
 import app.larmu.core.data.RoomAlarmRepository
@@ -17,6 +18,10 @@ import app.larmu.core.data.RoomLedgerStore
 import app.larmu.core.data.TriggerKind
 import app.larmu.core.data.db.LarmuDatabase
 import app.larmu.core.logic.ActionType
+import app.larmu.core.logic.ring.GroupEffect
+import app.larmu.core.logic.ring.OwnKind
+import app.larmu.core.logic.ring.OwnState
+import app.larmu.core.logic.ring.ReceiverConsent
 import app.larmu.core.logic.plan.OccurrenceIds
 import dagger.Lazy
 import kotlinx.coroutines.test.runTest
@@ -69,6 +74,8 @@ class DirectBootTest {
         }
     }
     private var rings = ActiveRings()
+    /** The account's part (R3-2b): none unless a test gives one. */
+    private var accounts: AccountBook = AccountBook.None
     private var engine = process()
     private val seoul = ZoneId.of("Asia/Seoul")
     private val every = DayOfWeek.entries.toSet()
@@ -131,7 +138,7 @@ class DirectBootTest {
     ): AlarmEngine {
         rings = ActiveRings()
         val copy = DirectBootLedger(store, log)
-        return AlarmEngine(repository, ledger, os, clock, log, budget, rings, rechecks, directBoot = DirectBoot(UserUnlock { !locked }, copy))
+        return AlarmEngine(repository, ledger, os, clock, log, budget, rings, rechecks, directBoot = DirectBoot(UserUnlock { !locked }, copy), accounts = accounts)
     }
 
     private fun nextProcess(budget: ReservationBudget = ReservationBudget.DEFAULT) {
@@ -991,5 +998,50 @@ class DirectBootTest {
         assertEquals("in place, as written", DirectBootCopy(), fileStore.read())
         base.delete()
         assertNull("no file: none", fileStore.read())
+    }
+
+    /**
+     * An account occurrence goes through the copy with its person, membership epoch and deliveries (R3-2b): rung before the
+     * first unlock with the person's settings, the account not taken then (its ledger is credential-encrypted), and merged once
+     * unlocked, its account alarm fitting as a local one does.
+     */
+    @Test
+    fun anAccountOccurrenceGoesThroughTheCopyWithItsPersonAndDeliveries() = runTest {
+        val book = FakeAccountBook(accountRing())
+        accounts = guarded<AccountBook>(book)
+        nextProcess()
+        engine.reconcileAll("TEST")
+        val tue = id(ACCOUNT_ALARM, tue0700)
+        // What the handoff wrote of the account's deliveries: a confirmed state (a remote snooze's count) and a refused effect.
+        val state = MemberEvent.ServerState("e1", 3, OwnState(OwnKind.NONE, remoteSnoozeCount = 1, revision = 0), clock.instant())
+        val effect = MemberEvent.Effect(
+            "e2", GroupEffect("f1", ActionType.DISMISS, tue, PERSON, 3, 0, tue0700.plusSeconds(120), "x1"), ReceiverConsent(false, 0, false, 3), clock.instant(),
+        )
+        ledger.append(tue, state)
+        ledger.append(tue, effect)
+        engine.reconcileAll("TEST")
+        val copied = copied(tue)
+        assertEquals(PERSON to 3L, copied.person to copied.membershipEpoch)
+        assertEquals("each delivery as the ledger holds it", events(tue), copied.events.map { it.event() })
+        assertEquals(CopyAlarm.of(ACCOUNT_ALARM, AlarmSettings(snoozeMinutes = 10)), copy().alarms.single { it.id == ACCOUNT_ALARM })
+
+        lockedReboot()
+        book.calls.clear()
+        assertFalse("not taken before the first unlock", engine.takeAccount("ACCOUNT_SYNC"))
+        engine.reconcileAll("LOCKED_BOOT")
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        val ring = (trigger(tue, tue0700) as TriggerOutcome.Start).ring
+        assertEquals(10, ring.snoozeMinutes)
+        assertEquals(emptyList<String>(), ceReads)
+        assertEquals(emptyList<String>(), book.calls)
+
+        locked = false
+        engine.reconcileAll("BOOT")
+        assertEquals(0, events.last { it.first == "DIRECT_BOOT_MERGED" }.second["dropped"])
+        assertEquals(listOf(state, effect), events(tue).take(2))
+        assertEquals(listOf(ring.cycleId), events(tue).filterIsInstance<MemberEvent.RingStarted>().map { it.cycleId })
+        assertEquals(Owner(PERSON, 3), ledger.entry(tue)!!.owner)
+        assertEquals("Family", rings[tue]?.title)
     }
 }

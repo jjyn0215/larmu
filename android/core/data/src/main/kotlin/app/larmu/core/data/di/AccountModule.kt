@@ -11,6 +11,7 @@ import app.larmu.core.data.account.PolicyVersions
 import app.larmu.core.data.account.PrefsSessionStore
 import app.larmu.core.data.account.SessionStore
 import app.larmu.core.data.net.ApiClient
+import app.larmu.core.data.sync.AccountCore
 import app.larmu.core.data.sync.AccountLedger
 import app.larmu.core.data.sync.AccountSync
 import dagger.Module
@@ -65,8 +66,12 @@ object AccountModule {
         return AccountRepository(api, store, sources, AndroidDeviceFacts(context), PolicyVersions(BuildConfig.TERMS_VERSION, BuildConfig.PRIVACY_VERSION))
     }
 
-    /** The account's state read into the account ledger (R3-2): run when a session starts and whenever the app comes to the front. */
+    /**
+     * The account's state read into the account ledger (R3-2) and handed to the alarm core ([AccountCore], R3-2b): run when a
+     * session starts and whenever the app comes to the front.
+     */
     @Provides
     @Singleton
-    fun accountSync(accounts: AccountRepository, ledger: AccountLedger, clock: Clock): AccountSync = AccountSync(accounts, ledger, clock)
+    fun accountSync(accounts: AccountRepository, ledger: AccountLedger, core: AccountCore, clock: Clock): AccountSync =
+        AccountSync(accounts, ledger, core, clock)
 }

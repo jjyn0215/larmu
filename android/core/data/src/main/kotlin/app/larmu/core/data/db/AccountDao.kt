@@ -97,8 +97,16 @@ interface AccountDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putAcks(rows: List<PendingAckEntity>)
 
-    @Query("SELECT * FROM account_pending_ack ORDER BY event_seq, event_id LIMIT :limit")
+    /** The ACKs that may be sent (not [PendingAckEntity.held]). */
+    @Query("SELECT * FROM account_pending_ack WHERE held = 0 ORDER BY event_seq, event_id LIMIT :limit")
     suspend fun acks(limit: Int): List<PendingAckEntity>
+
+    @Query("SELECT * FROM account_pending_ack ORDER BY event_seq, event_id")
+    suspend fun allAcks(): List<PendingAckEntity>
+
+    /** The alarm core took what the ledger holds and ran a pass with it: the held ACKs may go. */
+    @Query("UPDATE account_pending_ack SET held = 0 WHERE held = 1")
+    suspend fun releaseAcks(): Int
 
     @Query("DELETE FROM account_pending_ack WHERE event_id IN (:eventIds)")
     suspend fun dropAcks(eventIds: List<String>)
@@ -144,6 +152,20 @@ interface AccountDao {
 
     @Query("DELETE FROM account_pending_ack")
     suspend fun clearAcks()
+
+    // ------------------------------------------------------------------------------------------------------------- inbox
+
+    @Insert
+    suspend fun putInbox(rows: List<AccountInboxEntity>)
+
+    @Query("SELECT * FROM account_inbox ORDER BY seq")
+    suspend fun inbox(): List<AccountInboxEntity>
+
+    @Query("DELETE FROM account_inbox WHERE seq <= :upTo")
+    suspend fun dropInbox(upTo: Long)
+
+    @Query("DELETE FROM account_inbox")
+    suspend fun clearInbox()
 
     @Query("DELETE FROM account_sync")
     suspend fun clearSync()

@@ -7,6 +7,7 @@ import app.larmu.core.alarm.ring.RingAction
 import app.larmu.core.data.AlarmDraft
 import app.larmu.core.data.AlarmSettings
 import app.larmu.core.data.LedgerStore
+import app.larmu.core.data.Owner
 import app.larmu.core.data.MemberEvent
 import app.larmu.core.data.Reservation
 import app.larmu.core.data.ReservationApi
@@ -492,8 +493,8 @@ class RingTriggerTest {
         // 07:09:49: another process, whose ledger takes three seconds to write the occurrence before the request.
         var wrote = false
         val slow = object : LedgerStore by ledger {
-            override suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant) {
-                ledger.ensure(occurrenceId, alarmId, scheduleVersion, plannedAt, at)
+            override suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant, owner: Owner) {
+                ledger.ensure(occurrenceId, alarmId, scheduleVersion, plannedAt, at, owner)
                 if (occurrenceId == tue && !wrote) clock.now = clock.now.plusSeconds(3)
                 wrote = true
             }

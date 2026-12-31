@@ -93,7 +93,8 @@ object SyncFixtures {
         binding: BindingDto? = null,
         ownStates: List<OwnStateDto> = emptyList(),
         effects: List<EffectDto> = emptyList(),
-    ) = SnapshotAlarmDto(definition, versions, participation, binding, ownStates, effects)
+        membershipEpoch: Long? = null,
+    ) = SnapshotAlarmDto(definition, versions, participation, binding, ownStates, effects, membershipEpoch)
 
     /** An envelope for u1 on d1 carrying [body]; [eventId] doubles as its sequence's tail. */
     fun envelope(

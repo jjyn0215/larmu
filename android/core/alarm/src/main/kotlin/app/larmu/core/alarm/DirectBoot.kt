@@ -7,6 +7,8 @@ import app.larmu.core.data.AlarmSettings
 import app.larmu.core.data.LedgerEntry
 import app.larmu.core.data.LedgerStore
 import app.larmu.core.data.MemberEvent
+import app.larmu.core.data.MemberEventPayloads
+import app.larmu.core.data.Owner
 import app.larmu.core.data.Reservation
 import app.larmu.core.data.ReservationApi
 import app.larmu.core.data.RingMode
@@ -89,14 +91,19 @@ data class CopyEntry(
     val cancelReason: String? = null,
     val finalized: Boolean = false,
     val events: List<CopyEvent> = emptyList(),
+    /** An account occurrence's person and membership epoch (R3-2b); null for a local alarm's. */
+    val person: String? = null,
+    val membershipEpoch: Long? = null,
 ) {
     fun entry() = LedgerEntry(
         occurrenceId, alarmId, scheduleVersion, Instant.ofEpochMilli(plannedAtMs), cancelled, cancelReason, finalized, events.map { it.event() },
+        person, membershipEpoch,
     )
 
     companion object {
         fun of(e: LedgerEntry) = CopyEntry(
             e.occurrenceId, e.alarmId, e.scheduleVersion, e.plannedAt.toEpochMilli(), e.cancelled, e.cancelReason, e.finalized, e.events.map(CopyEvent::of),
+            e.person, e.membershipEpoch,
         )
     }
 }
@@ -109,6 +116,8 @@ data class CopyEvent(
     val actionId: String? = null,
     val actionType: ActionType? = null,
     val snoozeMinutes: Int? = null,
+    /** An account delivery's content (R3-2b), as the ledger keeps it ([MemberEventPayloads]). */
+    val payload: String? = null,
 ) {
     fun event(): MemberEvent {
         val at = Instant.ofEpochMilli(atMs)
@@ -118,7 +127,7 @@ data class CopyEvent(
             RECOVERY_MISSED -> MemberEvent.RecoveryMissed(at)
             LOCAL_ACTION -> MemberEvent.LocalAction(checkNotNull(actionId), checkNotNull(actionType), snoozeMinutes, at)
             DISMISSED_HERE -> MemberEvent.DismissedHere(at)
-            else -> error("unknown occurrence event $type")
+            else -> MemberEventPayloads.decode(type, payload, at) ?: error("unknown occurrence event $type")
         }
     }
 
@@ -137,6 +146,8 @@ data class CopyEvent(
                 is MemberEvent.RecoveryMissed -> CopyEvent(RECOVERY_MISSED, at)
                 is MemberEvent.LocalAction -> CopyEvent(LOCAL_ACTION, at, actionId = e.actionId, actionType = e.type, snoozeMinutes = e.snoozeMinutes)
                 is MemberEvent.DismissedHere -> CopyEvent(DISMISSED_HERE, at)
+                is MemberEvent.ServerState, is MemberEvent.Effect, is MemberEvent.EffectRevoked ->
+                    CopyEvent(checkNotNull(MemberEventPayloads.typeOf(e)), at, payload = MemberEventPayloads.encode(e))
             }
         }
     }
@@ -527,10 +538,10 @@ class DirectBootLedger(private val store: DirectBootStore, private val log: Engi
 
     override suspend fun entry(occurrenceId: String): LedgerEntry? = state().entries[occurrenceId]
 
-    override suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant) {
+    override suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant, owner: Owner) {
         change {
             if (occurrenceId in entries) return@change false
-            entries[occurrenceId] = LedgerEntry(occurrenceId, alarmId, scheduleVersion, plannedAt, false, null, false, emptyList())
+            entries[occurrenceId] = LedgerEntry(occurrenceId, alarmId, scheduleVersion, plannedAt, false, null, false, emptyList(), owner.person, owner.membershipEpoch)
             true
         }
     }

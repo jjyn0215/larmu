@@ -63,11 +63,16 @@ data class OccurrenceEntity(
     @ColumnInfo(name = "cancel_reason") val cancelReason: String? = null,
     val finalized: Boolean = false,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    /** Whose occurrence: an account alarm's person (the user ID); null for a local alarm (`LedgerEntry.LOCAL_PERSON`). */
+    val person: String? = null,
+    /** The person's membership epoch in the alarm's group when the occurrence came into the ledger; null: none (personal, local). */
+    @ColumnInfo(name = "membership_epoch") val membershipEpoch: Long? = null,
 )
 
 /**
  * An event of one occurrence as the member reducer took it (`MemberReducer`), in this device's order ([seq]). Only events
- * the reducer applied are written, so replaying them in order rebuilds the same state.
+ * the reducer applied are written (and a group effect it refused: its counts still count), so replaying them in order
+ * rebuilds the same state.
  */
 @Entity(tableName = "occurrence_event", indices = [Index("occurrence_id")])
 data class OccurrenceEventEntity(
@@ -79,6 +84,8 @@ data class OccurrenceEventEntity(
     @ColumnInfo(name = "action_id") val actionId: String? = null,
     @ColumnInfo(name = "action_type") val actionType: String? = null,
     @ColumnInfo(name = "snooze_minutes") val snoozeMinutes: Int? = null,
+    /** An account delivery's content (a confirmed own state, a group effect, a revocation; R3-2b), JSON. */
+    val payload: String? = null,
 )
 
 /**

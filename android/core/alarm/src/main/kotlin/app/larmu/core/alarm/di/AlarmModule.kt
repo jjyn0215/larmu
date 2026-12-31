@@ -1,5 +1,7 @@
 package app.larmu.core.alarm.di
 
+import app.larmu.core.alarm.AccountBook
+import app.larmu.core.alarm.AlarmEngine
 import app.larmu.core.alarm.AndroidOsAlarms
 import app.larmu.core.alarm.AndroidUserUnlock
 import app.larmu.core.alarm.AtomicFileDirectBootStore
@@ -13,9 +15,11 @@ import app.larmu.core.alarm.Rechecks
 import app.larmu.core.alarm.Reconciles
 import app.larmu.core.alarm.ReservationBudget
 import app.larmu.core.alarm.UserUnlock
+import app.larmu.core.alarm.LedgerAccountBook
 import app.larmu.core.alarm.WorkManagerReconciles
 import app.larmu.core.alarm.ring.AndroidRinger
 import app.larmu.core.alarm.ring.Ringer
+import app.larmu.core.data.sync.AccountCore
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -56,6 +60,10 @@ abstract class AlarmModule {
     @Binds
     abstract fun recovery(impl: WorkManagerReconciles): RecoveryReconciles
 
+    /** The account alarms the alarm core rings and the deliveries it takes (R3-2b, ADR 0045). */
+    @Binds
+    abstract fun accounts(impl: LedgerAccountBook): AccountBook
+
     companion object {
         @Provides
         @Singleton
@@ -67,6 +75,10 @@ abstract class AlarmModule {
         @Singleton
         fun directBoot(unlock: UserUnlock, store: AtomicFileDirectBootStore, log: EngineLog): DirectBoot =
             DirectBoot(unlock, DirectBootLedger(store, log))
+
+        /** Account sync hands what it took to the alarm core (R3-2b, ADR 0045). */
+        @Provides
+        fun accountCore(engine: AlarmEngine): AccountCore = AccountCore { engine.takeAccount(it) }
 
         /** ADR 0037: 480 alarms in AlarmManager, 400 of them for planned occurrences. */
         @Provides

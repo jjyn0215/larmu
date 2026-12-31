@@ -6,6 +6,7 @@ import app.larmu.core.data.db.AccountBindingEntity
 import app.larmu.core.data.db.AccountDao
 import app.larmu.core.data.db.AccountEffectEntity
 import app.larmu.core.data.db.AccountGroupEntity
+import app.larmu.core.data.db.AccountInboxEntity
 import app.larmu.core.data.db.AccountOwnStateEntity
 import app.larmu.core.data.db.AccountParticipationEntity
 import app.larmu.core.data.db.AccountScheduleVersionEntity
@@ -40,6 +41,7 @@ import app.larmu.core.logic.protocol.SyncFetchHintBody
 import app.larmu.core.logic.ring.OwnKind
 import app.larmu.core.logic.sync.Revisions
 import dagger.Lazy
+import kotlinx.serialization.json.Json
 import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
@@ -48,7 +50,10 @@ import javax.inject.Singleton
 /** Whose account ledger: the signed-in account and this device's row. */
 data class LedgerKey(val userId: String, val deviceId: String)
 
-/** One event of a page as the ledger takes it: applied ([Apply], acknowledged RECEIVED) or only acknowledged ([Ack]). */
+/**
+ * One event of a page as the ledger takes it: applied ([Apply]; acknowledged once the alarm core took it, ADR 0045) or only
+ * acknowledged ([Ack]).
+ */
 sealed interface PageItem {
     data class Apply(val envelope: Envelope, val body: Body) : PageItem
     data class Ack(val eventId: String, val status: AckStatus, val reason: AckReason?, val eventSeq: Long) : PageItem
@@ -72,6 +77,11 @@ data class AccountView(
  * remote snooze count, the largest the server gave: a lower bound of the server's, ADR 0044 decision 5); an effect's content
  * never changes, and a delete leaves a tombstone nothing brings back. A page's events, its ACKs and the cursor after it are
  * written in one transaction, so a page is taken whole or not at all.
+ *
+ * What the alarm core judges — an own state, a group effect, a revocation — goes with it into the inbox (R3-2b, ADR 0045), in
+ * the order taken, for [AccountHandoff] to hand over. An event's ACK is then the alarm core's verdict when it carries such a
+ * delivery for its occurrence (a command, MEMBER_STATE_CHANGED, REMOTE_EFFECT_REVOKED), else the ledger's: APPLIED, held
+ * until the alarm core ran a pass with it ([AccountHandoff.release]), or STALE with why.
  *
  * The database comes through [Lazy] and is first opened by a call here, which only runs signed in (after the first unlock).
  */
@@ -103,6 +113,7 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
     suspend fun replace(key: LedgerKey, snapshot: SyncSnapshotDto): Boolean = db.withTransaction {
         if (!owns(key)) return@withTransaction false
         wipe(acks = false)
+        val inbox = mutableListOf<AccountInboxEntity>()
         for (g in snapshot.groups) dao.putGroup(groupRow(g))
         for (t in snapshot.tombstones) dao.putAlarm(tombstoneRow(t))
         for (a in snapshot.alarms) {
@@ -116,9 +127,17 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
             dao.putVersions(a.versions.map { versionRow(id, it) })
             a.participation?.let { if (it.userId == key.userId) dao.putParticipation(participationRow(it)) }
             a.binding?.let { if (it.deviceId == key.deviceId) dao.putBinding(bindingRow(it)) }
-            for (s in a.ownStates) if (!blank(s)) dao.putOwnState(ownStateRow(id, s))
-            for (e in a.effects) dao.putEffect(effectRow(id, e, revoked = false))
+            for (s in a.ownStates) {
+                if (blank(s)) continue
+                dao.putOwnState(ownStateRow(id, s))
+                inbox += Delivery.state(id, s).row("$SNAPSHOT_EVENT:state:${s.occurrenceId}:${s.revision}", a.membershipEpoch, snapshot.cursor)
+            }
+            for (e in a.effects) {
+                dao.putEffect(effectRow(id, e, revoked = false))
+                inbox += Delivery.effect(id, e).row("$SNAPSHOT_EVENT:effect:${e.effectId}", a.membershipEpoch, snapshot.cursor)
+            }
         }
+        if (inbox.isNotEmpty()) dao.putInbox(inbox)
         dao.putSync(AccountSyncEntity(userId = key.userId, deviceId = key.deviceId, cursor = snapshot.cursor, snapshotAt = snapshot.generatedAt.toEpochMilli()))
         true
     }
@@ -129,19 +148,48 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
      */
     suspend fun take(key: LedgerKey, items: List<PageItem>, cursor: Long?, now: Instant): Boolean = db.withTransaction {
         if (!owns(key)) return@withTransaction false
-        val acks = items.map { item ->
+        val inbox = mutableListOf<AccountInboxEntity>()
+        val acks = items.mapNotNull { item ->
             when (item) {
                 is PageItem.Ack -> PendingAckEntity(item.eventId, item.status.name, null, item.reason?.name, item.eventSeq)
                 is PageItem.Apply -> {
-                    apply(key, item.envelope, item.body, now)
-                    // R3-2a: kept in the ledger, not yet applied by the alarm core (that is R3-2b's APPLIED).
-                    PendingAckEntity(item.envelope.eventId, AckStatus.RECEIVED.name, null, null, item.envelope.eventSeq)
+                    val env = item.envelope
+                    val out = mutableListOf<Delivery>()
+                    val result = apply(key, env, item.body, now, out)
+                    val verdict = verdictOf(item.body, out)
+                    out.mapTo(inbox) { it.row(env.eventId, env.membershipEpoch, env.eventSeq, ack = it === verdict, appliedRevision = env.aggregateRevision) }
+                    if (verdict != null) null else ackOf(env, item.body, result)
                 }
             }
         }
+        if (inbox.isNotEmpty()) dao.putInbox(inbox)
         if (acks.isNotEmpty()) dao.putAcks(acks)
         dao.setCursor(cursor)
         true
+    }
+
+    /**
+     * The delivery whose judgment is [body]'s ACK: a command's effect (else its state), a MEMBER_STATE_CHANGED's state, a
+     * REMOTE_EFFECT_REVOKED's first revocation; null when the event has none (its main member is not an occurrence's, or the
+     * ledger took nothing of it).
+     */
+    private fun verdictOf(body: Body, out: List<Delivery>): Delivery? = when (body) {
+        is StopOccurrenceBody, is SnoozeOccurrenceBody -> out.firstOrNull { it.kind == Delivery.EFFECT } ?: out.firstOrNull { it.kind == Delivery.STATE }
+        is MemberStateChangedBody, is RemoteEffectRevokedBody -> out.firstOrNull()
+        else -> null
+    }
+
+    /**
+     * The ledger's ACK of an event the alarm core gives no verdict on: taken (applied, or as held already) is APPLIED once the
+     * alarm core ran a pass with it (held); refused (older than held, versions out of order) is STALE with why; a revoked
+     * session, a hint and a type this app does not model are RECEIVED (R3-5 and the caller act on the first two).
+     */
+    private fun ackOf(env: Envelope, body: Body, result: ApplyResult): PendingAckEntity = when {
+        body is SessionRevokedBody || body is SyncFetchHintBody || body is Body.Opaque ->
+            PendingAckEntity(env.eventId, AckStatus.RECEIVED.name, null, null, env.eventSeq)
+        result == ApplyResult.APPLIED || result == ApplyResult.DUPLICATE ->
+            PendingAckEntity(env.eventId, AckStatus.APPLIED.name, env.aggregateRevision, null, env.eventSeq, held = true)
+        else -> PendingAckEntity(env.eventId, AckStatus.STALE.name, null, result.name, env.eventSeq)
     }
 
     /** The membership epoch of each group the ledger knows (what a group message's envelope is checked against). */
@@ -154,6 +202,15 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
     suspend fun pendingAcks(key: LedgerKey, limit: Int): List<PendingAckEntity> = db.withTransaction {
         if (owns(key)) dao.acks(limit) else emptyList()
     }
+
+    /** Whether the alarm core has something to take: deliveries waiting, or ACKs held for its pass. */
+    suspend fun awaitsCore(): Boolean = dao.inbox().isNotEmpty() || dao.allAcks().any { it.held }
+
+    /** Every ACK waiting, held ones too (tests read it). */
+    internal suspend fun allAcks(): List<PendingAckEntity> = dao.allAcks()
+
+    /** The deliveries waiting for the alarm core (tests read them). */
+    internal suspend fun inbox(): List<AccountInboxEntity> = dao.inbox()
 
     /** Removes sent ACKs of [key]'s; false (nothing removed) when the ledger is no longer [key]'s. */
     suspend fun dropAcks(key: LedgerKey, eventIds: List<String>): Boolean = db.withTransaction {
@@ -177,22 +234,28 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
     // --------------------------------------------------------------------------------------------------- applying events
 
     /** One event's change, each member under its own guard; the outcome of its main member (tests read it). */
-    internal suspend fun apply(key: LedgerKey, envelope: Envelope, body: Body, now: Instant): ApplyResult = when (body) {
+    internal suspend fun apply(
+        key: LedgerKey,
+        envelope: Envelope,
+        body: Body,
+        now: Instant,
+        out: MutableList<Delivery> = mutableListOf(),
+    ): ApplyResult = when (body) {
         is AlarmUpsertBody -> {
             val id = body.definition.alarmId
             val definition = upsertDefinition(body.definition, now)
             if (definition != ApplyResult.REJECTED && !gone(id)) {
                 body.participation?.let { participation(key, it) }
                 body.binding?.let { binding(key, it) }
-                for (s in body.ownStates) ownState(id, s)
-                for (e in body.effects) effect(id, e)
+                for (s in body.ownStates) ownState(id, s, out)
+                for (e in body.effects) effect(id, e, out)
             }
             definition
         }
         is AlarmDeleteBody -> delete(body.alarmId, body.revision, body.deletedAt, body.effectiveAt)
-        is MemberStateChangedBody -> if (gone(body.alarmId)) ApplyResult.STALE else ownState(body.alarmId, body.state)
-        is StopOccurrenceBody -> occurrenceCommand(body.alarmId, body.state, body.effect)
-        is SnoozeOccurrenceBody -> occurrenceCommand(body.alarmId, body.state, body.effect, snooze = body)
+        is MemberStateChangedBody -> if (gone(body.alarmId)) ApplyResult.STALE else ownState(body.alarmId, body.state, out)
+        is StopOccurrenceBody -> occurrenceCommand(body.alarmId, body.state, body.effect, out)
+        is SnoozeOccurrenceBody -> occurrenceCommand(body.alarmId, body.state, body.effect, out, snooze = body)
         is ConsentChangedBody -> if (gone(body.participation.alarmId)) ApplyResult.STALE else participation(key, body.participation)
         is ParticipationChangedBody -> {
             val id = body.participation.alarmId
@@ -203,7 +266,7 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
                 participation(key, body.participation)
             }
         }
-        is RemoteEffectRevokedBody -> revoke(body.occurrenceId, body.effectIds)
+        is RemoteEffectRevokedBody -> revoke(body.occurrenceId, body.effectIds, out)
         is SharingChangedBody -> sharing(body)
         // Taken as received: a revoked session is R3-5's, a hint is answered by the caller (a snapshot).
         is SessionRevokedBody, is SyncFetchHintBody, is Body.Opaque -> ApplyResult.DUPLICATE
@@ -211,11 +274,17 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
 
     private suspend fun gone(alarmId: String): Boolean = dao.alarm(alarmId)?.deletedAt != null
 
-    private suspend fun occurrenceCommand(alarmId: String, state: OwnStateDto?, effect: EffectDto?, snooze: SnoozeOccurrenceBody? = null): ApplyResult {
+    private suspend fun occurrenceCommand(
+        alarmId: String,
+        state: OwnStateDto?,
+        effect: EffectDto?,
+        out: MutableList<Delivery>,
+        snooze: SnoozeOccurrenceBody? = null,
+    ): ApplyResult {
         if (gone(alarmId)) return ApplyResult.STALE
         val results = listOfNotNull(
-            state?.let { ownState(alarmId, it) },
-            effect?.let { effect(alarmId, it) },
+            state?.let { ownState(alarmId, it, out) },
+            effect?.let { effect(alarmId, it, out) },
             snooze?.let { remoteSnoozes(alarmId, it) },
         )
         return results.firstOrNull { it == ApplyResult.APPLIED } ?: results.firstOrNull() ?: ApplyResult.DUPLICATE
@@ -295,14 +364,16 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
 
     /**
      * An own state: its revision guards all but the remote snooze count, which is the largest any carrier gave ([raised]): a
-     * newer state never lowers it, and a duplicate or stale one may still raise it.
+     * newer state never lowers it, and a duplicate or stale one may still raise it. A newer revision goes to the alarm core as
+     * it came (its member reducer guards the revision too; a count raised alone does not: ADR 0045).
      */
-    private suspend fun ownState(alarmId: String, s: OwnStateDto): ApplyResult {
+    private suspend fun ownState(alarmId: String, s: OwnStateDto, out: MutableList<Delivery>): ApplyResult {
         if (blank(s)) return ApplyResult.DUPLICATE
         val current = dao.ownState(s.occurrenceId)
         val guard = Revisions.guard(current?.revision, s.revision)
         if (guard == ApplyResult.APPLIED) {
             dao.putOwnState(ownStateRow(alarmId, s).let { it.copy(remoteSnoozeCount = maxOf(it.remoteSnoozeCount, current?.remoteSnoozeCount ?: 0)) })
+            out += Delivery.state(alarmId, s)
             return guard
         }
         if (current == null || !raised(current, s.remoteSnoozeCount)) return guard
@@ -310,20 +381,29 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
         return ApplyResult.APPLIED
     }
 
-    /** An effect is kept as it first came; one known only from its revocation gets its content and stays revoked. */
-    private suspend fun effect(alarmId: String, e: EffectDto): ApplyResult {
+    /**
+     * An effect is kept as it first came; one known only from its revocation gets its content and stays revoked. Its first
+     * coming goes to the alarm core, which judges it then (its member reducer refuses a revoked one).
+     */
+    private suspend fun effect(alarmId: String, e: EffectDto, out: MutableList<Delivery>): ApplyResult {
         val current = dao.effect(e.effectId)
         if (current != null && current.type != null) return ApplyResult.DUPLICATE
-        dao.putEffect(effectRow(alarmId, e, revoked = current?.revoked == true))
+        val revoked = current?.revoked == true
+        dao.putEffect(effectRow(alarmId, e, revoked = revoked))
+        // Revoked before it came, by an event that could not name its alarm: the alarm core learns of that first.
+        if (revoked) out += Delivery.revoked(alarmId, e.occurrenceId, e.effectId)
+        out += Delivery.effect(alarmId, e)
         return ApplyResult.APPLIED
     }
 
-    private suspend fun revoke(occurrenceId: String, effectIds: List<String>): ApplyResult {
+    /** Each effect not revoked yet becomes revoked, here and in the alarm core (of the alarm the ledger knows it by, if any). */
+    private suspend fun revoke(occurrenceId: String, effectIds: List<String>, out: MutableList<Delivery>): ApplyResult {
         var changed = false
         for (id in effectIds) {
             val current = dao.effect(id)
             if (current?.revoked == true) continue
             dao.putEffect(current?.copy(revoked = true) ?: revokedOnly(id, occurrenceId))
+            current?.alarmId?.let { out += Delivery.revoked(it, occurrenceId, id) }
             changed = true
         }
         return if (changed) ApplyResult.APPLIED else ApplyResult.DUPLICATE
@@ -346,10 +426,44 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
         dao.clearOwnStates()
         dao.clearEffects()
         dao.clearGroups()
-        if (acks) dao.clearAcks()
+        if (acks) {
+            dao.clearAcks()
+            // Another account's or device row's deliveries never reach the alarm core.
+            dao.clearInbox()
+        }
+    }
+
+    /** What the alarm core is to take of an event ([AccountInboxEntity]): its occurrence, kind and content. */
+    internal class Delivery(val alarmId: String, val occurrenceId: String, val kind: String, val payload: String) {
+        /**
+         * Its inbox row for the event [eventId]. A revocation's event ID is the event's and the effect's: one event may revoke
+         * several, and the member reducer takes an event ID once.
+         */
+        fun row(eventId: String, membershipEpoch: Long?, eventSeq: Long, ack: Boolean = false, appliedRevision: Long? = null) =
+            AccountInboxEntity(
+                occurrenceId = occurrenceId, alarmId = alarmId, kind = kind, eventId = if (kind == REVOKED) "$eventId:$payload" else eventId,
+                membershipEpoch = membershipEpoch,
+                payload = payload, ack = ack, appliedRevision = appliedRevision, eventSeq = eventSeq,
+            )
+
+        companion object {
+            const val STATE = "STATE"
+            const val EFFECT = "EFFECT"
+            const val REVOKED = "REVOKED"
+
+            fun state(alarmId: String, s: OwnStateDto) = Delivery(alarmId, s.occurrenceId, STATE, PAYLOADS.encodeToString(OwnStateDto.serializer(), s))
+            fun effect(alarmId: String, e: EffectDto) = Delivery(alarmId, e.occurrenceId, EFFECT, PAYLOADS.encodeToString(EffectDto.serializer(), e))
+            fun revoked(alarmId: String, occurrenceId: String, effectId: String) = Delivery(alarmId, occurrenceId, REVOKED, effectId)
+        }
     }
 
     companion object {
+        /** The event ID prefix of a snapshot's deliveries (it has no events): each is an own state at a revision, or an effect. */
+        const val SNAPSHOT_EVENT = "snapshot"
+
+        /** The inbox's payloads: the wire's own DTOs. */
+        internal val PAYLOADS = Json { encodeDefaults = false }
+
         /**
          * How long an occurrence stays open (server `domain.OccurrenceOpenFor`): a version whose window ended before now minus
          * this owns no open occurrence and goes, as the snapshot leaves it out (`keptVersions`).

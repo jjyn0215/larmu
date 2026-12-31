@@ -9,8 +9,11 @@ import app.larmu.core.data.db.OccurrenceWithEvents
 import app.larmu.core.data.db.ReservationEntity
 import app.larmu.core.logic.ActionType
 import app.larmu.core.logic.Outcome
+import app.larmu.core.logic.ring.GroupEffect
 import app.larmu.core.logic.ring.LedgerOccurrence
 import app.larmu.core.logic.ring.MemberReducer
+import app.larmu.core.logic.ring.OwnState
+import app.larmu.core.logic.ring.ReceiverConsent
 import dagger.Lazy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -63,12 +66,37 @@ sealed interface MemberEvent {
     data class LocalAction(val actionId: String, val type: ActionType, val snoozeMinutes: Int?, override val at: Instant) : MemberEvent
     data class DismissedHere(override val at: Instant) : MemberEvent
 
+    /** The server's confirmed own state of an account occurrence as the alarm core took it (R3-2b); [membershipEpoch] the delivery's. */
+    data class ServerState(val eventId: String, val membershipEpoch: Long?, val state: OwnState, override val at: Instant) : MemberEvent
+
+    /**
+     * A group effect on the person as the alarm core took it (R3-2b), judged with [consent] — this device's then — so a replay
+     * judges it the same whatever the consent is later (an applied effect is never undone, PRD 6.4).
+     */
+    data class Effect(val eventId: String, val effect: GroupEffect, val consent: ReceiverConsent, override val at: Instant) : MemberEvent
+
+    /** The sender took [effectId] back (REMOTE_EFFECT_REVOKED). */
+    data class EffectRevoked(val eventId: String, val effectId: String, override val at: Instant) : MemberEvent
+
     fun applyTo(member: MemberReducer): Outcome = when (this) {
         is RingStarted -> member.ringStarted(cycleId, at)
         is RingTimedOut -> member.ringTimedOut(cycleId, at)
         is RecoveryMissed -> member.recoveryMissed(at)
         is LocalAction -> member.localAction(actionId, type, at, snoozeMinutes)
         is DismissedHere -> member.dismissedHere(at)
+        is ServerState -> member.serverState(eventId, membershipEpoch, state, at)
+        is Effect -> member.effect(eventId, effect, consent, at)
+        is EffectRevoked -> member.effectRevoked(eventId, effectId, at)
+    }
+}
+
+/**
+ * Whose occurrence a ledger row is, written once with the row: an account alarm's [person] (the user ID) and their
+ * [membershipEpoch] in its group then (null: a personal alarm), or [LOCAL] (a local alarm: the fixed local person).
+ */
+data class Owner(val person: String?, val membershipEpoch: Long?) {
+    companion object {
+        val LOCAL = Owner(null, null)
     }
 }
 
@@ -82,13 +110,19 @@ data class LedgerEntry(
     val cancelReason: String?,
     val finalized: Boolean,
     val events: List<MemberEvent>,
+    /** An account occurrence's person (R3-2b); null: a local alarm's. */
+    val person: String? = null,
+    /** The person's membership epoch in the alarm's group (R3-2b); null: none. */
+    val membershipEpoch: Long? = null,
 ) {
-    /** The member state the events make (no account: no membership, a fixed local person). */
+    val owner: Owner get() = Owner(person, membershipEpoch)
+
+    /** The member state the events make: of [person] (a local alarm: the fixed local person) at [membershipEpoch]. */
     fun member(): MemberReducer? = if (events.isEmpty()) null else memberOrNew()
 
     /** The member state, a fresh one when nothing happened yet (to judge the next event). */
     fun memberOrNew(): MemberReducer {
-        val member = MemberReducer(occurrenceId, LOCAL_PERSON, plannedAt, membershipEpoch = null)
+        val member = MemberReducer(occurrenceId, person ?: LOCAL_PERSON, plannedAt, membershipEpoch)
         events.forEach { it.applyTo(member) }
         return member
     }
@@ -109,8 +143,8 @@ interface LedgerStore {
 
     suspend fun entry(occurrenceId: String): LedgerEntry?
 
-    /** Writes the occurrence row if it is not there yet (registered or cancelled for the first time). */
-    suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant)
+    /** Writes the occurrence row if it is not there yet (registered or cancelled for the first time), [owner]'s. */
+    suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant, owner: Owner = Owner.LOCAL)
 
     /** A tombstone: this occurrence is never registered again. */
     suspend fun cancel(occurrenceId: String, reason: String, at: Instant)
@@ -162,8 +196,13 @@ class RoomLedgerStore @Inject constructor(private val database: Lazy<LarmuDataba
 
     override suspend fun entry(occurrenceId: String): LedgerEntry? = dao.occurrence(occurrenceId)?.toModel()
 
-    override suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant) {
-        dao.insertOccurrence(OccurrenceEntity(occurrenceId, alarmId, scheduleVersion, plannedAt.toEpochMilli(), updatedAt = at.toEpochMilli()))
+    override suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant, owner: Owner) {
+        dao.insertOccurrence(
+            OccurrenceEntity(
+                occurrenceId, alarmId, scheduleVersion, plannedAt.toEpochMilli(), updatedAt = at.toEpochMilli(),
+                person = owner.person, membershipEpoch = owner.membershipEpoch,
+            ),
+        )
     }
 
     override suspend fun cancel(occurrenceId: String, reason: String, at: Instant) {
@@ -219,6 +258,8 @@ private fun OccurrenceWithEvents.toModel() = LedgerEntry(
     cancelReason = occurrence.cancelReason,
     finalized = occurrence.finalized,
     events = events.sortedBy { it.seq }.map { it.toModel() },
+    person = occurrence.person,
+    membershipEpoch = occurrence.membershipEpoch,
 )
 
 private fun OccurrenceEventEntity.toModel(): MemberEvent {
@@ -229,7 +270,7 @@ private fun OccurrenceEventEntity.toModel(): MemberEvent {
         "RECOVERY_MISSED" -> MemberEvent.RecoveryMissed(at)
         "LOCAL_ACTION" -> MemberEvent.LocalAction(checkNotNull(actionId), ActionType.valueOf(checkNotNull(actionType)), snoozeMinutes, at)
         "DISMISSED_HERE" -> MemberEvent.DismissedHere(at)
-        else -> error("unknown occurrence event $type")
+        else -> MemberEventPayloads.decode(type, payload, at) ?: error("unknown occurrence event $type")
     }
 }
 
@@ -243,6 +284,8 @@ private fun MemberEvent.toEntity(occurrenceId: String): OccurrenceEventEntity {
             occurrenceId = occurrenceId, type = "LOCAL_ACTION", at = ms, actionId = actionId, actionType = type.name, snoozeMinutes = snoozeMinutes,
         )
         is MemberEvent.DismissedHere -> OccurrenceEventEntity(occurrenceId = occurrenceId, type = "DISMISSED_HERE", at = ms)
+        is MemberEvent.ServerState, is MemberEvent.Effect, is MemberEvent.EffectRevoked ->
+            OccurrenceEventEntity(occurrenceId = occurrenceId, type = checkNotNull(MemberEventPayloads.typeOf(this)), at = ms, payload = MemberEventPayloads.encode(this))
     }
 }
 

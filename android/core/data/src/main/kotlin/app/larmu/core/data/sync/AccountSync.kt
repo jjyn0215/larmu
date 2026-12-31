@@ -56,6 +56,9 @@ sealed interface SyncResult {
  * - A snapshot is taken again — the cursor dropped first, so a run that stops still starts there — on 410 FULL_SYNC_REQUIRED,
  *   on a SYNC_FETCH_HINT, and on a group message for a membership the ledger does not know yet (a group joined, or a newer
  *   epoch: the snapshot has the group). At most [MAX_SNAPSHOTS] in a run.
+ * - After every snapshot and page the alarm core takes what the ledger took for it ([AccountCore], R3-2b, ADR 0045) and runs
+ *   a pass with the account's alarms as they are now; the ACKs it held for that go then. One it could not take stays for the
+ *   next run's first.
  * - The pending ACKs go after every page (`POST /sync/acks`, at most [ACK_BATCH] each) and are removed once the server took
  *   them. A failed send keeps them for the next run and the run reads on without sending more: an ACK only reports.
  * - Every answer is the session's that asked (the account, this device's row, the session epoch): it is taken only while that
@@ -70,6 +73,7 @@ sealed interface SyncResult {
 class AccountSync(
     private val accounts: AccountRepository,
     private val ledger: AccountLedger,
+    private val core: AccountCore,
     private val clock: Clock,
     private val errors: Json = ApiJson.app,
     private val strict: Boolean = false,
@@ -95,6 +99,8 @@ class AccountSync(
         accounts.api ?: return SyncResult.NotSignedIn
         val key = current()?.key ?: return SyncResult.NotSignedIn
         var cursor = ledger.open(key)
+        // What an earlier run left the alarm core (it could not take it then) goes first.
+        if (ledger.awaitsCore()) core.take(CAUSE)
         var snapshots = 0
         var events = 0
         var acked = 0
@@ -117,6 +123,7 @@ class AccountSync(
                 if (!ledger.replace(key, snapshot)) return fail(CODE_SESSION_CHANGED)
                 snapshots++
                 cursor = snapshot.cursor
+                core.take(CAUSE)
                 acks()
             }
             val from: Long = cursor
@@ -138,6 +145,7 @@ class AccountSync(
             events += read.items.size
             val next = if (read.snapshot) null else page.nextCursor
             if (!ledger.take(key, read.items, next, clock.instant())) return fail(CODE_SESSION_CHANGED)
+            if (read.items.isNotEmpty()) core.take(CAUSE)
             acks()
             cursor = next
             if (next == null) continue
@@ -258,6 +266,9 @@ class AccountSync(
         fun starts(sessions: Flow<Session?>): Flow<String> = sessions.map { it?.generation }.distinctUntilChanged().filterNotNull()
 
         const val FULL_SYNC_REQUIRED = "FULL_SYNC_REQUIRED"
+
+        /** The cause the alarm core logs for the passes a sync asks for. */
+        const val CAUSE = "ACCOUNT_SYNC"
 
         /** Snapshots in one run: the first, then one for each reason to start over; past it the run stops (cursor dropped). */
         const val MAX_SNAPSHOTS = 3

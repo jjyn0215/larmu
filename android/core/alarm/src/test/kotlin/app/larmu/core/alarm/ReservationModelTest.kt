@@ -13,6 +13,7 @@ import app.larmu.core.alarm.ring.Ringer
 import app.larmu.core.data.AlarmRepository
 import app.larmu.core.data.LedgerEntry
 import app.larmu.core.data.LedgerStore
+import app.larmu.core.data.Owner
 import app.larmu.core.data.MemberEvent
 import app.larmu.core.data.Reservation
 import app.larmu.core.data.ReservationApi
@@ -901,10 +902,10 @@ private class World(val seed: Long, private val config: Config) {
             return ledger.entry(occurrenceId)
         }
 
-        override suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant) {
+        override suspend fun ensure(occurrenceId: String, alarmId: String, scheduleVersion: Long, plannedAt: Instant, at: Instant, owner: Owner) {
             opened()
             running?.writing?.putIfAbsent(occurrenceId, elapsed)
-            ledger.ensure(occurrenceId, alarmId, scheduleVersion, plannedAt, at)
+            ledger.ensure(occurrenceId, alarmId, scheduleVersion, plannedAt, at, owner)
             wrote()
         }
 

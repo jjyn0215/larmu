@@ -142,12 +142,40 @@ data class AccountSyncEntity(
     @ColumnInfo(name = "snapshot_at") val snapshotAt: Long?,
 )
 
-/** An event's ACK written with the event's apply, sent after it (`POST /sync/acks`) and removed once the server took it. */
+/**
+ * An event's ACK written with the event's apply, sent after it (`POST /sync/acks`) and removed once the server took it.
+ * [held]: an APPLIED that waits for the alarm core (R3-2b, ADR 0045): written with the page, sent once the alarm core took
+ * the page's deliveries and ran a pass with it; a later row of the same event (the alarm core's verdict) replaces it.
+ */
 @Entity(tableName = "account_pending_ack")
 data class PendingAckEntity(
     @PrimaryKey @ColumnInfo(name = "event_id") val eventId: String,
     val status: String,
     @ColumnInfo(name = "applied_revision") val appliedRevision: Long?,
     val reason: String?,
+    @ColumnInfo(name = "event_seq") val eventSeq: Long,
+    @ColumnInfo(defaultValue = "0") val held: Boolean = false,
+)
+
+/**
+ * A delivery for the alarm core (R3-2b, ADR 0045): an own state, a group effect or a revocation the account ledger took, in
+ * the order it took them ([seq]), written in the same transaction. The alarm core takes them into its occurrence ledger in
+ * one transaction of its own ([app.larmu.core.data.sync.AccountHandoff]), judging each with the member reducer then, and
+ * removes them. [kind] `STATE`, `EFFECT` or `REVOKED`; [payload] the DTO's JSON (`OwnStateDto`, `EffectDto`) or the
+ * revoked effect's ID. [eventId] the event's (a snapshot's: made up, `snapshot:…`); [ack] whether the event's ACK is this
+ * delivery's verdict (one per event at most), then [appliedRevision] and [eventSeq] are the ACK's. [membershipEpoch] the
+ * envelope's (a snapshot's: the alarm's).
+ */
+@Entity(tableName = "account_inbox")
+data class AccountInboxEntity(
+    @PrimaryKey(autoGenerate = true) val seq: Long = 0,
+    @ColumnInfo(name = "occurrence_id") val occurrenceId: String,
+    @ColumnInfo(name = "alarm_id") val alarmId: String,
+    val kind: String,
+    @ColumnInfo(name = "event_id") val eventId: String,
+    @ColumnInfo(name = "membership_epoch") val membershipEpoch: Long?,
+    val payload: String,
+    val ack: Boolean,
+    @ColumnInfo(name = "applied_revision") val appliedRevision: Long?,
     @ColumnInfo(name = "event_seq") val eventSeq: Long,
 )
