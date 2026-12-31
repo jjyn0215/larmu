@@ -13,11 +13,16 @@ import app.larmu.core.alarm.PeriodicReconciles
 import app.larmu.core.alarm.di.AlarmScope
 import app.larmu.core.alarm.ring.ActiveRings
 import app.larmu.core.alarm.ring.RingScreen
+import app.larmu.core.data.account.AccountRepository
+import app.larmu.core.data.sync.AccountSync
+import app.larmu.core.data.sync.SyncResult
 import app.larmu.core.designsystem.theme.LarmuTheme
 import app.larmu.navigation.LarmuNavHost
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -34,6 +39,8 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var rings: ActiveRings
     @Inject lateinit var log: EngineLog
     @Inject lateinit var periodic: PeriodicReconciles
+    @Inject lateinit var accounts: Lazy<AccountRepository>
+    @Inject lateinit var accountSync: Lazy<AccountSync>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -52,6 +59,23 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+        // Account sync (R3-2): each time the app comes to the front signed in, and at once when a sign-in starts a new session
+        // meanwhile. The run belongs to the process, not the screen: leaving the app does not cut it short.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                accounts.get().session.map { it?.generation }.distinctUntilChanged().collect { generation ->
+                    if (generation != null) scope.launch { syncAccount() }
+                }
+            }
+        }
+    }
+
+    private suspend fun syncAccount() {
+        when (val r = accountSync.get().sync()) {
+            is SyncResult.Done -> log.event("ACCOUNT_SYNC", "snapshots" to r.snapshots, "events" to r.events, "acked" to r.acked, "acksLeft" to r.acksLeft)
+            is SyncResult.Failed -> log.event("ACCOUNT_SYNC_FAILED", "status" to r.failure.status, "code" to r.failure.code)
+            SyncResult.NotSignedIn -> Unit
         }
     }
 

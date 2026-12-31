@@ -63,7 +63,8 @@ sealed interface SignInResult {
  * [errors] reads error bodies: [ApiJson.app] in the app, [ApiJson.strict] in the contract tests.
  */
 class AccountRepository(
-    private val api: LarmuApi?,
+    /** The server's API (null: no server in this build); account sync (R3-2) calls it through [authorized]. */
+    internal val api: LarmuApi?,
     private val store: SessionStore,
     private val sources: List<IdTokenSource>,
     private val facts: DeviceFactsSource,

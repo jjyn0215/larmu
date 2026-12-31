@@ -27,6 +27,7 @@ object Wire {
     const val FCM_LIMIT_BYTES = 3_500
 
     private val json = Json { explicitNulls = false; ignoreUnknownKeys = true }
+    private val strictJson = Json { explicitNulls = false }
 
     private val ENVELOPE_FIELDS: List<String> = Envelope.serializer().descriptor.let { d -> (0 until d.elementsCount).map(d::getElementName) }
     private val INT_FIELDS = setOf("schemaVersion", "planAlgorithmVersion")
@@ -36,7 +37,15 @@ object Wire {
 
     fun encodeBody(body: Body): String = when (body) {
         is AlarmUpsertBody -> json.encodeToString(AlarmUpsertBody.serializer(), body)
+        is AlarmDeleteBody -> json.encodeToString(AlarmDeleteBody.serializer(), body)
+        is MemberStateChangedBody -> json.encodeToString(MemberStateChangedBody.serializer(), body)
         is StopOccurrenceBody -> json.encodeToString(StopOccurrenceBody.serializer(), body)
+        is SnoozeOccurrenceBody -> json.encodeToString(SnoozeOccurrenceBody.serializer(), body)
+        is ConsentChangedBody -> json.encodeToString(ConsentChangedBody.serializer(), body)
+        is RemoteEffectRevokedBody -> json.encodeToString(RemoteEffectRevokedBody.serializer(), body)
+        is SharingChangedBody -> json.encodeToString(SharingChangedBody.serializer(), body)
+        is SessionRevokedBody -> json.encodeToString(SessionRevokedBody.serializer(), body)
+        is ParticipationChangedBody -> json.encodeToString(ParticipationChangedBody.serializer(), body)
         is SyncFetchHintBody -> json.encodeToString(SyncFetchHintBody.serializer(), body)
         is Body.Opaque -> body.text
     }
@@ -57,22 +66,30 @@ object Wire {
         return Decoded.Ok(envelope, body)
     }
 
-    /** The body of [envelope]; its `type` must be the envelope's. */
-    fun decodeBody(envelope: Envelope): Body {
+    /**
+     * The body of [envelope]; its `type` must be the envelope's. [strict] refuses members this module does not know (the
+     * account contract tests' check that it reads every member the server sends); the device reads leniently (forward
+     * compatibility).
+     */
+    fun decodeBody(envelope: Envelope, strict: Boolean = false): Body {
+        val reader = if (strict) strictJson else json
+        fun <T> read(serializer: KSerializer<T>): T = reader.decodeFromString(serializer, envelope.payload)
         val body: Body = when (envelope.type) {
-            MessageType.ALARM_UPSERT -> read(AlarmUpsertBody.serializer(), envelope.payload)
-            MessageType.STOP_OCCURRENCE -> read(StopOccurrenceBody.serializer(), envelope.payload)
-            MessageType.SYNC_FETCH_HINT -> read(SyncFetchHintBody.serializer(), envelope.payload)
-            else -> {
-                val o = json.parseToJsonElement(envelope.payload).jsonObject
-                Body.Opaque(json.decodeFromJsonElement(MessageType.serializer(), o["type"] ?: error("body without type")), envelope.payload)
-            }
+            MessageType.ALARM_UPSERT -> read(AlarmUpsertBody.serializer())
+            MessageType.ALARM_DELETE -> read(AlarmDeleteBody.serializer())
+            MessageType.MEMBER_STATE_CHANGED -> read(MemberStateChangedBody.serializer())
+            MessageType.STOP_OCCURRENCE -> read(StopOccurrenceBody.serializer())
+            MessageType.SNOOZE_OCCURRENCE -> read(SnoozeOccurrenceBody.serializer())
+            MessageType.CONSENT_CHANGED -> read(ConsentChangedBody.serializer())
+            MessageType.REMOTE_EFFECT_REVOKED -> read(RemoteEffectRevokedBody.serializer())
+            MessageType.SHARING_CHANGED -> read(SharingChangedBody.serializer())
+            MessageType.SESSION_REVOKED -> read(SessionRevokedBody.serializer())
+            MessageType.PARTICIPATION_CHANGED -> read(ParticipationChangedBody.serializer())
+            MessageType.SYNC_FETCH_HINT -> read(SyncFetchHintBody.serializer())
         }
         require(body.type == envelope.type) { "body type ${body.type} under envelope type ${envelope.type}" }
         return body
     }
-
-    private fun <T> read(serializer: KSerializer<T>, text: String): T = json.decodeFromString(serializer, text)
 
     /** The FCM data map: each envelope field as a string (strings as they are, numbers in decimal, arrays as JSON text). */
     fun fcmData(envelope: Envelope): Map<String, String> =

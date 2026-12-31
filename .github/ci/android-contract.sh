@@ -5,6 +5,8 @@
 # refuses it), PUSH_SENDER=log, a master key made here; the rest from deploy/.env.example's placeholders. Then the app's
 # contract tests (android/core/data, app.larmu.core.data.contract) with the app's own Retrofit client, decoding strictly.
 # Fails unless every one of them ran: none skipped, at least one. The images are built before (ci.yaml `android-contract`).
+# R3-2's sync contract raises an account's event floor (the 410 of an old cursor) through an SQL hook written here: an
+# executable that runs its stdin with psql in the stack's PostgreSQL container (-PlarmuContractSql).
 # The compose state and logs (only values the test made up) go to $RUNNER_TEMP/android-contract; the stack is removed with its
 # volumes whatever happens.
 set -euo pipefail
@@ -42,11 +44,17 @@ done
 [ -n "$ready" ] || { echo "::error::the Go server did not answer $url/api/health/ready"; exit 1; }
 "${compose[@]}" ps
 
+sql=$logs/sql.sh
+postgres=$("${compose[@]}" ps -q postgres)
+[ -n "$postgres" ] || { echo "::error::no PostgreSQL container in the stack"; exit 1; }
+printf '#!/usr/bin/env bash\nexec docker exec -i %q psql -X -v ON_ERROR_STOP=1 -qAt -U alarm -d alarm\n' "$postgres" > "$sql"
+chmod +x "$sql"
+
 results=android/core/data/build/test-results/testDebugUnitTest
 rm -rf "$results"
 # --rerun: never a result from the build cache (the base URL is a test input too).
 android/gradlew -p android :core:data:testDebugUnitTest --tests 'app.larmu.core.data.contract.*' \
-  "-PlarmuContractBaseUrl=$url/api/v1" --rerun
+  "-PlarmuContractBaseUrl=$url/api/v1" "-PlarmuContractSql=$sql" --rerun
 
 python3 -I - "$results" <<'PY'
 import glob, re, sys

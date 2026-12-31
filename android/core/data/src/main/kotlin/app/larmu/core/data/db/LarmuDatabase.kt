@@ -12,6 +12,8 @@ import androidx.room.RoomDatabase
     entities = [
         AlarmEntity::class, ScheduleVersionEntity::class, OccurrenceEntity::class, OccurrenceEventEntity::class, ReservationEntity::class,
         EngineStateEntity::class,
+        AccountAlarmEntity::class, AccountScheduleVersionEntity::class, AccountParticipationEntity::class, AccountBindingEntity::class,
+        AccountOwnStateEntity::class, AccountEffectEntity::class, AccountGroupEntity::class, AccountSyncEntity::class, PendingAckEntity::class,
     ],
     version = 1,
     exportSchema = true,
@@ -19,6 +21,7 @@ import androidx.room.RoomDatabase
 abstract class LarmuDatabase : RoomDatabase() {
     abstract fun alarms(): AlarmDao
     abstract fun ledger(): LedgerDao
+    abstract fun account(): AccountDao
 
     companion object {
         const val NAME = "larmu.db"
