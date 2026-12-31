@@ -1306,3 +1306,10 @@ LXC(자동):
 | 변이 확인 | 2개: 합치기의 주인 확인을 빼면 `DirectBootTest` 새 시험이 실패("Carol's end is not this person's"), `mayRing`의 경계 규칙을 빼면 경계 전 Carol의 회차가 이 사람의 늦은 울림으로 울려 `AccountRingTest`가 실패. 끝난 뒤 되돌림 |
 
 계약 시험은 바꾸지 않았다(로그인 29번 그대로). 세 건 모두 같은 기기의 원장·인박스 상태에 달려 있고, Go가 보내는 사건은 그대로다. redroid·실기기 확인은 하지 않았다: 계정 알람을 화면에 보이는 것은 2부이고, 두 계정의 같은 그룹 회차, 버전 2 설치, 넘겨받기 실패는 기기에서 시점을 맞춰 만들 수 없다.
+
+CI(두 번째 리뷰 반영):
+
+| 항목 | 결과 |
+|---|---|
+| CI #201(로컬 `84a7e21c`: 코드 `665e7691`·문서, 원격 `2735222e`, 코드는 `b1b1d373`) | 23개 잡 가운데 22개 초록(https://github.com/jjyn0215/larmu/actions/runs/52976718432). `:core:data`·`:core:alarm` 시험은 실제 실행해 통과. `android (new app)` 실패: `:app` `RingingFlowTest.aButtonOfAnEarlierCycleLeavesTheRingThatFollowed`("the ring's buttons go with it"). `RingController.stop`은 울림을 목록에서 뺀 바로 뒤에 버튼과 제한 알림을 취소하는데(다른 스레드), 시험은 목록만 기다리고 곧바로 버튼을 봤다(R2부터 있던 경쟁, 로컬 31 통과). 둘 사이에 200ms를 넣으면 이 시험과 `withoutTheExactPermissionTheRingIsALimitedNotification`이 실패하고, 둘을 함께 기다리게 고친 시험(`1976d1ac`)은 통과(넣은 지연은 뺌) |
+| CI #202(로컬 `1976d1ac`, 원격 `ab06fb52`) | 23개 잡 모두 초록, 재실행 없음(https://github.com/jjyn0215/larmu/actions/runs/52978789813). `android (new app)`의 `:app` 시험은 실제 실행, `:core:data`·`:core:alarm`은 #201과 입력이 같아 FROM-CACHE. `android contract (go)`: "10 tests, 0 skipped, 0 failed" |
