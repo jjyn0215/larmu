@@ -1969,3 +1969,14 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 로컬: v4 프로젝트 전체 390개 통과(15.3분), 넘침 검사 36개, 날값 검사 4개, `lint-b2` 0, vitest는 sparse checkout에 `server/`가 없어 `legal.test.ts` 하나만 실패(파일 없음). 이 LXC의 headless Chrome은 한 페이지로 dev 서버를 수십 번 열면 `net::ERR_INSUFFICIENT_RESOURCES`로 빈 화면이 된다(master도 같음, CI에서는 없음). 실기기 확인(6.1)은 사용자 몫으로 남았다.
 - 첫 CI(#177)에서 스모크 두 잡이 같은 곳에서 실패했다: 새로 고친 뒤 "멤버와 권한" 탭 클릭이 먹지 않음. 추적을 보니 울리는 브라우저의 소리 잠김 띠가 첫 `pointerdown`에 사라지며 화면이 올라가 클릭이 다른 곳에 떨어졌다(실사용자도 겪는 앱 버그). 소리 풀기를 클릭으로 옮기고 단위 시험을 더했다(되돌리면 실패).
 - 리뷰 남은 이슈 셋(배포 전): prepare-web·rollback-web은 postgres나 server 컨테이너가 없으면 멈춘다(없어도 되는 것은 프로필인 cloudflared뿐). make-web-release는 추적하지 않는 파일도 깨끗함 검사에 넣는다(gitignore된 것은 빼고). deploy README에 관찰 기간(~2027-01-27) 동안 Go release `20261230T103051Z`와 Kotlin release `20261221T042002Z`를 지우지 않는다고 적었다. CI 시험에 server 컨테이너가 없는 경우(prepare와 rollback 거부)와 추적하지 않는 파일(make-web-release 거부)을 더했다.
+
+## Android R3-2 1단계: 계정 동기화 읽기(2026-12-31, 브랜치 `android-r3`)
+
+- R3-1 병합(`d186940c`) 뒤 같은 브랜치를 master로 빨리 감고 시작했다. CI #187 결과와 ADR 0043 한계 한 줄(갱신 맡은 호출이 연달아 취소되면 재판단도 되풀이)을 먼저 적었다(`79ec3531`).
+- R3-2를 둘로 나눴다(ADR 0044 결정 1). 1단계: 계정 원장과 읽기·ACK. 2단계: 계정 알람을 알람 코어에(판정·예약·울림 기록에 닿으므로 따로 리뷰).
+- core:logic 본문을 11종 모두로(서버 `domain.EncodeBody`와 대조), 정의의 `ownerUserId`·`deletedAt`·`updatedAt`·`updatedByDisplayName`·`ringableFrom`과 참여의 `optedInAt`을 더하고, 계약 시험용 엄격 읽기를 뒀다.
+- 계정 원장은 같은 `larmu.db`의 따로 된 표다. 서버가 원본이고, 스냅샷이 통째로 바꾸며, 이벤트는 종류마다 제 리비전으로 지킨다. 서버 이벤트에는 작성자 이름이 없어서(`alarmUpsertFor`) 원장에도 두지 않았다: 두면 이벤트로 만든 원장과 스냅샷 원장이 달라진다.
+- 동기화는 페이지마다 한 트랜잭션(적용·ACK·cursor). 410, 힌트, 모르는 그룹 멤버십이면 cursor를 먼저 버리고 스냅샷. ACK는 1단계라 RECEIVED(서버 ACK는 덮어쓰기라 2단계의 APPLIED가 바꿈), 실패하면 남기고 계속 읽는다.
+- 계약 시험: 스냅샷 뒤 쓰기를 증분으로 읽은 원장 = 새 스냅샷 원장, 모든 이벤트 ACK, 410(CI 스크립트가 쓰는 SQL 훅으로 `event_floor`를 올림). 원장이 Room이라 계약 잡도 Robolectric을 돌리므로 그 잡에 jar 캐시를 더했다. 로그인은 R3-1과 합쳐 25번(서버 한도 30).
+- 로컬(LXC): `:core:logic` 통과, `:core:data` 74(+계약 10 건너뜀), `:app` `MainActivityTest` 7. 계약 시험은 서버가 있어야 해 CI에서만.
+
