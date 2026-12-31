@@ -2,34 +2,39 @@ import { devices, expect, test, type Page } from '@playwright/test';
 import { problems } from './layoutChecks';
 
 /*
- * W6: every screen at 768px and below (the design's narrow layout, `NARROW` in platform/media.ts) against the mock API —
- * nothing wider than the window, every control big enough to touch (44px, inline text links excepted) and named — and which
+ * W6, on web v4 from V8 (docs/web-v4-plan.md 4.2 and 6.1): every screen of the v4 default (no `?ui=`, this spec's browser starts
+ * with no kept choice: playwright.config.ts) at the widths of its frames — the tab bar under 600px, the rail to 1023px, the
+ * sidebar from 1024px, the editor beside the list from 1024px and always from 1280px — against the mock API: nothing wider
+ * than the window, every control big enough to touch (its press area, 44px; inline text links excepted) and named; and which
  * banner phones and tablets get (Chrome's device emulation: user agent, touch, screen size).
  */
 const WIDTHS = [
   { width: 360, height: 740 }, // small Android phone
   { width: 390, height: 844 }, // iPhone
-  { width: 599, height: 900 }, { width: 600, height: 900 }, // web v2: the 16 / 24px gutter
-  { width: 768, height: 1024 }, // the old breakpoint (portrait tablet)
-  { width: 900, height: 1024 }, // web v2 design width (iPadOS desktop mode)
-  { width: 1023, height: 900 }, { width: 1024, height: 900 }, // web v2: drawer / folded nav
-  { width: 1199, height: 900 }, { width: 1200, height: 900 }, // web v2: folded / wide nav
-  { width: 1440, height: 1000 }, // web v2 design width
-  { width: 640, height: 360 }, // web v2 step 6: a 1280×720 screen at 200% zoom (and under 560px tall: nothing sticks)
+  { width: 599, height: 900 }, { width: 600, height: 900 }, // the tab bar / the rail
+  { width: 768, height: 1024 }, // portrait tablet
+  { width: 900, height: 1024 }, // iPadOS desktop mode
+  { width: 1023, height: 900 }, { width: 1024, height: 900 }, // the rail / the sidebar (the editor beside the list from here)
+  { width: 1279, height: 900 }, { width: 1280, height: 900 }, // the inspector's boundary (4.2)
+  { width: 1440, height: 1000 }, // the design width
+  { width: 640, height: 360 }, // a 1280×720 screen at 200% zoom (6.1)
 ];
-/** Web v2 step 6's states, at the widths asked for (360·390·600·768·900·1024·1200·1440) and 200% zoom. */
-const FINAL_WIDTHS = [360, 390, 600, 640, 768, 900, 1024, 1200, 1440];
+/** The states below at the widths 6.1 and 4.2 name (360·390·600·768·900·1024·1280·1440) and 200% zoom. */
+const FINAL_WIDTHS = [360, 390, 600, 640, 768, 900, 1024, 1280, 1440];
 const RING_USER = '00000000-0000-4000-8000-00000000a11c';
 /** This browser rings (the dev mock's ring-plan for `mock=e2e`): notifications allowed, the setting on. */
 const ringOn = async (page: Page) => {
   await page.context().grantPermissions(['notifications']);
   await page.context().addInitScript((user) => { localStorage.setItem(`larmu.ring.on.${user}`, '1'); }, RING_USER);
 };
+/** The editor: the inspector beside the list (from 1024px) or a panel or the whole screen over the page. */
+const editor = (page: Page, name: string) => page.getByRole('complementary', { name }).or(page.getByRole('dialog', { name }));
+const row = (page: Page, name: string) => page.getByRole('list', { name: '일정' }).getByRole('button', { name });
 const PAGES: {
   name: string; url: string | (() => string); ready(page: Page): Promise<unknown>; open?(page: Page): Promise<unknown>;
   /** Before the page loads (the context's permissions and storage). */
   prepare?(page: Page): Promise<unknown>;
-  /** Only these widths (step 6's states). */
+  /** Only these widths (the states). */
   widths?: number[];
 }[] = [
   { name: 'landing', url: '/', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
@@ -40,46 +45,46 @@ const PAGES: {
     open: async (p) => { await p.locator('.lp-gsi .gis-mock').click(); await p.getByRole('dialog', { name: '계정 만들기' }).waitFor(); } },
   { name: 'policy page', url: '/privacy', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'sign-in', url: '/schedules?mock=out', ready: (p) => p.getByRole('button', { name: /Google/ }).first().waitFor() },
-  { name: 'schedules', url: '/schedules?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
+  { name: 'schedules', url: '/schedules?mock=1', ready: (p) => row(p, '출근 준비').waitFor() },
   {
-    name: 'schedule editor', url: '/schedules?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor(),
-    open: (p) => p.getByRole('button', { name: '새 개인 일정' }).first().click(),
+    name: 'new alarm', url: '/schedules?mock=1', ready: (p) => row(p, '출근 준비').waitFor(),
+    open: async (p) => { await p.keyboard.press('n'); await editor(p, '새 알람').waitFor(); },
   },
   {
-    name: 'schedule peek', url: '/schedules?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor(),
-    open: (p) => p.getByRole('button', { name: /사이드 피크로 열기/ }).first().click(),
+    name: 'alarm editor', url: '/schedules?mock=1', ready: (p) => row(p, '출근 준비').waitFor(),
+    open: async (p) => { await row(p, '출근 준비').click(); await editor(p, '알람 편집').waitFor(); },
   },
-  { name: 'week', url: '/schedules?mock=1&view=calendar', ready: (p) => p.getByRole('list', { name: '이번 주 일정' }).waitFor() },
+  { name: 'week', url: '/schedules?mock=1&view=calendar', ready: (p) => p.locator('.wk-grid, .wk-day').first().waitFor() },
   { name: 'groups', url: '/groups?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'devices', url: '/devices?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'account', url: '/account?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'invite', url: '/invite?mock=out#e2e-token', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
-  { name: 'invite preview', url: '/invite?mock=1#e2e-token-0123456789', ready: (p) => p.getByRole('heading', { name: '이 그룹의 알람 3개' }).waitFor() },
-  // Web v2 step 6: bands, errors, empty states and the dialogs that ask.
+  { name: 'invite preview', url: '/invite?mock=1#e2e-token-0123456789', ready: (p) => p.getByText('이 그룹의 알람 3개').waitFor() },
+  // The states: bands, errors, empty states and the dialogs that ask.
   {
     name: 'missed band', widths: FINAL_WIDTHS, prepare: ringOn, url: () => `/groups?mock=e2e&ringAt=${Date.now() - 20 * 60_000}`,
     ready: (p) => p.getByText(/놓친 알람 1개/).waitFor(), open: (p) => p.getByRole('button', { name: '보기' }).click(),
   },
   {
-    name: 'ringing dialog', widths: FINAL_WIDTHS, prepare: ringOn, url: () => `/groups?mock=e2e&ringAt=${Date.now() + 1500}`,
+    name: 'ringing screen', widths: FINAL_WIDTHS, prepare: ringOn, url: () => `/groups?mock=e2e&ringAt=${Date.now() + 1500}`,
     ready: (p) => p.getByRole('alertdialog').waitFor({ timeout: 10_000 }),
   },
   {
-    name: 'unsaved changes', widths: FINAL_WIDTHS, url: '/schedules?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor(),
+    name: 'unsaved changes', widths: FINAL_WIDTHS, url: '/schedules?mock=1', ready: (p) => row(p, '출근 준비').waitFor(),
     open: async (p) => {
-      await p.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }).click(); // a personal alarm: its name can change
-      await p.waitForTimeout(500);
-      await p.getByRole('textbox', { name: '이름' }).fill('바뀐 이름');
-      await p.getByRole('button', { name: /닫기/ }).first().click();
+      await row(p, '출근 준비').click(); // a personal alarm: its name can change
+      await editor(p, '알람 편집').getByLabel('이름').fill('바뀐 이름');
+      await p.keyboard.press('Escape');
       await p.getByRole('alertdialog', { name: '저장하지 않은 변경이 있어요' }).waitFor();
     },
   },
-  { name: 'help', widths: FINAL_WIDTHS, url: '/schedules?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor(),
-    // In the nav (web polish 2026-12-03); up to 1023px the nav is in the menu.
+  { name: 'help', widths: FINAL_WIDTHS, url: '/schedules?mock=1', ready: (p) => row(p, '출근 준비').waitFor(),
+    // In the top bar under 600px; from there in the menu of who is signed in, at the end of the rail or sidebar.
     open: async (p) => {
-      const menu = p.getByRole('banner').getByRole('button', { name: '메뉴 열기' });
-      if (await menu.count()) await menu.click();
-      await p.getByRole('navigation', { name: '관리 메뉴' }).getByRole('button', { name: '도움말' }).click();
+      const top = p.getByRole('banner').getByRole('button', { name: '도움말' });
+      if (await top.isVisible()) await top.click();
+      else { await p.locator('.side-end').getByRole('button').last().click(); await p.getByRole('menuitem', { name: '도움말' }).click(); }
+      await p.getByRole('dialog', { name: '도움말' }).waitFor();
     } },
   { name: 'server down', widths: FINAL_WIDTHS, url: '/schedules?mock=down', ready: (p) => p.getByText('서버에 문제가 있어 불러오지 못했어요.').waitFor() },
   { name: 'offline', widths: FINAL_WIDTHS, url: '/groups?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor(),
@@ -192,15 +197,15 @@ test('a touch-screen PC whose primary pointer is a mouse keeps the ringing setti
 });
 
 for (const size of [{ width: 640, height: 360 }, { width: 1280, height: 560 }]) {
-  test(`${size.width}×${size.height} (200% zoom, or short): the top bar (up to 1023px) and the nav scroll with the page; nothing wider than the window`, async ({ page }) => {
+  test(`${size.width}×${size.height} (200% zoom, or short): the frame does not hold the page — the list scrolls to its end under no bar; nothing wider than the window`, async ({ page }) => {
     await page.setViewportSize(size);
     await page.goto('/schedules?mock=1');
-    await page.getByRole('heading', { level: 1 }).waitFor();
-    const top = page.locator('.web-top'); // from 1024px the nav reaches the top and there is no bar (web polish 2026-12-03)
-    expect(await top.count()).toBe(size.width <= 1023 ? 1 : 0);
-    if (await top.count()) expect(await top.evaluate((el) => getComputedStyle(el).position)).toBe('static');
-    const nav = page.locator('nav.web-nav');
-    if (await nav.count()) expect(await nav.evaluate((el) => getComputedStyle(el).position)).toBe('static');
+    await row(page, '출근 준비').waitFor();
+    const last = page.getByRole('list', { name: '일정' }).getByRole('button').last();
+    await last.scrollIntoViewIfNeeded();
+    // Its middle is its own: no bar or rail stays drawn over the page's end.
+    expect(await last.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
     expect(await problems(page)).toEqual([]);
   });
 }

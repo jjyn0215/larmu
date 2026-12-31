@@ -299,6 +299,20 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     expect(t.notes[0].closed).toBe(true);
   });
 
+  it('the sound band goes on the first click, not the press: what the press was on stays put until the click lands', async () => {
+    const later = Date.now() + 3_600_000;
+    const t = setup({ env: testEnv({ output: true }), item: () => due({ plannedAt: iso(later), lateRingUntil: iso(later + 9 * 60_000), expiresAt: iso(later + 59 * 60_000) }) });
+    const band = await screen.findByText(T('wr.soundLockedB').trim());
+    fireEvent.pointerDown(document.body);
+    fireEvent.mouseDown(document.body);
+    await act(async () => { await Promise.resolve(); });
+    expect(t.audio.state()).toBe('locked');
+    expect(band.isConnected).toBe(true);
+    await act(async () => { fireEvent.click(document.body); });
+    await waitFor(() => expect(screen.queryByText(T('wr.soundLockedB').trim())).toBeNull());
+    expect(t.audio.state()).toBe('ok');
+  });
+
   it('the ringing alarm turned off in this browser (peek row, another tab): the screen closes and the sound stops at once', async () => {
     const t = setup({ env: testEnv({ output: true }) });
     await ringScreen();
