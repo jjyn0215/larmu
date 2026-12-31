@@ -107,6 +107,13 @@ class RecoveryTest {
         assertTrue("reconciled for $cause", cause in reconciled())
     }
 
+    /** Waits for the event [name]: a pass logs `RECONCILED` before it writes the Direct Boot copy (`DIRECT_BOOT_COPIED`). */
+    private fun awaitEvent(name: String) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (events.none { it.first == name } && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertTrue("logged $name", events.any { it.first == name })
+    }
+
     private fun reconciled(): List<String> = events.filter { it.first == "RECONCILED" }.map { it.second["cause"] as String }
 
     private fun uniqueWork(): List<WorkInfo> = WorkManager.getInstance(context).getWorkInfosForUniqueWork(WorkManagerReconciles.UNIQUE_NAME).get()
@@ -268,6 +275,7 @@ class RecoveryTest {
         events.clear()
         checkNotNull(receive(Intent.ACTION_BOOT_COMPLETED))
         awaitReconciled("BOOT")
+        awaitEvent("DIRECT_BOOT_COPIED")
         assertEquals(2, events.single { it.first == "DIRECT_BOOT_MERGED" }.second["reservations"])
         assertEquals(0, events.single { it.first == "RECONCILED" }.second["armed"])
         assertEquals(2, alarms.scheduledAlarms.count { it.isAlarmClock() })
