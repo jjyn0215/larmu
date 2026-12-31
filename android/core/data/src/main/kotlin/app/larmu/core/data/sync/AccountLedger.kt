@@ -37,6 +37,7 @@ import app.larmu.core.logic.protocol.SharingChangedBody
 import app.larmu.core.logic.protocol.SnoozeOccurrenceBody
 import app.larmu.core.logic.protocol.StopOccurrenceBody
 import app.larmu.core.logic.protocol.SyncFetchHintBody
+import app.larmu.core.logic.ring.OwnKind
 import app.larmu.core.logic.sync.Revisions
 import dagger.Lazy
 import java.time.Duration
@@ -114,7 +115,7 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
             dao.putVersions(a.versions.map { versionRow(id, it) })
             a.participation?.let { if (it.userId == key.userId) dao.putParticipation(participationRow(it)) }
             a.binding?.let { if (it.deviceId == key.deviceId) dao.putBinding(bindingRow(it)) }
-            for (s in a.ownStates) dao.putOwnState(ownStateRow(id, s))
+            for (s in a.ownStates) if (!blank(s)) dao.putOwnState(ownStateRow(id, s))
             for (e in a.effects) dao.putEffect(effectRow(id, e, revoked = false))
         }
         dao.putSync(AccountSyncEntity(userId = key.userId, deviceId = key.deviceId, cursor = snapshot.cursor, snapshotAt = snapshot.generatedAt.toEpochMilli()))
@@ -145,10 +146,19 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
     /** The membership epoch of each group the ledger knows (what a group message's envelope is checked against). */
     suspend fun membershipEpochs(): Map<String, Long> = dao.groups().associate { it.groupId to it.membershipEpoch }
 
+    /** The ACKs waiting to be sent, oldest event first (every account's: the ledger holds one at a time). */
     suspend fun pendingAcks(limit: Int): List<PendingAckEntity> = dao.acks(limit)
 
-    suspend fun dropAcks(eventIds: List<String>) {
+    /** [key]'s ACKs waiting to be sent: none while the ledger is another account's (or device row's). */
+    suspend fun pendingAcks(key: LedgerKey, limit: Int): List<PendingAckEntity> = db.withTransaction {
+        if (owns(key)) dao.acks(limit) else emptyList()
+    }
+
+    /** Removes sent ACKs of [key]'s; false (nothing removed) when the ledger is no longer [key]'s. */
+    suspend fun dropAcks(key: LedgerKey, eventIds: List<String>): Boolean = db.withTransaction {
+        if (!owns(key)) return@withTransaction false
         if (eventIds.isNotEmpty()) dao.dropAcks(eventIds)
+        true
     }
 
     suspend fun state(): AccountSyncEntity? = dao.sync()
@@ -181,7 +191,7 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
         is AlarmDeleteBody -> delete(body.alarmId, body.revision, body.deletedAt, body.effectiveAt)
         is MemberStateChangedBody -> if (gone(body.alarmId)) ApplyResult.STALE else ownState(body.alarmId, body.state)
         is StopOccurrenceBody -> occurrenceCommand(body.alarmId, body.state, body.effect)
-        is SnoozeOccurrenceBody -> occurrenceCommand(body.alarmId, body.state, body.effect)
+        is SnoozeOccurrenceBody -> occurrenceCommand(body.alarmId, body.state, body.effect, snooze = body)
         is ConsentChangedBody -> if (gone(body.participation.alarmId)) ApplyResult.STALE else participation(key, body.participation)
         is ParticipationChangedBody -> {
             val id = body.participation.alarmId
@@ -200,10 +210,35 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
 
     private suspend fun gone(alarmId: String): Boolean = dao.alarm(alarmId)?.deletedAt != null
 
-    private suspend fun occurrenceCommand(alarmId: String, state: OwnStateDto?, effect: EffectDto?): ApplyResult {
+    private suspend fun occurrenceCommand(alarmId: String, state: OwnStateDto?, effect: EffectDto?, snooze: SnoozeOccurrenceBody? = null): ApplyResult {
         if (gone(alarmId)) return ApplyResult.STALE
-        val results = listOfNotNull(state?.let { ownState(alarmId, it) }, effect?.let { effect(alarmId, it) })
+        val results = listOfNotNull(
+            state?.let { ownState(alarmId, it) },
+            effect?.let { effect(alarmId, it) },
+            snooze?.let { remoteSnoozes(alarmId, it) },
+        )
         return results.firstOrNull { it == ApplyResult.APPLIED } ?: results.firstOrNull() ?: ApplyResult.DUPLICATE
+    }
+
+    /**
+     * The recipient's remote snooze count after a snooze ([SnoozeOccurrenceBody.remoteSnoozeCount], the server's gate, which
+     * only grows). The server's own state carries it (`openOwnStates`: the member's row with the gate's count), and a remote
+     * snooze comes without one — so the held own state takes the count, and one not held is the row the server has then: the
+     * one the action made at [SnoozeOccurrenceBody.memberStateRevision] 0 (NONE). Above 0 the ledger lacks the row's content
+     * (this device's own action, whose answer R3-4 writes): nothing is made up, the count comes with the next own state.
+     */
+    private suspend fun remoteSnoozes(alarmId: String, b: SnoozeOccurrenceBody): ApplyResult {
+        val current = dao.ownState(b.occurrenceId)
+        val row = when {
+            current != null -> current.takeIf { it.remoteSnoozeCount < b.remoteSnoozeCount }?.copy(remoteSnoozeCount = b.remoteSnoozeCount)
+            b.memberStateRevision == 0L && b.remoteSnoozeCount > 0 -> AccountOwnStateEntity(
+                occurrenceId = b.occurrenceId, alarmId = alarmId, kind = OwnKind.NONE.name, snoozeUntil = null, ownSnoozeCount = 0,
+                remoteSnoozeCount = b.remoteSnoozeCount, revision = 0, actionAt = null, lastActionId = null,
+            )
+            else -> null
+        } ?: return ApplyResult.DUPLICATE
+        dao.putOwnState(row)
+        return ApplyResult.APPLIED
     }
 
     /** A definition and its current version: a newer revision applies; versions out of order refuse it whole. */
@@ -251,6 +286,7 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
     }
 
     private suspend fun ownState(alarmId: String, s: OwnStateDto): ApplyResult {
+        if (blank(s)) return ApplyResult.DUPLICATE
         val guard = Revisions.guard(dao.ownState(s.occurrenceId)?.revision, s.revision)
         if (guard == ApplyResult.APPLIED) dao.putOwnState(ownStateRow(alarmId, s))
         return guard
@@ -308,6 +344,14 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
          */
         internal fun kept(sorted: List<AccountScheduleVersionEntity>, retainAfter: Instant): List<Long> =
             sorted.filterIndexed { k, _ -> k == sorted.lastIndex || sorted[k + 1].effectiveAt > retainAfter.toEpochMilli() }.map { it.version }
+
+        /**
+         * The own state nothing has happened to: NONE at revision 0 with no counts. The server keeps such a row for every member
+         * an action on the occurrence locked (the actor's fan-out candidates, `lockMember`) and a snapshot carries it, though no
+         * event ever does: the ledger keeps none, as if there were no row (the same state).
+         */
+        internal fun blank(s: OwnStateDto) = s.kind == OwnKind.NONE && s.revision == 0L && s.ownSnoozeCount == 0 && s.remoteSnoozeCount == 0 &&
+            s.snoozeUntil == null && s.actionAt == null && s.lastActionId == null
 
         internal fun alarmRow(d: DefinitionDto) = AccountAlarmEntity(
             alarmId = d.alarmId, revision = d.revision, scope = d.scope.name, ownerUserId = d.ownerUserId, groupId = d.groupId,

@@ -40,6 +40,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
@@ -80,6 +81,9 @@ class AccountSyncTest {
     private fun acked(n: Int) = json("""{"acks":$n,"executions":0,"ignored":0,"alarms":0}""")
 
     private fun error(code: Int, errorCode: String) = json("""{"code":"$errorCode","messageKey":"x","requestId":"r1"}""", code)
+
+    private fun upsertBody(revision: Long, title: String) =
+        AlarmUpsertBody(MessageType.ALARM_UPSERT, definition(revision, title = title), participation(), null, emptyList(), emptyList())
 
     private fun upsert(revision: Long, title: String, seq: Long, id: String = ALARM, groupId: String? = null, epoch: Long? = null) =
         AlarmUpsertBody(MessageType.ALARM_UPSERT, definition(revision, title = title, id = id, groupId = groupId), participation(id = id), null, emptyList(), emptyList())
@@ -273,5 +277,138 @@ class AccountSyncTest {
 
         assertEquals(SyncResult.Done(0, 1, 0, 0), sync().sync())
         assertTrue(ledger.pendingAcks(10).isEmpty())
+    }
+    // ------------------------------------------------------------------------- the session changing under a run (R3-2a review)
+
+    private val alice = Session("t1", USER, DEVICE, "1", "2027-03-30T00:00:00Z", IdTokenSource.DEV, "alice", "Alice", null, true, "g1")
+
+    /** Answers each request with [answer], which may change the session first (as another sign-in or a renewal would). */
+    private fun answering(answer: (RecordedRequest) -> MockResponse) {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = answer(request)
+        }
+    }
+
+    @Test
+    fun aPageAnsweredAfterTheSessionEpochMovedIsDroppedAndTheCursorStays() = runTest {
+        signedInWithCursor(10)
+        answering { r ->
+            if (r.url.encodedPath.endsWith("/sync")) store.save(alice.copy(token = "t2", epoch = "2", generation = "g2"))
+            if (r.url.encodedPath.endsWith("/sync")) json(page(11, upsert(1, "One", 11))) else acked(1)
+        }
+
+        val r = sync().sync() as SyncResult.Failed
+        assertEquals(AccountSync.CODE_SESSION_CHANGED, r.failure.code)
+        assertEquals("the page is the next run's", 10L, ledger.state()!!.cursor)
+        assertTrue(ledger.view().alarms.isEmpty())
+        assertTrue("no ACK for it either", ledger.pendingAcks(10).isEmpty())
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun aPageAskedAgainWithTheTokenARenewalLeftIsTaken() = runTest {
+        signedInWithCursor(10)
+        // Another call renewed the session while this one was out (same generation, the new token and epoch): the 401 asks
+        // again with the renewed token, and that answer is the renewed session's.
+        answering { r ->
+            when {
+                r.url.encodedPath.endsWith("/sync") && r.headers["Authorization"] == "Bearer t1" -> {
+                    store.save(alice.copy(token = "t2", epoch = "2"))
+                    error(401, "UNAUTHENTICATED")
+                }
+                // The server puts the asking session's epoch on every envelope of the page.
+                r.url.encodedPath.endsWith("/sync") -> json(page(11, element(envelope(upsertBody(1, "One"), 11).copy(sessionEpoch = 2))))
+                else -> acked(1)
+            }
+        }
+
+        assertEquals(SyncResult.Done(0, 1, 1, 0), sync().sync())
+        assertEquals("One", ledger.view().alarms.single().title)
+    }
+
+    @Test
+    fun aSnapshotAnsweredToAnotherSessionIsNotTaken() = runTest {
+        answering {
+            store.save(alice.copy(token = "t2", epoch = "2", generation = "g2"))
+            json(snapshotJson(snapshot(10, alarms = listOf(snapshotAlarm()))))
+        }
+
+        val r = sync().sync() as SyncResult.Failed
+        assertEquals(AccountSync.CODE_SESSION_CHANGED, r.failure.code)
+        assertTrue(ledger.view().alarms.isEmpty())
+        assertEquals(null, ledger.state()!!.cursor)
+    }
+
+    @Test
+    fun aGoneAnsweredToAnotherSessionKeepsTheCursor() = runTest {
+        signedInWithCursor(10)
+        answering {
+            store.save(alice.copy(token = "t2", epoch = "2", generation = "g2"))
+            error(410, AccountSync.FULL_SYNC_REQUIRED)
+        }
+
+        assertEquals(AccountSync.CODE_SESSION_CHANGED, (sync().sync() as SyncResult.Failed).failure.code)
+        assertEquals(10L, ledger.state()!!.cursor)
+    }
+
+    @Test
+    fun theAcksOfAnAccountStayWhenAnotherSignsInWhileTheyAreSent() = runTest {
+        signedInWithCursor(10)
+        answering { r ->
+            if (r.url.encodedPath.endsWith("/sync")) {
+                json(page(11, upsert(1, "One", 11)))
+            } else {
+                // Another account signed in on this device meanwhile: the server counts the ACK as not its (ignored).
+                store.save(Session("t9", "44444444-4444-4444-8444-444444444444", DEVICE, "1", "2027-03-30T00:00:00Z", IdTokenSource.DEV, "bob", "Bob", null, true, "g9"))
+                json("""{"acks":0,"executions":0,"ignored":1,"alarms":0}""")
+            }
+        }
+
+        assertEquals(SyncResult.Done(0, 1, 0, 1), sync().sync())
+        assertEquals("kept for this account's next run", 1, ledger.pendingAcks(10).size)
+    }
+
+    @Test
+    fun theAcksOfAnAccountAreNeverSentWithAnothersSession() = runTest {
+        signedInWithCursor(10)
+        server.enqueue(json(page(11, upsert(1, "One", 11))))
+        server.enqueue(error(503, "UNAVAILABLE"))
+        sync().sync()
+        repeat(2) { take() }
+        assertEquals(1, ledger.pendingAcks(10).size)
+
+        // The account's ACK is pending; another account's session asks: the ledger is its (wiped), the ACK never goes out.
+        store.save(Session("t9", "44444444-4444-4444-8444-444444444444", DEVICE, "1", "2027-03-30T00:00:00Z", IdTokenSource.DEV, "bob", "Bob", null, true, "g9"))
+        server.enqueue(json(snapshotJson(snapshot(5, user = "44444444-4444-4444-8444-444444444444"))))
+        server.enqueue(json(page(5)))
+        assertEquals(SyncResult.Done(1, 0, 0, 0), sync().sync())
+        assertEquals("/api/v1/sync/snapshot", take().url.encodedPath)
+        assertEquals("/api/v1/sync", take().url.encodedPath)
+        assertEquals("no ACK was sent", 6, server.requestCount)
+    }
+
+    @Test
+    fun theContractTestsReadingChecksTheWholePageBeforeASnapshot() = runTest {
+        signedInWithCursor(10)
+        val hint = element(envelope(SyncFetchHintBody(MessageType.SYNC_FETCH_HINT, DEVICE, 3, 11, "RESYNC"), 11))
+        val env = envelope(AlarmUpsertBody(MessageType.ALARM_UPSERT, definition(1), participation(), null, emptyList(), emptyList()), 12)
+        val extra = element(env.copy(payload = env.payload.dropLast(1) + ""","addedLater":1}"""))
+        server.enqueue(json(page(12, hint, extra)))
+
+        val r = sync(strict = true).sync() as SyncResult.Failed
+        assertEquals("the event after the hint is read too", AccountSync.CODE_UNREADABLE_EVENT, r.failure.code)
+        assertEquals(10L, ledger.state()!!.cursor)
+        assertTrue(ledger.pendingAcks(10).isEmpty())
+    }
+
+    @Test
+    fun theContractTestsReadingChecksTheWholePageBeforeAGroupNotKnown() = runTest {
+        signedInWithCursor(10)
+        val env = envelope(AlarmUpsertBody(MessageType.ALARM_UPSERT, definition(1), participation(), null, emptyList(), emptyList()), 12)
+        val extra = element(env.copy(payload = env.payload.dropLast(1) + ""","addedLater":1}"""))
+        server.enqueue(json(page(12, upsert(1, "Ours", 11, id = ALARM2, groupId = GROUP, epoch = 1), extra)))
+
+        assertEquals(AccountSync.CODE_UNREADABLE_EVENT, (sync(strict = true).sync() as SyncResult.Failed).failure.code)
+        assertEquals(10L, ledger.state()!!.cursor)
     }
 }

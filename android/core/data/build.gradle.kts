@@ -28,6 +28,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    // MigrationTestHelper reads the exported schemas as assets (`<database class>/<version>.json`): the host tests' only.
+    sourceSets {
+        named("test") {
+            assets.directories += "schemas"
+        }
+    }
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -44,8 +50,8 @@ android {
     }
 }
 
-// The exported schema (schemas/<version>.json) is reviewed with every change and is what MigrationTestHelper checks once
-// there is a released version to migrate from (R6).
+// The exported schemas (schemas/<database class>/<version>.json) are reviewed with every change; MigrationTestHelper checks
+// each migration against them (LarmuDatabaseMigrationTest).
 room {
     schemaDirectory("$projectDir/schemas")
 }
@@ -70,6 +76,7 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.room.testing)
     testImplementation(libs.kotlinx.coroutines.test)
 }
 

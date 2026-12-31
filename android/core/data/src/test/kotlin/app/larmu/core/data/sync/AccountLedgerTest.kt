@@ -32,8 +32,13 @@ import app.larmu.core.logic.protocol.MemberStateChangedBody
 import app.larmu.core.logic.protocol.MessageType
 import app.larmu.core.logic.protocol.ParticipationChangedBody
 import app.larmu.core.logic.protocol.RemoteEffectRevokedBody
+import app.larmu.core.logic.ActionType
+import app.larmu.core.logic.protocol.EffectDto
+import app.larmu.core.logic.protocol.OwnStateDto
 import app.larmu.core.logic.protocol.SharingChangedBody
+import app.larmu.core.logic.protocol.SnoozeOccurrenceBody
 import app.larmu.core.logic.protocol.StopOccurrenceBody
+import app.larmu.core.logic.ring.OwnKind
 import dagger.Lazy
 import java.time.Duration
 import java.time.LocalTime
@@ -218,6 +223,88 @@ class AccountLedgerTest {
         assertEquals(ALARM, effects[1].alarmId)
     }
 
+    private fun remoteSnooze(memberRevision: Long, count: Int, effectId: String = "effe0000-0000-4000-8000-0000000000a1") = SnoozeOccurrenceBody(
+        MessageType.SNOOZE_OCCURRENCE, ALARM, OCCURRENCE, memberRevision, actionRevision = count.toLong(), snoozeUntil = T0.plusSeconds(300),
+        snoozeCount = count, remoteSnoozeCount = count, ringingCycleId = "cycle-1",
+        effect = EffectDto(effectId, "0aaaaaaa-0000-4000-8000-0000000000a1", OCCURRENCE, ActionType.SNOOZE, 1, T0.plusSeconds(120),
+            snoozeUntil = T0.plusSeconds(300), snoozeCount = count, remoteSnoozeCount = count, ringingCycleId = "cycle-1"),
+    )
+
+    private fun own(kind: OwnKind, revision: Long, ownSnoozes: Int, remote: Int, at: java.time.Instant? = T0) =
+        OwnStateDto(OCCURRENCE, kind, if (kind == OwnKind.SNOOZED) T0.plusSeconds(600) else null, ownSnoozes, remote, revision, at, null)
+
+    /** What a snapshot of [alarm] gives in a fresh ledger: the view a ledger built from the events must equal. */
+    private suspend fun snapshotView(alarm: app.larmu.core.data.net.SnapshotAlarmDto): AccountView {
+        val other = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), LarmuDatabase::class.java).build()
+        try {
+            val fresh = AccountLedger(Lazy { other })
+            fresh.open(KEY)
+            fresh.replace(KEY, snapshot(cursor = 1, alarms = listOf(alarm)))
+            return fresh.view()
+        } finally {
+            other.close()
+        }
+    }
+
+    @Test
+    fun aRemoteSnoozeGivesTheOwnStateTheServersCountAsASnapshotHasIt() = runTest {
+        // Go's projection (alarms.go openOwnStates): the member's row — made NONE at revision 0 when the action locked it — with
+        // the gate's remote count; the event carries the count in its body and no own state (R3-2a review).
+        ledger.open(KEY)
+        ledger.replace(KEY, snapshot(cursor = 1, alarms = listOf(snapshotAlarm())))
+        val snooze = remoteSnooze(memberRevision = 0, count = 1)
+        assertEquals(ApplyResult.APPLIED, apply(snooze))
+
+        val built = ledger.view()
+        val state = built.ownStates.single()
+        assertEquals(listOf("NONE", "0", "0", "1"), listOf(state.kind, state.revision.toString(), state.ownSnoozeCount.toString(), state.remoteSnoozeCount.toString()))
+        assertEquals(built, snapshotView(snapshotAlarm(ownStates = listOf(own(OwnKind.NONE, 0, 0, 1, at = null)), effects = listOf(snooze.effect!!))))
+
+        // The same event again changes nothing; a second remote snooze raises the count.
+        assertEquals(ApplyResult.DUPLICATE, apply(snooze))
+        assertEquals(ApplyResult.APPLIED, apply(remoteSnooze(memberRevision = 0, count = 2, effectId = "effe0000-0000-4000-8000-0000000000a2")))
+        assertEquals(2, ledger.view().ownStates.single().remoteSnoozeCount)
+    }
+
+    @Test
+    fun aRemoteSnoozeRaisesTheCountOfAnOwnStateHeldAndNotItsRevision() = runTest {
+        ledger.open(KEY)
+        ledger.replace(KEY, snapshot(cursor = 1, alarms = listOf(snapshotAlarm(ownStates = listOf(own(OwnKind.SNOOZED, 2, 1, 0))))))
+        val snooze = remoteSnooze(memberRevision = 2, count = 1)
+
+        assertEquals(ApplyResult.APPLIED, apply(snooze))
+
+        assertEquals(
+            ledger.view(),
+            snapshotView(snapshotAlarm(ownStates = listOf(own(OwnKind.SNOOZED, 2, 1, 1)), effects = listOf(snooze.effect!!))),
+        )
+    }
+
+    @Test
+    fun aRemoteSnoozeOverAnOwnStateNotHeldMakesNothingUp() = runTest {
+        // Revision 3 is a state this ledger never got (this device's own action: R3-4 writes its answer): its kind is unknown.
+        ledger.open(KEY)
+        ledger.replace(KEY, snapshot(cursor = 1, alarms = listOf(snapshotAlarm())))
+
+        apply(remoteSnooze(memberRevision = 3, count = 1))
+
+        val view = ledger.view()
+        assertTrue(view.ownStates.isEmpty())
+        assertEquals(1, view.effects.size)
+    }
+
+    @Test
+    fun aBlankOwnStateIsNoRowAsNoEventEverCarriesOne() = runTest {
+        // The server keeps NONE/0 rows for every member an action locked (a fan-out candidate skipped too): a snapshot carries
+        // them, no event does.
+        ledger.open(KEY)
+        ledger.replace(KEY, snapshot(cursor = 1, alarms = listOf(snapshotAlarm(ownStates = listOf(own(OwnKind.NONE, 0, 0, 0, at = null))))))
+        assertTrue(ledger.view().ownStates.isEmpty())
+
+        assertEquals(ApplyResult.DUPLICATE, apply(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, own(OwnKind.NONE, 0, 0, 0, at = null))))
+        assertTrue(ledger.view().ownStates.isEmpty())
+    }
+
     @Test
     fun theSharingToggleOfAKnownGroupMovesWithItsRevision() = runTest {
         ledger.open(KEY)
@@ -246,7 +333,11 @@ class AccountLedgerTest {
         assertEquals(6L, ledger.state()!!.cursor)
         assertEquals(1, ledger.view().alarms.size)
 
-        ledger.dropAcks(listOf(ok.eventId))
+        val other = LedgerKey(USER, OTHER_DEVICE)
+        assertTrue("another key sees none of them", ledger.pendingAcks(other, 10).isEmpty())
+        assertFalse("nor removes them", ledger.dropAcks(other, listOf(ok.eventId)))
+        assertEquals(2, ledger.pendingAcks(KEY, 10).size)
+        assertTrue(ledger.dropAcks(KEY, listOf(ok.eventId)))
         assertEquals(1, ledger.pendingAcks(10).size)
         assertTrue(ledger.take(KEY, emptyList(), null, T0))
         assertNull("a snapshot is next", ledger.open(KEY))

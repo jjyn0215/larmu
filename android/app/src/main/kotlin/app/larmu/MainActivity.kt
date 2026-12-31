@@ -61,11 +61,12 @@ class MainActivity : ComponentActivity() {
             }
         }
         // Account sync (R3-2): each time the app comes to the front signed in, and at once when a sign-in starts a new session
-        // meanwhile. The run belongs to the process, not the screen: leaving the app does not cut it short.
+        // or a renewal a new session epoch meanwhile (a run drops what the session before it was answered: ADR 0044). The run
+        // belongs to the process, not the screen: leaving the app does not cut it short.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                accounts.get().session.map { it?.generation }.distinctUntilChanged().collect { generation ->
-                    if (generation != null) scope.launch { syncAccount() }
+                accounts.get().session.map { it?.let { s -> s.generation to s.epoch } }.distinctUntilChanged().collect { session ->
+                    if (session != null) scope.launch { syncAccount() }
                 }
             }
         }

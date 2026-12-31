@@ -1,10 +1,12 @@
 package app.larmu.core.data.sync
 
 import app.larmu.core.data.account.AccountRepository
+import app.larmu.core.data.account.Session
 import app.larmu.core.data.net.AckBatchDto
 import app.larmu.core.data.net.AckRequestDto
 import app.larmu.core.data.net.ApiJson
 import app.larmu.core.data.net.ApiResult
+import app.larmu.core.data.net.LarmuApi
 import app.larmu.core.data.net.SyncPageDto
 import app.larmu.core.data.net.apiCall
 import app.larmu.core.logic.protocol.AckReason
@@ -23,6 +25,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import retrofit2.Response
 
 /** How a sync run ended. */
 sealed interface SyncResult {
@@ -51,6 +54,10 @@ sealed interface SyncResult {
  *   epoch: the snapshot has the group). At most [MAX_SNAPSHOTS] in a run.
  * - The pending ACKs go after every page (`POST /sync/acks`, at most [ACK_BATCH] each) and are removed once the server took
  *   them. A failed send keeps them for the next run and the run reads on without sending more: an ACK only reports.
+ * - Every answer is the session's that asked (the account, this device's row, the session epoch): it is taken only while that
+ *   session is still this device's, else dropped and the run ends ([CODE_SESSION_CHANGED]; the next run asks again). Events
+ *   are checked against that session. The ACKs are the ledger's account's: sent only with its session, and removed only
+ *   while it is still this device's.
  *
  * Every call goes through [AccountRepository.authorized] (401: renewal or the end of the session). [errors] and [strict] are
  * the contract tests' (ADR 0043): error bodies, and each event's envelope and body, read strictly — an event this app does not
@@ -69,9 +76,8 @@ class AccountSync(
     suspend fun sync(): SyncResult = running.withLock { run() }
 
     private suspend fun run(): SyncResult {
-        val api = accounts.api ?: return SyncResult.NotSignedIn
-        val session = accounts.session.value ?: return SyncResult.NotSignedIn
-        val key = LedgerKey(session.userId, session.deviceId)
+        accounts.api ?: return SyncResult.NotSignedIn
+        val key = current()?.key ?: return SyncResult.NotSignedIn
         var cursor = ledger.open(key)
         var snapshots = 0
         var events = 0
@@ -79,16 +85,18 @@ class AccountSync(
         var acking = true
         suspend fun acks() {
             if (!acking) return
-            val taken = sendAcks()
+            val taken = sendAcks(key)
             if (taken == null) acking = false else acked += taken
         }
         while (true) {
             if (cursor == null) {
                 if (snapshots >= MAX_SNAPSHOTS) return fail(CODE_SNAPSHOT_LIMIT)
-                val snapshot = when (val r = accounts.authorized { b -> apiCall(errors) { api.snapshot(b) } }) {
+                val asked = ask(key) { api, b -> api.snapshot(b) }
+                val snapshot = when (val r = asked.result) {
                     is ApiResult.Failure -> return SyncResult.Failed(r)
                     is ApiResult.Ok -> r.value
                 }
+                if (!asked.stillCurrent()) return fail(CODE_SESSION_CHANGED)
                 if (LedgerKey(snapshot.profile.userId, snapshot.device.deviceId) != key) return fail(CODE_SESSION_CHANGED)
                 if (!ledger.replace(key, snapshot)) return fail(CODE_SESSION_CHANGED)
                 snapshots++
@@ -96,10 +104,11 @@ class AccountSync(
                 acks()
             }
             val from: Long = cursor
-            val page = when (val r = accounts.authorized { b -> apiCall(errors) { api.syncPage(b, from.toString(), pageLimit) } }) {
+            val asked = ask(key) { api, b -> api.syncPage(b, from.toString(), pageLimit) }
+            val page = when (val r = asked.result) {
                 is ApiResult.Failure -> {
                     if (r.status == 410 && r.code == FULL_SYNC_REQUIRED) {
-                        if (!ledger.dropCursor(key)) return fail(CODE_SESSION_CHANGED)
+                        if (!asked.stillCurrent() || !ledger.dropCursor(key)) return fail(CODE_SESSION_CHANGED)
                         cursor = null
                         continue
                     }
@@ -107,9 +116,8 @@ class AccountSync(
                 }
                 is ApiResult.Ok -> r.value
             }
-            val now = accounts.session.value ?: return SyncResult.NotSignedIn
-            if (LedgerKey(now.userId, now.deviceId) != key) return fail(CODE_SESSION_CHANGED)
-            val ctx = ReceiverContext(now.userId, now.deviceId, now.epoch.toLong(), ledger.membershipEpochs())
+            val by = asked.mark?.takeIf { asked.stillCurrent() } ?: return fail(CODE_SESSION_CHANGED)
+            val ctx = ReceiverContext(by.userId, by.deviceId, by.epoch, ledger.membershipEpochs())
             val read = read(page, ctx, from) ?: return fail(CODE_UNREADABLE_EVENT)
             events += read.items.size
             val next = if (read.snapshot) null else page.nextCursor
@@ -120,19 +128,50 @@ class AccountSync(
             if (!page.hasMore) break
             if (next <= from) return fail(CODE_CURSOR_STUCK)
         }
-        return SyncResult.Done(snapshots, events, acked, ledger.pendingAcks(ACK_BATCH).size)
+        return SyncResult.Done(snapshots, events, acked, ledger.pendingAcks(key, ACK_BATCH).size)
+    }
+
+    /** The session a request went with: the account, this device's row, the session epoch. */
+    private data class Mark(val userId: String, val deviceId: String, val epoch: Long) {
+        val key get() = LedgerKey(userId, deviceId)
+    }
+
+    private fun markOf(session: Session?) = session?.let { Mark(it.userId, it.deviceId, it.epoch.toLong()) }
+
+    private fun current() = markOf(accounts.session.value)
+
+    /** An answer and the session it is from (null: nothing was asked, [key] had no session). */
+    private inner class Asked<T>(val result: ApiResult<T>, val mark: Mark?) {
+        /** The session that asked is still this device's: its answer may be taken. */
+        fun stillCurrent() = mark != null && current() == mark
+    }
+
+    /**
+     * [call] through [AccountRepository.authorized], with the session whose token it goes with remembered — after a renewal,
+     * the renewed one. Only with a session of [key]: with another account's (or another device row's) nothing is asked.
+     */
+    private suspend fun <T : Any> ask(key: LedgerKey, call: suspend (api: LarmuApi, bearer: String) -> Response<T>): Asked<T> {
+        val api = accounts.api ?: return Asked(ApiResult.Failure(401, AccountRepository.NOT_SIGNED_IN), null)
+        var sent: Mark? = null
+        val result = accounts.authorized { bearer ->
+            sent = markOf(accounts.session.value?.takeIf { LarmuApi.bearer(it.token) == bearer })?.takeIf { it.key == key }
+            if (sent == null) ApiResult.Failure(null, CODE_SESSION_CHANGED) else apiCall(errors) { call(api, bearer) }
+        }
+        return Asked(result, sent)
     }
 
     private class Read(val items: List<PageItem>, val snapshot: Boolean)
 
     /**
      * A page's events as the ledger takes them, up to the first that asks for a snapshot (a group membership not known yet:
-     * left for the snapshot, not acknowledged; a hint: acknowledged). Null in [strict] mode when an event does not read whole.
+     * left for the snapshot, not acknowledged; a hint: acknowledged). Null in [strict] mode when any event of the page does not
+     * read whole.
      */
     private fun read(page: SyncPageDto, ctx: ReceiverContext, from: Long): Read? {
+        // The whole page first: an event after a snapshot's reason is checked too (R3-2a review).
+        if (strict && !page.events.all(::readsWhole)) return null
         val items = mutableListOf<PageItem>()
         for (element in page.events) {
-            if (strict && !readsWhole(element)) return null
             val decoded = Wire.decode(element)
             val envelope = (decoded as? Decoded.Ok)?.envelope
             when (val d = Receiver.receive(decoded, ctx, clock.instant())) {
@@ -170,21 +209,23 @@ class AccountSync(
     }
 
     /**
-     * Sends the pending ACKs; the number the server took, or null when a send failed (kept for the next run). A batch the
-     * server refuses for good (a 4xx but 401, 408, 429) is dropped: sending it again would only be refused again.
+     * Sends [key]'s pending ACKs; the number the server took, or null when a send failed (kept for the next run). A batch the
+     * server refuses for good (a 4xx but 401, 408, 429) is dropped: sending it again would only be refused again. Only with
+     * [key]'s session, and nothing is removed once this device's session is another account's: the ACKs wait for theirs.
      */
-    private suspend fun sendAcks(): Int? {
-        val api = accounts.api ?: return null
+    private suspend fun sendAcks(key: LedgerKey): Int? {
         var taken = 0
         while (true) {
-            val batch = ledger.pendingAcks(ACK_BATCH)
+            val batch = ledger.pendingAcks(key, ACK_BATCH)
             if (batch.isEmpty()) return taken
             val body = AckBatchDto(batch.map { AckRequestDto(it.eventId, AckStatus.valueOf(it.status), it.appliedRevision, it.reason) })
-            when (val r = accounts.authorized { b -> apiCall(errors) { api.acks(b, body) } }) {
+            val asked = ask(key) { api, b -> api.acks(b, body) }
+            if (asked.mark == null || current()?.key != key) return null
+            when (val r = asked.result) {
                 is ApiResult.Ok -> taken += r.value.acks
                 is ApiResult.Failure -> if (r.transient || r.status == 401 || r.status == 408) return null
             }
-            ledger.dropAcks(batch.map { it.eventId })
+            if (!ledger.dropAcks(key, batch.map { it.eventId })) return null
         }
     }
 
