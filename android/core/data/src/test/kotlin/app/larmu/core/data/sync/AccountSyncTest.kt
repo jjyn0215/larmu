@@ -15,11 +15,13 @@ import app.larmu.core.data.net.ApiClient
 import app.larmu.core.data.sync.SyncFixtures.ALARM
 import app.larmu.core.data.sync.SyncFixtures.ALARM2
 import app.larmu.core.data.sync.SyncFixtures.DEVICE
+import app.larmu.core.data.sync.SyncFixtures.KEY
 import app.larmu.core.data.sync.SyncFixtures.GROUP
 import app.larmu.core.data.sync.SyncFixtures.OTHER_DEVICE
 import app.larmu.core.data.sync.SyncFixtures.T0
 import app.larmu.core.data.sync.SyncFixtures.USER
 import app.larmu.core.data.sync.SyncFixtures.definition
+import app.larmu.core.data.sync.SyncFixtures.effect
 import app.larmu.core.data.sync.SyncFixtures.element
 import app.larmu.core.data.sync.SyncFixtures.envelope
 import app.larmu.core.data.sync.SyncFixtures.group
@@ -31,6 +33,7 @@ import app.larmu.core.data.sync.SyncFixtures.snapshotJson
 import app.larmu.core.logic.protocol.AlarmUpsertBody
 import app.larmu.core.logic.protocol.MessageType
 import app.larmu.core.logic.protocol.ParticipationChangedBody
+import app.larmu.core.logic.protocol.RemoteEffectRevokedBody
 import app.larmu.core.logic.protocol.SyncFetchHintBody
 import dagger.Lazy
 import java.time.Clock
@@ -142,6 +145,50 @@ class AccountSyncTest {
         assertEquals("Two", view.alarms.single().title)
         assertEquals(15, view.participations.single().snoozeMinutes)
         assertEquals(12L, ledger.state()!!.cursor)
+        assertTrue(ledger.pendingAcks(10).isEmpty())
+    }
+
+    /**
+     * R3-2b review: a revocation's ACK goes with the server's event ID. The server here answers as Go does (`ack`): an ACK
+     * naming an event it sent this account is taken, any other is ignored — and none is.
+     */
+    @Test
+    fun aRevocationIsAcknowledgedWithTheServersEventId() = runTest {
+        val family = snapshotAlarm(definition(id = ALARM2, groupId = GROUP), participation = participation(id = ALARM2), membershipEpoch = 3)
+        ledger.open(KEY)
+        assertTrue(ledger.replace(KEY, snapshot(10, alarms = listOf(family), groups = listOf(group(epoch = 3)))))
+        val o = AccountHandoff.window(AccountAlarms(Lazy { db }, store).planned(ALARM2, KEY)!!.first, T0).first()
+        val e = effect("effe0000-0000-4000-8000-000000000021", o.id)
+        assertTrue(ledger.replace(KEY, snapshot(10, alarms = listOf(family.copy(effects = listOf(e))), groups = listOf(group(epoch = 3)))))
+        val revoked = RemoteEffectRevokedBody(MessageType.REMOTE_EFFECT_REVOKED, o.id, listOf(e.effectId))
+        val sent = envelope(revoked, 11, aggregate = o.id, revision = 2, groupId = GROUP, membershipEpoch = 3)
+        answering { r ->
+            when (r.url.encodedPath) {
+                "/api/v1/sync" -> json(page(11, element(sent)))
+                "/api/v1/sync/acks" -> {
+                    val (known, unknown) = r.acks().partition { it.text("eventId") == sent.eventId }
+                    json("""{"acks":${known.size},"executions":0,"ignored":${unknown.size},"alarms":0}""")
+                }
+                else -> error(404, "NOT_FOUND")
+            }
+        }
+
+        assertEquals(SyncResult.Done(snapshots = 0, events = 1, acked = 1, acksLeft = 0, ignored = 0), sync().sync())
+
+        take()
+        val acks = take().acks()
+        assertEquals(listOf(Triple(sent.eventId, "APPLIED", "2")), acks.map { Triple(it.text("eventId"), it.text("status"), it.text("appliedRevision")) })
+    }
+
+    /** An ACK the server ignores (an event it does not have for this account) is not sent again: removed, and counted. */
+    @Test
+    fun anAckTheServerIgnoresIsRemovedAndCounted() = runTest {
+        signedInWithCursor(10)
+        server.enqueue(json(page(11, upsert(1, "One", 11))))
+        server.enqueue(json("""{"acks":0,"executions":0,"ignored":1,"alarms":0}"""))
+
+        assertEquals(SyncResult.Done(snapshots = 0, events = 1, acked = 0, acksLeft = 0, ignored = 1), sync().sync())
+
         assertTrue(ledger.pendingAcks(10).isEmpty())
     }
 

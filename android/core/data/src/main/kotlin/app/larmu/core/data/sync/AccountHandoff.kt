@@ -42,6 +42,13 @@ import javax.inject.Singleton
  * An occurrence the alarm core does not hold yet is found by its ID in its alarm's plan (a delivery names no moment) within
  * [FIND_BEFORE] before now and [FIND_AFTER] after it, and written with the person and their membership epoch; one not found
  * there (closed, or its alarm deleted or not known) is not taken (`UNKNOWN_OCCURRENCE`).
+ *
+ * Whose occurrence it is decides (R3-2b review): the ledger keys an occurrence by its ID alone, and an account alarm may share
+ * a local alarm's ID (an import keeps it, R3-4). While a local alarm has the ID the occurrence is the local alarm's — the alarm
+ * core rings that one — and nothing of the account's is taken into it ([OTHER_OWNER]). An entry of another person (another
+ * account's, before this sign-in) or of this person at an older membership epoch (they left the group and came back) becomes
+ * the delivery's first ([MemberEvent.OwnerChanged]): another person's state is not this one's, and this person's goes on at
+ * the epoch the delivery is of, as the server's does.
  */
 @Singleton
 class AccountHandoff @Inject constructor(
@@ -64,18 +71,23 @@ class AccountHandoff @Inject constructor(
         val key = LedgerKey(sync.userId, sync.deviceId)
         val found = mutableMapOf<String, Found?>()
         val parts = mutableMapOf<String, AccountParticipationEntity?>()
+        val local = mutableMapOf<String, Boolean>()
         val acks = mutableListOf<PendingAckEntity>()
         for (row in rows) {
-            val entry = ledger.entry(row.occurrenceId) ?: found.getOrPut(row.alarmId) { find(row.alarmId, key, now) }?.let { f ->
-                val o = f.occurrences[row.occurrenceId] ?: return@let null
-                ledger.ensure(o.id, o.alarmId, o.scheduleVersion, o.plannedAt, now, f.owner)
-                ledger.entry(o.id)
-            }
-            val outcome = if (entry == null) {
-                Outcome.rejected(UNKNOWN_OCCURRENCE)
+            val outcome = if (local.getOrPut(row.alarmId) { db.alarms().get(row.alarmId) != null }) {
+                Outcome.rejected(OTHER_OWNER)
             } else {
-                val event = eventOf(row, key, parts.getOrPut(row.alarmId) { dao.participation(row.alarmId) }, now)
-                take(entry, event)
+                val entry = ledger.entry(row.occurrenceId) ?: found.getOrPut(row.alarmId) { find(row.alarmId, key, now) }?.let { f ->
+                    val o = f.occurrences[row.occurrenceId] ?: return@let null
+                    ledger.ensure(o.id, o.alarmId, o.scheduleVersion, o.plannedAt, now, f.owner)
+                    ledger.entry(o.id)
+                }
+                if (entry == null) {
+                    Outcome.rejected(UNKNOWN_OCCURRENCE)
+                } else {
+                    val event = eventOf(row, key, parts.getOrPut(row.alarmId) { dao.participation(row.alarmId) }, now)
+                    take(owned(entry, Owner(key.userId, row.membershipEpoch), now), event)
+                }
             }
             if (row.ack) acks += verdict(row, outcome)
         }
@@ -95,6 +107,13 @@ class AccountHandoff @Inject constructor(
     private suspend fun find(alarmId: String, key: LedgerKey, now: Instant): Found? {
         val (plan, owner) = alarms.planned(alarmId, key) ?: return null
         return Found(window(plan, now).associateBy { it.id }, owner)
+    }
+
+    /** [entry] as [owner]'s: an owner change first when [owner] supersedes the entry's ([Owner.supersedes]). */
+    private suspend fun owned(entry: LedgerEntry, owner: Owner, now: Instant): LedgerEntry {
+        if (!owner.supersedes(entry.owner)) return entry
+        ledger.append(entry.occurrenceId, MemberEvent.OwnerChanged(owner.person, owner.membershipEpoch, now))
+        return checkNotNull(ledger.entry(entry.occurrenceId))
     }
 
     /**
@@ -130,7 +149,7 @@ class AccountHandoff @Inject constructor(
             )
             MemberEvent.Effect(row.eventId, effect, consentOf(part, e.type), now)
         }
-        AccountLedger.Delivery.REVOKED -> MemberEvent.EffectRevoked(row.eventId, row.payload, now)
+        AccountLedger.Delivery.REVOKED -> MemberEvent.EffectRevoked(revocationId(row.eventId, row.payload), row.payload, now)
         else -> error("unknown delivery ${row.kind}")
     }
 
@@ -142,6 +161,15 @@ class AccountHandoff @Inject constructor(
     companion object {
         /** Why a delivery was not taken: its occurrence is not in its alarm's plan near now (closed, deleted, not known). */
         const val UNKNOWN_OCCURRENCE = "UNKNOWN_OCCURRENCE"
+
+        /** Why a delivery was not taken: a local alarm has its alarm's ID, so the occurrence is that alarm's (R3-2b review). */
+        const val OTHER_OWNER = "OTHER_OWNER"
+
+        /**
+         * The member reducer's event ID of a revocation: the event's and the effect's (one event may revoke several, and the
+         * reducer takes an event ID once). Only the reducer's: the event's ACK names the server's event ID (R3-2b review).
+         */
+        internal fun revocationId(eventId: String, effectId: String) = "$eventId:$effectId"
 
         /** How far back an occurrence a delivery names is looked for: one older is closed (60 minutes) with room to spare. */
         val FIND_BEFORE: Duration = Duration.ofHours(2)

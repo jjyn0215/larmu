@@ -64,7 +64,7 @@ import org.robolectric.RobolectricTestRunner
  * raises the account's event floor for the 410 test and expires the remote snooze for the convergence test's late read. The
  * remote snooze waits for a real minute: the server's clock is the wall clock. Three new accounts, each sign-in two
  * `POST /devices` (before and after enrolling): with [AccountContractTest]'s 23, 29 of the server's 30 per address in 10
- * minutes. The late read is a second ledger of the same signed-in device: no account more.
+ * minutes. The late read is a second ledger of the same signed-in device: no account more, nor for the revocation's ACK.
  */
 @RunWith(RobolectricTestRunner::class)
 class SyncContractTest {
@@ -255,6 +255,19 @@ class SyncContractTest {
         assertEquals(listOf("NONE", "0", "1"), listOf(gate.kind, gate.revision.toString(), gate.remoteSnoozeCount.toString()))
         assertNull(disagreement(lateView, afterView))
         assertEquals("but for that row the same", afterView.copy(ownStates = afterView.ownStates - gate), lateView)
+
+        // A revocation's ACK (R3-2b review): Bob turns remote snoozes off for Family. Alice's snooze is still PENDING (Bob's
+        // device answered it STALE: this test's alarm core rings nothing), so Go revokes it and tells Bob with a
+        // REMOTE_EFFECT_REVOKED. The ACK names the server's event: Go takes every one (none ignored), none is left.
+        val consent = fetch(token, "/alarms/$familyId").getValue("participation").jsonObject.getValue("revision").jsonPrimitive.content
+        write(token, "PUT", "/alarms/$familyId/participation",
+            """{"optedIn":true,"snoozeMinutes":10,"dismissScope":"CONSENTED_GROUP","snoozeScope":"CONSENTED_GROUP","allowRemoteDismiss":true,"allowRemoteSnooze":false,"baseRevision":"$consent"}""")
+        val revoked = sync(accounts, first).sync() as SyncResult.Done
+        assertTrue("the participation and the revocation: $revoked", revoked.events >= 2)
+        assertEquals("every event acknowledged and taken: $revoked", revoked.events, revoked.acked)
+        assertEquals("none ignored: $revoked", 0, revoked.ignored)
+        assertEquals(0, revoked.acksLeft)
+        assertTrue("the ledger has it revoked", first.view().effects.single { it.occurrenceId == occurrence }.revoked)
 
         // POST /sync/acks: a later status replaces the earlier (an upsert); an event the server does not have is ignored.
         val acks = AckBatchDto(listOf(AckRequestDto(UUID.randomUUID().toString(), AckStatus.RECEIVED)))

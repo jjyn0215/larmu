@@ -146,7 +146,7 @@ data class CopyEvent(
                 is MemberEvent.RecoveryMissed -> CopyEvent(RECOVERY_MISSED, at)
                 is MemberEvent.LocalAction -> CopyEvent(LOCAL_ACTION, at, actionId = e.actionId, actionType = e.type, snoozeMinutes = e.snoozeMinutes)
                 is MemberEvent.DismissedHere -> CopyEvent(DISMISSED_HERE, at)
-                is MemberEvent.ServerState, is MemberEvent.Effect, is MemberEvent.EffectRevoked ->
+                is MemberEvent.ServerState, is MemberEvent.Effect, is MemberEvent.EffectRevoked, is MemberEvent.OwnerChanged ->
                     CopyEvent(checkNotNull(MemberEventPayloads.typeOf(e)), at, payload = MemberEventPayloads.encode(e))
             }
         }

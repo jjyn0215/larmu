@@ -78,6 +78,15 @@ sealed interface MemberEvent {
     /** The sender took [effectId] back (REMOTE_EFFECT_REVOKED). */
     data class EffectRevoked(val eventId: String, val effectId: String, override val at: Instant) : MemberEvent
 
+    /**
+     * From here the occurrence is [person]'s at [membershipEpoch] (R3-2b review, ADR 0045 decision 3): written when what the
+     * alarm core rings, or a delivery, names another owner than the entry has ([Owner.supersedes]). Not a member reducer event
+     * (a reducer takes nothing of it): [LedgerEntry.memberOrNew] replays around it. Another person's events before it are not
+     * this person's and are left out; the same person's go on at the new epoch, as the server keeps a member's state across
+     * memberships (Go `member_states`: one row per occurrence and person, its epoch never rewritten).
+     */
+    data class OwnerChanged(val person: String?, val membershipEpoch: Long?, override val at: Instant) : MemberEvent
+
     fun applyTo(member: MemberReducer): Outcome = when (this) {
         is RingStarted -> member.ringStarted(cycleId, at)
         is RingTimedOut -> member.ringTimedOut(cycleId, at)
@@ -87,6 +96,21 @@ sealed interface MemberEvent {
         is ServerState -> member.serverState(eventId, membershipEpoch, state, at)
         is Effect -> member.effect(eventId, effect, consent, at)
         is EffectRevoked -> member.effectRevoked(eventId, effectId, at)
+        is OwnerChanged -> Outcome.DUPLICATE
+    }
+
+    /**
+     * This event as judged at [to] instead of [from] (an owner change of the same person, [LedgerEntry.memberOrNew]): an own
+     * state, an effect and its consent of epoch [from] — current when the event came — are of [to]; any other epoch stays, so
+     * the reducer judges each as it did.
+     */
+    fun movedTo(from: Long?, to: Long?): MemberEvent = if (from == to) this else when (this) {
+        is ServerState -> if (membershipEpoch == from) copy(membershipEpoch = to) else this
+        is Effect -> copy(
+            effect = if (effect.membershipEpoch == from) effect.copy(membershipEpoch = to) else effect,
+            consent = if (consent.membershipEpoch == from) consent.copy(membershipEpoch = to) else consent,
+        )
+        else -> this
     }
 }
 
@@ -95,12 +119,23 @@ sealed interface MemberEvent {
  * [membershipEpoch] in its group then (null: a personal alarm), or [LOCAL] (a local alarm: the fixed local person).
  */
 data class Owner(val person: String?, val membershipEpoch: Long?) {
+    /**
+     * Whether an entry that is [current]'s becomes this owner's ([MemberEvent.OwnerChanged]): another person, or the same
+     * person at a newer membership epoch (they left the group and came back: epochs only grow). An older epoch does not: what
+     * comes with it is stale.
+     */
+    fun supersedes(current: Owner): Boolean = person != current.person ||
+        membershipEpoch != null && current.membershipEpoch != null && membershipEpoch > current.membershipEpoch
+
     companion object {
         val LOCAL = Owner(null, null)
     }
 }
 
-/** An occurrence in this device's ledger with its events. */
+/**
+ * An occurrence in this device's ledger with its events. [person] and [membershipEpoch] are the row's, written with it; its
+ * owner now is the last [MemberEvent.OwnerChanged]'s, if any ([owner]).
+ */
 data class LedgerEntry(
     val occurrenceId: String,
     val alarmId: String,
@@ -115,15 +150,45 @@ data class LedgerEntry(
     /** The person's membership epoch in the alarm's group (R3-2b); null: none. */
     val membershipEpoch: Long? = null,
 ) {
-    val owner: Owner get() = Owner(person, membershipEpoch)
+    /** Whose occurrence it is now: the last owner change's, else the row's. */
+    val owner: Owner
+        get() = events.lastOrNull { it is MemberEvent.OwnerChanged }?.let { it as MemberEvent.OwnerChanged; Owner(it.person, it.membershipEpoch) }
+            ?: Owner(person, membershipEpoch)
 
-    /** The member state the events make: of [person] (a local alarm: the fixed local person) at [membershipEpoch]. */
-    fun member(): MemberReducer? = if (events.isEmpty()) null else memberOrNew()
+    /**
+     * The events of the owner's person, each with the membership epoch it came at: those since the last change to this person
+     * from another (another person's are not theirs), owner changes left out.
+     */
+    private fun judged(): List<Pair<Long?, MemberEvent>> {
+        var who = person
+        var epoch = membershipEpoch
+        var out = mutableListOf<Pair<Long?, MemberEvent>>()
+        for (event in events) {
+            if (event is MemberEvent.OwnerChanged) {
+                if (event.person != who) out = mutableListOf()
+                who = event.person
+                epoch = event.membershipEpoch
+            } else {
+                out += epoch to event
+            }
+        }
+        return out
+    }
 
-    /** The member state, a fresh one when nothing happened yet (to judge the next event). */
+    /** The events the member state is made of ([judged]), as they came: this device's rings and answers among them. */
+    val memberEvents: List<MemberEvent> get() = judged().map { it.second }
+
+    /** The member state the events make: of the owner's person (a local alarm: the fixed local person) at their epoch. */
+    fun member(): MemberReducer? = if (judged().isEmpty()) null else memberOrNew()
+
+    /**
+     * The member state, a fresh one when nothing happened yet (to judge the next event): the owner's person's events
+     * ([judged]) replayed at the owner's epoch, each event of an earlier epoch of theirs as of this one ([MemberEvent.movedTo]).
+     */
     fun memberOrNew(): MemberReducer {
-        val member = MemberReducer(occurrenceId, person ?: LOCAL_PERSON, plannedAt, membershipEpoch)
-        events.forEach { it.applyTo(member) }
+        val now = owner
+        val member = MemberReducer(occurrenceId, now.person ?: LOCAL_PERSON, plannedAt, now.membershipEpoch)
+        for ((epoch, event) in judged()) event.movedTo(epoch, now.membershipEpoch).applyTo(member)
         return member
     }
 
@@ -284,7 +349,7 @@ private fun MemberEvent.toEntity(occurrenceId: String): OccurrenceEventEntity {
             occurrenceId = occurrenceId, type = "LOCAL_ACTION", at = ms, actionId = actionId, actionType = type.name, snoozeMinutes = snoozeMinutes,
         )
         is MemberEvent.DismissedHere -> OccurrenceEventEntity(occurrenceId = occurrenceId, type = "DISMISSED_HERE", at = ms)
-        is MemberEvent.ServerState, is MemberEvent.Effect, is MemberEvent.EffectRevoked ->
+        is MemberEvent.ServerState, is MemberEvent.Effect, is MemberEvent.EffectRevoked, is MemberEvent.OwnerChanged ->
             OccurrenceEventEntity(occurrenceId = occurrenceId, type = checkNotNull(MemberEventPayloads.typeOf(this)), at = ms, payload = MemberEventPayloads.encode(this))
     }
 }

@@ -63,7 +63,8 @@ class LarmuDatabaseMigrationTest {
 
     /**
      * Version 2 to 3 (R3-2b, ADR 0045): an occurrence and its events written by R2 or R3-2a read as a local alarm's (no person,
-     * no membership epoch, no payload), and an ACK waiting is sendable (not held).
+     * no membership epoch, no payload), and an ACK waiting is sendable (not held). The account's cursor goes (R3-2b review): the
+     * next sync reads a snapshot, which hands the alarm core what version 2 synced; the ledger's rows and its account stay.
      */
     @Test
     fun version2sLedgerAndAcksStayWhenTheAccountPartOfTheAlarmCoreComes() = runTest {
@@ -78,6 +79,10 @@ class LarmuDatabaseMigrationTest {
             )
             db.execSQL("INSERT INTO account_sync (id, user_id, device_id, cursor, snapshot_at) VALUES (0, 'u1', 'd1', 7, 100)")
             db.execSQL("INSERT INTO account_pending_ack (event_id, status, applied_revision, reason, event_seq) VALUES ('e1', 'RECEIVED', NULL, NULL, 7)")
+            db.execSQL(
+                "INSERT INTO account_own_state (occurrence_id, alarm_id, kind, snooze_until, own_snooze_count, remote_snooze_count, revision, action_at, last_action_id) " +
+                    "VALUES ('o2', 'a2', 'DISMISSED', NULL, 0, 0, 2, 6000, NULL)",
+            )
         }
 
         helper.runMigrationsAndValidate(name, 3, true).close()
@@ -91,6 +96,10 @@ class LarmuDatabaseMigrationTest {
             assertEquals(listOf("e1" to false), room.account().allAcks().map { it.eventId to it.held })
             assertEquals(listOf("e1"), room.account().acks(10).map { it.eventId })
             assertTrue(room.account().inbox().isEmpty())
+            val sync = room.account().sync()!!
+            assertEquals("the same account and device row", listOf("u1", "d1", 100L), listOf(sync.userId, sync.deviceId, sync.snapshotAt))
+            assertNull("a snapshot next", sync.cursor)
+            assertEquals("the ledger stays until the snapshot replaces it", listOf("o2"), room.account().ownStates().map { it.occurrenceId })
         } finally {
             room.close()
         }

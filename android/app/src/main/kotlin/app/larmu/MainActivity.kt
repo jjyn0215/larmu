@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun syncAccount() {
         when (val r = accountSync.get().sync()) {
-            is SyncResult.Done -> log.event("ACCOUNT_SYNC", "snapshots" to r.snapshots, "events" to r.events, "acked" to r.acked, "acksLeft" to r.acksLeft)
+            is SyncResult.Done -> log.event("ACCOUNT_SYNC", "snapshots" to r.snapshots, "events" to r.events, "acked" to r.acked, "acksLeft" to r.acksLeft, "ignored" to r.ignored)
             is SyncResult.Failed -> log.event("ACCOUNT_SYNC_FAILED", "status" to r.failure.status, "code" to r.failure.code)
             SyncResult.NotSignedIn -> Unit
         }

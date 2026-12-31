@@ -11,13 +11,14 @@ import java.time.Instant
 
 /**
  * The content of the account deliveries an occurrence's events keep (R3-2b, ADR 0045): [MemberEvent.ServerState],
- * [MemberEvent.Effect] and [MemberEvent.EffectRevoked], as JSON — in the ledger's `payload` column and in the Direct Boot copy.
+ * [MemberEvent.Effect] and [MemberEvent.EffectRevoked], and an owner change ([MemberEvent.OwnerChanged]), as JSON — in the ledger's `payload` column and in the Direct Boot copy.
  * Moments are ISO-8601 text at full precision (a replay judges the same moments). A payload this app cannot read fails the read, as an unknown event type does.
  */
 object MemberEventPayloads {
     const val SERVER_STATE = "SERVER_STATE"
     const val EFFECT = "EFFECT"
     const val EFFECT_REVOKED = "EFFECT_REVOKED"
+    const val OWNER_CHANGED = "OWNER_CHANGED"
 
     private val json = Json { ignoreUnknownKeys = false; encodeDefaults = false }
 
@@ -26,6 +27,7 @@ object MemberEventPayloads {
         is MemberEvent.ServerState -> json.encodeToString(StatePayload.serializer(), StatePayload.of(event))
         is MemberEvent.Effect -> json.encodeToString(EffectPayload.serializer(), EffectPayload.of(event))
         is MemberEvent.EffectRevoked -> json.encodeToString(RevokedPayload.serializer(), RevokedPayload(event.eventId, event.effectId))
+        is MemberEvent.OwnerChanged -> json.encodeToString(OwnerPayload.serializer(), OwnerPayload(event.person, event.membershipEpoch))
         else -> null
     }
 
@@ -34,6 +36,7 @@ object MemberEventPayloads {
         SERVER_STATE -> json.decodeFromString(StatePayload.serializer(), checkNotNull(payload)).event(at)
         EFFECT -> json.decodeFromString(EffectPayload.serializer(), checkNotNull(payload)).event(at)
         EFFECT_REVOKED -> json.decodeFromString(RevokedPayload.serializer(), checkNotNull(payload)).let { MemberEvent.EffectRevoked(it.eventId, it.effectId, at) }
+        OWNER_CHANGED -> json.decodeFromString(OwnerPayload.serializer(), checkNotNull(payload)).let { MemberEvent.OwnerChanged(it.person, it.membershipEpoch, at) }
         else -> null
     }
 
@@ -42,6 +45,7 @@ object MemberEventPayloads {
         is MemberEvent.ServerState -> SERVER_STATE
         is MemberEvent.Effect -> EFFECT
         is MemberEvent.EffectRevoked -> EFFECT_REVOKED
+        is MemberEvent.OwnerChanged -> OWNER_CHANGED
         else -> null
     }
 
@@ -113,4 +117,7 @@ object MemberEventPayloads {
 
     @Serializable
     private data class RevokedPayload(val eventId: String, val effectId: String)
+
+    @Serializable
+    private data class OwnerPayload(val person: String? = null, val membershipEpoch: Long? = null)
 }

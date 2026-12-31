@@ -11,7 +11,11 @@ import app.larmu.core.data.Owner
 import app.larmu.core.data.RoomAlarmRepository
 import app.larmu.core.data.RoomLedgerStore
 import app.larmu.core.data.TriggerKind
+import app.larmu.core.data.db.AlarmEntity
 import app.larmu.core.data.db.LarmuDatabase
+import app.larmu.core.data.db.ScheduleVersionEntity
+import app.larmu.core.logic.ActionType
+import app.larmu.core.logic.ApplyResult
 import app.larmu.core.logic.plan.OccurrenceIds
 import app.larmu.core.logic.ring.OwnKind
 import app.larmu.core.logic.ring.OwnState
@@ -130,6 +134,115 @@ class AccountRingTest {
         book.onDrain = { 0 }
         assertTrue(engine.takeAccount("ACCOUNT_SYNC"))
         assertEquals("release", book.calls.last())
+    }
+
+    /**
+     * R3-2b review: a process that ended between a page and the pass sync asked for leaves the account's deliveries waiting,
+     * and the next process's first call may be a trigger. It takes them first (every call does), so the dismissal the account
+     * ledger committed holds; the ACKs they make wait for a pass of the account's.
+     */
+    @Test
+    fun aTriggerAfterARestartTakesTheDeliveriesWaitingFirst() = runTest {
+        engine.reconcileAll("TEST")
+        val restarted = AlarmEngine(repository, ledger, os, clock, log, ReservationBudget.DEFAULT, ActiveRings(), accounts = book)
+        book.calls.clear()
+        var waiting = true
+        book.onDrain = { now ->
+            if (waiting) {
+                waiting = false
+                ledger.append(tue, MemberEvent.ServerState("e1", 3, OwnState(OwnKind.DISMISSED, revision = 1), now))
+                1
+            } else {
+                0
+            }
+        }
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+
+        val outcome = restarted.onTrigger(DeliveredTrigger(tue, tue0700))
+
+        assertTrue("no ring: $outcome", outcome is TriggerOutcome.NoRing)
+        assertEquals("drain", book.calls.first())
+        assertEquals("TRIGGER", events.single { it.first == "ACCOUNT_TAKEN" }.second["cause"])
+        assertFalse("its ACKs wait for a pass of the account's", "release" in book.calls)
+
+        // An answer and a pass of its own take what waits first too.
+        restarted.act(wed, null, RingAction.SNOOZE)
+        assertEquals(2, book.calls.count { it == "drain" })
+        restarted.reconcileAll("TEST")
+        assertEquals(3, book.calls.count { it == "drain" })
+        assertFalse("release" in book.calls)
+    }
+
+    /** A trigger rings when the account's deliveries cannot be taken: they wait, and the ring does not. */
+    @Test
+    fun aTriggerRingsWhenTheDeliveriesCannotBeTaken() = runTest {
+        engine.reconcileAll("TEST")
+        book.onDrain = { error("the ledger is gone") }
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+
+        assertTrue(trigger(tue, tue0700) is TriggerOutcome.Start)
+        assertEquals("TRIGGER", events.single { it.first == "ACCOUNT_NOT_TAKEN" }.second["cause"])
+    }
+
+    /**
+     * R3-2b review: the ledger keys an occurrence by its ID alone. One another person holds (another account signed in here
+     * before) becomes this person's before it is judged, their state afresh: the other's dismissal does not end it — in a pass,
+     * and in a trigger.
+     */
+    @Test
+    fun anOccurrenceAnotherPersonHeldIsJudgedByThisPersonsState() = runTest {
+        val carol = "44444444-4444-4444-8444-444444444444"
+        ledger.ensure(tue, ACCOUNT_ALARM, 1, tue0700, clock.now, Owner(carol, 3))
+        ledger.append(tue, MemberEvent.LocalAction("a1", ActionType.DISMISS, null, clock.now))
+
+        engine.reconcileAll("TEST")
+
+        assertEquals(Owner(PERSON, 3), ledger.entry(tue)!!.owner)
+        assertEquals("Carol's dismissal is not theirs: reserved", TriggerKind.PLANNED to tue0700, os.alarmClocks[tue])
+
+        // Carol's again before the trigger: the trigger judges by this person's state as well.
+        ledger.append(tue, MemberEvent.OwnerChanged(carol, 3, clock.now))
+        ledger.append(tue, MemberEvent.LocalAction("a2", ActionType.DISMISS, null, clock.now))
+        clock.now = tue0700.plusSeconds(1)
+        os.deliver(tue)
+        assertTrue(trigger(tue, tue0700) is TriggerOutcome.Start)
+        assertEquals(Owner(PERSON, 3), ledger.entry(tue)!!.owner)
+    }
+
+    /**
+     * R3-2b review: back in the group at a newer epoch (3 after 2), an occurrence goes on at it, as the server's state of it
+     * does: still dismissed, and what comes at the new epoch is taken.
+     */
+    @Test
+    fun aComebackMovesTheOccurrenceToTheNewEpochWithItsState() = runTest {
+        ledger.ensure(tue, ACCOUNT_ALARM, 1, tue0700, clock.now, Owner(PERSON, 2))
+        ledger.append(tue, MemberEvent.ServerState("e1", 2, OwnState(OwnKind.DISMISSED, revision = 1), clock.now))
+
+        engine.reconcileAll("TEST")
+
+        val entry = ledger.entry(tue)!!
+        assertEquals(Owner(PERSON, 3), entry.owner)
+        assertNull("still dismissed", os.armed[tue])
+        assertEquals(ApplyResult.APPLIED, entry.memberOrNew().serverState("e2", 3, OwnState(OwnKind.DISMISSED, revision = 2), clock.now).result)
+    }
+
+    /** A local alarm's occurrence the account wrote into (an older build) is the local alarm's again, its state afresh. */
+    @Test
+    fun aLocalAlarmsOccurrenceTheAccountWroteIntoIsItsOwnAgain() = runTest {
+        // Written straight into the database: saving through LocalAlarms would run a pass first.
+        val local = "10ca1000-0000-4000-8000-000000000001"
+        db.alarms().insert(AlarmEntity(local, "Wake", 1, 0, 0, null, 5, "classic", "SOUND"))
+        db.alarms().insertVersion(ScheduleVersionEntity(local, 1, Instant.parse("2026-12-20T00:00:00Z").toEpochMilli(), 420, 0x7F, "Asia/Seoul", "2026-12-21", null, true))
+        val id = OccurrenceIds.occurrenceId(local, 1, wed0700)
+        ledger.ensure(id, local, 1, wed0700, clock.now, Owner(PERSON, null))
+        ledger.append(id, MemberEvent.ServerState("e1", null, OwnState(OwnKind.DISMISSED, revision = 1), clock.now))
+
+        engine.reconcileAll("TEST")
+
+        assertEquals(Owner.LOCAL, ledger.entry(id)!!.owner)
+        assertEquals(TriggerKind.PLANNED to wed0700, os.alarmClocks[id])
     }
 
     @Test

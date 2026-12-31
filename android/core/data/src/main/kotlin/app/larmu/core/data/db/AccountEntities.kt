@@ -162,7 +162,8 @@ data class PendingAckEntity(
  * the order it took them ([seq]), written in the same transaction. The alarm core takes them into its occurrence ledger in
  * one transaction of its own ([app.larmu.core.data.sync.AccountHandoff]), judging each with the member reducer then, and
  * removes them. [kind] `STATE`, `EFFECT` or `REVOKED`; [payload] the DTO's JSON (`OwnStateDto`, `EffectDto`) or the
- * revoked effect's ID. [eventId] the event's (a snapshot's: made up, `snapshot:…`); [ack] whether the event's ACK is this
+ * revoked effect's ID. [eventId] the server's event ID, which the ACK names (a snapshot's: made up, `snapshot:…`, never
+ * acknowledged; a revocation's member reducer ID is made from it, `AccountHandoff.revocationId`); [ack] whether the event's ACK is this
  * delivery's verdict (one per event at most), then [appliedRevision] and [eventSeq] are the ACK's. [membershipEpoch] the
  * envelope's (a snapshot's: the alarm's).
  */

@@ -8,6 +8,7 @@ import app.larmu.core.data.RoomLedgerStore
 import app.larmu.core.data.account.IdTokenSource
 import app.larmu.core.data.account.MemorySessionStore
 import app.larmu.core.data.account.Session
+import app.larmu.core.data.db.AlarmEntity
 import app.larmu.core.data.db.LarmuDatabase
 import app.larmu.core.data.sync.SyncFixtures.ALARM
 import app.larmu.core.data.sync.SyncFixtures.ALARM2
@@ -232,6 +233,109 @@ class AccountHandoffTest {
         assertTrue(ledger.replace(KEY, snapshot(cursor = 11, alarms = listOf(snapshotAlarm(ownStates = listOf(state(o, 2, OwnKind.SNOOZED).copy(snoozeUntil = T0.plusSeconds(300))))))))
         handoff.drain(T0)
         assertEquals(1, occurrences.entry(o.id)!!.events.size)
+    }
+
+    /**
+     * R3-2b review: the ledger keys an occurrence by its ID alone, and an account alarm may share a local alarm's ID (an import
+     * keeps it). While the local alarm has it the occurrence is the local alarm's: nothing of the account's goes into it, held
+     * or not yet, and the verdict says why.
+     */
+    @Test
+    fun aLocalAlarmsOccurrenceTakesNothingOfTheAccountAlarmWithItsId() = runTest {
+        db.alarms().insert(AlarmEntity(ALARM, "Mine", 1, 0, 0, null, 5, "classic", "SOUND"))
+        family()
+        val o = first(ALARM)
+        val later = AccountHandoff.window(alarms.planned(ALARM, KEY)!!.first, T0).drop(1).first()
+        occurrences.ensure(o.id, ALARM, o.scheduleVersion, o.plannedAt, T0, Owner.LOCAL)
+        occurrences.append(o.id, MemberEvent.RingStarted("c1", T0))
+        page(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, state(o, 1)), seq = 11)
+        page(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, state(later, 1)), seq = 12)
+
+        assertEquals(2, handoff.drain(T0))
+
+        val entry = occurrences.entry(o.id)!!
+        assertEquals("the local ring only", listOf(MemberEvent.RingStarted::class), entry.events.map { it::class })
+        assertEquals(Owner.LOCAL, entry.owner)
+        assertEquals(OccurrenceStatus.RINGING, entry.member()!!.status(T0))
+        assertNull("not made for the account either", occurrences.entry(later.id))
+        assertEquals(listOf(listOf("STALE", null, AccountHandoff.OTHER_OWNER), listOf("STALE", null, AccountHandoff.OTHER_OWNER)), acks().map { it.subList(1, 4) })
+    }
+
+    /**
+     * R3-2b review: they left the group and came back (epoch 3, then 5). The server keeps their state of the occurrence (Go
+     * `member_states`, its epoch never rewritten) and sends what follows at the new epoch: the entry becomes theirs at 5 and
+     * goes on — what came at 3 still counts — and a late event of 3 is refused.
+     */
+    @Test
+    fun aComebackToTheGroupGoesOnAtTheNewEpoch() = runTest {
+        family()
+        val o = first(ALARM2)
+        val snoozed = state(o, 1, OwnKind.SNOOZED).copy(snoozeUntil = T0.plusSeconds(300))
+        page(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM2, snoozed), seq = 11, groupId = GROUP, epoch = 3)
+        handoff.drain(T0)
+        assertEquals(Owner(USER, 3), occurrences.entry(o.id)!!.owner)
+
+        page(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM2, state(o, 2)), seq = 12, revision = 2, groupId = GROUP, epoch = 5)
+        handoff.drain(T0)
+
+        val entry = occurrences.entry(o.id)!!
+        assertEquals(Owner(USER, 5), entry.owner)
+        assertEquals(listOf(MemberEvent.ServerState::class, MemberEvent.OwnerChanged::class, MemberEvent.ServerState::class), entry.events.map { it::class })
+        assertEquals(OccurrenceStatus.DISMISSED, entry.member()!!.status(T0))
+        assertEquals(listOf("APPLIED", "2", null), acks().last().subList(1, 4))
+
+        // A late event of epoch 3 now: another membership's.
+        page(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM2, state(o, 3)), seq = 13, revision = 3, groupId = GROUP, epoch = 3)
+        handoff.drain(T0)
+        assertEquals(3, occurrences.entry(o.id)!!.events.size)
+        assertEquals(Owner(USER, 5), occurrences.entry(o.id)!!.owner)
+        assertEquals(listOf("STALE", null, "MEMBERSHIP_EPOCH"), acks().last().subList(1, 4))
+    }
+
+    /**
+     * R3-2b review: an entry another person holds (another account signed in on this device before) is not this person's: it
+     * becomes theirs and their state starts afresh — the other's dismissal here does not end this person's occurrence.
+     */
+    @Test
+    fun anotherPersonsOccurrenceStartsAfreshForThisOne() = runTest {
+        family()
+        val o = first(ALARM)
+        val other = "44444444-4444-4444-8444-444444444444"
+        occurrences.ensure(o.id, ALARM, o.scheduleVersion, o.plannedAt, T0, Owner(other, null))
+        occurrences.append(o.id, MemberEvent.LocalAction("a1", ActionType.DISMISS, null, T0.minusSeconds(60)))
+        val snoozed = state(o, 1, OwnKind.SNOOZED).copy(snoozeUntil = T0.plusSeconds(300))
+        page(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, snoozed), seq = 11)
+
+        handoff.drain(T0)
+
+        val entry = occurrences.entry(o.id)!!
+        assertEquals(Owner(USER, null), entry.owner)
+        assertEquals(listOf(MemberEvent.ServerState::class), entry.memberEvents.map { it::class })
+        assertEquals(OccurrenceStatus.SNOOZED, entry.member()!!.status(T0))
+        assertEquals(listOf("APPLIED", "1"), acks().single().subList(1, 3))
+    }
+
+    /**
+     * R3-2b review: a revocation's ACK names the server's event (a UUID the server knows), not the member reducer's ID of it,
+     * which is the event's and the effect's (one event revokes two here).
+     */
+    @Test
+    fun aRevocationsAckNamesTheServersEvent() = runTest {
+        family(allowDismiss = false)
+        val o = first(ALARM2)
+        val one = dismiss(o, "effe0000-0000-4000-8000-000000000011")
+        val two = dismiss(o, "effe0000-0000-4000-8000-000000000012")
+        page(stop(o, one), seq = 11, groupId = GROUP, epoch = 3)
+        page(stop(o, two), seq = 12, groupId = GROUP, epoch = 3)
+        page(RemoteEffectRevokedBody(MessageType.REMOTE_EFFECT_REVOKED, o.id, listOf(one.effectId, two.effectId)), seq = 13, revision = 2, groupId = GROUP, epoch = 3)
+        val event = "eeeeeeee-0000-4000-8000-000000000013"
+        assertEquals(listOf(event, event), ledger.inbox().filter { it.kind == AccountLedger.Delivery.REVOKED }.map { it.eventId })
+
+        handoff.drain(T0)
+
+        assertEquals(listOf(listOf(event, "APPLIED", "2")), acks().filter { it[0] == event }.map { it.subList(0, 3) })
+        val revoked = occurrences.entry(o.id)!!.events.filterIsInstance<MemberEvent.EffectRevoked>()
+        assertEquals(listOf("$event:${one.effectId}", "$event:${two.effectId}"), revoked.map { it.eventId })
     }
 
     @Test

@@ -35,9 +35,10 @@ import retrofit2.Response
 sealed interface SyncResult {
     /**
      * Read up to the server's last event: [snapshots] taken, [events] read, ACKs [acked] taken by the server and [acksLeft]
-     * still pending (a send failed: they go with the next run).
+     * still pending (a send failed: they go with the next run). [ignored]: ACKs the server did not take (an event it does not
+     * have for this account: removed all the same, as sending one again would only be ignored again).
      */
-    data class Done(val snapshots: Int, val events: Int, val acked: Int, val acksLeft: Int) : SyncResult
+    data class Done(val snapshots: Int, val events: Int, val acked: Int, val acksLeft: Int, val ignored: Int = 0) : SyncResult
 
     /** No session (or no server in this build): nothing asked. */
     data object NotSignedIn : SyncResult
@@ -104,11 +105,17 @@ class AccountSync(
         var snapshots = 0
         var events = 0
         var acked = 0
+        var ignored = 0
         var acking = true
         suspend fun acks() {
             if (!acking) return
-            val taken = sendAcks(key)
-            if (taken == null) acking = false else acked += taken
+            val sent = sendAcks(key)
+            if (sent == null) {
+                acking = false
+            } else {
+                acked += sent.taken
+                ignored += sent.ignored
+            }
         }
         while (true) {
             if (cursor == null) {
@@ -152,7 +159,7 @@ class AccountSync(
             if (!page.hasMore) break
             if (next <= from) return fail(CODE_CURSOR_STUCK)
         }
-        return SyncResult.Done(snapshots, events, acked, ledger.pendingAcks(key, ACK_BATCH).size)
+        return SyncResult.Done(snapshots, events, acked, ledger.pendingAcks(key, ACK_BATCH).size, ignored)
     }
 
     /** The session a request went with: the account, this device's row, the session epoch. */
@@ -232,21 +239,27 @@ class AccountSync(
         false
     }
 
+    private class Sent(val taken: Int, val ignored: Int)
+
     /**
-     * Sends [key]'s pending ACKs; the number the server took, or null when a send failed (kept for the next run). A batch the
-     * server refuses for good (a 4xx but 401, 408, 429) is dropped: sending it again would only be refused again. Only with
-     * [key]'s session, and nothing is removed once this device's session is another account's: the ACKs wait for theirs.
+     * Sends [key]'s pending ACKs; how many the server took and ignored, or null when a send failed (kept for the next run). A
+     * batch the server refuses for good (a 4xx but 401, 408, 429) is dropped: sending it again would only be refused again. Only
+     * with [key]'s session, and nothing is removed once this device's session is another account's: the ACKs wait for theirs.
      */
-    private suspend fun sendAcks(key: LedgerKey): Int? {
+    private suspend fun sendAcks(key: LedgerKey): Sent? {
         var taken = 0
+        var ignored = 0
         while (true) {
             val batch = ledger.pendingAcks(key, ACK_BATCH)
-            if (batch.isEmpty()) return taken
+            if (batch.isEmpty()) return Sent(taken, ignored)
             val body = AckBatchDto(batch.map { AckRequestDto(it.eventId, AckStatus.valueOf(it.status), it.appliedRevision, it.reason) })
             val asked = ask(key) { api, b -> api.acks(b, body) }
             if (asked.mark == null || current()?.key != key) return null
             when (val r = asked.result) {
-                is ApiResult.Ok -> taken += r.value.acks
+                is ApiResult.Ok -> {
+                    taken += r.value.acks
+                    ignored += r.value.ignored
+                }
                 is ApiResult.Failure -> if (r.transient || r.status == 401 || r.status == 408) return null
             }
             if (!ledger.dropAcks(key, batch.map { it.eventId })) return null

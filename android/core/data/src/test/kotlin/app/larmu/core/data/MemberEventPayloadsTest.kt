@@ -46,6 +46,14 @@ class MemberEventPayloadsTest {
     }
 
     @Test
+    fun anOwnerChangeComesBack() {
+        val event = MemberEvent.OwnerChanged("11111111-1111-4111-8111-111111111111", 5, Instant.parse("2026-12-31T22:00:00.123456Z"))
+        assertEquals(event, roundTrip(event))
+        val local = MemberEvent.OwnerChanged(null, null, Instant.parse("2026-12-31T22:00:00Z"))
+        assertEquals(local, roundTrip(local))
+    }
+
+    @Test
     fun thisDevicesOwnEventsCarryNone() {
         val ring = MemberEvent.RingStarted("c1", at)
         assertNull(MemberEventPayloads.encode(ring))

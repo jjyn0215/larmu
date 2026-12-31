@@ -436,12 +436,12 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
     /** What the alarm core is to take of an event ([AccountInboxEntity]): its occurrence, kind and content. */
     internal class Delivery(val alarmId: String, val occurrenceId: String, val kind: String, val payload: String) {
         /**
-         * Its inbox row for the event [eventId]. A revocation's event ID is the event's and the effect's: one event may revoke
-         * several, and the member reducer takes an event ID once.
+         * Its inbox row for the event [eventId], the server's (the ACK names it); a revocation's member reducer ID is made from
+         * it as the alarm core takes it ([AccountHandoff.revocationId]).
          */
         fun row(eventId: String, membershipEpoch: Long?, eventSeq: Long, ack: Boolean = false, appliedRevision: Long? = null) =
             AccountInboxEntity(
-                occurrenceId = occurrenceId, alarmId = alarmId, kind = kind, eventId = if (kind == REVOKED) "$eventId:$payload" else eventId,
+                occurrenceId = occurrenceId, alarmId = alarmId, kind = kind, eventId = eventId,
                 membershipEpoch = membershipEpoch,
                 payload = payload, ack = ack, appliedRevision = appliedRevision, eventSeq = eventSeq,
             )
