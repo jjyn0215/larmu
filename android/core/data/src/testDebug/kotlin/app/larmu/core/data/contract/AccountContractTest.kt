@@ -36,7 +36,8 @@ import org.junit.Test
  * these are skipped (and that job fails when any is). The app's own Retrofit client and repository, decoding strictly, error
  * bodies too ([STRICT]): a member the server writes that this app does not model fails here (as UNREADABLE_RESPONSE). In the
  * debug unit tests only: the dev tokens are a debug build's. Each test signs in subjects of its own; the server allows 30
- * sign-ins per address in 10 minutes, these use 23 (and [SyncContractTest] 4).
+ * `POST /devices` per address in 10 minutes (a new account's sign-in is two: before and after enrolling), these use 23 (and
+ * [SyncContractTest] 6).
  */
 class AccountContractTest {
     private companion object {
