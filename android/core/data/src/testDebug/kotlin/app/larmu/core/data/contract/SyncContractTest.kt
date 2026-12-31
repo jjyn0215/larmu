@@ -258,10 +258,11 @@ class SyncContractTest {
 
         // A revocation's ACK (R3-2b review): Bob turns remote snoozes off for Family. Alice's snooze is still PENDING (Bob's
         // device answered it STALE: this test's alarm core rings nothing), so Go revokes it and tells Bob with a
-        // REMOTE_EFFECT_REVOKED. The ACK names the server's event: Go takes every one (none ignored), none is left.
+        // REMOTE_EFFECT_REVOKED. The ACK names the server's event: Go takes every one (none ignored), none is left. (Go refuses
+        // the group snooze scope without the person's own consent: CONSENT_REQUIRED; the scope goes back to their devices.)
         val consent = fetch(token, "/alarms/$familyId").getValue("participation").jsonObject.getValue("revision").jsonPrimitive.content
         write(token, "PUT", "/alarms/$familyId/participation",
-            """{"optedIn":true,"snoozeMinutes":10,"dismissScope":"CONSENTED_GROUP","snoozeScope":"CONSENTED_GROUP","allowRemoteDismiss":true,"allowRemoteSnooze":false,"baseRevision":"$consent"}""")
+            """{"optedIn":true,"snoozeMinutes":10,"dismissScope":"CONSENTED_GROUP","snoozeScope":"SELF_DEVICES","allowRemoteDismiss":true,"allowRemoteSnooze":false,"baseRevision":"$consent"}""")
         val revoked = sync(accounts, first).sync() as SyncResult.Done
         assertTrue("the participation and the revocation: $revoked", revoked.events >= 2)
         assertEquals("every event acknowledged and taken: $revoked", revoked.events, revoked.acked)
