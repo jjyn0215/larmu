@@ -294,6 +294,47 @@ class AccountLedgerTest {
     }
 
     @Test
+    fun anOwnStateOfAnyRevisionRaisesTheRemoteCountAndNoneLowersIt() = runTest {
+        // The count is the server gate's, which only grows, apart from the row's revision (R3-2 step 1 second review): a remote
+        // snooze read late is left out of the page, and the next own state carries its count at the revision held.
+        ledger.open(KEY)
+        ledger.replace(KEY, snapshot(cursor = 1, alarms = listOf(snapshotAlarm(ownStates = listOf(own(OwnKind.SNOOZED, 2, 1, 0))))))
+
+        val edit = AlarmUpsertBody(MessageType.ALARM_UPSERT, definition(2), participation(), null, listOf(own(OwnKind.SNOOZED, 2, 1, 1)), emptyList())
+        assertEquals(ApplyResult.APPLIED, apply(edit))
+        assertEquals(1, ledger.view().ownStates.single().remoteSnoozeCount)
+
+        // A stale state may carry a count read later than the one held; it changes nothing else.
+        assertEquals(ApplyResult.APPLIED, apply(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, own(OwnKind.NONE, 1, 0, 2))))
+        // A newer state read before the last remote snooze committed keeps the count held.
+        assertEquals(ApplyResult.APPLIED, apply(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, own(OwnKind.DISMISSED, 3, 1, 1))))
+        assertEquals(ApplyResult.DUPLICATE, apply(MemberStateChangedBody(MessageType.MEMBER_STATE_CHANGED, ALARM, own(OwnKind.DISMISSED, 3, 1, 2))))
+
+        val built = ledger.view()
+        assertEquals(built, snapshotView(snapshotAlarm(definition(2), ownStates = listOf(own(OwnKind.DISMISSED, 3, 1, 2)))))
+    }
+
+    @Test
+    fun aRemoteSnoozeLeftOutOnExpiryLeavesTheCountBelowTheSnapshotsUntilTheNextOwnState() = runTest {
+        // The first remote snooze is in the snapshot (its effect expired since: a snapshot gives valid ones only); the second one's
+        // command expired before this device read it, so the page left it out and moved on. The ledger agrees with the server's
+        // snapshot (ADR 0044 decision 9) but is not equal to it, until an edit's own state brings the count.
+        ledger.open(KEY)
+        ledger.replace(KEY, snapshot(cursor = 1, alarms = listOf(snapshotAlarm(ownStates = listOf(own(OwnKind.NONE, 0, 0, 1, at = null))))))
+        assertTrue(ledger.take(KEY, emptyList(), 2, T0))
+
+        val server = snapshotView(snapshotAlarm(ownStates = listOf(own(OwnKind.NONE, 0, 0, 2, at = null))))
+        val built = ledger.view()
+        assertEquals(1, built.ownStates.single().remoteSnoozeCount)
+        assertTrue(built != server)
+        assertNull(disagreement(built, server))
+        assertTrue("never more than the server", disagreement(server, built) != null)
+
+        apply(AlarmUpsertBody(MessageType.ALARM_UPSERT, definition(1), participation(), null, listOf(own(OwnKind.NONE, 0, 0, 2, at = null)), emptyList()), seq = 3)
+        assertEquals(server, ledger.view())
+    }
+
+    @Test
     fun aBlankOwnStateIsNoRowAsNoEventEverCarriesOne() = runTest {
         // The server keeps NONE/0 rows for every member an action locked (a fan-out candidate skipped too): a snapshot carries
         // them, no event does.

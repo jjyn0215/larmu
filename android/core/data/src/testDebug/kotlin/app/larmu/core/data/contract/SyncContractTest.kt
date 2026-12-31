@@ -20,6 +20,7 @@ import app.larmu.core.data.net.apiCall
 import app.larmu.core.data.sync.AccountLedger
 import app.larmu.core.data.sync.AccountSync
 import app.larmu.core.data.sync.SyncResult
+import app.larmu.core.data.sync.disagreement
 import app.larmu.core.logic.plan.OccurrenceIds
 import app.larmu.core.logic.protocol.AckStatus
 import dagger.Lazy
@@ -55,10 +56,11 @@ import org.robolectric.RobolectricTestRunner
  * R3-2's sync contract against the real Go server (ADR 0044, CI `android contract (go)` as [AccountContractTest]): the app's
  * own client, ledger (Room in memory, hence Robolectric) and sync run, decoding strictly — the snapshot, the page, each event's
  * envelope and body ([AccountSync] `strict`) and error bodies. The writes are this test's own raw calls (the outbox is R3-4).
- * The 410 test raises the account's event floor with the SQL hook the CI script passes (-PlarmuContractSql: an executable that
- * runs its stdin with psql in the stack's database). The remote snooze waits for a real minute: the server's clock is the wall
- * clock. Three new accounts, each sign-in two `POST /devices` (before and after enrolling): with [AccountContractTest]'s 23,
- * 29 of the server's 30 per address in 10 minutes.
+ * The SQL hook the CI script passes (-PlarmuContractSql: an executable that runs its stdin with psql in the stack's database)
+ * raises the account's event floor for the 410 test and expires the remote snooze for the convergence test's late read. The
+ * remote snooze waits for a real minute: the server's clock is the wall clock. Three new accounts, each sign-in two
+ * `POST /devices` (before and after enrolling): with [AccountContractTest]'s 23, 29 of the server's 30 per address in 10
+ * minutes. The late read is a second ledger of the same signed-in device: no account more.
  */
 @RunWith(RobolectricTestRunner::class)
 class SyncContractTest {
@@ -130,6 +132,7 @@ class SyncContractTest {
 
     @Test
     fun aSnapshotAndTheEventsAfterItEndAtTheSameLedger() = runTest(timeout = 4.minutes) {
+        assumeTrue("no -PlarmuContractSql: the remote snooze read after it expired needs the stack's database", sqlHook != null)
         // Bob's ledger; Alice is in his group and snoozes it for him.
         val (accounts, store) = signedIn()
         val (_, aliceStore) = signedIn()
@@ -156,6 +159,10 @@ class SyncContractTest {
         val first = ledger()
         assertEquals(SyncResult.Done(snapshots = 1, events = 0, acked = 0, acksLeft = 0), sync(accounts, first).sync())
         assertEquals("Bob's ledger knows Family's group", listOf(group), first.view().groups.map { it.groupId })
+        // A second ledger of the same device from the same moment: it reads the same events after the remote snooze expired.
+        val late = ledger()
+        assertEquals(SyncResult.Done(snapshots = 1, events = 0, acked = 0, acksLeft = 0), sync(accounts, late).sync())
+        assertEquals(first.state()!!.cursor, late.state()!!.cursor)
 
         // Every kind the server writes for one person: two alarms, an edit with a new rule, the participation, this device's
         // binding (each a PARTICIPATION_CHANGED for it), a delete.
@@ -208,6 +215,30 @@ class SyncContractTest {
         val effect = built.effects.single { it.occurrenceId == occurrence }
         assertEquals(listOf("SNOOZE", "1", "cycle-b1"), listOf(effect.type, effect.remoteSnoozeCount.toString(), effect.ringingCycleId))
         assertEquals(first.state()!!.cursor, fresh.state()!!.cursor)
+
+        // The same remote snooze read after it expired (R3-2 step 1 second review): the command and its effect expire together
+        // (the SQL hook moves both to when they were made). Go leaves the command out of the page and moves the cursor past it,
+        // so nothing the late ledger reads carries the count; a snapshot has it on Bob's own state (the gate's). The ledgers
+        // agree but for that count, which the events' one lacks (ADR 0044 decisions 5 and 9).
+        sql(
+            "UPDATE sync_events SET expires_at = issued_at WHERE user_id = '${session.userId}' AND effect_id IS NOT NULL;\n" +
+                "UPDATE remote_effects SET expires_at = created_at WHERE target_user_id = '${session.userId}';",
+        )
+        val lateRead = sync(accounts, late).sync() as SyncResult.Done
+        assertEquals("read from the events, no snapshot: $lateRead", 0, lateRead.snapshots)
+        assertEquals("the same events but the remote snooze: $lateRead", read.events - 1, lateRead.events)
+        val after = ledger()
+        assertEquals(1, (sync(accounts, after).sync() as SyncResult.Done).snapshots)
+        assertEquals("the cursor moved past it", after.state()!!.cursor, late.state()!!.cursor)
+        val lateView = late.view()
+        val afterView = after.view()
+        assertTrue("the late ledger never got the count", lateView.ownStates.none { it.occurrenceId == occurrence })
+        assertTrue("nor the effect", lateView.effects.none { it.occurrenceId == occurrence })
+        assertTrue("an expired effect is in no snapshot", afterView.effects.none { it.occurrenceId == occurrence })
+        val gate = afterView.ownStates.single { it.occurrenceId == occurrence }
+        assertEquals(listOf("NONE", "0", "1"), listOf(gate.kind, gate.revision.toString(), gate.remoteSnoozeCount.toString()))
+        assertNull(disagreement(lateView, afterView))
+        assertEquals("but for that row the same", afterView.copy(ownStates = afterView.ownStates - gate), lateView)
 
         // POST /sync/acks: a later status replaces the earlier (an upsert); an event the server does not have is ignored.
         val acks = AckBatchDto(listOf(AckRequestDto(UUID.randomUUID().toString(), AckStatus.RECEIVED)))

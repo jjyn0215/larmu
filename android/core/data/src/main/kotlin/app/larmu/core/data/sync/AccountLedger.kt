@@ -68,9 +68,10 @@ data class AccountView(
 /**
  * The account ledger (R3-2, ADR 0044): the server's state for the signed-in account on this device, replaced whole by a
  * snapshot and moved on by the events after its cursor. Each kind is guarded by its own revision (PRD 6.4, SPEC.md 5.1
- * [Revisions.guard]): the alarm's definition, the participation, this device's binding, each occurrence's own state; an
- * effect's content never changes, and a delete leaves a tombstone nothing brings back. A page's events, its ACKs and the
- * cursor after it are written in one transaction, so a page is taken whole or not at all.
+ * [Revisions.guard]): the alarm's definition, the participation, this device's binding, each occurrence's own state (but its
+ * remote snooze count, the largest the server gave: a lower bound of the server's, ADR 0044 decision 5); an effect's content
+ * never changes, and a delete leaves a tombstone nothing brings back. A page's events, its ACKs and the cursor after it are
+ * written in one transaction, so a page is taken whole or not at all.
  *
  * The database comes through [Lazy] and is first opened by a call here, which only runs signed in (after the first unlock).
  */
@@ -226,11 +227,15 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
      * snooze comes without one — so the held own state takes the count, and one not held is the row the server has then: the
      * one the action made at [SnoozeOccurrenceBody.memberStateRevision] 0 (NONE). Above 0 the ledger lacks the row's content
      * (this device's own action, whose answer R3-4 writes): nothing is made up, the count comes with the next own state.
+     *
+     * The count is a lower bound of the server's (ADR 0044 decision 5): a remote snooze is a command, which the server leaves
+     * out of a page once it expired (120 s) while the cursor moves on, so a remote snooze read late leaves the count to the
+     * next own state or snapshot. Never above the server's: every carrier holds the gate's count at some moment.
      */
     private suspend fun remoteSnoozes(alarmId: String, b: SnoozeOccurrenceBody): ApplyResult {
         val current = dao.ownState(b.occurrenceId)
         val row = when {
-            current != null -> current.takeIf { it.remoteSnoozeCount < b.remoteSnoozeCount }?.copy(remoteSnoozeCount = b.remoteSnoozeCount)
+            current != null -> current.takeIf { raised(it, b.remoteSnoozeCount) }?.copy(remoteSnoozeCount = b.remoteSnoozeCount)
             b.memberStateRevision == 0L && b.remoteSnoozeCount > 0 -> AccountOwnStateEntity(
                 occurrenceId = b.occurrenceId, alarmId = alarmId, kind = OwnKind.NONE.name, snoozeUntil = null, ownSnoozeCount = 0,
                 remoteSnoozeCount = b.remoteSnoozeCount, revision = 0, actionAt = null, lastActionId = null,
@@ -240,6 +245,9 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
         dao.putOwnState(row)
         return ApplyResult.APPLIED
     }
+
+    /** Whether [count], one the server's gate had (it only grows), is more than [held] knows. */
+    private fun raised(held: AccountOwnStateEntity, count: Int) = count > held.remoteSnoozeCount
 
     /** A definition and its current version: a newer revision applies; versions out of order refuse it whole. */
     private suspend fun upsertDefinition(d: DefinitionDto, now: Instant): ApplyResult {
@@ -285,11 +293,21 @@ class AccountLedger @Inject constructor(private val database: Lazy<LarmuDatabase
         return guard
     }
 
+    /**
+     * An own state: its revision guards all but the remote snooze count, which is the largest any carrier gave ([raised]): a
+     * newer state never lowers it, and a duplicate or stale one may still raise it.
+     */
     private suspend fun ownState(alarmId: String, s: OwnStateDto): ApplyResult {
         if (blank(s)) return ApplyResult.DUPLICATE
-        val guard = Revisions.guard(dao.ownState(s.occurrenceId)?.revision, s.revision)
-        if (guard == ApplyResult.APPLIED) dao.putOwnState(ownStateRow(alarmId, s))
-        return guard
+        val current = dao.ownState(s.occurrenceId)
+        val guard = Revisions.guard(current?.revision, s.revision)
+        if (guard == ApplyResult.APPLIED) {
+            dao.putOwnState(ownStateRow(alarmId, s).let { it.copy(remoteSnoozeCount = maxOf(it.remoteSnoozeCount, current?.remoteSnoozeCount ?: 0)) })
+            return guard
+        }
+        if (current == null || !raised(current, s.remoteSnoozeCount)) return guard
+        dao.putOwnState(current.copy(remoteSnoozeCount = s.remoteSnoozeCount))
+        return ApplyResult.APPLIED
     }
 
     /** An effect is kept as it first came; one known only from its revocation gets its content and stays revoked. */

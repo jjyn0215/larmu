@@ -21,6 +21,10 @@ import app.larmu.core.logic.sync.EpochMatch
 import app.larmu.core.logic.sync.Epochs
 import java.time.Clock
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -55,9 +59,9 @@ sealed interface SyncResult {
  * - The pending ACKs go after every page (`POST /sync/acks`, at most [ACK_BATCH] each) and are removed once the server took
  *   them. A failed send keeps them for the next run and the run reads on without sending more: an ACK only reports.
  * - Every answer is the session's that asked (the account, this device's row, the session epoch): it is taken only while that
- *   session is still this device's, else dropped and the run ends ([CODE_SESSION_CHANGED]; the next run asks again). Events
- *   are checked against that session. The ACKs are the ledger's account's: sent only with its session, and removed only
- *   while it is still this device's.
+ *   session is still this device's, else dropped and the run ends ([CODE_SESSION_CHANGED]; a renewal meanwhile runs it once
+ *   more, [sync]). Events are checked against that session. The ACKs are the ledger's account's: sent only with its session,
+ *   and removed only while it is still this device's.
  *
  * Every call goes through [AccountRepository.authorized] (401: renewal or the end of the session). [errors] and [strict] are
  * the contract tests' (ADR 0043): error bodies, and each event's envelope and body, read strictly — an event this app does not
@@ -73,7 +77,19 @@ class AccountSync(
 ) {
     private val running = Mutex()
 
-    suspend fun sync(): SyncResult = running.withLock { run() }
+    /**
+     * One sync. A run that dropped an answer ([CODE_SESSION_CHANGED]) while this sign-in's session was renewed — by another
+     * call's 401: the run's own renewals never drop its answers, it asks again with the renewed token — runs once more with
+     * the renewed session. A new sign-in is the next sync's ([starts]); nothing here starts another sync.
+     */
+    suspend fun sync(): SyncResult = running.withLock {
+        val before = accounts.session.value
+        val result = run()
+        val after = accounts.session.value
+        val renewedMeanwhile = result is SyncResult.Failed && result.failure.code == CODE_SESSION_CHANGED && before != null &&
+            after != null && after.generation == before.generation && after.token != before.token
+        if (renewedMeanwhile) run() else result
+    }
 
     private suspend fun run(): SyncResult {
         accounts.api ?: return SyncResult.NotSignedIn
@@ -232,6 +248,15 @@ class AccountSync(
     private fun fail(code: String) = SyncResult.Failed(ApiResult.Failure(null, code))
 
     companion object {
+        /**
+         * When a sync starts as the session goes (MainActivity, ADR 0044 decision 8): at once for the session there is when
+         * collected (each time the app comes to the front), then at every new sign-in (a new [Session.generation]). A renewal —
+         * the same sign-in with a new token and epoch — starts none (R3-2 step 1 second review): it comes from a call's 401, a
+         * sync's own first, so a sync started by it would start another after every renewal; a run its answer was dropped by
+         * is asked again within [sync].
+         */
+        fun starts(sessions: Flow<Session?>): Flow<String> = sessions.map { it?.generation }.distinctUntilChanged().filterNotNull()
+
         const val FULL_SYNC_REQUIRED = "FULL_SYNC_REQUIRED"
 
         /** Snapshots in one run: the first, then one for each reason to start over; past it the run stops (cursor dropped). */

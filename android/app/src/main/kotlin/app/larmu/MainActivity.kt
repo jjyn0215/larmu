@@ -21,8 +21,6 @@ import app.larmu.navigation.LarmuNavHost
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -60,14 +58,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        // Account sync (R3-2): each time the app comes to the front signed in, and at once when a sign-in starts a new session
-        // or a renewal a new session epoch meanwhile (a run drops what the session before it was answered: ADR 0044). The run
-        // belongs to the process, not the screen: leaving the app does not cut it short.
+        // Account sync (R3-2, ADR 0044 decision 8): each time the app comes to the front signed in, and at once when a sign-in
+        // starts a new session. A renewal starts none (a sync renews by itself, and one dropped by a renewal elsewhere runs
+        // again within it). The run belongs to the process, not the screen: leaving the app does not cut it short.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                accounts.get().session.map { it?.let { s -> s.generation to s.epoch } }.distinctUntilChanged().collect { session ->
-                    if (session != null) scope.launch { syncAccount() }
-                }
+                AccountSync.starts(accounts.get().session).collect { scope.launch { syncAccount() } }
             }
         }
     }

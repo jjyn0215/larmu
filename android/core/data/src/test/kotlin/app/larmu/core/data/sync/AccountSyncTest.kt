@@ -34,6 +34,10 @@ import app.larmu.core.logic.protocol.SyncFetchHintBody
 import dagger.Lazy
 import java.time.Clock
 import java.time.ZoneOffset
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -324,6 +328,89 @@ class AccountSyncTest {
 
         assertEquals(SyncResult.Done(0, 1, 1, 0), sync().sync())
         assertEquals("One", ledger.view().alarms.single().title)
+    }
+
+    @Test
+    fun aPageDroppedForARenewalElsewhereIsAskedAgainInTheSameSync() = runTest {
+        // Another call renewed this sign-in's session while the page was out: that answer is dropped, and the sync asks again
+        // once with the renewed session (a renewal starts no sync of its own, R3-2 step 1 second review).
+        signedInWithCursor(10)
+        answering { r ->
+            when {
+                r.url.encodedPath.endsWith("/sync") && r.headers["Authorization"] == "Bearer t1" -> {
+                    store.save(alice.copy(token = "t2", epoch = "2"))
+                    json(page(11, upsert(1, "One", 11)))
+                }
+                r.url.encodedPath.endsWith("/sync") -> json(page(11, element(envelope(upsertBody(1, "One"), 11).copy(sessionEpoch = 2))))
+                else -> acked(1)
+            }
+        }
+
+        assertEquals(SyncResult.Done(0, 1, 1, 0), sync().sync())
+        assertEquals("One", ledger.view().alarms.single().title)
+    }
+
+    private var renewals = 0
+
+    /** A server that refuses every session token, renewed or not, and renews every time it is asked to. */
+    private fun refusingEveryToken() = answering { r ->
+        if (r.url.encodedPath.endsWith("/devices")) {
+            renewals++
+            json(
+                """{"device":{"deviceId":"$DEVICE","platform":"ANDROID","alarmEnabled":true,"capabilities":[],"planAlgorithmVersion":1,
+                |"schemaVersion":1,"hasPushToken":false,"createdAt":"2026-12-30T00:00:00Z","current":true},"session":{"userId":"$USER",
+                |"deviceId":"$DEVICE","sessionToken":"t${renewals + 1}","sessionEpoch":"${renewals + 1}","expiresAt":"2027-03-30T00:00:00Z"}}""".trimMargin(),
+            )
+        } else {
+            error(401, "UNAUTHENTICATED")
+        }
+    }
+
+    @Test
+    fun aSessionRefusedEvenRenewedEndsAndTheNextSyncAsksNothing() = runTest {
+        // R3-2 step 1 second review: renewed, the session is refused again. The session ends (sign in again), so the next sync —
+        // whatever starts it — renews nothing.
+        signedInWithCursor(10)
+        refusingEveryToken()
+
+        val r = sync().sync() as SyncResult.Failed
+        assertEquals(401, r.failure.status)
+        assertEquals(null, store.session.value)
+        assertEquals(1, renewals)
+        val asked = server.requestCount
+        assertEquals(SyncResult.NotSignedIn, sync().sync())
+        assertEquals(asked, server.requestCount)
+        assertEquals(1, renewals)
+    }
+
+    @Test
+    fun aSyncStartsForTheSessionThereIsAndEachNewSignInButNotForARenewal() = runTest {
+        val renewed = alice.copy(token = "t2", epoch = "2")
+        val bob = alice.copy(token = "t3", epoch = "1", generation = "g2")
+        val sessions = flowOf(alice, renewed, renewed.copy(token = "t4", epoch = "3"), null, bob, bob.copy(token = "t5", epoch = "2"))
+        assertEquals(listOf("g1", "g2"), AccountSync.starts(sessions).toList())
+    }
+
+    @Test
+    fun theSyncsTheSessionStartsDoNotFollowItsRenewals() = runTest {
+        // As MainActivity starts them: even against a server refusing every token, one sync runs and renews once (before, every
+        // renewal's new epoch started another sync, which renewed again).
+        signedInWithCursor(10)
+        refusingEveryToken()
+        val starts = mutableListOf<String>()
+        val collecting = launch { AccountSync.starts(store.session).collect { starts += it } }
+        runCurrent()
+
+        var runs = 0
+        while (runs < starts.size && runs < 5) {
+            sync().sync()
+            runs++
+            runCurrent()
+        }
+        collecting.cancel()
+
+        assertEquals(1, runs)
+        assertEquals(1, renewals)
     }
 
     @Test

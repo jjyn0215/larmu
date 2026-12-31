@@ -5,8 +5,9 @@
 # refuses it), PUSH_SENDER=log, a master key made here; the rest from deploy/.env.example's placeholders. Then the app's
 # contract tests (android/core/data, app.larmu.core.data.contract) with the app's own Retrofit client, decoding strictly.
 # Fails unless every one of them ran: none skipped, at least one. The images are built before (ci.yaml `android-contract`).
-# R3-2's sync contract raises an account's event floor (the 410 of an old cursor) through an SQL hook written here: an
-# executable that runs its stdin with psql in the stack's PostgreSQL container (-PlarmuContractSql).
+# R3-2's sync contract raises an account's event floor (the 410 of an old cursor) and expires a remote snooze (read after it
+# expired) through an SQL hook written here: an executable that runs its stdin with psql in the stack's PostgreSQL container
+# (-PlarmuContractSql). Both sync tests need it.
 # The compose state and logs (only values the test made up) go to $RUNNER_TEMP/android-contract; the stack is removed with its
 # volumes whatever happens.
 set -euo pipefail

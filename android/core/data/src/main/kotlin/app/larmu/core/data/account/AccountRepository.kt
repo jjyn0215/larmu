@@ -55,7 +55,8 @@ sealed interface SignInResult {
  * - A 401 on a call made with the session ([authorized]): SESSION_REVOKED ends the session here with its reason, never renewed;
  *   any other 401 renews it — once for every call waiting on the same token, the outcome shared, a failure not tried again by
  *   them — and asks again, unless the session's [Session.generation] changed meanwhile (a request is never sent with another
- *   sign-in's token). A renewal is an ID token for the same account without the person or a screen
+ *   sign-in's token). A 401 to that second ask (the renewed token refused at once) ends the session here like one that cannot
+ *   be renewed. A renewal is an ID token for the same account without the person or a screen
  *   ([IdTokenSource.silent]), then `POST /devices` keeping the device's receiving and name. When that cannot work without the
  *   person ([IdToken.NeedsUser], or the account refuses it) the session ends here: they sign in again. A native session has
  *   no refresh call (403 SESSION_REFRESH_UNSUPPORTED).
@@ -183,8 +184,9 @@ class AccountRepository(
 
     /**
      * [call] with this device's session token (its `Authorization` value). A 401 SESSION_REVOKED ends the session here; any
-     * other 401 renews it ([renewed]) and asks again with the renewed token of the same generation. Without a session: a 401
-     * NOT_SIGNED_IN, nothing asked; a generation that changed while waiting: a 401 SESSION_CHANGED, not asked again.
+     * other 401 renews it ([renewed]) and asks again with the renewed token of the same generation, and a 401 to that ends the
+     * session here (it cannot be renewed). Without a session: a 401 NOT_SIGNED_IN, nothing asked; a generation that changed
+     * while waiting: a 401 SESSION_CHANGED, not asked again.
      */
     suspend fun <T> authorized(call: suspend (bearer: String) -> ApiResult<T>): ApiResult<T> {
         val now = store.session.value ?: return ApiResult.Failure(401, NOT_SIGNED_IN)
@@ -202,7 +204,15 @@ class AccountRepository(
             is Renewal.Done -> r.session
         }
         val second = call(LarmuApi.bearer(renewed.token))
-        if (second is ApiResult.Failure && second.revoked) revokedHere(renewed.token, second.reason)
+        if (second is ApiResult.Failure) {
+            when {
+                second.revoked -> revokedHere(renewed.token, second.reason)
+                // The renewed token refused at once (R3-2 step 1 second review, ADR 0044 decision 8): renewing again would only
+                // get the same answer, and as every new call — the account sync's next run first — may renew once, it would never
+                // stop. The session cannot be renewed without the person: it ends here and they sign in again.
+                second.unauthenticated -> endHere(renewed, SessionStore.ENDED_UNKNOWN)
+            }
+        }
         return second
     }
 
