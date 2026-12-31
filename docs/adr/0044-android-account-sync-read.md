@@ -1,6 +1,6 @@
 # 0044. Android 계정 동기화 읽기: 계정 원장, 스냅샷과 증분, ACK
 
-- 상태: 제안(R3-2 1단계, 리뷰 반려 3회 반영, 병합 대기. 세 번째는 문서의 사실 오류만이라 고친 뒤 병합: 사용자 결정 2026-12-31). ADR [0043](0043-android-account-sign-in.md) 결정 8을 보충한다(결정 8: 갱신한 토큰도 곧바로 401이면 세션을 끝냄)
+- 상태: 채택(R3-2 1단계, 리뷰 반려 3회 반영, 병합 2026-12-31. 세 번째는 문서의 사실 오류만이라 고친 뒤 병합: 사용자 결정 2026-12-31). 결정 7은 ADR [0045](0045-android-account-alarms-in-the-alarm-core.md) 결정 5가 보충한다(APPLIED는 알람 코어가 대사를 마친 뒤). ADR [0043](0043-android-account-sign-in.md) 결정 8을 보충한다(결정 8: 갱신한 토큰도 곧바로 401이면 세션을 끝냄)
 - 날짜: 2026-12-31
 - 관련: [0043](0043-android-account-sign-in.md)(세션·401 처리·계약 시험), [0034](0034-android-app-modules.md)(모듈 경계), [0035](0035-android-inexact-alarm-beside-alarm-clock.md)·[0038](0038-android-ringing.md)(알람 코어), PRD 개정 18 6.4(동기화·복구)·7.3(봉투·ACK), `shared/fixtures/SPEC.md` 5.1·6.3, server-go `internal/service/sync.go`·`internal/domain/body.go`, [android/README.md](../../android/README.md) 계정 동기화
 

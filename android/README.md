@@ -6,7 +6,7 @@
 지금 단계: **R2**(로그인 없이 쓰는 로컬 알람, 아래 절). 1부(편집·저장·예약), 2부 1단계(예약 한도), 2단계 앞부분(울림 FGS·울림 화면·스누즈·해제·제한 알림·fail-open)까지 했다.
 2단계 뒷부분(2-2b)은 셋으로 나눈다: 복구 수신기와 주기 대사(2-2b-1, 했음, ADR [0040](../docs/adr/0040-android-recovery.md)), Direct Boot 사본(2-2b-2, 했음, ADR [0041](../docs/adr/0041-android-direct-boot-copy.md)), 권한 안내(2-2b-3, 울림 준비 화면: 정확 권한·백그라운드 제한·알림·전체 화면 알림).
 R0은 빈 앱, 모듈 뼈대, Hilt, Navigation Compose, 생성된 문구·토큰, CI 잡. R1은 `:core:logic` 알람 로직과 `shared/fixtures` 러너.
-**R3**(계정·동기화, ADR [0043](../docs/adr/0043-android-account-sign-in.md))는 R3-1 인증·기기 등록(했음, 아래 「계정」) → R3-2 동기화 읽기(1단계 계정 원장·읽기·ACK 진행 중, ADR [0044](../docs/adr/0044-android-account-sync-read.md), 아래 「계정 동기화」. 2단계는 계정 알람을 알람 코어에) → R3-3 실시간 → R3-4 쓰기·outbox → R3-5 기기 목록·철회 → 실기기 B. 그룹은 R4.
+**R3**(계정·동기화, ADR [0043](../docs/adr/0043-android-account-sign-in.md))는 R3-1 인증·기기 등록(했음, 아래 「계정」) → R3-2 동기화 읽기(1단계 계정 원장·읽기·ACK 했음, ADR [0044](../docs/adr/0044-android-account-sync-read.md), 아래 「계정 동기화」. 2단계 계정 알람을 알람 코어에: 1부 진행 중, ADR [0045](../docs/adr/0045-android-account-alarms-in-the-alarm-core.md), 아래 「계정 알람과 알람 코어」) → R3-3 실시간 → R3-4 쓰기·outbox → R3-5 기기 목록·철회 → 실기기 B. 그룹은 R4.
 
 ## 명령
 
@@ -170,13 +170,25 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
 
 ## 계정 동기화 (R3-2 1단계, ADR [0044](../docs/adr/0044-android-account-sync-read.md), PRD 6.4·7.3)
 
-- 계정 원장(`:core:data` `db/AccountEntities.kt`, `sync/AccountLedger.kt`): 같은 `larmu.db`의 `account_*` 표. DB는 버전 2이고 R2의 버전 1에서 자동 마이그레이션으로 올린다(`LarmuDatabaseMigrationTest`, MigrationTestHelper, 스키마는 `schemas/`가 호스트 시험의 assets). 이제부터 스키마가 바뀌면 출시 전이라도 버전과 마이그레이션 시험을 더한다(R2 빌드가 기기에 깔려 있음). 원본은 서버이고 기기에서 고치지 않는다. 알람 코어의 원장(`occurrence`, `occurrence_event`)과 따로다. 주인은 (계정, 이 기기 줄)이고 다르면 통째로 지운다. 같은 기기의 새 세션은 그대로 쓴다.
+- 계정 원장(`:core:data` `db/AccountEntities.kt`, `sync/AccountLedger.kt`): 같은 `larmu.db`의 `account_*` 표. DB는 버전 3이고(2는 R3-2 1단계, 3은 2단계 1부) R2의 버전 1부터 자동 마이그레이션으로 올린다(`LarmuDatabaseMigrationTest`, MigrationTestHelper, 스키마는 `schemas/`가 호스트 시험의 assets). 이제부터 스키마가 바뀌면 출시 전이라도 버전과 마이그레이션 시험을 더한다(R2 빌드가 기기에 깔려 있음). 원본은 서버이고 기기에서 고치지 않는다. 알람 코어의 원장(`occurrence`, `occurrence_event`)과 따로다. 주인은 (계정, 이 기기 줄)이고 다르면 통째로 지운다. 같은 기기의 새 세션은 그대로 쓴다.
 - 스냅샷(`GET /sync/snapshot`)은 원장을 통째로 바꾸고 cursor를 준다. 이벤트는 종류마다 제 리비전으로 지킨다: 정의(버전 순서가 어긋나면 거부, 버전은 서버처럼 60분 창으로 정리), 툼스톤(나머지를 버리고 되살아나지 않음), 참여(그 사람 것만)·바인딩(이 기기 것만)·회차별 자기 상태, 효과(처음 것 그대로, 먼저 온 철회를 기억), 아는 그룹의 공유 토글. 마지막 작성자 이름은 두지 않는다(이벤트에 없음). 자기 상태는 Go 투영(`openOwnStates`)대로 원격 스누즈 수를 싣는다: SNOOZE_OCCURRENCE 본문의 수로 올리고, 가진 상태가 없고 본문의 회차 리비전이 0이면 NONE·0 행을 만든다. 행동이 잠근 멤버의 빈 행(NONE·0·수 0)은 스냅샷에만 오므로 두지 않는다. 원격 스누즈 수는 리비전과 따로 받은 것 가운데 가장 큰 값이고 서버 값의 하한이다: 원격 스누즈의 운반자는 명령뿐인데 Go는 만료(120초)된 명령을 빼고 cursor를 넘기므로, 늦게 읽으면 다음 자기 상태나 스냅샷까지 빠진다. 쓰는 곳은 2단계의 스누즈 한도뿐이다. 1단계는 쓰지 않으므로 하한으로 충분하고, 정확한 값은 `GET /ring-plan`으로 다시 받을 수 있다(2단계에서 검토, ADR 0044 결정 5, `RemoteSnoozeCountModelTest`, core:logic `RemoteSnoozeLowerBoundTest`).
 - 동기화(`sync/AccountSync.kt`, 한 번에 하나): cursor가 없으면 스냅샷, 그다음 `GET /sync` 페이지. 이벤트는 core:logic `Wire`·`Receiver`로 읽고 검사해 통과하면 적용, 거부는 그 상태·이유로 ACK. 페이지의 적용·ACK·다음 cursor는 한 트랜잭션. 410 FULL_SYNC_REQUIRED, SYNC_FETCH_HINT, 원장이 모르는 그룹 멤버십의 메시지면 cursor를 버리고 스냅샷(한 실행에 3번까지). 응답은 물은 세션(계정, 기기 줄, epoch, 401 갱신 뒤면 갱신된 세션)이 아직 이 기기의 세션일 때만 반영하고, 아니면 버린 뒤 `SYNC_SESSION_CHANGED`로 끝낸다. 이벤트도 그 세션으로 검사한다.
-- ACK(`POST /sync/acks`, 100개씩): 1단계는 원장에 받은 이벤트를 RECEIVED로(알람 코어 적용은 2단계의 APPLIED), 거부는 그 상태·이유. 보내기가 실패하면 남기고 계속 읽는다. 영구 거부(그 밖의 4xx)된 묶음은 버린다. 원장 계정의 세션으로만 보내고, 그사이 다른 계정이 로그인했으면 지우지 않는다.
+- ACK(`POST /sync/acks`, 100개씩): 회차 사건은 알람 코어의 판정, 나머지는 원장의 APPLIED·STALE(세션 철회·힌트·모르는 종류는 RECEIVED). APPLIED는 알람 코어가 대사를 마칠 때까지 잡아 둔다(아래 「계정 알람과 알람 코어」). 보내기가 실패하면 남기고 계속 읽는다. 영구 거부(그 밖의 4xx)된 묶음은 버린다. 원장 계정의 세션으로만 보내고, 그사이 다른 계정이 로그인했으면 지우지 않는다.
 - 시작(`MainActivity`, `AccountSync.starts`): 로그인돼 있으면 앱이 앞으로 올 때마다, 그리고 새 로그인으로 세션 세대가 바뀌면 곧바로. 갱신은 동기화를 시작하지 않는다. 다른 호출의 갱신에 응답을 버린 실행은 같은 `sync()` 안에서 한 번 더 돈다. 프로세스 범위(`@AlarmScope`)에서 돌아 화면을 떠나도 끊기지 않는다. 결과는 `LarmuEngine` 로그 `ACCOUNT_SYNC`·`ACCOUNT_SYNC_FAILED`(개수와 코드만).
 - 계약 시험(`src/testDebug`의 `SyncContractTest`, CI `android contract (go)`, Robolectric): 스냅샷 뒤의 쓰기(알람 둘, 새 규칙의 편집, 참여, 이 기기 바인딩, 삭제)를 증분으로 읽은 원장이 새 스냅샷 원장과 같고 모든 이벤트가 ACK됨. 같은 시험의 쓰기에 그룹 원격 스누즈가 있다(이 사람의 폰이 울리는 동안 그룹의 다른 사람이 그룹 스누즈, 실제 다음 분을 기다림). 계약 시험은 서버의 로그인 한도(주소마다 10분에 `POST /devices` 30번, 새 계정은 두 번)에서 29번을 쓴다. 410은 CI 스크립트의 SQL 훅(`-PlarmuContractSql`)으로 `event_floor`를 올려 확인. 같은 훅으로 원격 스누즈를 만료시켜, 같은 기기의 두 번째 원장이 만료 뒤에 읽은 증분이 새 스냅샷과 수렴하는지(원격 스누즈 수만 작거나 같음, 계정 그대로) 본다. 그래서 동기화 계약 시험 둘 다 훅이 있어야 돈다. 스냅샷·페이지·ACK 답과 각 이벤트의 봉투·본문, 오류 몸체를 엄격하게 읽는다(페이지는 스냅샷으로 넘어가기 전에 전체를).
-- 아직: 계정 알람을 알람 코어에(받는 기기·참여·바인딩·멤버십으로 고르기, 참여의 스누즈·소리, `ringableFrom`, 자기 상태·효과), APPLIED와 알람 적용 보고, 오늘 화면 표시(2단계). 실시간(SSE·FCM·주기 작업, R3-3). 로그아웃 때 원장 지우기(R3-5).
+- 아직: 실시간(SSE·FCM·주기 작업, R3-3). 로그아웃 때 원장 지우기(R3-5).
+
+## 계정 알람과 알람 코어 (R3-2 2단계 1부, ADR [0045](../docs/adr/0045-android-account-alarms-in-the-alarm-core.md))
+
+- 선발(`:core:data` `sync/AccountAlarms.kt`): 서버 `applyStates`대로. 알람을 받는 세션이고 계정 원장이 그 세션(계정, 기기 줄)의 것일 때만. 개인은 그 사람 것, 그룹은 참여를 켜고 참여 epoch가 그룹의 지금 epoch와 같을 때. 이 기기 바인딩이 꺼지면 뺀다. 툼스톤은 계획 없이(시작한 울림만 끝까지). 읽지 못하는 규칙이면 울리지 않는다. 같은 ID의 로컬 알람이 있으면 로컬이 이긴다.
+- 설정: 스누즈 길이·소리는 참여에서(쓸 수 없으면 기본값), 울림 방식은 소리. 경계 `ringableFrom`은 알람이 서버에 닿은 때와 참여를 켠 때 가운데 늦은 쪽이고, 알람 코어가 `Reconciler`에 넘긴다(로컬은 null).
+- 알람 코어(`:core:alarm` `AccountBook`, `AlarmEngine`): 계정 알람을 로컬 알람 곁에 두고 같은 길로 예약·울림·사본을 지난다. 판정은 바꾸지 않았다. 회차 행(`occurrence`)에 사람과 멤버십 epoch를 적고, member reducer가 그 사람으로 판정한다.
+- 넘겨받기(`sync/AccountHandoff.kt`, `AlarmEngine.takeAccount`): 계정 원장이 페이지·스냅샷과 같은 트랜잭션에 인박스(`account_inbox`)로 쓴 자기 상태·효과·철회를, 알람 코어가 자기 잠금 아래(손에 트리거가 없을 때) 대사 전에 회차 기록으로 적는다. 없는 회차는 그 알람 계획에서 ID로 찾아(지금−2시간~+49시간) 만든다. 효과는 그때의 동의로 판정하고 그 동의를 함께 적는다. 거부된 효과도 수 때문에 한 번 적는다. 사건 내용은 `occurrence_event.payload`(JSON). 첫 잠금 해제 전에는 넘겨받지 않는다.
+- ACK: 회차 명령·MEMBER_STATE_CHANGED·REMOTE_EFFECT_REVOKED는 알람 코어 판정(APPLIED와 봉투의 `aggregateRevision`, 거부는 STALE과 이유). APPLIED는 `held`로 쌓았다가 알람 코어가 대사를 마치면 푼다. 동기화가 스냅샷·페이지 뒤와 ACK를 보내기 전에 알람 코어를 부른다(`AccountCore`).
+- 사본: 회차의 사람·epoch와 계정 사건의 payload를 담는다(제목·규칙은 없음). 합치기의 "원장에 있는 알람"에 계정 알람도 든다.
+- 원격 스누즈 수: 하한 그대로(ADR 0044 결정 5). ring-plan으로 다시 받지 않는다(ADR 0045 결정 7).
+- 시험: `AccountAlarmsTest`, `AccountHandoffTest`, `MemberEventPayloadsTest`, `AccountLedgerTest`(인박스와 ACK), `AccountSyncTest`(APPLIED), `LarmuDatabaseMigrationTest`(1→3, 2→3), `:core:alarm` `AccountRingTest`, `DirectBootTest`(계정 회차의 사본과 합치기).
+- 아직(2부): 오늘 화면 표시, 스냅샷 뒤 알람 적용 보고(`alarms`), 원격 상태·효과나 선발에서 빠져 끝난 울림 멈추기, 계약 시험 추가(로그인 여유 1이라 서버 재시작으로 묶음 나눔). 계정 알람에 이 기기에서 한 행동을 서버로 보내기는 R3-4.
 
 ## 문구와 토큰 (ADR [0033](../docs/adr/0033-ui-contract-platform-outputs.md))
 
