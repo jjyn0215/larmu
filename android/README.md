@@ -6,6 +6,7 @@
 지금 단계: **R2**(로그인 없이 쓰는 로컬 알람, 아래 절). 1부(편집·저장·예약), 2부 1단계(예약 한도), 2단계 앞부분(울림 FGS·울림 화면·스누즈·해제·제한 알림·fail-open)까지 했다.
 2단계 뒷부분(2-2b)은 셋으로 나눈다: 복구 수신기와 주기 대사(2-2b-1, 했음, ADR [0040](../docs/adr/0040-android-recovery.md)), Direct Boot 사본(2-2b-2, 했음, ADR [0041](../docs/adr/0041-android-direct-boot-copy.md)), 권한 안내(2-2b-3, 울림 준비 화면: 정확 권한·백그라운드 제한·알림·전체 화면 알림).
 R0은 빈 앱, 모듈 뼈대, Hilt, Navigation Compose, 생성된 문구·토큰, CI 잡. R1은 `:core:logic` 알람 로직과 `shared/fixtures` 러너.
+**R3**(계정·동기화, ADR [0043](../docs/adr/0043-android-account-sign-in.md))는 R3-1 인증·기기 등록(했음, 아래 「계정」) → R3-2 동기화 읽기 → R3-3 실시간 → R3-4 쓰기·outbox → R3-5 기기 목록·철회 → 실기기 B. 그룹은 R4.
 
 ## 명령
 
@@ -16,7 +17,10 @@ android/gradlew -p android test assembleDebug     # CI android-next 잡과 같�
 android/gradlew -p android :core:logic:test       # fixture 러너만(실패하면 `스위트/케이스: 무엇 기대 <x> 실제 <y>` 목록)
 node ui-contract/scripts/android-res.mjs --write  # ui-contract를 고친 뒤 생성물 다시 쓰기
 node ui-contract/scripts/android-res.mjs --check  # 생성물이 원본과 같은지(CI web and contract checks 잡)
+.github/ci/android-contract.sh                    # 계정 계약 시험(CI android contract (go) 잡): 배포 compose의 Go 서버에 앱의 클라이언트로
 ```
+
+빌드 속성(계정, ADR 0043): `-PlarmuApiBaseUrl=<…/api/v1>`(debug 기본 `http://10.0.2.2:8080/api/v1`, release는 주지 않으면 로그인 없음), `-PlarmuDevAuth=true`(debug만, `dev:<subject>` 토큰, dev-insecure 서버), `-PlarmuFirebase=true`(Google 로그인, `android/app/src/<buildType>/google-services.json`, gitignore·출력 금지), `-PlarmuContractBaseUrl=<…/api/v1>`(`:core:data` 계약 시험, 없으면 건너뜀).
 
 Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비밀 구역) 또는 환경 변수 `ANDROID_HOME`으로 준다(CI는 `ANDROID_HOME`). 컴파일에 SDK 플랫폼 `android-37.2`가 필요하다(`sdkmanager 'platforms;android-37.2'`).
 
@@ -26,13 +30,14 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
 |---|---|---|---|
 | `:app` | Android 앱 | `Application`(Hilt 루트), `MainActivity`, 내비게이션 그래프, 매니페스트, 서명 | 전부 |
 | `:core:logic` | **순수 Kotlin/JVM** | 알람 로직과 `shared/fixtures` 러너(R1). Android SDK 없음 | kotlinx-serialization-json만(시간은 JDK `java.time`) |
-| `:core:data` | Android 라이브러리 | Room 원장(R2), DataStore, Retrofit, 리포지토리, 옛 앱 데이터 가져오기(R3·R5) | `:core:logic` |
+| `:core:data` | Android 라이브러리 | Room 원장(R2), 계정(R3-1: 세션 저장소, Retrofit·OkHttp API, ID 토큰, 로그인·갱신, 계약 시험), 리포지토리, 옛 앱 데이터 가져오기(R5) | `:core:logic` |
 | `:core:alarm` | Android 라이브러리 | 대사·예약(R2 1부, 예산 2부 1단계), 수신기, 울림 FGS·알림·소리(2부 2단계), 복구 수신기·WorkManager 주기 대사(2-2b-1), DE 사본(2-2b-2), 울림 준비 읽기(`ready/`, 2-2b-3) | `:core:logic`, `:core:data` |
 | `:core:designsystem` | Android 라이브러리 | 테마, 토큰, 공용 컴포넌트, 모든 계약 문구(`R.string.*`) | — |
 | `:feature:today` | Android 라이브러리 | 오늘 화면: 로컬 알람 목록, 남은 시간, 켜기·끄기, 울림 준비 띠와 머리의 진입점 | `:core:designsystem`, `:core:alarm` |
 | `:feature:edit` | Android 라이브러리 | 알람 편집: 시각, 반복, 이름, 스누즈 간격, 울림 방식, 알람음, 삭제 | `:core:designsystem`, `:core:alarm` |
 | `:feature:ringing` | Android 라이브러리 | 울림 화면 `app.larmu.engine.AlarmActivity`(잠금 화면 위, 따로 된 태스크, 내비게이션 그래프 밖), 울림 알림 문구(`RingingTexts`)와 채널 이름(ADR [0038](../docs/adr/0038-android-ringing.md)) | `:core:designsystem`, `:core:alarm` |
 | `:feature:readiness` | Android 라이브러리 | 울림 준비 화면: 검사마다 상태, 이유, 설정 열기(시스템 화면), 알림 권한 묻기 | `:core:designsystem`, `:core:alarm` |
+| `:feature:account` | Android 라이브러리 | 계정 화면(R3-1): Google 로그인(없으면 이유), 약관, debug의 dev 로그인, 로그인한 계정과 알람 받기 여부, 세션이 끝난 이유 | `:core:designsystem`, `:core:data` |
 
 다른 `:feature:*`(함께, 기록, 설정, 시작·로그인, QR 승인)는 그 단계에서 더한다. 기능 모듈이 늘어 같은 `android {}` 설정이 반복되면 그때 `build-logic` 컨벤션 플러그인으로 묶는다.
 
@@ -145,6 +150,23 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
   - 들어가는 곳: 오늘 머리의 방패(늘 있음, 화면 낭독은 `ready.a11yOk`·`ready.a11yIssues`), 확인할 것이 있을 때만 오늘의 띠(`ready.stripIssue`, 이름들, `ready.tapFix`), 저장 스낵바의 `울림 준비 확인`(정확 권한 없이 예약됨, 예약 실패, 이 기기의 첫 저장에 확인할 것이 있을 때 한 번. 이때 제목은 `ready.firstTitle`).
 - 로그: Logcat 태그 `LarmuEngine`, 한 줄에 JSON 하나(`ARMED`, `OCCURRENCE_CANCELLED`, `DISARMED`, `RECONCILED`, `TRIGGER`, `RING_STARTED`, `AUDIO_STARTED`, `RING_ACTION` …, 회차 ID·시각·코드만, 제목 없음). `adb logcat -s LarmuEngine`.
 
+## 계정 (R3-1, ADR [0043](../docs/adr/0043-android-account-sign-in.md), PRD 6·9·10절, FR-003·FR-004)
+
+- 서버 API(`:core:data` `net/`): Retrofit 3 + OkHttp 5 + kotlinx-serialization. 몸체는 `server-go/internal/api/api.go`와 같은 이름·모양(시각은 서버의 UTC 문자열, 64비트 값은 10진 문자열 그대로). 앱은 모르는 멤버를 무시하고(`ApiJson.app`) 요청에 null을 쓰지 않는다. 판정은 `ApiResult` 한곳: `Ok`, 상태와 오류 코드가 있는 `Failure`(401 `SESSION_REVOKED`면 그 이유), 상태 없는 `Failure`(연결 없음, 읽을 수 없는 답). 토큰은 호출마다 `Authorization`에 넣어 어느 세션의 답인지 안다. 요청·몸체는 로그에 쓰지 않는다.
+- 세션(`SessionStore`, `PrefsSessionStore`): CE `SharedPreferences` `larmu-account`, 동기 쓰기, DE에는 없음, 처음 쓸 때 연다. 세션이 다른 곳에서 끝나면 그 이유를 확인할 때까지 둔다. 설치 ID `android-<uuid>`는 `noBackupFilesDir/larmu-installation-id`에 두고, 세션은 저장할 때의 설치 ID를 함께 적어 다른 설치 ID에서 읽히면 지운다.
+- 백업과 기기 간 이전: `allowBackup=false`에 더해 `res/xml/data_extraction_rules.xml`(API 31+, `cloud-backup`과 `device-transfer`)과 `res/xml/backup_rules.xml`(API 30 이하)이 앱 데이터의 모든 도메인을 뺀다(`BackupRulesTest`가 병합된 매니페스트와 규칙을 확인). Android 12 이상에서 `allowBackup=false`만으로는 기기 간 이전이 막히지 않기 때문이다. 휴대폰 이전은 전부 빼기로 확정했다(사용자 결정 2026-12-31): 로그인 없이 쓰던 로컬 알람은 새 휴대폰으로 따라가지 않고, 계정 알람은 새 휴대폰에서 로그인하면 서버에서 다시 받는다.
+- 설치 ID를 `noBackupFilesDir`로 옮기기 전의 시험 빌드(R3-1 첫 리뷰 전)에서 올리면 다시 로그인해야 한다(옮기는 코드 없음, 출시 전 빌드뿐). 설치 키가 없는 기기는 재설치마다 새 기기 줄이 된다. 옛 0.2.x 앱의 설치 ID를 넘겨받는 일은 R5.
+- ID 토큰(`IdTokenSource`): `GoogleIdTokens`(Credential Manager `GetGoogleIdOption`, 사람이 누를 때만 늘 계정 선택 → `FirebaseTokens.signIn`(Identity Toolkit `accounts:signInWithIdp`), Firebase Auth SDK 없음. 사람 없는 갱신은 Credential Manager가 아니라 로그인 때 받은 Firebase 갱신 토큰으로 `FirebaseTokens.refresh`(`securetoken.googleapis.com`), 같은 `user_id`일 때만), `DevIdTokens`(`:core:data`의 debug 소스셋에만, `-PlarmuDevAuth=true`일 때 `DevAuthModule`이 묶음). Google Play 서비스가 없거나 빌드에 Google 설정이 없으면 Google 로그인을 내놓지 않고 `app.login.noGoogle`을 보인다(로컬 알람은 그대로).
+- 로그인(`AccountRepository.signIn`): `POST /devices`(알람 받기, 이 기기 이름, 설치 키) → 403 `ENROLLMENT_REQUIRED`면 가입(`POST /account/enroll`: `docs/legal/effective.json`의 정책 판, 계정 이름, 언어·형식·시간대·시계 형식) 뒤 같은 토큰으로 다시 → 422 `DEVICE_LIMIT_EXCEEDED`면 알람 받기 없이(`app.login.notReceiving`) → 기존 계정이면 새 세션으로 `GET /account/profile`을 읽은 뒤에 저장(그 401은 공통 판정: `SESSION_REVOKED`면 그 이유로 끝냄, 어느 401이든 저장 안 함, 답이 없으면 토큰의 이름으로 저장). 로그인마다 새 세대. 403 `ACCOUNT_DELETION_PENDING`은 `app.ended.accountDeleted`, 연결 없음은 `offline.login`, 그 밖은 `app.login.failed`. 설치 키는 옛 앱과 같은 `SHA-256("larmu-install-v1:<패키지>:<SSAID>")`라 업데이트 뒤에도 같은 기기 줄을 쓴다.
+- 세션의 401(`AccountRepository.authorized`): `SESSION_REVOKED`는 갱신하지 않고 세션을 끝낸다(이유는 `app.ended.*`, 확인할 때까지). 그 밖의 401은 사람 없이 갱신(같은 계정의 ID 토큰으로 `POST /devices`, 알람 받기·이름은 서버의 것)하고 다시 묻는다.
+  - 갱신은 지금 저장된 토큰마다 하나다. 그 토큰의 401들과 늦게 온 옛 토큰의 401은 돌고 있는 갱신에 합류해 결과(실패도)를 같이 쓰고, 돌고 있는 갱신은 바뀌지 않는다. 이미 갱신된 뒤에 온 옛 토큰의 401은 지금 토큰으로 다시 묻는다. 요청을 보낸 뒤에 끝난 실패는 함께 쓰고 다시 갱신하지 않는다. 취소된 갱신은 실패가 아니다(기다리던 호출은 다시 판단). 실패 기록은 토큰마다 두고, 끝난 갱신은 자기 토큰의 기록만 고친다. 기다리는 사이 세대가 바뀌었으면 다시 보내지 않고 401 `SESSION_CHANGED`.
+  - 몸체를 읽지 못한 401(`UNREADABLE_RESPONSE`, 엄격 읽기)은 갱신하지 않고 그대로 돌려준다(로그인 직후 프로필도 같음).
+  - 사람이 있어야만 되면(`NeedsUser`, 계정의 403) 세션을 끝내고 다시 로그인하라고 보인다(`app.ended.unknown`). 답이 없으면 세션은 그대로.
+  - 이 기기의 지금 세션이 아닌 토큰에 대한 401은 아무것도 끝내지 않는다. 갱신과 로그인은 서로 끼어들지 않고, 갱신하는 사이 세션이 끝났거나 바뀌었으면 받은 세션을 서버에서 끝낸다. Android 세션에는 `POST /sessions/refresh`가 없다(403).
+- 화면(`:feature:account`, 오늘 머리의 사람 아이콘): 로그아웃 상태면 Google로 로그인(또는 그 이유), `app.legal.agree`와 약관·개인정보 처리방침 링크(ko는 한국어 페이지, 그 밖은 영어), debug의 dev 로그인. 로그인 상태면 `app.desk.signedInAs`, 가린 주소, 알람을 받지 않으면 `app.login.notReceiving`. 결과는 스낵바로 한 번(사라진 뒤 소비).
+- 계약 시험(`:core:data` `src/testDebug`의 `app.larmu.core.data.contract`, CI `android contract (go)`): 가입·로그인과 프로필, 같은 설치 ID 재로그인(같은 기기, epoch+1, 이전 토큰 401), 같은 설치 키의 재설치(새 설치 ID가 같은 기기를 넘겨받음), 네 번째 알람 기기(알람 받기 없이), 모르는 토큰의 401 그 자체(엄격 읽기)와 그 갱신(같은 기기), 다른 기기의 전체 로그아웃(`SESSION_REVOKED`/`REMOTE_SIGN_OUT`로 끝남), 세션 갱신 호출 403, 오류 몸체 모양. 앱의 클라이언트로 묻고 답은 오류 몸체까지 엄격하게(`ApiJson.strict`, 모르는 멤버면 `UNREADABLE_RESPONSE`) 읽는다.
+- 아직 없음: 로그아웃·기기 목록·철회 푸시(R3-5), 동기화(R3-2·3), 로컬 알람 옮기기(R3-4), 이 기기 이름 바꾸기.
+
 ## 문구와 토큰 (ADR [0033](../docs/adr/0033-ui-contract-platform-outputs.md))
 
 원본은 `ui-contract/`다. `core/designsystem/src/generated/`는 `ui-contract/scripts/android-res.mjs`가 쓰고 손으로 고치지 않는다(CI가 `--check`로 대조, 생성기가 모르는 파일이 있어도 실패).
@@ -179,7 +201,7 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
 | 예약 PendingIntent | `AlarmReceiver`, action `app.larmu.action.ALARM_TRIGGER`, data `larmu://occurrence/<occurrenceId>`, requestCode 0, `FLAG_IMMUTABLE`(extras `kind`·`alarmId`는 식별에 안 들어감). 정확·부정확 예약이 같은 식별을 썼다. 알림 행동은 action `app.larmu.action.ALARM_ACTION` | 알람 시계는 같은 식별, 부정확 알람은 requestCode 2(ADR 0035, extras에 요청 시각 `at` 추가, R2 1부, `AndroidOsAlarmsTest`). 옛 앱의 부정확 예약(requestCode 0)은 새 앱이 그 회차를 요청하거나 취소할 때 함께 지워진다. 알림 행동은 같은 action, data `larmu://action/<SNOOZE\|DISMISS>/<occurrenceId>/<cycleId>`(R2 2부, cycle을 식별에 넣음. 옛 앱의 data는 cycle 조각이 없고 cycle을 extra로 실었다. 새 수신기는 그것도 읽는다) |
 | WorkManager | 작업 클래스 `app.larmu.engine.ReconcileWorker`(고유 `larmu.reconcile`, 주기), `app.larmu.net.AccountSyncWorker`(`larmu.account-sync`), `app.larmu.net.ActionSendWorker`(`larmu.action-send`, `larmu.report-send`) | `app.larmu.engine.ReconcileWorker`와 `larmu.reconcile`은 같은 이름(2-2b-1, 주기 대사). 나머지 둘은 없음: 클래스가 없으면 WorkManager가 그 작업을 실패시키므로 같은 이름으로 두거나(R3) 고유 이름으로 취소한다(R5) |
 | 알림 채널 | `alarm_ringing_v1`, `alarm_ringing_shown_v1`, `alarm_limited_v1`, `alarm_limited_sound_v1`, `alarm_limited_vibrate_v1` | 같은 ID(R2 2부, 사용자가 바꾼 소리·중요도 유지). 이름은 옛 앱 문구(`:feature:ringing` `res/values*`) |
-| 권한 | INTERNET, ACCESS_NETWORK_STATE, SCHEDULE_EXACT_ALARM(maxSdk 32), USE_EXACT_ALARM, USE_FULL_SCREEN_INTENT, FOREGROUND_SERVICE(+SYSTEM_EXEMPTED, MEDIA_PLAYBACK), RECEIVE_BOOT_COMPLETED, POST_NOTIFICATIONS, VIBRATE, WAKE_LOCK, CAMERA(카메라 기능 선택) | R2 1부: SCHEDULE_EXACT_ALARM(maxSdk 32), USE_EXACT_ALARM, RECEIVE_BOOT_COMPLETED, WAKE_LOCK. R2 2부: VIBRATE, POST_NOTIFICATIONS, USE_FULL_SCREEN_INTENT, FOREGROUND_SERVICE(+SYSTEM_EXEMPTED, MEDIA_PLAYBACK). 나머지(INTERNET, ACCESS_NETWORK_STATE, CAMERA)는 쓰는 단계에서(R5 전에 옛 목록과 같게) |
+| 권한 | INTERNET, ACCESS_NETWORK_STATE, SCHEDULE_EXACT_ALARM(maxSdk 32), USE_EXACT_ALARM, USE_FULL_SCREEN_INTENT, FOREGROUND_SERVICE(+SYSTEM_EXEMPTED, MEDIA_PLAYBACK), RECEIVE_BOOT_COMPLETED, POST_NOTIFICATIONS, VIBRATE, WAKE_LOCK, CAMERA(카메라 기능 선택) | R2 1부: SCHEDULE_EXACT_ALARM(maxSdk 32), USE_EXACT_ALARM, RECEIVE_BOOT_COMPLETED, WAKE_LOCK. R2 2부: VIBRATE, POST_NOTIFICATIONS, USE_FULL_SCREEN_INTENT, FOREGROUND_SERVICE(+SYSTEM_EXEMPTED, MEDIA_PLAYBACK). R3-1: INTERNET(`:core:data`). 나머지(ACCESS_NETWORK_STATE, CAMERA)는 쓰는 단계에서(R5 전에 옛 목록과 같게) |
 
 가져올 저장소(R5, 지우지 않고 읽기 전용): CE `ledger.db`(SQLDelight 원장), DE `files/engine-direct-boot.json`(AtomicFile, 새 앱의 사본은 이름과 모양이 다른 `alarm-direct-boot-v1.json`), SharedPreferences `larmu.session`(세션·설치 ID), `larmu.app_settings`, DE `larmu.prefs`, `larmu.push`, `larmu.memberships`, `larmu.devicename`, `larmu.account-sync`, `larmu.opt_outs`, `larmu.test_rings`.
 
@@ -208,3 +230,8 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
 | AndroidX Test core | 1.7.0 | R2에 더함(최신 안정판). Robolectric 시험의 `ApplicationProvider` |
 | WorkManager(`work-runtime`·`work-testing`) | 2.12.0 | R2 2부 2-2b-1에 더함(2026-12-29 최신 안정판). 최소 compileSdk 35, Room 2.7 이상(2.8.5로 해석). `CoroutineWorker`는 `work-runtime`에 있다 |
 | AndroidX Hilt(`hilt-work`·`hilt-compiler`) | 1.4.0 | 같은 날 더함. 위 `hilt-lifecycle-viewmodel-compose`와 같은 버전(최신 안정판). `@HiltWorker`, `HiltWorkerFactory` |
+| Retrofit(`retrofit`·`converter-kotlinx-serialization`) | 3.0.0 | R3-1에 더함(2026-12-30 최신 안정판). kotlinx-serialization 변환기가 Retrofit에 들어 있다. `suspend` + `Response<T>`, `Unit` 몸체 |
+| OkHttp(`okhttp`, 시험 `mockwebserver3`) | 5.5.1 | 같은 날 최신 안정판. Retrofit 3.0.0은 OkHttp 4.12를 요구하고 5는 그 이진 호환 후속판이라 5.5.1로 해석된다(`:app:dependencyInsight`) |
+| Credential Manager(`credentials`·`credentials-play-services-auth`) | 1.6.0 | 같은 날 최신 안정판(1.7.0은 alpha). Google 로그인 |
+| Google ID(`googleid`) | 1.2.1 | 같은 날 최신. `GetGoogleIdOption`, `GoogleIdTokenCredential` |
+| kotlinx-coroutines-core | 1.11.0 | `:core:data`가 직접 쓴다(같은 버전). R3-1 뒤에도 의존성이 요구하는 `kotlin-stdlib`의 가장 높은 판은 2.4.10이라 Kotlin 2.4.21이 충족한다 |

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- R3-1: the server's API and Google sign-in (Identity Toolkit). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Whether Google Play services is here: without it Google sign-in is not offered (J2 Pro, ADR 0043). -->
+    <queries>
+        <package android:name="com.google.android.gms" />
+    </queries>
+</manifest>

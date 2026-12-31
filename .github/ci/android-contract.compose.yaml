@@ -1,0 +1,6 @@
+# CI `android contract (go)` only (.github/ci/android-contract.sh): the Go server's port on the runner's loopback, so the new
+# Android app's contract tests (android/core/data, ADR 0043) reach it without Caddy and the web. Never used for a deployment.
+services:
+  server:
+    ports:
+      - "127.0.0.1:18080:8080"

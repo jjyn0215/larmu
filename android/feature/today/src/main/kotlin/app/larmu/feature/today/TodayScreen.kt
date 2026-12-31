@@ -57,9 +57,14 @@ import java.time.ZoneId
 import java.util.Locale
 import app.larmu.core.designsystem.R as DesignR
 
-/** [onReadiness]: open 울림 준비; first: from a save's 울림 준비 확인 (`ready.firstTitle`). */
+/** [onReadiness]: open 울림 준비; first: from a save's 울림 준비 확인 (`ready.firstTitle`). [onAccount]: open 계정. */
 @Composable
-internal fun TodayScreen(onEdit: (String?) -> Unit, onReadiness: (first: Boolean) -> Unit, viewModel: TodayViewModel = hiltViewModel()) {
+internal fun TodayScreen(
+    onEdit: (String?) -> Unit,
+    onReadiness: (first: Boolean) -> Unit,
+    onAccount: () -> Unit,
+    viewModel: TodayViewModel = hiltViewModel(),
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val readiness by viewModel.readiness.collectAsStateWithLifecycle()
@@ -79,7 +84,7 @@ internal fun TodayScreen(onEdit: (String?) -> Unit, onReadiness: (first: Boolean
         action = { if (viewModel.offersReadiness(it)) check else null },
         onAction = { onReadiness(true) },
     )
-    TodayScreen(state, snackbar, readiness, onEdit = onEdit, onSwitch = viewModel::setEnabled, onReadiness = { onReadiness(false) })
+    TodayScreen(state, snackbar, readiness, onEdit = onEdit, onSwitch = viewModel::setEnabled, onReadiness = { onReadiness(false) }, onAccount = onAccount)
 }
 
 /**
@@ -139,6 +144,7 @@ internal fun TodayScreen(
     onSwitch: (String, Boolean) -> Unit,
     onReadiness: () -> Unit,
     modifier: Modifier = Modifier,
+    onAccount: () -> Unit = {},
 ) {
     val newAlarm = stringResource(DesignR.string.edit_titleNew)
     Scaffold(
@@ -157,6 +163,7 @@ internal fun TodayScreen(
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(DesignR.string.today_title), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                 ReadinessEntry(readiness, onReadiness)
+                AccountEntry(onAccount)
             }
             val issues = readiness?.issues.orEmpty()
             if (issues.isNotEmpty()) ReadinessStrip(issues, onReadiness)
@@ -179,6 +186,15 @@ private fun ReadinessEntry(readiness: Readiness?, onClick: () -> Unit) {
             contentDescription = null,
             tint = if (issues.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
         )
+    }
+}
+
+/** The head's 계정 (R3-1). */
+@Composable
+private fun AccountEntry(onClick: () -> Unit) {
+    val described = stringResource(DesignR.string.app_acct_title)
+    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = described }) {
+        Icon(painterResource(R.drawable.ic_account), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

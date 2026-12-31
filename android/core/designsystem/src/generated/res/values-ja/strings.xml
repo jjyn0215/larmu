@@ -13,6 +13,7 @@
     <string name="act_snooze">スヌーズ</string>
     <string name="alarm_default">アラーム</string>
     <string name="alarm_groupDefault">グループアラーム</string>
+    <string name="app_acct_title">アカウント</string>
     <string name="app_ago_days">%1$s日前</string>
     <string name="app_ago_hour">%1$s時間前</string>
     <string name="app_ago_min">%1$s分前</string>
@@ -116,6 +117,7 @@
     <string name="app_legal_terms">利用規約</string>
     <string name="app_login_devices">端末を整理</string>
     <string name="app_login_failed">ログインできませんでした。もう一度お試しください。</string>
+    <string name="app_login_noGoogle">このスマートフォンではGoogleでログインできません。この端末のアラームはそのまま鳴ります。</string>
     <string name="app_login_notReceiving">ログインしました。アラームを受け取る端末が上限に達しているため、この端末はまだアラームを受け取りません。</string>
     <string name="app_mem_callout">役割は予定を管理する権限です。オーナーや管理者でも、ほかのメンバーのアラームは止められません。リモートでの解除とスヌーズは、各メンバーがアラームごとに許可したときだけ有効です。</string>
     <string name="app_onNoRingHere">この端末では鳴りません。</string>

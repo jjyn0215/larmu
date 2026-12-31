@@ -13,6 +13,7 @@
     <string name="act_snooze">snooze</string>
     <string name="alarm_default">Alarm</string>
     <string name="alarm_groupDefault">Group alarm</string>
+    <string name="app_acct_title">Account</string>
     <string name="app_ago_days">%1$s days ago</string>
     <string name="app_ago_hour">%1$s hr ago</string>
     <string name="app_ago_min">%1$s min ago</string>
@@ -118,6 +119,7 @@
     <string name="app_legal_terms">Terms of Service</string>
     <string name="app_login_devices">Devices</string>
     <string name="app_login_failed">Sign-in failed. Try again.</string>
+    <string name="app_login_noGoogle">Google sign-in isn’t available on this phone. Alarms on this device still ring.</string>
     <string name="app_login_notReceiving">Signed in. Alarm devices are full, so this device doesn’t receive alarms yet.</string>
     <string name="app_mem_callout">Roles are about managing schedules. Owners and admins still can’t stop anyone’s alarm; remote dismiss and snooze apply only when each member allows them per alarm.</string>
     <string name="app_onNoRingHere">This alarm won’t ring here.</string>

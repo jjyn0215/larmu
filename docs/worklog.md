@@ -1921,6 +1921,37 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 결과: 롤백 없음. 중단 약 4초(밖에서 잰 502 두 번), Go healthy는 `up` 6초 뒤, `check-go.sh` 전부 통과(tzdb 2026c, 스키마 13, Firebase·FCM 준비, ERROR 0, `delivery_outbox` 비어 있음, 정기 작업, 두 주소의 공개 확인). 메모리 10 MiB(peak 25.9 MB). dump `alarm-20261230T103208-105716.dump`. 자세한 것은 deploy/README 운영 기록 (21).
 - 이때 본 스크립트 버그(정보 출력만, 판정 아님): `check-go.sh`가 V2에서 지워진 `outbox` 테이블을 셈하려다 psql 오류를 찍었고, 정기 작업 줄의 `changed`가 비면 `None`으로 찍었다. 다음 커밋에서 고쳤다(이번 release의 사본은 그대로, 판정에는 영향 없음).
 
+## Android R3-1: 인증·기기 등록(2026-12-30, ADR 0043)
+
+- R3 계획 승인(R3-1~R3-5, 실기기 B, 그룹은 R4)과 결정 1~6(오케스트레이터·사용자 결정)을 ADR 0043에 적었다. 브랜치 `android-r3`.
+- `:core:data`: 서버 API(Retrofit 3.0.0·OkHttp 5.5.1·kotlinx-serialization, `server-go` 몸체와 같은 모양, 판정은 `ApiResult` 한곳), 세션 저장소(CE `SharedPreferences`, 동기 쓰기, 처음 쓸 때 열기, 설치 ID `android-<uuid>`), ID 토큰(Credential Manager 1.6.0·googleid 1.2.1 → Identity Toolkit REST, debug 전용 dev 토큰), `AccountRepository`(가입·기기 한도·`SESSION_REVOKED`로 끝냄·그 밖의 401은 한 번 갱신, 갱신과 로그인은 한 줄로), 설치 키(옛 앱과 같은 SHA-256)와 기기 이름 다듬기. 정책 판은 `docs/legal/effective.json`을 빌드할 때 읽는다.
+- `:app`: 빌드 속성 `-PlarmuApiBaseUrl`(debug 기본 에뮬레이터 호스트, release는 주지 않으면 로그인 없음), `-PlarmuDevAuth`(debug만), `-PlarmuFirebase`(`src/<buildType>/google-services.json`에서 그 applicationId의 웹 클라이언트와 API 키, 값은 출력하지 않음), debug만 평문 HTTP. 새 `:feature:account`(오늘 머리의 사람 아이콘)와 계약 문구 `app.acct.title`·`app.login.noGoogle`(ko·en·ja).
+- CI `android contract (go)`(`.github/ci/android-contract.sh`): 배포 compose의 Go 서버(dev-insecure, `PUSH_SENDER=log`)를 127.0.0.1:18080에 열고 `:core:data`의 계약 시험 8개를 앱의 클라이언트로, 엄격 디코딩으로 돌린다. 하나도 안 돌았거나 건너뛰었으면 실패.
+- 로컬(LXC): `:core:data` 27(계약 시험은 건너뜀), `:feature:account` 8, `:feature:today` 10, `:app` 28 통과. 결과는 `docs/android-next-verification.md`.
+
+### R3-1 첫 리뷰 반영(2026-12-30)
+
+- 백업·이전: Android 12+에서 `allowBackup=false`는 기기 간 이전을 막지 못한다. `data_extraction_rules.xml`(cloud-backup, device-transfer)과 `backup_rules.xml`로 앱 데이터의 모든 도메인을 뺐다(세션만 빼면 원장과 세션이 어긋나므로). 설치 ID는 `noBackupFilesDir` 파일로 옮기고, 세션은 저장할 때의 설치 ID에 묶어 다른 설치 ID에서는 읽지 않고 지운다. `BackupRulesTest`는 AGP가 Robolectric에 넘기는 병합 매니페스트를 읽는다(Robolectric의 `ApplicationInfo`는 `dataExtractionRulesRes`를 채우지 않음).
+- 로그인 직후 프로필 읽기의 401을 공통 판정에 태웠다. 세션은 그 뒤에 저장한다.
+- 401 갱신: 같은 토큰의 호출들이 갱신 하나와 그 결과를 함께 쓰고(실패해도 다시 시도하지 않음), 세션에 세대를 두어 기다리는 사이 다른 로그인이 되면 옛 요청을 새 토큰으로 보내지 않는다(`SESSION_CHANGED`). 사람이 필요한 갱신은 세션을 끝낸다(`app.ended.unknown`).
+- 사람 없는 갱신은 Credential Manager 대신 Firebase 갱신 토큰(`securetoken.googleapis.com`)으로 한다. `GetGoogleIdOption` 1.2.1에는 계정 힌트가 없어(javap로 공개 메서드 확인) 로그인한 계정을 지정할 수 없고, activity 없이 부르면 화면이 뜰 수 있어서다. 데스크톱 M10 L8과 같은 방식. ADR 0043 결정 10, 갱신 토큰의 위험은 "받아들인 것".
+- 계약 시험은 오류 몸체도 엄격히 읽는다(`apiCall(errors)`, `AccountRepository(errors)`), 이전 토큰 401의 코드까지 단언한다.
+- dev 토큰(`DevIdTokens`, `DevAuthModule`)을 `:core:data` debug 소스셋으로 옮겼다(Hilt `@Multibinds`). 계약 시험은 `src/testDebug`로.
+- 로컬(LXC): `:core:data` 45(+계약 8 건너뜀), `:app` 31, `:feature:account` 8, `:app:hiltJavaCompileRelease` 통과, 변이 9개 모두 잡힘. 결과는 `docs/android-next-verification.md`.
+
+### R3-1 두 번째 리뷰 반영(2026-12-31)
+
+- 401 갱신을 하나뿐인 자리 대신 지금 저장된 토큰마다 하나로 묶었다. tB 갱신 중에 늦게 온 tA의 401이 그 자리를 tA로 바꿔, 뒤의 tB 401이 첫 갱신에 합류하지 못하고 첫 갱신이 실패하면 tB를 다시 갱신하던 문제(리뷰의 반례). 이제 옛 토큰의 401은 돌고 있는 갱신에 합류하고, 이미 갱신됐으면 지금 토큰으로 다시 묻는다. 요청을 보낸 뒤에 끝난 실패는 함께 쓰고 다시 갱신하지 않는다.
+- 몸체를 읽지 못한 401(`UNREADABLE_RESPONSE`)은 갱신하지 않는다(로그인 직후 프로필도). 계약 시험에서 계약과 다른 401 몸체가 갱신 뒤 성공에 가려지지 않게, 모르는 토큰의 401 그 자체도 엄격하게 단언한다.
+- 휴대폰 이전 전부 빼기는 사용자 결정(2026-12-31)으로 확정, 대가와 함께 ADR 0043·android/README에 적었다. 설치 ID 위치를 바꾸기 전 시험 빌드의 재로그인과 설치 키 없는 기기의 새 기기 줄은 고치지 않고 적어 두었다(출시 전 빌드뿐, 옛 앱 설치 ID는 R5).
+- 로컬(LXC): `:core:data` 49(+계약 8 건너뜀) 통과, 변이 5개 모두 잡힘. 결과는 `docs/android-next-verification.md`.
+
+### R3-1 세 번째 리뷰 반영(2026-12-31)
+
+- 갱신을 맡은 호출이 취소되면 실패로 적지 않는다(전에는 같은 토큰으로 이미 보낸 요청이 나중에 401을 받아도 갱신하지 않고 끝났다). 그 갱신을 기다리던 호출은 다시 판단해 스스로 갱신할 수 있다.
+- 실패 기록을 하나뿐인 자리에서 토큰마다로 바꿨다. tA 갱신이 tB를 저장한 뒤 결과 적기가 늦는 사이 tB 갱신이 실패하면, tA의 성공이 그 기록을 지워 늦게 온 tB의 401이 같은 갱신을 다시 열던 문제. 이 순서를 시험에서 만들려고 결과를 적기 직전의 `settling` 고리(시험용)를 뒀다.
+- 로컬(LXC): `:core:data` 52(+계약 8 건너뜀), 고치기 전 코드에서 새 시험 3개 실패, 변이 3개 모두 잡힘. CI #182 결과도 `docs/android-next-verification.md`에 적었다.
+
 ## 웹 V8 1: G8 뒤 웹만 바꾸는 배포 경로(2026-12-30, 브랜치 `web-v8`)
 
 - G8 뒤 `current`는 Go release라 Kotlin 시기 `server/`·`server-runtime.Dockerfile`이 없어, 그것을 복사하던 옛 `prepare-web.sh`로는 웹 배포가 막혀 있었다(G8 남은 이슈). 새 경로: `make-web-release.sh`(LXC, 그 커밋의 deploy 파일·마이그레이션을 Go release와 같은 구성으로, `web/dist`는 파일마다 sha256 목록과 함께) → `prepare-web.sh`(다시 씀) → `up-web.sh`(다시 씀, cutover-go식 가드·자동 롤백·로그) → `check-web.sh`(새) → `rollback-web.sh`(새). 바꾸는 컨테이너는 caddy와 backup뿐이고(`--no-deps caddy backup`), server·postgres·cloudflared는 prepare가 설정 해시로, check가 컨테이너 ID·시작 시각으로 그대로인지 본다.

@@ -20,6 +20,17 @@
 | A 시간대·시계 | 시간대 수동 변경, 시계 앞뒤로, DST 경계 | `cmd alarm set-timezone`·시계 설정 뒤 대사 로그와 예약 시각(IANA 계획대로, 중복·누락 없음) | 설정 앱에서 바꾼 뒤 같은 확인, 4대 |
 | A 부하(PRD 6.3.2, ADR 0037) | 알람 600개, 같은 시각 100개, 앱당 한도 | redroid에서 디버그 빌드의 시험용 수신기(`LoadProbeReceiver`, adb에서만): `PROBE_LIMIT`로 한도, `LOAD`로 첫 대사의 예약 수·시간, 같은 시각 100개의 연속 트리거와 채우기(`dumpsys alarm`의 `Pending alarms per uid`) | 제조사 한도가 다른지(`PROBE_LIMIT`, 디버그 APK와 adb), 실기기의 대사 시간 |
 
+### 매트릭스 B(계정, R3)를 누가 하나
+
+서버: CI와 에이전트는 dev-insecure Go 서버(`dev:<subject>` 토큰, `PUSH_SENDER=log`), 실기기 B는 이 LXC의 Go 서버를 Tailscale 주소(100.73.169.73)에만 열어 쓴다(ADR 0043 결정 4, 그 단계에서만 띄우고 끔). 운영 서버와 운영 계정에는 붙지 않는다. Firebase는 `letsalarm-dev`(사용자 결정 2026-12-30).
+
+| 시나리오 | CI(`android contract (go)`) | 에이전트(redroid) | 사용자 실기기 |
+|---|---|---|---|
+| 로그인(가입, 재로그인, 기기 한도, 갱신, 철회 뒤 끝남) | 앱의 클라이언트와 리포지토리로 Go 서버에(엄격 디코딩) | debug `-PlarmuDevAuth=true` APK로 로컬 Go 서버에 dev 로그인, 화면·세션 | Google 로그인(Credential Manager, `letsalarm-dev`), S24+·A40·K11 |
+| Google Play 서비스 없음 | — | — | J2 Pro: 로그인 대신 `app.login.noGoogle`, 로컬 알람은 그대로 |
+| 다른 기기에서 해제 → 이 기기 정지(FCM), 오프라인 해제 → 재연결 뒤 전송, 세션 철회 푸시 | 봉투·ACK 형식(R3-3·4) | SSE·동기화 로그(R3-2·3) | FCM 실제 수신과 정지(R3-3 뒤) |
+| 사용자 할 일 | — | — | 실기기 B 때 휴대폰의 Tailscale 켜기 |
+
 ## 2. 결과
 
 ### R2 1부(편집·저장·예약), 2026-12-21
@@ -1097,3 +1108,80 @@ redroid(에이전트, VM `redroid-gms-intel`, Android 15, `-PlarmuNext` 디버�
 | 정리 | 앱 삭제, PIN 지움, 기준 상태(Asia/Seoul, auto_time_zone=1, deviceidle 비활성, 잠금 없음, 잠금 화면 모든 내용 표시, 옛 패키지 2개 그대로), `redroid-gms-intel` 중지 |
 
 **화면과 로그까지 본 것이다. 실제 소리는 확인하지 않았다.**
+
+### R2 2부 2단계 뒷부분 3 2차 리뷰 수정 CI
+
+| run | 커밋 | 결과 |
+|---|---|---|
+| [#156](https://github.com/jjyn0215/larmu/actions/runs/52564676767) | 원격 `be416a0a`(코드 `cd6f93ce`, 문서 `e3309623`) | 18개 잡 모두 초록, 다시 돌린 잡 없음. 새 앱 시험은 실제로 돌았다 |
+
+### R3-1 인증·기기 등록(ADR 0043), 2026-12-30
+
+바뀐 것: `:core:data`에 계정(세션 저장소, Retrofit·OkHttp API, Google·dev ID 토큰, 로그인·가입·기기 한도·401 처리), 새 `:feature:account`(오늘 머리의 사람 아이콘), 계약 문구 2개(`app.acct.title`, `app.login.noGoogle`, ko·en·ja), CI `android contract (go)`. 알람 엔진·예약·울림 코드는 그대로다.
+
+LXC(자동, 커밋 전 작업 트리):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:data` | 27 통과(8에서 늘어남) + 계약 시험 7 건너뜀(서버 주소 없음). `AccountRepositoryTest` 11(새 계정 가입 뒤 로그인과 요청 몸체, 기기 한도, 실패 종류, 공급자·서버 없음, `SESSION_REVOKED`로 끝남·갱신 안 함, 401 갱신 한 번 뒤 다시, 사람이 필요한 갱신은 세션 유지, 다른 계정의 갱신 토큰은 안 씀, 갱신 뒤 철회, 옛 토큰의 철회는 아무것도 안 끝냄, 세션 없으면 묻지 않음), `DeviceIdentityTest` 4(설치 키는 밖에서 계산한 SHA-256과 같음, SSAID 없음·상수, 이름 다듬기, 주소 가리기), `PrefsSessionStoreTest` 4(설치 ID 한 번, 다음 프로세스가 세션을 읽음, 끝난 이유는 확인까지, 토큰은 `toString`에 없음), 기존 `AlarmRepositoryTest` 8 |
+| `:feature:account` | 8 통과(Google 버튼과 약관 링크, Google Play 서비스 없음, 로그인 중 버튼 꺼짐, dev 로그인, 로그인 상태와 알람 받지 않음, 끝난 이유와 확인, 결과 스낵바는 사라진 뒤 소비, 문구 대응) |
+| `:feature:today` 10, `:app` 28 | 모두 통과(오늘 머리에 계정 진입점, 앱 Hilt 그래프) |
+| 문구 | `android-res.mjs --check`, `strings.mjs --check` 통과(ja 1676/1676) |
+
+
+CI(R3-1):
+
+| 항목 | 결과 |
+|---|---|
+| CI #177(로컬 `da7cadd0`, 원격 `85c98309`) | 23개 잡 중 21개 초록(https://github.com/jjyn0215/larmu/actions/runs/52754559131). `android (new app)` 초록. 새 `android contract (go)`는 Go 서버를 띄워 계약 시험 7개를 실제로 돌렸고 2개가 실패했다. 시험의 가짜 기기들이 같은 설치 키를 써서, 서버가 두 번째부터를 같은 기기의 재설치로 보고 넘겨받았다(서버 V11). 그래서 네 번째 기기가 알람을 받았고, 전체 로그아웃 시험은 `SESSION_REVOKED` 대신 넘겨받기로 끝난 세션의 401을 받아 조용히 갱신했다. 앱 코드가 아니라 시험 결함이다. 기기마다 설치 키를 나누고, 넘겨받기 자체를 확인하는 시험을 더했다(8개). `web e2e 1/6`은 R0 때도 흔들린 `landing.spec.ts:536`(가짜 Google 버튼 5초 대기)이고 웹 코드는 그대로다 |
+| CI #178(로컬 `1fcabfa7`, 원격 `6feb86b8`) | 23개 잡 모두 초록, 재실행 없음(https://github.com/jjyn0215/larmu/actions/runs/52756683874). `android contract (go)`: 계약 시험 8개 실행, 건너뜀 0, 실패 0(잡 로그의 XML 확인 줄). `android (new app)`의 `:core:data` 시험은 실제 실행, 다른 모듈은 #177 결과 FROM-CACHE |
+
+### R3-1 첫 리뷰 반영(2026-12-30)
+
+바뀐 것: 백업·기기 간 이전 규칙과 설치 ID 위치·세션 묶기, 로그인 직후 프로필 401 판정, single-flight 갱신과 세대, 사람 없는 갱신을 Firebase 갱신 토큰으로, 계약 시험 오류 몸체 엄격 디코딩, dev 토큰을 debug 소스셋으로(ADR 0043 결정 2·3·6·7·8·10).
+
+LXC(자동):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:data` | 45 통과 + 계약 시험 8 건너뜀(서버 주소 없음). 새로: `AccountRepositoryTest` 21(11에서: 같은 토큰의 동시 401 다섯이 갱신 하나와 그 실패를 같이 씀, 새 토큰을 같이 씀, 기다리는 사이 세대가 바뀌면 다시 보내지 않고 받은 세션은 서버에서 끝냄, 사람이 필요한 갱신은 세션을 끝내고 더 묻지 않음, 다른 계정 토큰도 끝냄, 답 없는 갱신은 세션 유지, 계정의 403은 이유와 함께 끝냄, 갱신 토큰을 쓰고 바뀐 것을 저장, 로그인 직후 프로필 `SESSION_REVOKED`·`UNAUTHENTICATED`는 저장 안 함, 프로필 답이 없으면 토큰 이름으로 저장, 로그인마다 새 세대), `PrefsSessionStoreTest` 5(설치 ID는 `noBackupFilesDir`, 다른 설치 ID에서 읽힌 세션·끝난 이유는 지움), `FirebaseTokensTest` 4(Robolectric: 로그인 응답의 갱신 토큰, 갱신 요청 모양과 바뀐 갱신 토큰, 400·401·403은 사람 필요·503은 실패·연결 없음, Google 갱신은 갱신 토큰 없거나 다른 계정이면 사람 필요), `ApiResultTest` 3(앱은 모르는 멤버를 무시, 엄격 모드는 `UNREADABLE_RESPONSE`) |
+| `:app` | 31 통과(`BackupRulesTest` 3: 병합된 매니페스트의 `allowBackup=false`와 두 규칙, 두 규칙 모두 모든 도메인 제외). `:app:hiltJavaCompileRelease` 통과(release에는 dev 토큰 클래스 없음, 빌드 산출물로 확인) |
+| `:feature:account` | 8 통과 |
+| 변이 확인 | 9개를 하나씩 넣고 해당 시험 클래스를 돌렸고 모두 실패했다(끝난 뒤 소스 해시 대조): single-flight 없앰, 세대 확인 없앰, 프로필 `SESSION_REVOKED` 무시, 프로필 `UNAUTHENTICATED` 무시, `NeedsUser`에 세션 유지, 바뀐 갱신 토큰 버림, 설치 ID 묶기 없앰, 설치 ID를 `filesDir`로, 엄격 오류 디코딩 무시 |
+
+CI(R3-1 첫 리뷰 반영):
+
+| 항목 | 결과 |
+|---|---|
+| CI #179(로컬 `f4a378b7`, 원격 `f17f4567`) | 23개 잡 모두 초록, 재실행 없음(https://github.com/jjyn0215/larmu/actions/runs/52762026721). `android contract (go)`: 계약 시험 8개 실행, 건너뜀 0, 실패 0. `android (new app)`의 모든 모듈 시험은 실제 실행(FROM-CACHE 아님) |
+
+### R3-1 두 번째 리뷰 반영(2026-12-31)
+
+바뀐 것: 갱신을 지금 저장된 토큰마다 하나로 묶음(늦게 온 옛 토큰의 401은 돌고 있는 갱신에 합류하고 그 갱신을 밀어내지 않음, 요청을 보낸 뒤에 끝난 실패는 함께 씀), 몸체를 읽지 못한 401은 갱신하지 않음(로그인 직후 프로필도), 계약 시험이 모르는 토큰의 401 그 자체를 엄격하게 단언. 휴대폰 이전 전부 빼기는 사용자 결정(2026-12-31)으로 확정, 코드는 그대로(ADR 0043 결정 2·8, 받아들인 것).
+
+LXC(자동):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:data` | 49 통과 + 계약 시험 8 건너뜀(서버 주소 없음, 컴파일은 함). 새로 `AccountRepositoryTest` 4(25): tB 갱신 중 늦게 온 tA의 401과 그 뒤 tB의 401이 갱신 하나에 합류하고 그 실패를 같이 씀(갱신 1번), 실패한 갱신이 앞지른 요청은 그 실패를 같이 쓰고 그 뒤 요청은 다시 갱신, 엄격 읽기에서 몸체를 읽지 못한 401은 그대로 돌려주고 갱신 안 함, 로그인 직후 프로필의 읽지 못한 401은 저장 안 함 |
+| 변이 확인 | 5개를 하나씩 넣고 `AccountRepositoryTest`를 돌렸고 모두 해당 시험이 실패했다(끝난 뒤 소스 해시 대조): 늦게 온 옛 토큰의 401이 새 갱신을 열어 돌고 있는 갱신을 덮어씀(리뷰의 반례), 옛 토큰의 401이 합류하지 않음, 앞지른 실패를 함께 쓰지 않음, 읽지 못한 401도 갱신, 로그인 직후 프로필 판정을 `unauthenticated`로 되돌림 |
+| `:feature:account`, `:app` | 다시 돌리지 않음(바뀐 코드가 `:core:data` 안뿐이고 공개 API는 그대로) |
+
+CI(R3-1 두 번째 리뷰 반영):
+
+| 항목 | 결과 |
+|---|---|
+| CI #182(로컬 `a7d15d50`, 원격 `63d858f6`) | 23개 잡 중 22개 초록(https://github.com/jjyn0215/larmu/actions/runs/52783277425). `android contract (go)`: 계약 시험 8개 실행, 건너뜀 0, 실패 0. `android (new app)`의 모듈 시험은 실제 실행(`:core:logic`만 FROM-CACHE). `web e2e 1/6`은 세 번 모두 `landing.spec.ts:536`(Google 버튼 5초 대기)에서 실패: 3D 무대가 버튼보다 먼저 시작해 버튼 자리가 대기로 남음, `web-v8`의 `landing.ts` 수정 전 코드. 이 브랜치는 웹을 바꾸지 않음 |
+
+### R3-1 세 번째 리뷰 반영(2026-12-31)
+
+바뀐 것: 갱신을 맡은 호출이 취소되면 실패로 적지 않음(기다리던 호출은 다시 판단, 뒤의 401은 새 갱신), 실패 기록을 토큰마다 두어 늦게 끝난 옛 토큰의 성공이 지금 토큰의 실패를 지우지 않음(ADR 0043 결정 8). 시험용으로 갱신이 결과를 적기 직전에 부르는 `settling` 고리를 둠.
+
+LXC(자동):
+
+| 항목 | 결과 |
+|---|---|
+| `:core:data` | 52 통과 + 계약 시험 8 건너뜀. 새로 `AccountRepositoryTest` 3(28): 갱신 중 취소 뒤에 온 같은 토큰의 401이 다시 갱신해 성공, 취소된 갱신을 기다리던 호출이 스스로 갱신해 성공, tA 갱신이 tB를 저장하고 결과 적기가 늦는 사이 tB 갱신이 실패하면 늦게 온 tB의 401은 그 실패를 같이 씀(다시 갱신하지 않음). 같은 클래스를 세 번 더 돌려 모두 통과 |
+| 고치기 전 코드 | `a7d15d50`의 `AccountRepository`에 `settling` 고리만 더해 돌리면 새 시험 3개가 모두 실패(취소 뒤 401, 기다리던 호출은 401로 끝남, tB 갱신이 3번) |
+| 변이 확인 | 3개를 하나씩 넣었고 모두 해당 시험이 실패(끝난 뒤 소스 해시 대조): 취소를 실패로 적음, 취소된 갱신의 대기자가 포기함, 성공이 모든 토큰의 실패 기록을 지움 |
+
