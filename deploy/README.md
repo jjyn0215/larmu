@@ -1,18 +1,19 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-12-30 10:32 UTC = 19:32 KST~):** `current`는 release **`20261230T103051Z`**다(운영 기록 (21)). **서버가 Go다**(G8 전환). 웹·Caddyfile·DB는 0.2.4 그대로다.
-> - 서버: **Go** 이미지 `letsalarm-server-go:e451e61ee37b`(VM ID `1fbb83dc4f04`, 브랜치 `server-go-g8` CI #172 아티팩트, `.env`의 `SERVER_GO_IMAGE`), `mem_limit 512m`·`GOMEMLIMIT 400MiB`, tzdb 2026c(`/app/zoneinfo.zip`), Firebase 검증기·FCM 송신기 켬. 관찰 기간(S8, 4주) 중이다. **이전 release `20261221T042002Z` 폴더는 지우지 않는다**(caddy·backup이 bind mount로 쓰고, Kotlin 롤백 경로다).
+> **현재 상태(2026-12-31 08:07 UTC = 17:07 KST~):** `current`는 release **`20261231T080512Z`**다(운영 기록 (22)). **서버가 Go다**(G8 전환, (21)). **웹은 v4 화면이 기본이다**(웹 V8, (22)). Caddyfile·DB는 0.2.4 그대로다.
+> - 서버: **Go** 이미지 `letsalarm-server-go:e451e61ee37b`(VM ID `1fbb83dc4f04`, 브랜치 `server-go-g8` CI #172 아티팩트, `.env`의 `SERVER_GO_IMAGE`), `mem_limit 512m`·`GOMEMLIMIT 400MiB`, tzdb 2026c(`/app/zoneinfo.zip`), Firebase 검증기·FCM 송신기 켬. 관찰 기간(S8, 4주) 중이다. 관찰 기간(~2027-01-27)에는 **Go release `20261230T103051Z`(웹 롤백 대상)와 Kotlin release `20261221T042002Z`(Kotlin 롤백 경로) 폴더, Kotlin 이미지를 지우지 않는다**. caddy·backup은 (22)부터 `20261231T080512Z` 폴더를 bind mount로 쓴다.
 >   Go 전 Kotlin 서버: 이미지 `letsalarm-server:20261221T005608Z`(master `21061c86`, 운영 기록 (18), `.env`의 `SERVER_IMAGE`로 남음), **Firebase 모드(`auth=FIREBASE, push=FCM`)**. Flyway는 **V1~V9, V11~V13**이다(V10 없음, 아래 운영 기록 (10)의 번호 주의. V13은 `device_pairings` 플랫폼 제약에 `WEB`을 더함). 웹 QR 로그인과 그룹 삭제가 들어갔다.
-> - 웹: master `31808638`의 `build:release`(랜딩 Google 버튼 켬 `VITE_LANDING_GIS=1`, 클라이언트 ID는 `gis-*`·`googleSignIn-*` 청크에만). 랜딩은 로그아웃한 방문자에게 Google 버튼을 그린다(첫 페이지에서 Google 스크립트·스타일·버튼 프레임 요청, 처리방침 7절).
+> - 웹: master `1e03cd71`(웹 V8 병합 `f6bc3103`, 운영 기록 (22). 그 전은 `31808638`)의 `build:release`. **v4 화면이 기본**이고 `?ui=v3`로 옛 화면을 켜고 기억한다(V8 뒤 2주, V9에서 지움). 빌드 설정은 그 전과 같다(랜딩 Google 버튼 켬 `VITE_LANDING_GIS=1`, 클라이언트 ID는 `gis-*`·`googleSignIn-*` 청크에만). 랜딩은 로그아웃한 방문자에게 Google 버튼을 그린다(첫 페이지에서 Google 스크립트·스타일·버튼 프레임 요청, 처리방침 7절).
 >   대기 중인 버튼 자리는 첫 화면부터 잡혀 있고 투명·`aria-hidden`·`inert`라 버튼이 와도 히어로가 움직이지 않는다((19). (18)의 `visibility: hidden`에서는 Google이 버튼 크기를 정하지 않아 버튼이 끝내 보이지 않았다). 버튼 칸은 `color-scheme: light`라 다크 화면에서도 Google 프레임 둘레가 희게 칠해지지 않는다((20)). 웹 v4는 `?ui=v4` 플래그 뒤(기본 꺼짐).
 > - 개인정보처리방침 2026-12-21 시행(개정 B·D, 새 계정 정책 버전 `2026-12-21`), 약관 2026-12-04 그대로. `/support/#delete`에 계정 삭제 안내(ko·en·ja).
 > - Caddyfile·compose·`backup/`·`server-runtime.Dockerfile`은 (17)과 같다(`cmp`·`diff -rq`). 로그인 화면은 브라우저의 Google 계정 선택 창(FedCM) 먼저, 못 쓰면 리디렉션(아래 “로그인 방식 2”), 그 아래 웹 QR.
 >   CSP: 공개 페이지에 Google 버튼 출처(`gsi/client`·`gsi/style`·`gsi/`)와 `style-src 'unsafe-inline'`, 앱은 `connect-src`의 `https://accounts.google.com/gsi/`만(`style-src 'self'` 그대로). 처리방침 9절에 `larmu.fedcm`·`larmu:fedcmSkip`.
 > - `https://larmu.app/apt`·`/rpm`·`/updates/linux.json`은 (15)대로 `~/letsalarm/linux-repo`(`.env` `LARMU_LINUX_REPO_DIR`)에서 나가고, 데스크톱 **0.1.2**와 0.1.1이 있다(`{"version":"0.1.2"}`, 운영 기록 (18)).
-> 웹은 그 밖에 v3 앱과 랜딩(B2, 아침 하늘·밤 하늘, 3D 폰 무대), 서드파티 고지(`/third-party-notices.txt`), Larmu 알람음 7개(`/assets/*.ogg`, Safari는 `.wav`)다. 인앱 브라우저에는 실제 브라우저로 가라는 안내가 나온다.
+> 웹은 그 밖에 v4 앱(옛 v3 앱은 `?ui=v3`)과 랜딩(B2, 아침 하늘·밤 하늘, 3D 폰 무대), 서드파티 고지(`/third-party-notices.txt`), Larmu 알람음 7개(`/assets/*.ogg`, Safari는 `.wav`)다. 인앱 브라우저에는 실제 브라우저로 가라는 안내가 나온다.
 > 응답 헤더는 `Referrer-Policy: no-referrer`다(모든 경로). 랜딩 HTML 3개(`/`·`/en/`·`/ja/`)의 referrer meta만 `strict-origin`(Google 버튼이 출처만 받음), 그 밖의 HTML은 `no-referrer`. 공개 페이지 CSP에만 Cloudflare Web Analytics 비컨 경로가 있다(운영 기록 (14)).
 > auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
-> 되돌릴 때(아래 운영 기록 (21)·(20)·(19)·(18)·(17)·(16)·(15)·(14)·(13)·(12)·(11)·(10)):
+> 되돌릴 때(아래 운영 기록 (22)·(21)·(20)·(19)·(18)·(17)·(16)·(15)·(14)·(13)·(12)·(11)·(10)):
+> - **웹 V8만 되돌리기(서버·DB·`.env`·Caddyfile 무관, 아래 “웹 배포 (Go 서버 뒤)” 4)**: screen 안에서 `~/letsalarm/releases/20261231T080512Z/deploy/release/rollback-web.sh 20261230T103051Z`. caddy·backup을 G8 release의 웹(v3 기본, 0.2.4 웹)으로 다시 만들고 `current`를 `20261230T103051Z`로 돌린다. 저장소를 고쳐 다시 빌드하지 않는다.
 > - **Go 서버를 Kotlin으로(DB 작업 없음, 아래 "Go 서버 전환 런북"의 롤백)**: screen 안에서 `~/letsalarm/releases/20261230T103051Z/deploy/release/rollback-go.sh 20261221T042002Z`. Kotlin compose로 `--no-deps server`를 올리고 `current`를 `20261221T042002Z`로 돌린다. 실패하면 같은 런북의 "롤백 실패". 전환 직전 dump는 `alarm-20261230T103208-105716.dump`(지우지 않는다).
 > - **G8 뒤 웹만 되돌리기**: 아래의 Kotlin 시기 release로 `--no-deps caddy backup`을 올리는 줄들은 `current`를 서버 compose가 Kotlin인 release로 옮기므로 G8 뒤에는 쓰지 않는다. 웹은 `rollback-web.sh <Go release ID>`로 Go release끼리만 오간다(아래 “웹 배포 (Go 서버 뒤)”). 옛 웹 번들이 필요하면 그 번들을 `make-web-release.sh <새 ID> --dist <번들>`로 새 웹 release로 만든다.
 > - 다크 흰 상자 수정만 되돌리기(서버·DB·`.env`·Caddyfile 무관): release `20261221T013345Z`의 compose로 `--no-deps caddy backup`, `current`를 `20261221T013345Z`로(다크 화면에서 버튼 둘레가 다시 흰 상자로 보일 뿐이라 쓸 일은 없다).
@@ -50,6 +51,15 @@
 > - 2026-12-21 00:57 UTC(09:57 KST) **`20261221T005608Z`**(0.2.4: 서버 Flyway V13·웹 랜딩 Google 버튼 켬·방침 시행 2026-12-21, 리눅스 0.1.2 01:10 UTC, 아래 운영 기록 (18)) → 01:34 UTC(10:34 KST) **`20261221T013345Z`**(caddy·backup: 랜딩 Google 버튼이 보이게, 아래 운영 기록 (19)) → 04:21 UTC(13:21 KST) **`20261221T042002Z`**(caddy·backup: 다크 화면 Google 버튼 흰 상자 없앰, 아래 운영 기록 (20)).
 > - 2026-12-30 10:32 UTC(19:32 KST) **`20261230T103051Z`**(server만 Kotlin → Go, G8, 아래 운영 기록 (21)).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-31 (22) — release `20261231T080512Z` (caddy·backup: 웹 V8, v4 화면 기본, 서버·DB·`.env`·Caddyfile 변경 없음, 사용자 승인 2026-12-31 “배포 뒤 확인”)
+
+- 대상: master `1e03cd71`(웹 V8 병합 `f6bc3103` 뒤 TASKS만 바뀜). 빌드는 깨끗한 worktree(master로 detach)에서 `build:release`, 설정은 (18)과 같다(셸 `VITE_GOOGLE_CLIENT_ID` = release `google-services.json`의 client_type 3 값 하나, `VITE_FIREBASE_AUTH_DOMAIN=larmu.app`, `VITE_LANDING_GIS=1`, `web/.env.local`). 가드 0, 로그의 클라이언트 ID 0건, ID는 `gis-*`·`googleSignIn-*` 청크에만. 번들: 랜딩 3개 `lp-gsi`·`strict-origin`, 나머지 HTML 8개 `no-referrer`, `gis-*`에 `gsi/client`, 자리표시자 0, 313파일.
+- 순서: LXC `make-web-release.sh 20261231T080512Z`(tarball sha256 `56c45d45…` VM에서 일치, 웹 트리 `26bc7c58…`) → VM screen `prepare-web.sh`(모두 통과: 마이그레이션 12개·`compose.oracle.kotlin.yaml`이 G8 release와 같음, Caddyfile·`backup/`·`linux-repo/empty` 같음, `.env` 같음(`.env.bak-20261231T080512Z`), postgres·server·cloudflared 설정 해시 = 새 compose, caddy·backup은 `20261221T042002Z`에서 돌던 것과 폴더만 다름, dry-run은 caddy·backup만, `check-web.sh --before` 6개 통과) → `up-web.sh`(08:06:55 UTC 시작, `up` 17초, 종료 0).
+- `check-web.sh` 모두 통과: caddy running·backup healthy, 재시작 0, 마운트 3개가 새 release, postgres(`b8f27072ccdb`)·server(`df1d3c11dcf8`)·cloudflared(`a054e31a89c7`)가 같은 컨테이너·시작 시각, 두 주소의 `/`·`/login` 200·`/api/health/ready` ready, Tailscale 주소에서 `/`·`/login`·첫 스크립트가 release 파일과 바이트까지 같음, caddy error 0, backup 첫 dump `alarm-20261231T080709-7.dump`.
+- `snap.sh` 전후: 우리 caddy·backup만 바뀌었다. 다른 컨테이너·포트·네트워크 그대로이고, 원래 재시작을 되풀이하는 다른 서비스의 `sikr-backup-1`만 재시작 수가 늘었다(19169 → 19170, 무관, 건드리지 않음). VM: Mem 가용 10Gi, 디스크 49%, load 0.13.
+- 밖에서 확인(LXC → `https://larmu.app`, 로그아웃 상태 실제 Chrome): `/login` 기본이 v4(`html.v4`, v4 로그인 카드), `?ui=v3`면 옛 화면이고 다음 `/login`에도 기억, `?ui=v4`로 다시 v4. 랜딩 `.lp-gsi` 있음. 콘솔은 앱 페이지의 Cloudflare 비컨 CSP 막힘((14), 의도), 로그아웃 상태의 `/sessions/csrf` 401, 랜딩 비컨의 연결 거부(이 LXC DNS)뿐. 공개 경로 16개 200, 인증 없는 `ring-plan` 401, 없는 asset 404. 로그인 뒤 사이드바(`.side`)는 운영에 로그인할 수 없어 보지 못했다(사용자 확인).
+- 롤백 지점: 위 “현재 상태”의 첫 되돌리기(`rollback-web.sh 20261230T103051Z`). 사용자 실기기 확인은 V8 목록(데스크톱 Chrome·Firefox, 울리는 브라우저의 새로 고침 뒤 첫 클릭, 휴대폰 브라우저, 화면 낭독기, `?ui=v3`, 랜딩).
 
 ## 운영 기록 2026-12-30 (21) — release `20261230T103051Z` (server만 Kotlin → Go, G8 전환, DB·웹·Caddyfile 변경 없음, 사용자 승인 2026-12-30)
 
