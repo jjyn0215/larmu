@@ -246,7 +246,8 @@ class RingingFlowTest {
         val firstCycle = rings[occurrence]!!.cycleId
         val (snooze, stop) = first.actions.map { it.actionIntent }
         snooze.send()
-        until { rings.rings.value.isEmpty() }
+        // The ring leaves the list just before its ringer stops (RingController.stop, on another thread): its buttons go then.
+        until { rings.rings.value.isEmpty() && shadowOf(stop).isCanceled }
         assertTrue("the ring's buttons go with it", shadowOf(stop).isCanceled)
 
         // The snooze ends: the same occurrence rings with a new cycle. Its reservation is the reconcile's, after the ring ended.
@@ -405,7 +406,7 @@ class RingingFlowTest {
                 .setData(android.net.Uri.parse("larmu://action/DISMISS/$occurrence"))
                 .putExtra(RingingNotifications.EXTRA_CYCLE, rings[occurrence]!!.cycleId),
         )
-        until { rings.rings.value.isEmpty() }
-        assertTrue(shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.isEmpty())
+        // The ring leaves the list just before its ringer cancels the notification (RingController.stop, on another thread).
+        until { rings.rings.value.isEmpty() && shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.isEmpty() }
     }
 }
