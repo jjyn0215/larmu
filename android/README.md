@@ -6,7 +6,7 @@
 지금 단계: **R2**(로그인 없이 쓰는 로컬 알람, 아래 절). 1부(편집·저장·예약), 2부 1단계(예약 한도), 2단계 앞부분(울림 FGS·울림 화면·스누즈·해제·제한 알림·fail-open)까지 했다.
 2단계 뒷부분(2-2b)은 셋으로 나눈다: 복구 수신기와 주기 대사(2-2b-1, 했음, ADR [0040](../docs/adr/0040-android-recovery.md)), Direct Boot 사본(2-2b-2, 했음, ADR [0041](../docs/adr/0041-android-direct-boot-copy.md)), 권한 안내(2-2b-3, 울림 준비 화면: 정확 권한·백그라운드 제한·알림·전체 화면 알림).
 R0은 빈 앱, 모듈 뼈대, Hilt, Navigation Compose, 생성된 문구·토큰, CI 잡. R1은 `:core:logic` 알람 로직과 `shared/fixtures` 러너.
-**R3**(계정·동기화, ADR [0043](../docs/adr/0043-android-account-sign-in.md))는 R3-1 인증·기기 등록(했음, 아래 「계정」) → R3-2 동기화 읽기 → R3-3 실시간 → R3-4 쓰기·outbox → R3-5 기기 목록·철회 → 실기기 B. 그룹은 R4.
+**R3**(계정·동기화, ADR [0043](../docs/adr/0043-android-account-sign-in.md))는 R3-1 인증·기기 등록(했음, 아래 「계정」) → R3-2 동기화 읽기(1단계 계정 원장·읽기·ACK 진행 중, ADR [0044](../docs/adr/0044-android-account-sync-read.md), 아래 「계정 동기화」. 2단계는 계정 알람을 알람 코어에) → R3-3 실시간 → R3-4 쓰기·outbox → R3-5 기기 목록·철회 → 실기기 B. 그룹은 R4.
 
 ## 명령
 
@@ -30,7 +30,7 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
 |---|---|---|---|
 | `:app` | Android 앱 | `Application`(Hilt 루트), `MainActivity`, 내비게이션 그래프, 매니페스트, 서명 | 전부 |
 | `:core:logic` | **순수 Kotlin/JVM** | 알람 로직과 `shared/fixtures` 러너(R1). Android SDK 없음 | kotlinx-serialization-json만(시간은 JDK `java.time`) |
-| `:core:data` | Android 라이브러리 | Room 원장(R2), 계정(R3-1: 세션 저장소, Retrofit·OkHttp API, ID 토큰, 로그인·갱신, 계약 시험), 리포지토리, 옛 앱 데이터 가져오기(R5) | `:core:logic` |
+| `:core:data` | Android 라이브러리 | Room 원장(R2), 계정(R3-1: 세션 저장소, Retrofit·OkHttp API, ID 토큰, 로그인·갱신, 계약 시험), 계정 원장과 동기화(R3-2), 리포지토리, 옛 앱 데이터 가져오기(R5) | `:core:logic` |
 | `:core:alarm` | Android 라이브러리 | 대사·예약(R2 1부, 예산 2부 1단계), 수신기, 울림 FGS·알림·소리(2부 2단계), 복구 수신기·WorkManager 주기 대사(2-2b-1), DE 사본(2-2b-2), 울림 준비 읽기(`ready/`, 2-2b-3) | `:core:logic`, `:core:data` |
 | `:core:designsystem` | Android 라이브러리 | 테마, 토큰, 공용 컴포넌트, 모든 계약 문구(`R.string.*`) | — |
 | `:feature:today` | Android 라이브러리 | 오늘 화면: 로컬 알람 목록, 남은 시간, 켜기·끄기, 울림 준비 띠와 머리의 진입점 | `:core:designsystem`, `:core:alarm` |
@@ -52,7 +52,7 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
   매니페스트 [`core/logic/fixture-manifest.json`](core/logic/fixture-manifest.json)이 스위트·섹션별 적용과 제외 이유를 적는다(SPEC 7.4의 단말 열, `sunTimes`·`sha1`·`stringEscaping`도 적용, `sound` `resourcePath`는 데스크톱 경로라 제외).
 - 러너는 SPEC 7.1대로 fixture 목록과 매니페스트가 다르거나, 적용 섹션의 판정 수가 원소 수와 다르거나, 모르는 섹션·`event`·`op`·`kind`나 `check`·`expected`의 모르는 키가 있으면 실패한다(동결된 `shared/conformance`와 달리 모르는 키도 실패).
 - 시간대 대표 장소 표(`sun`)는 빌드 때 `shared/fixtures/data/zone-coordinates.json`을 바이트 그대로 자원으로 복사한다(`zoneTable` 태스크).
-- `protocol` 본문 DTO는 fixture가 판정하는 것(ALARM_UPSERT, STOP_OCCURRENCE, SYNC_FETCH_HINT, fixture에 있는 필드)만 있다. 다른 형식의 본문과 서버 계약의 나머지 필드는 R3(동기화)에서 Go 서버 계약에 맞춰 더한다.
+- `protocol` 본문 DTO는 메시지 11종 모두다(R3-2). fixture가 판정하는 셋(ALARM_UPSERT, STOP_OCCURRENCE, SYNC_FETCH_HINT)은 fixture대로, 나머지 형식과 서버 계약의 나머지 필드는 server-go `domain.EncodeBody`의 순서·이름대로다. `Wire.decodeBody(strict = true)`는 모르는 멤버를 거부한다(계약 시험용, 기기는 무시하며 읽음).
 - 단말 tzdb 판정(계획 3.4-5, 실기기 4대)은 R1 범위 밖이다(계획 3.3 "새 Android(단말)" 행).
 
 ## 로컬 알람 (R2, native-migration-plan 2.4 R2, PRD 6.3, ADR 0016·0035·0037·0038)
@@ -162,10 +162,21 @@ Android SDK 위치는 `android/local.properties`의 `sdk.dir`(gitignore의 비�
   - 갱신은 지금 저장된 토큰마다 하나다. 그 토큰의 401들과 늦게 온 옛 토큰의 401은 돌고 있는 갱신에 합류해 결과(실패도)를 같이 쓰고, 돌고 있는 갱신은 바뀌지 않는다. 이미 갱신된 뒤에 온 옛 토큰의 401은 지금 토큰으로 다시 묻는다. 요청을 보낸 뒤에 끝난 실패는 함께 쓰고 다시 갱신하지 않는다. 취소된 갱신은 실패가 아니다(기다리던 호출은 다시 판단). 실패 기록은 토큰마다 두고, 끝난 갱신은 자기 토큰의 기록만 고친다. 기다리는 사이 세대가 바뀌었으면 다시 보내지 않고 401 `SESSION_CHANGED`.
   - 몸체를 읽지 못한 401(`UNREADABLE_RESPONSE`, 엄격 읽기)은 갱신하지 않고 그대로 돌려준다(로그인 직후 프로필도 같음).
   - 사람이 있어야만 되면(`NeedsUser`, 계정의 403) 세션을 끝내고 다시 로그인하라고 보인다(`app.ended.unknown`). 답이 없으면 세션은 그대로.
+  - 갱신한 토큰으로 다시 물은 답도 401이면(그 토큰이 아직 지금 세션일 때) 같은 이유로 세션을 끝낸다. 다시 갱신해도 같은 답이고, 새 호출마다 한 번씩 갱신이 되풀이되기 때문이다(ADR 0044 결정 8).
   - 이 기기의 지금 세션이 아닌 토큰에 대한 401은 아무것도 끝내지 않는다. 갱신과 로그인은 서로 끼어들지 않고, 갱신하는 사이 세션이 끝났거나 바뀌었으면 받은 세션을 서버에서 끝낸다. Android 세션에는 `POST /sessions/refresh`가 없다(403).
 - 화면(`:feature:account`, 오늘 머리의 사람 아이콘): 로그아웃 상태면 Google로 로그인(또는 그 이유), `app.legal.agree`와 약관·개인정보 처리방침 링크(ko는 한국어 페이지, 그 밖은 영어), debug의 dev 로그인. 로그인 상태면 `app.desk.signedInAs`, 가린 주소, 알람을 받지 않으면 `app.login.notReceiving`. 결과는 스낵바로 한 번(사라진 뒤 소비).
 - 계약 시험(`:core:data` `src/testDebug`의 `app.larmu.core.data.contract`, CI `android contract (go)`): 가입·로그인과 프로필, 같은 설치 ID 재로그인(같은 기기, epoch+1, 이전 토큰 401), 같은 설치 키의 재설치(새 설치 ID가 같은 기기를 넘겨받음), 네 번째 알람 기기(알람 받기 없이), 모르는 토큰의 401 그 자체(엄격 읽기)와 그 갱신(같은 기기), 다른 기기의 전체 로그아웃(`SESSION_REVOKED`/`REMOTE_SIGN_OUT`로 끝남), 세션 갱신 호출 403, 오류 몸체 모양. 앱의 클라이언트로 묻고 답은 오류 몸체까지 엄격하게(`ApiJson.strict`, 모르는 멤버면 `UNREADABLE_RESPONSE`) 읽는다.
-- 아직 없음: 로그아웃·기기 목록·철회 푸시(R3-5), 동기화(R3-2·3), 로컬 알람 옮기기(R3-4), 이 기기 이름 바꾸기.
+- 아직 없음: 로그아웃·기기 목록·철회 푸시(R3-5), 계정 알람 울리기(R3-2 2단계), 실시간 동기화(R3-3), 로컬 알람 옮기기(R3-4), 이 기기 이름 바꾸기.
+
+## 계정 동기화 (R3-2 1단계, ADR [0044](../docs/adr/0044-android-account-sync-read.md), PRD 6.4·7.3)
+
+- 계정 원장(`:core:data` `db/AccountEntities.kt`, `sync/AccountLedger.kt`): 같은 `larmu.db`의 `account_*` 표. DB는 버전 2이고 R2의 버전 1에서 자동 마이그레이션으로 올린다(`LarmuDatabaseMigrationTest`, MigrationTestHelper, 스키마는 `schemas/`가 호스트 시험의 assets). 이제부터 스키마가 바뀌면 출시 전이라도 버전과 마이그레이션 시험을 더한다(R2 빌드가 기기에 깔려 있음). 원본은 서버이고 기기에서 고치지 않는다. 알람 코어의 원장(`occurrence`, `occurrence_event`)과 따로다. 주인은 (계정, 이 기기 줄)이고 다르면 통째로 지운다. 같은 기기의 새 세션은 그대로 쓴다.
+- 스냅샷(`GET /sync/snapshot`)은 원장을 통째로 바꾸고 cursor를 준다. 이벤트는 종류마다 제 리비전으로 지킨다: 정의(버전 순서가 어긋나면 거부, 버전은 서버처럼 60분 창으로 정리), 툼스톤(나머지를 버리고 되살아나지 않음), 참여(그 사람 것만)·바인딩(이 기기 것만)·회차별 자기 상태, 효과(처음 것 그대로, 먼저 온 철회를 기억), 아는 그룹의 공유 토글. 마지막 작성자 이름은 두지 않는다(이벤트에 없음). 자기 상태는 Go 투영(`openOwnStates`)대로 원격 스누즈 수를 싣는다: SNOOZE_OCCURRENCE 본문의 수로 올리고, 가진 상태가 없고 본문의 회차 리비전이 0이면 NONE·0 행을 만든다. 행동이 잠근 멤버의 빈 행(NONE·0·수 0)은 스냅샷에만 오므로 두지 않는다. 원격 스누즈 수는 리비전과 따로 받은 것 가운데 가장 큰 값이고 서버 값의 하한이다: 원격 스누즈의 운반자는 명령뿐인데 Go는 만료(120초)된 명령을 빼고 cursor를 넘기므로, 늦게 읽으면 다음 자기 상태나 스냅샷까지 빠진다. 쓰는 곳은 2단계의 스누즈 한도뿐이다. 1단계는 쓰지 않으므로 하한으로 충분하고, 정확한 값은 `GET /ring-plan`으로 다시 받을 수 있다(2단계에서 검토, ADR 0044 결정 5, `RemoteSnoozeCountModelTest`, core:logic `RemoteSnoozeLowerBoundTest`).
+- 동기화(`sync/AccountSync.kt`, 한 번에 하나): cursor가 없으면 스냅샷, 그다음 `GET /sync` 페이지. 이벤트는 core:logic `Wire`·`Receiver`로 읽고 검사해 통과하면 적용, 거부는 그 상태·이유로 ACK. 페이지의 적용·ACK·다음 cursor는 한 트랜잭션. 410 FULL_SYNC_REQUIRED, SYNC_FETCH_HINT, 원장이 모르는 그룹 멤버십의 메시지면 cursor를 버리고 스냅샷(한 실행에 3번까지). 응답은 물은 세션(계정, 기기 줄, epoch, 401 갱신 뒤면 갱신된 세션)이 아직 이 기기의 세션일 때만 반영하고, 아니면 버린 뒤 `SYNC_SESSION_CHANGED`로 끝낸다. 이벤트도 그 세션으로 검사한다.
+- ACK(`POST /sync/acks`, 100개씩): 1단계는 원장에 받은 이벤트를 RECEIVED로(알람 코어 적용은 2단계의 APPLIED), 거부는 그 상태·이유. 보내기가 실패하면 남기고 계속 읽는다. 영구 거부(그 밖의 4xx)된 묶음은 버린다. 원장 계정의 세션으로만 보내고, 그사이 다른 계정이 로그인했으면 지우지 않는다.
+- 시작(`MainActivity`, `AccountSync.starts`): 로그인돼 있으면 앱이 앞으로 올 때마다, 그리고 새 로그인으로 세션 세대가 바뀌면 곧바로. 갱신은 동기화를 시작하지 않는다. 다른 호출의 갱신에 응답을 버린 실행은 같은 `sync()` 안에서 한 번 더 돈다. 프로세스 범위(`@AlarmScope`)에서 돌아 화면을 떠나도 끊기지 않는다. 결과는 `LarmuEngine` 로그 `ACCOUNT_SYNC`·`ACCOUNT_SYNC_FAILED`(개수와 코드만).
+- 계약 시험(`src/testDebug`의 `SyncContractTest`, CI `android contract (go)`, Robolectric): 스냅샷 뒤의 쓰기(알람 둘, 새 규칙의 편집, 참여, 이 기기 바인딩, 삭제)를 증분으로 읽은 원장이 새 스냅샷 원장과 같고 모든 이벤트가 ACK됨. 같은 시험의 쓰기에 그룹 원격 스누즈가 있다(이 사람의 폰이 울리는 동안 그룹의 다른 사람이 그룹 스누즈, 실제 다음 분을 기다림). 계약 시험은 서버의 로그인 한도(주소마다 10분에 `POST /devices` 30번, 새 계정은 두 번)에서 29번을 쓴다. 410은 CI 스크립트의 SQL 훅(`-PlarmuContractSql`)으로 `event_floor`를 올려 확인. 같은 훅으로 원격 스누즈를 만료시켜, 같은 기기의 두 번째 원장이 만료 뒤에 읽은 증분이 새 스냅샷과 수렴하는지(원격 스누즈 수만 작거나 같음, 계정 그대로) 본다. 그래서 동기화 계약 시험 둘 다 훅이 있어야 돈다. 스냅샷·페이지·ACK 답과 각 이벤트의 봉투·본문, 오류 몸체를 엄격하게 읽는다(페이지는 스냅샷으로 넘어가기 전에 전체를).
+- 아직: 계정 알람을 알람 코어에(받는 기기·참여·바인딩·멤버십으로 고르기, 참여의 스누즈·소리, `ringableFrom`, 자기 상태·효과), APPLIED와 알람 적용 보고, 오늘 화면 표시(2단계). 실시간(SSE·FCM·주기 작업, R3-3). 로그아웃 때 원장 지우기(R3-5).
 
 ## 문구와 토큰 (ADR [0033](../docs/adr/0033-ui-contract-platform-outputs.md))
 

@@ -28,6 +28,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    // MigrationTestHelper reads the exported schemas as assets (`<database class>/<version>.json`): the host tests' only.
+    sourceSets {
+        named("test") {
+            assets.directories += "schemas"
+        }
+    }
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -37,13 +43,15 @@ android {
                 // The account contract tests (ADR 0043) run against the server at -PlarmuContractBaseUrl (CI `android contract
                 // (go)`), skipped without it. A system property is a task input: a run with the server is never one from cache.
                 providers.gradleProperty("larmuContractBaseUrl").orNull?.let { url -> it.systemProperty("larmu.contract.baseUrl", url) }
+                // R3-2's 410 test: an executable that runs its stdin with psql in that stack's database (the CI script writes it).
+                providers.gradleProperty("larmuContractSql").orNull?.let { path -> it.systemProperty("larmu.contract.sql", path) }
             }
         }
     }
 }
 
-// The exported schema (schemas/<version>.json) is reviewed with every change and is what MigrationTestHelper checks once
-// there is a released version to migrate from (R6).
+// The exported schemas (schemas/<database class>/<version>.json) are reviewed with every change; MigrationTestHelper checks
+// each migration against them (LarmuDatabaseMigrationTest).
 room {
     schemaDirectory("$projectDir/schemas")
 }
@@ -68,6 +76,7 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.room.testing)
     testImplementation(libs.kotlinx.coroutines.test)
 }
 

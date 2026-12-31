@@ -20,6 +20,7 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
@@ -531,6 +532,47 @@ class AccountRepositoryTest {
         accounts.signIn(SignInRequest.Dev("alice"))
 
         assertTrue(first != store.session.value!!.generation)
+    }
+
+    @Test
+    fun aRenewedTokenRefusedAtOnceEndsTheSessionSoNothingRenewsAgain() = runTest {
+        // R3-2 step 1 second review: the server refuses the renewed token too. Renewing again would get the same answer, and
+        // every new call (the account sync's next run) may renew once: the session ends here, as one that cannot be renewed.
+        signedIn("t1")
+        server.enqueue(error(401, "UNAUTHENTICATED"))
+        server.enqueue(json(200, login("t2", alarm = true, epoch = "2")))
+        server.enqueue(error(401, "UNAUTHENTICATED"))
+
+        val answer = accounts.authorized { bearer -> apiCall { api.profile(bearer) } }
+
+        assertTrue((answer as ApiResult.Failure).unauthenticated)
+        assertNull(store.session.value)
+        assertEquals(SessionStore.ENDED_UNKNOWN, store.ended.value) // "sign in again"
+        assertEquals(ApiResult.Failure(401, AccountRepository.NOT_SIGNED_IN), accounts.authorized { bearer -> apiCall { api.profile(bearer) } })
+        assertEquals("one renewal, nothing asked after the refusal", 3, server.requestCount)
+        assertEquals(1, tokens.silentAsked.size)
+    }
+
+    @Test
+    fun aRenewedTokenRefusedAfterTheSessionMovedOnEndsNothing() = runTest {
+        // The refusal is the renewed session's: a sign-in that replaced it meanwhile (the server's 401 to a replaced token has no
+        // reason) stays.
+        signedIn("t1")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.url.encodedPath.endsWith("/devices") -> json(200, login("t2", alarm = true, epoch = "2"))
+                request.headers["Authorization"] == "Bearer t2" -> {
+                    store.save(store.session.value!!.copy(token = "t3", epoch = "3", generation = "g2"))
+                    error(401, "UNAUTHENTICATED")
+                }
+                else -> error(401, "UNAUTHENTICATED")
+            }
+        }
+
+        accounts.authorized { bearer -> apiCall { api.profile(bearer) } }
+
+        assertEquals("t3", store.session.value!!.token)
+        assertNull(store.ended.value)
     }
 
     @Test

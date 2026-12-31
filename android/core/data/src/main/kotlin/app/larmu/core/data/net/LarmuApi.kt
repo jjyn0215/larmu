@@ -5,6 +5,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.Query
 
 /**
  * The server's account and device routes this app uses (/api/v1, server-go/internal/server/accounts.go). The session token goes
@@ -30,6 +31,21 @@ interface LarmuApi {
         @Header("Idempotency-Key") key: String,
         @Body body: SessionRevokeRequest,
     ): Response<Unit>
+
+    /** One consistent read of what this session may hold, and the cursor after it (R3-2). */
+    @GET("sync/snapshot")
+    suspend fun snapshot(@Header("Authorization") bearer: String): Response<SyncSnapshotDto>
+
+    /** The events after [cursor] (410 FULL_SYNC_REQUIRED once the log has moved past it). */
+    @GET("sync")
+    suspend fun syncPage(
+        @Header("Authorization") bearer: String,
+        @Query("cursor") cursor: String,
+        @Query("limit") limit: Int? = null,
+    ): Response<SyncPageDto>
+
+    @POST("sync/acks")
+    suspend fun acks(@Header("Authorization") bearer: String, @Body body: AckBatchDto): Response<AckBatchResultDto>
 
     companion object {
         fun bearer(token: String) = "Bearer $token"
