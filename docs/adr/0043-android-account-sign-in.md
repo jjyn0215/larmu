@@ -1,6 +1,6 @@
 # 0043. Android 계정: Google 로그인, 세션 저장, 시험용 Firebase, 계약 시험
 
-- 상태: 채택(R3-1, 병합 2026-12-31)
+- 상태: 채택(R3-1, 병합 2026-12-31). 결정 8 보충, 결정 10의 문장 하나 정정(R3-2 1단계 두 번째 리뷰 → [0044](0044-android-account-sync-read.md) 결정 8: 갱신한 토큰도 곧바로 401이면 세션을 끝냄)
 - 날짜: 2026-12-30
 - 관련: [0016](0016-android-ringing-policy.md), [0027](0027-android-release-apk.md)(같은 패키지·서명), [0031](0031-native-apps-with-per-platform-logic.md), [0034](0034-android-app-modules.md)(모듈 경계, Retrofit), PRD 개정 18 6·9·10절(FR-003·FR-004, 세션), native-migration-plan 2.2·2.4 R3, server-go `internal/server/accounts.go`·`internal/service/accounts.go`, [android/README.md](../../android/README.md) 계정
 
@@ -47,12 +47,13 @@
    - **읽지 못한 401은 갱신하지 않는다(R3-1 두 번째 리뷰):** 오류 몸체를 읽지 못한 401(`UNREADABLE_RESPONSE`, 엄격 읽기에서 모르는 멤버)은 그 답을 그대로 돌려주고 갱신하지 않는다. 로그인 직후 프로필의 401도 같다. 그래서 계약 시험에서 몸체가 계약과 다른 401이 갱신 뒤의 성공에 가려지지 않는다. 앱의 느슨한 읽기에서는 401 몸체를 읽지 못하면 `HTTP_401`이 되어 지금처럼 갱신한다.
    - **세대:** 세션마다 세대(`generation`, 로그인마다 새 UUID, 갱신은 유지)를 둔다. 기다리는 사이 세대가 바뀌었으면(로그아웃 뒤 다시 로그인 등) 옛 요청을 새 토큰으로 보내지 않고 401 `SESSION_CHANGED`로 끝낸다. 세션이 없어졌으면 처음의 401을 돌려준다.
    - **갱신할 수 없을 때:** 사람이 있어야만 되는 경우(결정 10의 `NeedsUser`, 그 공급자가 이 빌드에 없음, 갱신 토큰의 계정이 다름, 서버가 403 `ENROLLMENT_REQUIRED`·`GOOGLE_SIGN_IN_REQUIRED`·`ACCOUNT_DELETION_PENDING`)는 이 기기의 세션을 끝내고 다시 로그인하라고 보인다(`app.ended.unknown`, 삭제 중이면 `app.ended.accountDeleted`). 그 뒤 호출은 서버에 묻지 않는다. 답이 없을 때(연결 없음, 5xx, 429)는 세션을 그대로 두고 처음의 401을 돌려준다(다음 호출이 다시 갱신).
+   - **갱신한 토큰도 곧바로 401이면 끝낸다**(R3-2 1단계 두 번째 리뷰, ADR 0044 결정 8에서 더함): 갱신 뒤 다시 물은 답이 401이면(`SESSION_REVOKED`가 아니고, 엄격 읽기에서 몸체를 읽지 못한 것도 아님) 갱신할 수 없을 때처럼 세션을 끝낸다(`app.ended.unknown`). 다시 갱신해도 같은 답일 것이고, "호출 하나에 많아야 한 번"은 호출마다 새로 세므로 새 호출이 이어지는 한 갱신이 되풀이된다. 그 토큰이 이미 지금 세션이 아니면 아무것도 끝내지 않는다(아래 줄).
    - 세션 변경은 한 줄로 세운다. 지금 이 기기의 세션이 아닌 토큰에 대한 401은 아무것도 끝내지 않는다.
    - 갱신과 로그인의 `POST /devices`는 서로 끼어들지 않는다(각각 그 기기의 이전 세션을 서버에서 끝낸다). 갱신하는 사이 세션이 끝났거나 세대가 바뀌었으면 갱신으로 받은 세션은 저장하지 않고 서버에서도 끝낸다.
 9. **서버 주소**: debug는 `-PlarmuApiBaseUrl`, 없으면 에뮬레이터의 호스트(`http://10.0.2.2:8080/api/v1`)이고 평문 HTTP를 허용한다. release는 `-PlarmuApiBaseUrl`이 없으면 주소가 비어 로그인을 내놓지 않는다(운영 서버에는 실기기 확인 뒤에 붙인다). release는 HTTPS만.
 10. **사람 없는 갱신은 Firebase 갱신 토큰으로 한다**(R3-1 첫 리뷰, 결정 1을 넓힘). Google 로그인(`accounts:signInWithIdp`)이 함께 주는 Firebase 갱신 토큰을 세션에 두고(결정 2의 저장소), 갱신 때 `securetoken.googleapis.com/v1/token`(Firebase SDK가 부르는 REST, `grant_type=refresh_token`)으로 새 Firebase ID 토큰을 받는다. 답이 준 새 갱신 토큰으로 바꿔 둔다. 화면이 없고, 그 Firebase 계정의 것만 나온다(`user_id`가 다르면 쓰지 않음).
     - **Credential Manager를 쓰지 않는 까닭:** 리뷰는 `filterByAuthorizedAccounts(true)`와 `autoSelect(true)`에 로그인한 계정을 지정하는 방식을 권했다. 그러나 `GetGoogleIdOption`(googleid 1.2.1)에는 계정을 지정할 길이 없다(공개 메서드는 `setServerClientId`, `setNonce`, `setFilterByAuthorizedAccounts`, `setAutoSelectEnabled`, `setHostedDomainFilter`, `setClaims`, `setRequestVerifiedPhoneNumber`, `associateLinkedAccounts`뿐). nonce는 응답을 요청에 묶을 뿐 계정을 고르지 않는다. 허락한 계정이 둘 이상이면 자동 선택이 되지 않아 고르는 화면이 뜨고, activity 없이 부르면 그 화면이 다른 앱 위에 뜰 수 있다. 데스크톱(M10 L8)도 같은 까닭으로 갱신 토큰을 쓴다.
-    - 갱신 토큰이 없거나(dev 세션 말고는 Google 로그인이 늘 준다), 빌드에 API 키가 없거나, Firebase가 400·401·403(취소됨, 만료, 계정 사용 중지·삭제, 비밀번호 변경 등)으로 거절하면 `NeedsUser`이고 결정 8대로 세션을 끝낸다. 5xx·연결 없음은 그대로 둔다. 갱신이 무한히 되풀이되는 길은 없다(호출 하나에 많아야 한 번, `NeedsUser` 뒤에는 세션이 없음).
+    - 갱신 토큰이 없거나(dev 세션 말고는 Google 로그인이 늘 준다), 빌드에 API 키가 없거나, Firebase가 400·401·403(취소됨, 만료, 계정 사용 중지·삭제, 비밀번호 변경 등)으로 거절하면 `NeedsUser`이고 결정 8대로 세션을 끝낸다. 5xx·연결 없음은 그대로 둔다. 호출 하나는 갱신을 많아야 한 번 거치고, `NeedsUser` 뒤에는 세션이 없다. (정정, R3-2 1단계 두 번째 리뷰: 처음에는 "갱신이 무한히 되풀이되는 길은 없다"고 적었으나, 갱신은 성공하고 새 토큰이 곧바로 401인 서버에서는 새 호출마다 갱신이 되풀이될 수 있었다. 이제 그 경우 세션을 끝낸다, 결정 8.)
     - 서버의 `POST /devices`는 ID 토큰의 `auth_time`이 오래됐는지 보지 않는다(최근 로그인은 `POST /sessions/reauth`만 본다). 갱신한 ID 토큰의 `auth_time`은 처음 Google 로그인 때다.
 
 ## 받아들인 것
